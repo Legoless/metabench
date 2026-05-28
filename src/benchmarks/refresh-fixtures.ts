@@ -1,6 +1,5 @@
 import { copyFile, mkdir, readFile, writeFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 export interface RefreshOptions {
   benchmarksRoot: string;
@@ -10,11 +9,11 @@ export interface RefreshOptions {
 
 export async function refreshFixtures(opts: RefreshOptions): Promise<{ copied: number; suiteFile: string }> {
   const suiteDir = join(opts.benchmarksRoot, opts.suite);
-  const suiteFile = join(suiteDir, "suite.yaml");
+  const suiteFile = join(suiteDir, "suite.json");
   await assertExists(suiteFile, `Suite manifest not found: ${suiteFile}`);
 
   const suiteRaw = await readFile(suiteFile, "utf8");
-  const suite = (parseYaml(suiteRaw) ?? {}) as Record<string, unknown>;
+  const suite = (JSON.parse(suiteRaw) ?? {}) as Record<string, unknown>;
   const shared = (suite.shared as { parity_fixtures?: string } | undefined) ?? {};
   const fixturesRel = shared.parity_fixtures ?? "_shared/parity-fixtures.json";
 
@@ -36,7 +35,7 @@ export async function refreshFixtures(opts: RefreshOptions): Promise<{ copied: n
       commit,
       copied_at: new Date().toISOString().slice(0, 10),
     };
-    await writeFile(suiteFile, stringifyYaml(suite), "utf8");
+    await writeFile(suiteFile, JSON.stringify(suite, null, 2) + "\n", "utf8");
   }
 
   return { copied: 1, suiteFile };

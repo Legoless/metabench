@@ -61,7 +61,7 @@ The first `metabench run` against a benchmark measures reference perf and stores
 
 Drop a folder under `benchmarks/<suite>/<task>/` containing:
 
-- `benchmark.yaml` — manifest declaring `tracks`, `agent_must_produce`, `test_command`, `perf_command`, `reference.perf_command`, budgets.
+- `benchmark.json` — manifest declaring `tracks`, `agent_must_produce`, `test_command`, `perf_command`, `reference.perf_command`, budgets.
 - `prompt.md` — task prompt handed verbatim to the harness.
 - `workspace/<track>/` — scaffold copied into the agent's tempdir per run. For Swift, a Swift package with `Sources/Solution/` (agent's target) plus frozen `MetabenchHarness` / `MetabenchPerf` executables.
 - `reference/<track>/` — reference implementation used to compute the perf baseline. For coingen, a tiny Swift package whose `Solution` module wraps `MiningKit`.
@@ -88,7 +88,8 @@ metabench/
 │   ├── results/{schema,writer,aggregate,report}.ts
 │   └── util/{env,exec}.ts
 ├── benchmarks/
-│   ├── coingen/{suite.yaml, _shared/parity-fixtures.json, cn1/, cn0/}
+│   ├── coingen/{suite.json, _shared/parity-fixtures.json, cn1/, cn0/}
+│   ├── mining/{suite.json, randomx/}
 │   └── diagnostics/hello/
 ├── results/                                  gitignored
 └── bin/metabench.js                          thin loader for dist/cli.js

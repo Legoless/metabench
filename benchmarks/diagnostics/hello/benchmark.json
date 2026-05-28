@@ -1,0 +1,27 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "diagnostics",
+  "task": "hello",
+  "title": "Write the word 'hello' to a file",
+  "prompt_file": "prompt.md",
+  "budgets": {
+    "wall_clock_seconds": 120,
+    "tokens_in": 50000,
+    "tokens_out": 5000,
+    "cost_usd": 0.5
+  },
+  "tracks": [
+    {
+      "id": "text",
+      "language": "text",
+      "workspace_template": "workspace/text",
+      "agent_must_produce": ["hello.txt"],
+      "test_command": "tests/run-tests.sh {{workspace}}",
+      "perf_command": "perf/run-perf.sh {{workspace}}",
+      "reference": {
+        "perf_command": "perf/run-perf.sh {{reference_workspace}}",
+        "perf_cache_ttl_seconds": 86400
+      }
+    }
+  ]
+}

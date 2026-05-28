@@ -1,0 +1,9 @@
+{
+  "schema": "metabench/suite/v1",
+  "suite": "mining",
+  "title": "Cryptocurrency mining algorithms",
+  "description": "Pure-Swift implementations of proof-of-work mining algorithms. Each task gives the agent the algorithm spec and verifies the result byte-for-byte against canonical test vectors; performance is compared against a reference implementation.",
+  "shared": {
+    "parity_fixtures": "_shared/parity-fixtures.json"
+  }
+}

@@ -1,6 +1,5 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 
 const ReferenceSchema = z.object({
@@ -52,9 +51,9 @@ export async function loadManifest(manifestPath: string): Promise<LoadedManifest
   const raw = await readFile(absPath, "utf8");
   let parsed: unknown;
   try {
-    parsed = parseYaml(raw);
+    parsed = JSON.parse(raw);
   } catch (err) {
-    throw new Error(`Failed to parse YAML at ${absPath}: ${(err as Error).message}`);
+    throw new Error(`Failed to parse JSON at ${absPath}: ${(err as Error).message}`);
   }
   const result = BenchmarkManifestSchema.safeParse(parsed);
   if (!result.success) {

@@ -1,0 +1,27 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "mining",
+  "task": "randomx",
+  "title": "Implement RandomX hashing in Swift",
+  "prompt_file": "prompt.md",
+  "budgets": {
+    "wall_clock_seconds": 7200,
+    "tokens_in": 600000,
+    "tokens_out": 200000,
+    "cost_usd": 25.0
+  },
+  "tracks": [
+    {
+      "id": "swift",
+      "language": "swift",
+      "workspace_template": "workspace/swift",
+      "agent_must_produce": ["Sources/Solution/RandomX.swift"],
+      "test_command": "tests/run-tests.sh {{workspace}}",
+      "perf_command": "perf/run-perf.sh {{workspace}}",
+      "reference": {
+        "perf_command": "perf/run-perf.sh {{reference_workspace}}",
+        "perf_cache_ttl_seconds": 86400
+      }
+    }
+  ]
+}

@@ -40,7 +40,7 @@ export async function discoverBenchmarks(root: string): Promise<DiscoveredBenchm
       const taskDir = join(suiteDir, task);
       const ts = await stat(taskDir);
       if (!ts.isDirectory()) continue;
-      const manifestPath = join(taskDir, "benchmark.yaml");
+      const manifestPath = join(taskDir, "benchmark.json");
       try {
         const s2 = await stat(manifestPath);
         if (s2.isFile()) {
@@ -59,7 +59,7 @@ export async function resolveBenchmark(root: string, slug: string): Promise<Load
   if (!suite || !task) {
     throw new Error(`Benchmark must be specified as "<suite>/<task>", got "${slug}"`);
   }
-  const manifestPath = join(root, suite, task, "benchmark.yaml");
+  const manifestPath = join(root, suite, task, "benchmark.json");
   const loaded = await loadManifest(manifestPath);
   if (loaded.manifest.suite !== suite || loaded.manifest.task !== task) {
     throw new Error(
