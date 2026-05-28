@@ -1,0 +1,24 @@
+schema: metabench/benchmark/v1
+suite: coingen
+task: cn1
+title: "Implement CryptoNight v1 hashing in Swift"
+
+prompt_file: prompt.md
+
+budgets:
+  wall_clock_seconds: 1800
+  tokens_in: 200000
+  tokens_out: 60000
+  cost_usd: 5.00
+
+tracks:
+  - id: swift
+    language: swift
+    workspace_template: workspace/swift
+    agent_must_produce:
+      - "Sources/Solution/CryptoNightV1.swift"
+    test_command: 'tests/run-tests.sh {{workspace}}'
+    perf_command: 'perf/run-perf.sh {{workspace}}'
+    reference:
+      perf_command: 'perf/run-perf.sh {{reference_workspace}}'
+      perf_cache_ttl_seconds: 86400

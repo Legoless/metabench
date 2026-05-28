@@ -1,0 +1,89 @@
+import { access, constants, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { findTrack, loadManifest } from "./manifest.js";
+
+export interface ValidationIssue {
+  level: "error" | "warning";
+  message: string;
+}
+
+export interface ValidationResult {
+  manifestPath: string;
+  issues: ValidationIssue[];
+  ok: boolean;
+}
+
+export async function validateBenchmark(manifestPath: string): Promise<ValidationResult> {
+  const issues: ValidationIssue[] = [];
+  let loaded;
+  try {
+    loaded = await loadManifest(manifestPath);
+  } catch (err) {
+    issues.push({ level: "error", message: `manifest load failed: ${(err as Error).message}` });
+    return { manifestPath, issues, ok: false };
+  }
+
+  for (const track of loaded.manifest.tracks) {
+    if (track.enabled === false) continue;
+
+    const workspace = join(loaded.dir, track.workspace_template);
+    if (!(await isDir(workspace))) {
+      issues.push({ level: "error", message: `track ${track.id}: workspace_template missing: ${workspace}` });
+    }
+
+    const referenceDir = join(loaded.dir, "reference", track.id);
+    if (!(await isDir(referenceDir))) {
+      issues.push({ level: "warning", message: `track ${track.id}: reference/${track.id}/ missing — reference perf will fail` });
+    }
+
+    const expanded = (cmd: string): string => cmd.replace(/\{\{\w+\}\}/g, "<placeholder>");
+    const scriptPaths = collectScripts(expanded(track.test_command), expanded(track.perf_command), expanded(track.reference.perf_command));
+    for (const rel of scriptPaths) {
+      const abs = join(loaded.dir, rel);
+      if (!(await isFile(abs))) {
+        issues.push({ level: "error", message: `track ${track.id}: script not found: ${rel}` });
+        continue;
+      }
+      if (!(await isExecutable(abs))) {
+        issues.push({ level: "warning", message: `track ${track.id}: script not executable: ${rel}` });
+      }
+    }
+  }
+
+  try {
+    findTrack(loaded.manifest);
+  } catch (err) {
+    issues.push({ level: "error", message: (err as Error).message });
+  }
+
+  const ok = !issues.some((i) => i.level === "error");
+  return { manifestPath, issues, ok };
+}
+
+function collectScripts(...cmds: string[]): string[] {
+  const out = new Set<string>();
+  for (const cmd of cmds) {
+    const tokens = cmd.split(/\s+/);
+    for (const tok of tokens) {
+      if (tok.endsWith(".sh")) out.add(tok);
+    }
+  }
+  return [...out];
+}
+
+async function isFile(p: string): Promise<boolean> {
+  try { return (await stat(p)).isFile(); } catch { return false; }
+}
+
+async function isDir(p: string): Promise<boolean> {
+  try { return (await stat(p)).isDirectory(); } catch { return false; }
+}
+
+async function isExecutable(p: string): Promise<boolean> {
+  try {
+    await access(p, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}

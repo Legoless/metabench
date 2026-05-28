@@ -1,0 +1,85 @@
+import { readFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
+import { z } from "zod";
+
+const ReferenceSchema = z.object({
+  perf_command: z.string(),
+  perf_cache_ttl_seconds: z.number().int().positive().default(86400),
+});
+
+const TrackSchema = z.object({
+  id: z.string().min(1),
+  language: z.string().min(1),
+  enabled: z.boolean().default(true),
+  workspace_template: z.string().min(1),
+  agent_must_produce: z.array(z.string().min(1)).min(1),
+  test_command: z.string().min(1),
+  perf_command: z.string().min(1),
+  reference: ReferenceSchema,
+});
+
+const BudgetsSchema = z.object({
+  wall_clock_seconds: z.number().positive().default(1800),
+  tokens_in: z.number().int().positive().optional(),
+  tokens_out: z.number().int().positive().optional(),
+  cost_usd: z.number().positive().optional(),
+});
+
+export const BenchmarkManifestSchema = z.object({
+  schema: z.literal("metabench/benchmark/v1"),
+  suite: z.string().min(1),
+  task: z.string().min(1),
+  title: z.string().min(1),
+  prompt_file: z.string().min(1),
+  budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
+  tracks: z.array(TrackSchema).min(1),
+});
+
+export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
+export type Track = z.infer<typeof TrackSchema>;
+
+export interface LoadedManifest {
+  manifest: BenchmarkManifest;
+  dir: string;
+  manifestPath: string;
+  promptPath: string;
+  prompt: string;
+}
+
+export async function loadManifest(manifestPath: string): Promise<LoadedManifest> {
+  const absPath = resolve(manifestPath);
+  const raw = await readFile(absPath, "utf8");
+  let parsed: unknown;
+  try {
+    parsed = parseYaml(raw);
+  } catch (err) {
+    throw new Error(`Failed to parse YAML at ${absPath}: ${(err as Error).message}`);
+  }
+  const result = BenchmarkManifestSchema.safeParse(parsed);
+  if (!result.success) {
+    const issues = result.error.issues
+      .map((i) => `  - ${i.path.join(".") || "<root>"}: ${i.message}`)
+      .join("\n");
+    throw new Error(`Invalid benchmark manifest at ${absPath}:\n${issues}`);
+  }
+  const manifest = result.data;
+  const dir = dirname(absPath);
+  const promptPath = join(dir, manifest.prompt_file);
+  const prompt = await readFile(promptPath, "utf8");
+  return { manifest, dir, manifestPath: absPath, promptPath, prompt };
+}
+
+export function findTrack(manifest: BenchmarkManifest, trackId?: string): Track {
+  const enabled = manifest.tracks.filter((t) => t.enabled);
+  if (enabled.length === 0) {
+    throw new Error(`No enabled tracks in benchmark ${manifest.suite}/${manifest.task}`);
+  }
+  if (!trackId) return enabled[0]!;
+  const track = enabled.find((t) => t.id === trackId);
+  if (!track) {
+    const ids = enabled.map((t) => t.id).join(", ");
+    throw new Error(`Track "${trackId}" not found. Available: ${ids}`);
+  }
+  return track;
+}

@@ -1,0 +1,30 @@
+{
+  "name": "metabench",
+  "version": "0.1.0",
+  "description": "Benchmark framework for AI agent harnesses and models",
+  "type": "module",
+  "bin": {
+    "metabench": "./bin/metabench.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch",
+    "start": "node bin/metabench.js",
+    "test": "node --test dist/test/**/*.test.js",
+    "typecheck": "tsc --noEmit",
+    "binary": "bun build src/cli.ts --compile --outfile metabench-bin"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "commander": "^12.1.0",
+    "execa": "^9.5.1",
+    "yaml": "^2.6.1",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

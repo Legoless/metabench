@@ -1,0 +1,14 @@
+node_modules/
+dist/
+results/
+*.log
+.DS_Store
+.metabench-cache/
+metabench-bin
+report.json
+report.md
+
+# Swift build artifacts (Package.resolved IS committed — it pins versions)
+.build/
+.swiftpm/
+
