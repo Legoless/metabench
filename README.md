@@ -61,8 +61,9 @@ The first `metabench run` against a benchmark measures reference perf and stores
 
 Drop a folder under `benchmarks/<suite>/<task>/` containing:
 
-- `benchmark.json` — manifest declaring `tracks`, `agent_must_produce`, `test_command`, `perf_command`, `reference.perf_command`, budgets.
-- `prompt.md` — task prompt handed verbatim to the harness.
+- `benchmark.json` — manifest declaring `tracks`, `agent_must_produce`, `test_command`, `perf_command`, `reference.perf_command`, budgets. Optional `test_prompt_file` points at the harness-author spec.
+- `prompt.md` — task prompt handed verbatim to the solver agent.
+- `test-prompt.md` — (optional, referenced via `test_prompt_file`) spec for the engineer/agent writing the Swift harness: fixture format, harness/perf binary contract, output JSON schema.
 - `workspace/<track>/` — scaffold copied into the agent's tempdir per run. For Swift, a Swift package with `Sources/Solution/` (agent's target) plus frozen `MetabenchHarness` / `MetabenchPerf` executables.
 - `reference/<track>/` — reference implementation used to compute the perf baseline. For coingen, a tiny Swift package whose `Solution` module wraps `MiningKit`.
 - `tests/run-tests.sh` and `perf/run-perf.sh` — write JSON to `$METABENCH_OUT`.

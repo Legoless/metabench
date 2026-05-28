@@ -31,6 +31,7 @@ export const BenchmarkManifestSchema = z.object({
   task: z.string().min(1),
   title: z.string().min(1),
   prompt_file: z.string().min(1),
+  test_prompt_file: z.string().min(1).optional(),
   budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
   tracks: z.array(TrackSchema).min(1),
 });

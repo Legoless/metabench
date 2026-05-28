@@ -23,6 +23,13 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
     return { manifestPath, issues, ok: false };
   }
 
+  if (loaded.manifest.test_prompt_file) {
+    const testPromptPath = join(loaded.dir, loaded.manifest.test_prompt_file);
+    if (!(await isFile(testPromptPath))) {
+      issues.push({ level: "error", message: `test_prompt_file not found: ${loaded.manifest.test_prompt_file}` });
+    }
+  }
+
   for (const track of loaded.manifest.tracks) {
     if (track.enabled === false) continue;
 
