@@ -65,7 +65,7 @@ Drop a folder under `benchmarks/<suite>/<task>/` containing:
 - `prompt.md` — task prompt handed verbatim to the solver agent.
 - `test-prompt.md` — (optional, referenced via `test_prompt_file`) spec for the engineer/agent writing the Swift harness: fixture format, harness/perf binary contract, output JSON schema.
 - `workspace/<track>/` — scaffold copied into the agent's tempdir per run. For Swift, a Swift package with `Sources/Solution/` (agent's target) plus frozen `MetabenchHarness` / `MetabenchPerf` executables.
-- `reference/<track>/` — reference implementation used to compute the perf baseline. For coingen, a tiny Swift package whose `Solution` module wraps `MiningKit`.
+- `reference/<track>/` — reference implementation used to compute the perf baseline. A tiny Swift package whose `Solution` module wraps `MiningKit`. For a fair ratio it must mirror the agent's cost model — e.g. mining/randomx builds MiningKit's RandomX VM once in `Cache.init` and calls only the tight per-hash path, never the per-call `AlgorithmCoordinator` dispatch.
 - `tests/run-tests.sh` and `perf/run-perf.sh` — write JSON to `$METABENCH_OUT`.
 
 Run `./bin/metabench.js validate <suite>/<task>` to sanity-check.

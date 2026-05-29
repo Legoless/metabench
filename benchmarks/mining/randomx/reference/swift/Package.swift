@@ -20,6 +20,7 @@ let package = Package(
     ],
     products: [
         .library(name: "Solution", targets: ["Solution"]),
+        .executable(name: "MetabenchHarness", targets: ["MetabenchHarness"]),
         .executable(name: "MetabenchPerf", targets: ["MetabenchPerf"]),
     ],
     dependencies: [
@@ -31,6 +32,12 @@ let package = Package(
             dependencies: [
                 .product(name: "MiningKit", package: "MiningKit"),
             ]
+        ),
+        // Lets the reference self-verify against the parity fixtures (it is the
+        // fixture source, so it must reproduce them). Not used by the runner.
+        .executableTarget(
+            name: "MetabenchHarness",
+            dependencies: ["Solution"]
         ),
         .executableTarget(
             name: "MetabenchPerf",

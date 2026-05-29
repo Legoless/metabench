@@ -2,7 +2,7 @@
 
 This document describes the **test harness** for the `mining/randomx` benchmark — the analogue of `prompt.md` for the harness side. `prompt.md` tells the solver what algorithm to implement; this file documents the programs that validate the solver's output. The harness described here is already implemented in `workspace/swift/`; this spec is the contract it honors, for anyone maintaining or porting it.
 
-The harness is **frozen relative to the solver**. The agent's workspace (`workspace/swift/`) ships `Sources/MetabenchHarness/main.swift` and `Sources/MetabenchPerf/main.swift`; the reference package (`reference/swift/`) ships only `Sources/MetabenchPerf/main.swift` (perf is the only axis measured against the reference) plus a `Solution` wrapper over MiningKit. The solver only modifies `Sources/Solution/RandomX.swift`; everything else must compile against the solver's output without changes.
+The harness is **frozen relative to the solver**. The agent's workspace (`workspace/swift/`) ships `Sources/MetabenchHarness/main.swift` and `Sources/MetabenchPerf/main.swift`; the reference package (`reference/swift/`) ships the same two drivers (its harness lets it self-verify that it reproduces the fixtures it generated) plus a `Solution` that wraps MiningKit's RandomX as a **fair, like-for-like baseline** (see *Reference baseline* below). The solver only modifies `Sources/Solution/RandomX.swift`; everything else must compile against the solver's output without changes.
 
 ## Two binaries
 
@@ -167,6 +167,14 @@ Rules:
 - **Single-threaded.** `threads: 1` always.
 - `hashes_per_second = total_hashes / elapsed` over the measurement window.
 - Defaults are 10s measure / 2s warmup, overridable via `METABENCH_PERF_DURATION` / `METABENCH_PERF_WARMUP` (read by `perf/run-perf.sh` and passed as `--duration` / `--warmup`).
+
+## Reference baseline (fairness)
+
+The perf ratio is only meaningful if the reference measures **the same thing the same way** as the agent. The agent's API does expensive key-derived work once in `Cache.init` and keeps `hash(input:cache:)` a tight loop. The reference must mirror that.
+
+So `reference/swift/Sources/Solution/RandomX.swift` builds MiningKit's `RandomXCache` + `RandomXVM` **once** in `Cache.init` and makes `hash` call only `RandomXVM.calculateHash(input:)` — the same per-nonce path MiningKit's mining workers use (`RandomXRuntime.hash → vm.calculateHash`), via public API, light mode (`dataset: nil`), config `.monero` (= rx/0).
+
+Do **not** route the reference through `AlgorithmCoordinator.hash(data:algorithm:seed:)`: that rebuilds an `AlgorithmBackendContext` and a fresh `RandomXVM` (2 MiB scratchpad alloc) on *every call*, so its throughput reflects per-call dispatch + allocation, not the algorithm. Measured like-for-like, MiningKit's RandomX is ~2.4 H/s here (single-thread, light mode); the per-call path mis-measures it. Because the reference is also the fixture source, its `MetabenchHarness` must report 10/10 against `parity-fixtures.json` — if it doesn't, the baseline isn't canonical and the perf number is meaningless.
 
 ## Shell wrappers
 
