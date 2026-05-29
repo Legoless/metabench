@@ -48,18 +48,27 @@ the result JSON from the host side of the `/out` mount after the container
 exits. The shell contract is unchanged (write JSON to `$METABENCH_OUT`, exit 0
 = ran cleanly) — only the execution location moves into the container.
 
-For Swift references, MiningKit is bind-mounted **read-only** at `/miningkit`
-(never copied) and `METABENCH_MININGKIT_PATH=/miningkit` is set so the
-reference `Package.swift` path dependency resolves in-container. The host
-MiningKit path comes from `METABENCH_MININGKIT_PATH` on the host (default
-`/Users/legoless/Projects/legoless/CoinGen/MiningKit`) and is never written
-into committed manifests.
+The **reference** baseline must be Linux-buildable in docker mode. MiningKit
+(the Swift reference) is Apple-only and does not build in a Linux container, so
+each benchmark supplies a Linux reference baked into its image:
+`mining/randomx` builds the canonical `tevador/RandomX` C++ library and a tiny
+`rxperf` driver (`/opt/rxref/rxperf`, light mode, single-thread) — see
+`reference/cpp/rxperf.cpp` and `perf/run-reference-perf.sh`, which runs the C++
+driver in-container and falls back to the MiningKit Swift reference on the host
+(`--no-docker`). MiningKit is therefore used **only** on the host path; its
+location comes from `METABENCH_MININGKIT_PATH` (default
+`/Users/legoless/Projects/legoless/CoinGen/MiningKit`) and is never written into
+committed manifests. Benchmarks whose reference has no Linux build yet
+(`coingen/cn0`, `coingen/cn1`) are host-only (`"docker": { "enabled": false }`)
+until they gain a Linux reference (e.g. an xmrig C++ baseline).
+
+Because the reference baseline differs between host (MiningKit Swift) and docker
+(tevador C++), perf ratios are only comparable **within a single run**.
 
 Pass `--no-docker` to `metabench run` to run test/perf on the host exactly as
 before. A benchmark can also opt out permanently with
 `"docker": { "enabled": false }` in its `benchmark.json` (diagnostics/hello
-does this — it is the host-path smoke test). Agent and reference are always
-measured in the same image, so perf ratios are only comparable within one run.
+does this — it is the host-path smoke test).
 
 ## Result layout
 
