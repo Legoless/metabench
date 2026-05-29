@@ -27,6 +27,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--results-dir <path>", "Results output directory", "results")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .option("--rebench-reference", "Force re-measurement of reference perf (ignore cache)")
+    .option("--no-docker", "Run test/perf on the host instead of in per-benchmark Docker containers")
     .action(async (opts) => {
       const benchmarksRoot = opts.benchmarksDir
         ? resolve(opts.benchmarksDir)
@@ -37,7 +38,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const repeat = Math.max(1, opts.repeat ?? 3);
 
       console.error(
-        `[metabench] harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat}`,
+        `[metabench] harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=${opts.docker !== false}`,
       );
       const { summary, resultDir } = await runBenchmark({
         loaded,
@@ -47,6 +48,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         metabenchVersion: VERSION,
         rebenchReference: opts.rebenchReference === true,
         repeat,
+        docker: opts.docker !== false,
       });
 
       console.error(`[metabench] summary written to ${resultDir}/summary.json`);

@@ -12,7 +12,7 @@ export interface CacheKey {
   task: string;
   track: string;
   referenceSha: string;
-  hostFingerprint: string;
+  envFingerprint: string;
 }
 
 export interface CacheEntry extends CacheKey {
@@ -22,7 +22,7 @@ export interface CacheEntry extends CacheKey {
 }
 
 interface CacheFile {
-  schema: "metabench/refcache/v1";
+  schema: "metabench/refcache/v2";
   entries: CacheEntry[];
 }
 
@@ -35,7 +35,7 @@ export async function lookupReferencePerf(key: CacheKey): Promise<CacheEntry | u
       entry.task === key.task &&
       entry.track === key.track &&
       entry.referenceSha === key.referenceSha &&
-      entry.hostFingerprint === key.hostFingerprint
+      entry.envFingerprint === key.envFingerprint
     ) {
       const measured = Date.parse(entry.measured_at);
       if (!Number.isFinite(measured)) continue;
@@ -60,7 +60,7 @@ export async function storeReferencePerf(
         e.task === key.task &&
         e.track === key.track &&
         e.referenceSha === key.referenceSha &&
-        e.hostFingerprint === key.hostFingerprint
+        e.envFingerprint === key.envFingerprint
       ),
   );
   filtered.push({
@@ -72,7 +72,7 @@ export async function storeReferencePerf(
   await mkdir(dirname(CACHE_PATH), { recursive: true });
   await writeFile(
     CACHE_PATH,
-    JSON.stringify({ schema: "metabench/refcache/v1", entries: filtered }, null, 2),
+    JSON.stringify({ schema: "metabench/refcache/v2", entries: filtered }, null, 2),
     "utf8",
   );
 }
@@ -83,6 +83,10 @@ export function hostFingerprint(): string {
     .update(`${h.os}|${h.arch}|${h.cpu}|${h.cores}`)
     .digest("hex")
     .slice(0, 16);
+}
+
+export function imageFingerprint(image: { ref: string; id: string }): string {
+  return createHash("sha256").update(`${image.ref}|${image.id}`).digest("hex").slice(0, 16);
 }
 
 export async function fingerprintReferenceWorkspace(dir: string): Promise<string> {
@@ -119,12 +123,12 @@ async function loadCache(): Promise<CacheFile> {
   try {
     const raw = await readFile(CACHE_PATH, "utf8");
     const parsed = JSON.parse(raw) as CacheFile;
-    if (parsed.schema !== "metabench/refcache/v1") {
-      return { schema: "metabench/refcache/v1", entries: [] };
+    if (parsed.schema !== "metabench/refcache/v2") {
+      return { schema: "metabench/refcache/v2", entries: [] };
     }
     return parsed;
   } catch {
-    return { schema: "metabench/refcache/v1", entries: [] };
+    return { schema: "metabench/refcache/v2", entries: [] };
   }
 }
 

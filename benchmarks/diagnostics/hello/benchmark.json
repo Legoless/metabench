@@ -23,5 +23,6 @@
         "perf_cache_ttl_seconds": 86400
       }
     }
-  ]
+  ],
+  "docker": { "enabled": false }
 }

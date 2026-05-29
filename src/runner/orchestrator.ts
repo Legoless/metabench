@@ -1,8 +1,15 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
-import { findTrack, type LoadedManifest, type Track } from "../benchmarks/manifest.js";
+import {
+  findTrack,
+  resolveDockerConfig,
+  type DockerConfig,
+  type DockerMount,
+  type LoadedManifest,
+  type Track,
+} from "../benchmarks/manifest.js";
 import { summarize, type RunSummary } from "../results/aggregate.js";
 import {
   PerfResultSchema,
@@ -16,8 +23,15 @@ import { generateRunId, hostInfo } from "../util/env.js";
 import { runShell, type ExecResult } from "../util/exec.js";
 import { budgetsFromManifest } from "./budgets.js";
 import {
+  buildImage,
+  ensureDockerAvailable,
+  runInContainer,
+  type DockerImageIdentity,
+} from "./docker.js";
+import {
   fingerprintReferenceWorkspace,
   hostFingerprint,
+  imageFingerprint,
   lookupReferencePerf,
   storeReferencePerf,
 } from "./reference-cache.js";
@@ -31,6 +45,7 @@ export interface OrchestratorOptions {
   metabenchVersion: string;
   rebenchReference: boolean;
   repeat: number;
+  docker: boolean;
 }
 
 export interface RepeatedResult {
@@ -48,9 +63,29 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.task);
   await mkdir(resultDir, { recursive: true });
 
+  // Determine docker state once and build the image up front (memoized in
+  // docker.ts), so the same toolchain serves every repeat's test + perf and
+  // the reference perf, and build time is not charged to any stage timeout.
+  const dockerCfg = resolveDockerConfig(manifest, track);
+  const dockerEnabled = opts.docker && !!dockerCfg && dockerCfg.enabled !== false;
+  let image: DockerImageIdentity | undefined;
+  if (dockerEnabled) {
+    await ensureDockerAvailable();
+    const ref = dockerCfg!.image ?? `metabench-${manifest.suite}-${manifest.task}:latest`;
+    image = await buildImage(loaded.dir, dockerCfg!.dockerfile, sanitizeTag(ref), dockerCfg!.build_args);
+  }
+
   // Reference perf is shared across all repeats (the agent doesn't influence it).
   // Compute once, reuse for every repeat's RunResult.
-  const referencePerf = await acquireReferencePerf(opts, track, loaded, resultDir);
+  const referencePerf = await acquireReferencePerf(
+    opts,
+    track,
+    loaded,
+    resultDir,
+    dockerEnabled,
+    dockerCfg,
+    image,
+  );
 
   const runs: RunResult[] = [];
   for (let i = 0; i < opts.repeat; i++) {
@@ -65,6 +100,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       repeatDir,
       metabenchVersion: opts.metabenchVersion,
       referencePerf,
+      dockerEnabled,
+      dockerCfg,
+      image,
     });
     runs.push(result);
     process.stderr.write(
@@ -89,10 +127,13 @@ interface RunOnceOptions {
   repeatDir: string;
   metabenchVersion: string;
   referencePerf: { perf: PerfResultJson; cached: boolean; measuredAt: string };
+  dockerEnabled: boolean;
+  dockerCfg: DockerConfig | undefined;
+  image: DockerImageIdentity | undefined;
 }
 
 async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
-  const { loaded, adapter, track, repeatDir, referencePerf } = opts;
+  const { loaded, adapter, track, repeatDir, referencePerf, dockerEnabled, dockerCfg, image } = opts;
   const { manifest, dir: benchmarkDir, prompt } = loaded;
 
   const workspace = await provisionWorkspace(
@@ -166,6 +207,10 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         benchmarkDir,
         testRawPath,
         completionPath,
+        loaded,
+        dockerEnabled,
+        dockerCfg,
+        image,
       );
     }
 
@@ -175,6 +220,10 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       benchmarkDir,
       perfRawPath,
       completionPath,
+      loaded,
+      dockerEnabled,
+      dockerCfg,
+      image,
     );
 
     const fixturesTotal = testJson.total ?? 0;
@@ -261,16 +310,21 @@ async function acquireReferencePerf(
   track: Track,
   loaded: LoadedManifest,
   resultDir: string,
+  dockerEnabled: boolean,
+  dockerCfg: DockerConfig | undefined,
+  image: DockerImageIdentity | undefined,
 ): Promise<{ perf: PerfResultJson; cached: boolean; measuredAt: string }> {
   const referenceWorkspace = join(loaded.dir, "reference", track.id);
-  const hostFp = hostFingerprint();
+  // In docker mode perf depends on the image, not the host CPU/OS — key the
+  // cache on the image identity; otherwise on the host fingerprint.
+  const envFp = dockerEnabled && image ? imageFingerprint(image) : hostFingerprint();
   const refSha = await fingerprintReferenceWorkspace(referenceWorkspace);
   const cacheKey = {
     suite: loaded.manifest.suite,
     task: loaded.manifest.task,
     track: track.id,
     referenceSha: refSha,
-    hostFingerprint: hostFp,
+    envFingerprint: envFp,
   };
 
   if (!opts.rebenchReference) {
@@ -283,15 +337,16 @@ async function acquireReferencePerf(
 
   process.stderr.write(`[metabench] measuring reference perf (this can take a while on first run)\n`);
   const outPath = join(resultDir, "perf-reference.json");
-  const cmd = expandCommand(track.reference.perf_command, {
-    workspace: referenceWorkspace,
-    reference_workspace: referenceWorkspace,
-  });
-  const exec = await runShell(cmd, {
-    cwd: loaded.dir,
-    env: { METABENCH_OUT: outPath, METABENCH_WORKSPACE: referenceWorkspace },
-    timeoutMs: 20 * 60 * 1000,
-  });
+  const miningkitHost =
+    process.env.METABENCH_MININGKIT_PATH ?? "/Users/legoless/Projects/legoless/CoinGen/MiningKit";
+  const extraEnv = { METABENCH_MININGKIT_PATH: miningkitHost };
+  const exec = await execStage(
+    { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: referenceWorkspace, isReference: true },
+    track.reference.perf_command,
+    outPath,
+    extraEnv,
+    20 * 60 * 1000,
+  );
   const perf = await parseOutput(outPath, exec, PerfResultSchema, "reference perf");
   const measuredAt = new Date().toISOString();
   await storeReferencePerf(cacheKey, perf, track.reference.perf_cache_ttl_seconds);
@@ -380,37 +435,138 @@ async function evaluateAgentClaim(
   };
 }
 
+interface CommandExecCtx {
+  loaded: LoadedManifest;
+  dockerEnabled: boolean;
+  dockerCfg: DockerConfig | undefined;
+  image: DockerImageIdentity | undefined;
+  hostWorkspaceDir: string; // provisioned agent workspace OR reference dir
+  isReference: boolean;
+}
+
+// Single execution seam shared by test, perf, and reference perf. The host
+// branch is byte-for-byte today's behavior; the docker branch runs the same
+// command inside the per-benchmark image with fixed mount points.
+async function execStage(
+  ctx: CommandExecCtx,
+  commandTemplate: string,
+  outPath: string,
+  extraEnv: Record<string, string>, // e.g. METABENCH_COMPLETION, METABENCH_MININGKIT_PATH
+  timeoutMs: number,
+): Promise<ExecResult> {
+  if (!ctx.dockerEnabled || !ctx.image) {
+    // HOST PATH — byte-for-byte identical to today.
+    const cmd = expandCommand(commandTemplate, {
+      workspace: ctx.hostWorkspaceDir,
+      reference_workspace: ctx.hostWorkspaceDir,
+    });
+    const env: Record<string, string> = {
+      METABENCH_OUT: outPath,
+      METABENCH_WORKSPACE: ctx.hostWorkspaceDir,
+      ...extraEnv,
+    };
+    return runShell(cmd, { cwd: ctx.loaded.dir, env, timeoutMs });
+  }
+
+  // DOCKER PATH
+  const C_WS = "/workspace";
+  const C_BENCH = "/benchmark";
+  const C_SHARED = "/_shared";
+  const C_OUT_DIR = "/out";
+  const C_OUT = join(C_OUT_DIR, basename(outPath));
+
+  const cmd = expandCommand(commandTemplate, { workspace: C_WS, reference_workspace: C_WS });
+
+  const mounts: DockerMount[] = [
+    { host: ctx.hostWorkspaceDir, container: C_WS, readonly: false },
+    { host: ctx.loaded.dir, container: C_BENCH, readonly: true },
+    { host: join(dirname(ctx.loaded.dir), "_shared"), container: C_SHARED, readonly: true },
+    { host: dirname(outPath), container: C_OUT_DIR, readonly: false },
+  ];
+
+  const env: Record<string, string> = {
+    METABENCH_OUT: C_OUT,
+    METABENCH_WORKSPACE: C_WS,
+  };
+
+  // Rewrite host-path env values to in-container mount points.
+  for (const [k, v] of Object.entries(extraEnv)) {
+    if (k === "METABENCH_MININGKIT_PATH") {
+      mounts.push({ host: v, container: "/miningkit", readonly: true });
+      env[k] = "/miningkit";
+    } else if (k === "METABENCH_COMPLETION") {
+      env[k] = join(C_OUT_DIR, basename(v)); // completion.json lives in the same repeatDir as outPath
+    } else {
+      env[k] = v;
+    }
+  }
+
+  // Manifest-declared extra mounts (resolve relative host paths against the benchmark dir).
+  for (const m of ctx.dockerCfg!.mounts) {
+    mounts.push({
+      host: m.host.startsWith("/") ? m.host : resolve(ctx.loaded.dir, m.host),
+      container: m.container,
+      readonly: m.readonly,
+    });
+  }
+
+  return runInContainer(
+    {
+      benchmarkDir: ctx.loaded.dir,
+      command: cmd,
+      mounts,
+      env,
+      workdir: C_BENCH,
+      runArgs: ctx.dockerCfg!.run_args,
+      timeoutMs,
+    },
+    ctx.image,
+  );
+}
+
 async function runTestCommand(
   track: Track,
   workspaceDir: string,
-  benchmarkDir: string,
+  _benchmarkDir: string,
   outPath: string,
   completionPath: string | undefined,
+  loaded: LoadedManifest,
+  dockerEnabled: boolean,
+  dockerCfg: DockerConfig | undefined,
+  image: DockerImageIdentity | undefined,
 ) {
-  const cmd = expandCommand(track.test_command, { workspace: workspaceDir });
-  const env: Record<string, string> = {
-    METABENCH_OUT: outPath,
-    METABENCH_WORKSPACE: workspaceDir,
-  };
-  if (completionPath) env.METABENCH_COMPLETION = completionPath;
-  const exec = await runShell(cmd, { cwd: benchmarkDir, env, timeoutMs: 30 * 60 * 1000 });
+  const extraEnv: Record<string, string> = {};
+  if (completionPath) extraEnv.METABENCH_COMPLETION = completionPath;
+  const exec = await execStage(
+    { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: workspaceDir, isReference: false },
+    track.test_command,
+    outPath,
+    extraEnv,
+    30 * 60 * 1000,
+  );
   return await parseOutput(outPath, exec, TestResultSchema, "test");
 }
 
 async function runPerfCommand(
   track: Track,
   workspaceDir: string,
-  benchmarkDir: string,
+  _benchmarkDir: string,
   outPath: string,
   completionPath: string | undefined,
+  loaded: LoadedManifest,
+  dockerEnabled: boolean,
+  dockerCfg: DockerConfig | undefined,
+  image: DockerImageIdentity | undefined,
 ) {
-  const cmd = expandCommand(track.perf_command, { workspace: workspaceDir });
-  const env: Record<string, string> = {
-    METABENCH_OUT: outPath,
-    METABENCH_WORKSPACE: workspaceDir,
-  };
-  if (completionPath) env.METABENCH_COMPLETION = completionPath;
-  const exec = await runShell(cmd, { cwd: benchmarkDir, env, timeoutMs: 15 * 60 * 1000 });
+  const extraEnv: Record<string, string> = {};
+  if (completionPath) extraEnv.METABENCH_COMPLETION = completionPath;
+  const exec = await execStage(
+    { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: workspaceDir, isReference: false },
+    track.perf_command,
+    outPath,
+    extraEnv,
+    15 * 60 * 1000,
+  );
   return await parseOutput(outPath, exec, PerfResultSchema, "perf");
 }
 
@@ -451,6 +607,11 @@ function expandCommand(template: string, vars: Record<string, string>): string {
     if (v === undefined) throw new Error(`Unknown command variable: {{${k}}}`);
     return v;
   });
+}
+
+// Docker tag safety; suite/task are already lowercase slugs, so this is defensive.
+function sanitizeTag(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9._:/-]/g, "-");
 }
 
 async function fileSha(path: string): Promise<string> {

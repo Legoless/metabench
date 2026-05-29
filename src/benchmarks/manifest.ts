@@ -7,6 +7,21 @@ const ReferenceSchema = z.object({
   perf_cache_ttl_seconds: z.number().int().positive().default(86400),
 });
 
+const DockerMountSchema = z.object({
+  host: z.string().min(1),       // host path; relative resolved against the benchmark dir
+  container: z.string().min(1),  // absolute in-container path
+  readonly: z.boolean().default(false),
+});
+
+const DockerConfigSchema = z.object({
+  enabled: z.boolean().default(true),
+  dockerfile: z.string().min(1).default("Dockerfile"), // relative to the benchmark dir
+  image: z.string().min(1).optional(),                 // explicit tag; else derived
+  build_args: z.record(z.string()).optional(),
+  run_args: z.array(z.string()).default([]),           // extra `docker run` flags (e.g. --cpus=1)
+  mounts: z.array(DockerMountSchema).default([]),       // EXTRA mounts beyond the implicit ones
+});
+
 const TrackSchema = z.object({
   id: z.string().min(1),
   language: z.string().min(1),
@@ -16,6 +31,7 @@ const TrackSchema = z.object({
   test_command: z.string().min(1),
   perf_command: z.string().min(1),
   reference: ReferenceSchema,
+  docker: DockerConfigSchema.optional(),
 });
 
 const BudgetsSchema = z.object({
@@ -34,10 +50,13 @@ export const BenchmarkManifestSchema = z.object({
   test_prompt_file: z.string().min(1).optional(),
   budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
   tracks: z.array(TrackSchema).min(1),
+  docker: DockerConfigSchema.optional(),
 });
 
 export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
 export type Track = z.infer<typeof TrackSchema>;
+export type DockerConfig = z.infer<typeof DockerConfigSchema>;
+export type DockerMount = z.infer<typeof DockerMountSchema>;
 
 export interface LoadedManifest {
   manifest: BenchmarkManifest;
@@ -82,4 +101,11 @@ export function findTrack(manifest: BenchmarkManifest, trackId?: string): Track 
     throw new Error(`Track "${trackId}" not found. Available: ${ids}`);
   }
   return track;
+}
+
+export function resolveDockerConfig(
+  manifest: BenchmarkManifest,
+  track: Track,
+): DockerConfig | undefined {
+  return track.docker ?? manifest.docker;
 }

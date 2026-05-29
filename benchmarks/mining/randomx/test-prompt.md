@@ -176,6 +176,8 @@ So `reference/swift/Sources/Solution/RandomX.swift` builds MiningKit's `RandomXC
 
 Do **not** route the reference through `AlgorithmCoordinator.hash(data:algorithm:seed:)`: that rebuilds an `AlgorithmBackendContext` and a fresh `RandomXVM` (2 MiB scratchpad alloc) on *every call*, so its throughput reflects per-call dispatch + allocation, not the algorithm. Measured like-for-like, MiningKit's RandomX is ~2.4 H/s here (single-thread, light mode); the per-call path mis-measures it. Because the reference is also the fixture source, its `MetabenchHarness` must report 10/10 against `parity-fixtures.json` — if it doesn't, the baseline isn't canonical and the perf number is meaningless.
 
+The ~2.4 H/s figure above was measured on a **macOS host**; the reference now runs in-container on Linux (`swift:6.1-jammy`), so the absolute number may differ. What matters is that the **agent and reference are measured in the same image** — perf ratios are only comparable within one run. The reference-perf cache now keys on the container image identity (not the host fingerprint), so a toolchain/image change (or a fresh base-image pull) invalidates cached reference perf.
+
 ## Shell wrappers
 
 `tests/run-tests.sh` resolves the fixtures path relative to itself (`<benchmark>/tests/.. → <suite>/_shared/parity-fixtures.json`), builds the harness, and runs it:
@@ -208,6 +210,8 @@ swift build -c release --product MetabenchPerf >&2
 ```
 
 Both are committed `chmod +x`. Build logs go to stderr so they do not collide with the JSON file.
+
+These wrappers now execute **inside a Linux container** (`swift:6.1-jammy`): `swift build -c release` runs in-container against the bind-mounted package (workspace at `/workspace`, benchmark dir at `/benchmark`, suite `_shared/` at `/_shared`, so the wrapper's `../_shared/parity-fixtures.json` resolves to `/_shared/parity-fixtures.json` unchanged). For the reference, the MiningKit dependency resolves via `METABENCH_MININGKIT_PATH=/miningkit` (MiningKit bind-mounted **read-only**, never copied). The Swift solution must therefore build on Linux — guard Darwin-only imports/APIs with `#if canImport(Glibc)` / `#if canImport(Darwin)`.
 
 ## Constraints on the harness
 

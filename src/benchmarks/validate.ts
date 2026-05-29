@@ -55,6 +55,23 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
         issues.push({ level: "warning", message: `track ${track.id}: script not executable: ${rel}` });
       }
     }
+
+    const dcfg = track.docker ?? loaded.manifest.docker;
+    if (dcfg && dcfg.enabled !== false) {
+      const dockerfileAbs = join(loaded.dir, dcfg.dockerfile);
+      if (!(await isFile(dockerfileAbs))) {
+        issues.push({ level: "error", message: `track ${track.id}: docker.dockerfile not found: ${dcfg.dockerfile}` });
+      }
+      for (const m of dcfg.mounts) {
+        if (!m.container.startsWith("/")) {
+          issues.push({ level: "error", message: `track ${track.id}: docker mount.container must be absolute: ${m.container}` });
+        }
+        const hostAbs = m.host.startsWith("/") ? m.host : join(loaded.dir, m.host);
+        if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
+          issues.push({ level: "warning", message: `track ${track.id}: docker mount host path missing (may be external): ${m.host}` });
+        }
+      }
+    }
   }
 
   try {

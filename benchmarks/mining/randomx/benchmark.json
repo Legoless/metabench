@@ -24,5 +24,11 @@
         "perf_cache_ttl_seconds": 86400
       }
     }
-  ]
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile",
+    "run_args": ["--cpus=1", "--memory=4g"],
+    "mounts": []
+  }
 }

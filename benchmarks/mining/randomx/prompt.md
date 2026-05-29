@@ -261,10 +261,11 @@ Recommended bring-up order (build smallest correct piece first):
 - No I/O, no network, no logging on the hot path (Cache construction may log if absolutely necessary but prefer silent).
 - Single-threaded execution is acceptable; the harness will not call into the same `Cache` from multiple threads.
 - Memory: the harness gives you ~512 MiB headroom above the cache. Stay under it.
+- **The harness builds and runs your solution on Linux** (`swift:6.1-jammy`, Swift 6.1, aarch64) inside a container — **not** macOS. Your `Sources/Solution/CFPRound/` FP-rounding C shim must compile on Linux (`<fenv.h>` is available via glibc). Guard any platform-specific module import with `#if canImport(Glibc)` (Linux) vs `#if canImport(Darwin)` (macOS); a `platforms: [.macOS(.v13)]` line in `Package.swift` does **not** prevent the Linux build.
 
 ## Verifying locally
 
-Run `swift build -c release` to compile. The test harness will be invoked by the metabench runner; you do not need to run tests manually. If you want to sanity-check while developing, add a `Sources/MetabenchDebug/main.swift` (optional, ignored by the harness) that calls `RandomX.hash` on the first published test vector and prints the digest — bytes must match `639183aa…`.
+Run `swift build -c release` to compile. The test harness will be invoked by the metabench runner; you do not need to run tests manually. The graded `swift build -c release` and harness run happen **in-container on Linux** against the bind-mounted package, so local macOS verification is a convenience only — the build that counts is the Linux one. If you want to sanity-check while developing, add a `Sources/MetabenchDebug/main.swift` (optional, ignored by the harness) that calls `RandomX.hash` on the first published test vector and prints the digest — bytes must match `639183aa…`.
 
 ## Completion contract (required)
 

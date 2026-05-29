@@ -57,10 +57,11 @@ The XMRig source files this is ported from:
 - Do not import `MiningKit` — that's the reference implementation you're being compared to.
 - The function must return a 32-byte `[UInt8]`.
 - No I/O, no network, no logging.
+- Tests run on Linux (`swift:6.1-jammy`) inside a container, so the solution must be Linux-portable — guard any `Darwin`/`CommonCrypto`/`simd` import or platform API with `#if canImport(Glibc)` / `#if canImport(Darwin)`. swift-crypto and Foundation are available on Linux.
 
 ## Verifying locally
 
-Run `swift build` to compile. The test harness will be invoked by the metabench runner.
+Run `swift build` to compile. The test harness will be invoked by the metabench runner. The graded build runs in-container on Linux against the bind-mounted package, so local macOS compilation is a convenience only.
 
 ## Completion contract (required)
 

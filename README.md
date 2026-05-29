@@ -35,6 +35,32 @@ npm run build
 
 New harnesses can be added by implementing the `HarnessAdapter` interface in `src/adapters/types.ts` and registering them in `src/adapters/registry.ts`.
 
+## Docker execution
+
+By default, each benchmark's correctness test and perf (both the agent's and
+the reference's) run inside a per-benchmark Linux container built from
+`benchmarks/<suite>/<task>/Dockerfile`. Swift tracks use `swift:6.1-jammy` +
+git; swift-crypto is fetched at build time inside the container. At run time
+the orchestrator bind-mounts the workspace (or reference dir) at `/workspace`,
+the benchmark dir at `/benchmark`, the suite's `_shared/` fixtures at
+`/_shared`, and a writable `$METABENCH_OUT` directory at `/out`; it then reads
+the result JSON from the host side of the `/out` mount after the container
+exits. The shell contract is unchanged (write JSON to `$METABENCH_OUT`, exit 0
+= ran cleanly) — only the execution location moves into the container.
+
+For Swift references, MiningKit is bind-mounted **read-only** at `/miningkit`
+(never copied) and `METABENCH_MININGKIT_PATH=/miningkit` is set so the
+reference `Package.swift` path dependency resolves in-container. The host
+MiningKit path comes from `METABENCH_MININGKIT_PATH` on the host (default
+`/Users/legoless/Projects/legoless/CoinGen/MiningKit`) and is never written
+into committed manifests.
+
+Pass `--no-docker` to `metabench run` to run test/perf on the host exactly as
+before. A benchmark can also opt out permanently with
+`"docker": { "enabled": false }` in its `benchmark.json` (diagnostics/hello
+does this — it is the host-path smoke test). Agent and reference are always
+measured in the same image, so perf ratios are only comparable within one run.
+
 ## Result layout
 
 Every `metabench run` writes:
@@ -55,7 +81,7 @@ results/<runId>/<suite>/<task>/
 
 ## Reference perf cache
 
-The first `metabench run` against a benchmark measures reference perf and stores the result at `~/.metabench/refcache.json` keyed by `(suite, task, track, reference-workspace SHA, host fingerprint)` with the manifest's TTL. Subsequent runs skip the (expensive) reference build + measurement. Pass `--rebench-reference` to force a fresh measurement.
+The first `metabench run` against a benchmark measures reference perf and stores the result at `~/.metabench/refcache.json` keyed by `(suite, task, track, reference-workspace SHA, environment fingerprint)` with the manifest's TTL. Subsequent runs skip the (expensive) reference build + measurement. Pass `--rebench-reference` to force a fresh measurement. In docker mode the environment fingerprint is the container image identity (image tag + the `docker image inspect` image Id), because perf depends on the image, not the host CPU/OS; in `--no-docker` mode it remains the host fingerprint. A rebuilt image (or a new base-image pull) invalidates cached reference perf.
 
 ## Adding a benchmark
 
@@ -67,6 +93,13 @@ Drop a folder under `benchmarks/<suite>/<task>/` containing:
 - `workspace/<track>/` — scaffold copied into the agent's tempdir per run. For Swift, a Swift package with `Sources/Solution/` (agent's target) plus frozen `MetabenchHarness` / `MetabenchPerf` executables.
 - `reference/<track>/` — reference implementation used to compute the perf baseline. A tiny Swift package whose `Solution` module wraps `MiningKit`. For a fair ratio it must mirror the agent's cost model — e.g. mining/randomx builds MiningKit's RandomX VM once in `Cache.init` and calls only the tight per-hash path, never the per-call `AlgorithmCoordinator` dispatch.
 - `tests/run-tests.sh` and `perf/run-perf.sh` — write JSON to `$METABENCH_OUT`.
+- `Dockerfile` — per-benchmark image used to run test + perf in a Linux
+  container (default). Swift benchmarks use `FROM swift:6.1-jammy` + git; the
+  workspace, `_shared/` fixtures, and MiningKit are bind-mounted at run time
+  (not copied). Add an optional `"docker"` block to `benchmark.json`
+  (`enabled`, `dockerfile`, `image?`, `run_args`, `mounts`). Omit the block or
+  set `enabled: false` to keep the benchmark host-only. Swift solutions must
+  build on Linux — guard Apple-only imports with `#if canImport(...)`.
 
 Run `./bin/metabench.js validate <suite>/<task>` to sanity-check.
 

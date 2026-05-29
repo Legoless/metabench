@@ -22,6 +22,16 @@ Test and perf scripts under each benchmark write JSON to `$METABENCH_OUT`. Exit 
 - Test JSON: `{passed, failed, total, failures: [{name, expected, actual}], duration_seconds}`
 - Perf JSON: `{hashes_per_second, wall_clock_seconds, threads, duration_seconds, samples?: number[]}`
 
+By default these scripts run **inside a per-benchmark Docker container**
+(Linux; `swift:6.1-jammy` for Swift tracks) built from the benchmark's
+`Dockerfile`. The workspace is mounted at `/workspace`, the benchmark dir at
+`/benchmark`, the suite `_shared/` at `/_shared`, and `$METABENCH_OUT` under
+`/out`; for Swift references MiningKit is mounted read-only at `/miningkit`
+with `METABENCH_MININGKIT_PATH=/miningkit`. The contract itself is unchanged.
+`--no-docker` (or `"docker": {"enabled": false}` in a manifest) runs on the
+host as before. The reference-perf cache key uses the container image identity
+in docker mode instead of the host fingerprint.
+
 ## Build and run
 
 ```
@@ -35,3 +45,8 @@ npm run build
 - Benchmarks must not import from `src/` — only shell-out contract.
 - Adapters must populate `AdapterRunResult` fully; the runner does file-diffing itself.
 - New benchmarks: drop a folder under `benchmarks/<suite>/<task>/` with manifest. No core changes.
+- Swift solutions must be Linux-portable: tests/perf run on `swift:6.1-jammy`
+  (aarch64) in a container. Guard platform-specific modules/APIs with
+  `#if canImport(Glibc)` / `#if canImport(Darwin)` (e.g. `fesetround` via
+  `<fenv.h>`, any `Darwin`/`simd` import). `platforms: [.macOS(.v13)]` in
+  `Package.swift` does not prevent the Linux build.
