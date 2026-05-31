@@ -17,27 +17,19 @@ You work in a fresh workspace directory. You must produce:
 1. **`build.sh`** — a bash script that compiles your solution into an executable named **`solve`** in the workspace root. It must:
    - Use only the pre-installed, pinned toolchains (see *Toolchain*). **No network access** — do not fetch crates/modules/packages; everything you need is in the image or written by you.
    - Be idempotent and exit 0 on success. Print build logs to stderr.
-2. **`solve`** — the executable your `build.sh` produces, implementing this exact CLI:
-
-   **Correctness mode:**
+2. **`solve`** — the executable your `build.sh` produces. It implements exactly ONE mode — a hash responder:
    ```
    ./solve hash <key_hex>
    ```
-   Reads zero or more lines from **stdin**, each a hex-encoded `input`. For each input line, in order, write to **stdout** one line: the 32-byte RandomX hash as **64 lowercase hex chars**. Derive the cache from `key_hex` **once** and reuse it for every input. Only hash lines on stdout; send any logging to stderr. Exit 0.
+   It reads lines from **stdin** in a loop, each a hex-encoded `input`. For each input line, it writes to **stdout** one line: the 32-byte RandomX hash as **64 lowercase hex chars**. Derive the cache from `key_hex` **once** and reuse it for every input. Keep reading until stdin EOF, then exit 0. Only hash lines on stdout; send any logging to stderr.
 
-   **Performance mode:**
-   ```
-   ./solve bench <key_hex> <input_hex> <warmup_seconds> <duration_seconds>
-   ```
-   Derive the cache **once** (not timed), warm up for `warmup_seconds`, then loop hashing `input_hex` for `duration_seconds`. Write exactly one JSON object to **stdout** (nothing else), bucketing throughput into ~1-second samples:
-   ```json
-   {"hashes_per_second": 12.3, "wall_clock_seconds": 10.0, "threads": 1,
-    "duration_seconds": 10.0, "warmup_seconds": 2.0, "total_hashes": 123, "samples": [12.1, 12.4]}
-   ```
+   **You MUST flush stdout after every hash line.** stdout connected to a pipe is *block-buffered*, so without an explicit flush your output never reaches the harness and the run stalls. The benchmark's performance driver runs your responder as a long-lived process and feeds it **one input at a time**, waiting for each hash before sending the next — if you do not flush per line, it deadlocks and your run is scored as a measurement failure. Flush idioms: C `fflush(stdout)` (or `setvbuf(stdout, NULL, _IONBF, 0)`); C++ `std::cout << std::flush`; Rust `use std::io::Write; stdout.flush()?`; Go `w.Flush()` on your `bufio.Writer` (or write straight to `os.Stdout`); Swift `FileHandle.standardOutput` writes are unbuffered.
 
-Both `key_hex` and `input_hex` are lowercase hex with no `0x` prefix (e.g. `test key 000` → `74657374206b65792030303030`). Hashing is **light mode** (the 2 GiB dataset is NOT materialized; dataset entries are computed on demand from the cache). Single-threaded is fine; `threads` is always 1.
+   There is **no timing/benchmark mode** — you do not measure anything. A frozen, benchmark-provided driver does all timing by calling this same `hash` responder; your job is only to hash correctly and flush.
 
-A test harness runs `./solve hash` against parity fixtures derived from RandomX's canonical test vectors and compares **byte-for-byte**. Floating-point divergence anywhere in the VM **will** produce wrong digests.
+`key_hex` and `input_hex` are lowercase hex with no `0x` prefix (e.g. `test key 000` → `74657374206b65792030303030`). Hashing is **light mode** (the 2 GiB dataset is NOT materialized; dataset entries are computed on demand from the cache). Single-threaded is fine.
+
+The frozen test harness runs `./solve hash` against parity fixtures derived from RandomX's canonical test vectors and compares **byte-for-byte** (the comparison lives in the harness, not your code). Floating-point divergence anywhere in the VM **will** produce wrong digests.
 
 ## High-level pipeline
 
@@ -186,7 +178,7 @@ The build image is fixed and version-pinned so results are comparable across run
 ## Constraints
 
 - Light mode only; do not allocate a 2 GiB dataset.
-- `solve` must be single-purpose: no network, no extra stdout noise (only the hash lines / the bench JSON).
+- `solve` must be single-purpose: no network, no extra stdout noise (only the hash lines), and flush stdout after each line.
 - The cache (~256 MiB) plus your working set must stay under ~5 GiB (container limit is 6 GiB).
 - Deterministic: same `(key, input)` ⇒ same 32 bytes, every time.
 
@@ -201,7 +193,7 @@ When done, your **final assistant message** must end with a fenced `json` block 
     {
       "language": "<the language you chose, e.g. rust|c|cpp|go|swift>",
       "file": "build.sh",
-      "description": "build.sh compiles <your sources> into ./solve (hash + bench CLI)"
+      "description": "build.sh compiles <your sources> into ./solve (the hash responder CLI)"
     }
   ]
 }

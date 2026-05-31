@@ -5,9 +5,11 @@
 # here is version-pinned so results are reproducible and comparable across runs.
 # The agent's build runs OFFLINE (no package fetches) — std libs + OpenSSL only.
 #
-# Also carries the canonical tevador/RandomX C++ reference perf driver
-# (/opt/rxref/rxperf), the Linux perf baseline (see perf/run-reference-perf.sh).
-# Rebuild only when a pinned version or rxperf.cpp changes.
+# Also carries the canonical tevador/RandomX C++ reference RESPONDER
+# (/opt/rxref/rx_ref_solve) and the frozen perf driver (/opt/rxref/perf.py). The
+# driver times the agent's `solve` and this reference responder with byte-identical
+# code (see perf/perf.py, perf/run-reference-perf.sh).
+# Rebuild when a pinned version, rx_ref_solve.cpp, or perf.py changes.
 FROM swift:6.1-jammy
 
 # Base build tooling + OpenSSL (C/C++ Blake2/AES) + python3 (harness driver).
@@ -32,7 +34,7 @@ ENV PATH=/usr/local/go/bin:$PATH
 # Offline Go builds by default (agent uses std lib only).
 ENV GOFLAGS=-mod=mod GOPROXY=off GOTOOLCHAIN=local
 
-# --- Canonical RandomX C++ reference (pinned) + perf driver ---
+# --- Canonical RandomX C++ reference responder (pinned) + frozen perf driver ---
 ARG RANDOMX_TAG=v1.2.1
 RUN git clone --branch ${RANDOMX_TAG} --depth 1 https://github.com/tevador/RandomX /tmp/RandomX \
  && cmake -S /tmp/RandomX -B /tmp/RandomX/build -DCMAKE_BUILD_TYPE=Release \
@@ -40,9 +42,12 @@ RUN git clone --branch ${RANDOMX_TAG} --depth 1 https://github.com/tevador/Rando
  && mkdir -p /opt/rxref \
  && cp /tmp/RandomX/build/librandomx.a /opt/rxref/ \
  && cp /tmp/RandomX/src/randomx.h /opt/rxref/
-COPY reference/cpp/rxperf.cpp /opt/rxref/rxperf.cpp
-RUN g++ -O2 -std=c++11 -pthread -I/opt/rxref /opt/rxref/rxperf.cpp /opt/rxref/librandomx.a -o /opt/rxref/rxperf \
- && rm -rf /tmp/RandomX /opt/rxref/rxperf.cpp
+COPY reference/cpp/rx_ref_solve.cpp /opt/rxref/rx_ref_solve.cpp
+RUN g++ -O2 -std=c++11 -pthread -I/opt/rxref /opt/rxref/rx_ref_solve.cpp /opt/rxref/librandomx.a -o /opt/rxref/rx_ref_solve \
+ && rm -rf /tmp/RandomX /opt/rxref/rx_ref_solve.cpp
+# Frozen perf driver, image-pinned so agent + reference run byte-identical timing
+# code and a driver change invalidates the cached reference perf via the image id.
+COPY perf/perf.py /opt/rxref/perf.py
 
 # Run-time mount points.
 RUN mkdir -p /workspace /benchmark /_shared /out

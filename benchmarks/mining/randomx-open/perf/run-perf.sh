@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Performance runner for mining/randomx-open (agent solution).
 #
-# Builds the agent's solution then runs its `bench` mode against the canonical
-# key/input, capturing the perf JSON it writes to stdout.
+# Builds the agent's solution, then hands its `./solve hash` responder to the
+# FROZEN perf driver (/opt/rxref/perf.py), which owns all timing and writes the
+# perf JSON to $METABENCH_OUT. The agent never times anything.
 #
 # Args:  $1  workspace path
 # Env:   METABENCH_OUT, METABENCH_PERF_DURATION (default 10), METABENCH_PERF_WARMUP (default 2)
@@ -10,9 +11,7 @@
 set -euo pipefail
 
 WORKSPACE="${1:?workspace path required}"
-OUT="${METABENCH_OUT:?METABENCH_OUT env var required}"
-DURATION="${METABENCH_PERF_DURATION:-10}"
-WARMUP="${METABENCH_PERF_WARMUP:-2}"
+: "${METABENCH_OUT:?METABENCH_OUT env var required}"
 
 cd "${WORKSPACE}"
 
@@ -22,8 +21,4 @@ if [[ ! -x ./solve ]]; then
   exit 2
 fi
 
-# Canonical RandomX key + input, hex-encoded.
-KEY_HEX="$(python3 -c 'print("test key 000".encode().hex())')"
-INPUT_HEX="$(python3 -c 'print("This is a test".encode().hex())')"
-
-./solve bench "${KEY_HEX}" "${INPUT_HEX}" "${WARMUP}" "${DURATION}" > "${OUT}"
+python3 /opt/rxref/perf.py "$(pwd)/solve"
