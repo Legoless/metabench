@@ -501,6 +501,15 @@ async function execStage(
     }
   }
 
+  // Forward perf-tuning knobs (METABENCH_PERF_*, METABENCH_RX_JIT) from the host
+  // env into the container. The host path inherits process.env automatically (see
+  // exec() in util/exec.ts); `docker run` only sees what we pass via -e.
+  for (const [k, v] of Object.entries(process.env)) {
+    if (v !== undefined && (k.startsWith("METABENCH_PERF_") || k === "METABENCH_RX_JIT")) {
+      env[k] = v;
+    }
+  }
+
   // Manifest-declared extra mounts (resolve relative host paths against the benchmark dir).
   for (const m of ctx.dockerCfg!.mounts) {
     mounts.push({
