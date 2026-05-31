@@ -1,0 +1,34 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "mining",
+  "task": "randomx-open",
+  "title": "Implement RandomX in any language (open stack)",
+  "prompt_file": "prompt.md",
+  "test_prompt_file": "test-prompt.md",
+  "budgets": {
+    "wall_clock_seconds": 10800,
+    "tokens_in": 800000,
+    "tokens_out": 300000,
+    "cost_usd": 40.0
+  },
+  "tracks": [
+    {
+      "id": "polyglot",
+      "language": "polyglot",
+      "workspace_template": "workspace/polyglot",
+      "agent_must_produce": ["build.sh"],
+      "test_command": "tests/run-tests.sh {{workspace}}",
+      "perf_command": "perf/run-perf.sh {{workspace}}",
+      "reference": {
+        "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
+        "perf_cache_ttl_seconds": 86400
+      }
+    }
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile",
+    "run_args": ["--cpus=1", "--memory=6g"],
+    "mounts": []
+  }
+}
