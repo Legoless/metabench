@@ -322,6 +322,22 @@
   .adapter .an{font-family:var(--mono);font-size:1.02rem;color:var(--signal);margin-bottom:10px}
   .adapter p{color:var(--bone-dim);font-weight:300;font-size:.96rem}
 
+  /* benchmarks */
+  .benchlist{display:flex;flex-direction:column;gap:12px}
+  .bench{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 20px;align-items:center;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:18px 22px;transition:transform .22s,border-color .22s}
+  .bench:hover{border-color:var(--line-2);transform:translateX(3px)}
+  .bench .bmain{min-width:0}
+  .bench .bname{font-family:var(--mono);font-size:.96rem;color:var(--bone);display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .bench .bdesc{color:var(--bone-dim);font-weight:300;font-size:.9rem;margin-top:6px;max-width:72ch}
+  .bench .btags{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+  .btag{font-family:var(--mono);font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;padding:.32em .6em;border-radius:2px;border:1px solid var(--line-2);color:var(--mute);white-space:nowrap}
+  .btag.lang{color:var(--perf);border-color:rgba(91,199,255,.3);background:rgba(91,199,255,.06)}
+  .btag.host{color:var(--cost);border-color:rgba(255,180,76,.32);background:rgba(255,180,76,.06)}
+  .bench--feature{border-color:rgba(205,242,74,.42);background:linear-gradient(100deg,rgba(205,242,74,.09),rgba(16,19,22,.5) 72%);box-shadow:0 0 0 1px rgba(205,242,74,.1)}
+  .bench--feature .bname{color:var(--signal);font-size:1.1rem}
+  .bench--feature .stamp{font-family:var(--mono);font-size:.56rem;letter-spacing:.14em;text-transform:uppercase;background:var(--signal);color:#0a0b0d;padding:.3em .6em;border-radius:2px;font-weight:600}
+  @media(max-width:680px){.bench{grid-template-columns:1fr}.bench .btags{justify-content:flex-start}}
+
   /* footer */
   footer{padding:60px 0 50px;border-top:1px solid var(--line)}
   .foot{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;flex-wrap:wrap}
@@ -349,6 +365,7 @@
       <a href="#axes">axes</a>
       <a href="#output">output</a>
       <a href="#adapters">adapters</a>
+      <a href="#benchmarks">benchmarks</a>
     </nav>
   </div>
 </header>
@@ -638,6 +655,73 @@
         <div class="an">claude-code</div>
         <p>Invokes <code class="mono" style="color:var(--signal)">claude -p --output-format stream-json</code>, then parses the NDJSON stream for tokens, dollars, model ID, transcript, and the completion contract. The real thing.</p>
       </div>
+    </div>
+  </div>
+</section>
+
+<section id="benchmarks">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <span class="kicker">what's in the suite</span>
+        <h2 style="margin-top:14px">The <em>benchmarks</em></h2>
+      </div>
+      <div class="sec-no">05</div>
+    </div>
+    <div class="benchlist">
+
+      <div class="bench bench--feature reveal">
+        <div class="bmain">
+          <div class="bname">mining/randomx <span class="stamp">sample</span></div>
+          <div class="bdesc">RandomX — Monero's CPU proof-of-work. The agent implements the full VM (256&nbsp;MiB Argon2d cache, AES generators, eight 256-instruction programs, IEEE-754 float ops) and is checked byte-for-byte against the canonical test vectors; throughput is timed against a reference.</div>
+        </div>
+        <div class="btags">
+          <span class="btag lang">swift</span>
+          <span class="btag">parity vs MiningKit · tevador C++</span>
+        </div>
+      </div>
+
+      <div class="bench reveal">
+        <div class="bmain">
+          <div class="bname">mining/randomx-open</div>
+          <div class="bdesc">The same RandomX algorithm, open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). A real claude-opus run scored 10/10 at 0.97× the C++ reference.</div>
+        </div>
+        <div class="btags">
+          <span class="btag lang">polyglot</span>
+          <span class="btag">10/10 · 0.97×</span>
+        </div>
+      </div>
+
+      <div class="bench reveal">
+        <div class="bmain">
+          <div class="bname">examples/sha256-node · -ruby · -python</div>
+          <div class="bdesc">A minimal iterated-SHA-256 kernel, one task per pinned image — the copy-paste templates for bringing a new language toolchain via Docker.</div>
+        </div>
+        <div class="btags">
+          <span class="btag lang">node</span><span class="btag lang">ruby</span><span class="btag lang">python</span>
+        </div>
+      </div>
+
+      <div class="bench reveal">
+        <div class="bmain">
+          <div class="bname">coingen/cn0 · coingen/cn1</div>
+          <div class="bdesc">CryptoNight v0 / v1 mining hashes. Swift, host-only for now — awaiting a Linux reference baseline.</div>
+        </div>
+        <div class="btags">
+          <span class="btag lang">swift</span><span class="btag host">host-only</span>
+        </div>
+      </div>
+
+      <div class="bench reveal">
+        <div class="bmain">
+          <div class="bname">diagnostics/hello</div>
+          <div class="bdesc">The trivial host-path smoke test — write a file, verify it. Proves the pipeline end-to-end without Docker.</div>
+        </div>
+        <div class="btags">
+          <span class="btag host">host-only</span>
+        </div>
+      </div>
+
     </div>
   </div>
 </section>
