@@ -44,7 +44,16 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
     }
 
     const expanded = (cmd: string): string => cmd.replace(/\{\{\w+\}\}/g, "<placeholder>");
-    const scriptPaths = collectScripts(expanded(track.test_command), expanded(track.perf_command), expanded(track.reference.perf_command));
+    const cmds = [
+      track.test_command,
+      track.respond_command,
+      track.judge_command,
+      track.perf_command,
+      track.reference.perf_command,
+    ]
+      .filter((c): c is string => !!c)
+      .map(expanded);
+    const scriptPaths = collectScripts(...cmds);
     for (const rel of scriptPaths) {
       const abs = join(loaded.dir, rel);
       if (!(await isFile(abs))) {

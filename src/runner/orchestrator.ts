@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import {
@@ -36,6 +37,7 @@ import {
   storeReferencePerf,
 } from "./reference-cache.js";
 import { diffWorkspace, provisionWorkspace, snapshotDirectory, type WorkspaceDiff } from "./workspace.js";
+import { deriveInputsFile } from "./inputs.js";
 
 export interface OrchestratorOptions {
   loaded: LoadedManifest;
@@ -68,15 +70,42 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // the reference perf, and build time is not charged to any stage timeout.
   const dockerCfg = resolveDockerConfig(manifest, track);
   const dockerEnabled = opts.docker && !!dockerCfg && dockerCfg.enabled !== false;
+  // The agent's code runs in `image`; the reference (which may legitimately bake
+  // the answer) is built into `referenceImage` — a distinct multi-stage target
+  // when the benchmark declares one, otherwise the same image (benchmarks that do
+  // not bake a reference).
   let image: DockerImageIdentity | undefined;
+  let referenceImage: DockerImageIdentity | undefined;
   if (dockerEnabled) {
     await ensureDockerAvailable();
-    const ref = dockerCfg!.image ?? `metabench-${manifest.suite}-${manifest.task}:latest`;
-    image = await buildImage(loaded.dir, dockerCfg!.dockerfile, sanitizeTag(ref), dockerCfg!.build_args);
+    const stem = `metabench-${manifest.suite}-${manifest.task}`;
+    if (dockerCfg!.target || dockerCfg!.reference_target) {
+      image = await buildImage(
+        loaded.dir,
+        dockerCfg!.dockerfile,
+        sanitizeTag(`${stem}:${dockerCfg!.target ?? "agent"}`),
+        dockerCfg!.build_args,
+        dockerCfg!.target,
+      );
+      referenceImage = dockerCfg!.reference_target
+        ? await buildImage(
+            loaded.dir,
+            dockerCfg!.dockerfile,
+            sanitizeTag(`${stem}:${dockerCfg!.reference_target}`),
+            dockerCfg!.build_args,
+            dockerCfg!.reference_target,
+          )
+        : image;
+    } else {
+      const ref = sanitizeTag(dockerCfg!.image ?? `${stem}:latest`);
+      image = await buildImage(loaded.dir, dockerCfg!.dockerfile, ref, dockerCfg!.build_args);
+      referenceImage = image;
+    }
   }
 
   // Reference perf is shared across all repeats (the agent doesn't influence it).
-  // Compute once, reuse for every repeat's RunResult.
+  // Compute once, reuse for every repeat's RunResult. It runs in referenceImage,
+  // where the agent's code never executes.
   const referencePerf = await acquireReferencePerf(
     opts,
     track,
@@ -84,7 +113,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     resultDir,
     dockerEnabled,
     dockerCfg,
-    image,
+    referenceImage,
   );
 
   const runs: RunResult[] = [];
@@ -189,6 +218,12 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         ? "no agent_must_produce files exist after run"
         : undefined;
 
+    // Isolated model: the agent's code runs in a sandbox with no reference and no
+    // expected outputs (respond), then a separate trusted step compares against
+    // the fixtures (judge). Legacy model: a single test_command that both runs the
+    // agent's code and judges it — only safe when no answers are present.
+    const isolated = !!(track.respond_command && track.judge_command);
+
     let testJson;
     if (skipReason) {
       testJson = {
@@ -200,6 +235,17 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         skipped_reason: skipReason,
       };
       await writeFile(testRawPath, JSON.stringify(testJson, null, 2), "utf8");
+    } else if (isolated) {
+      testJson = await runRespondJudge(
+        track,
+        workspace.workDir,
+        repeatDir,
+        testRawPath,
+        loaded,
+        dockerEnabled,
+        dockerCfg,
+        image,
+      );
     } else {
       testJson = await runTestCommand(
         track,
@@ -214,17 +260,32 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       );
     }
 
-    const perfJson = await runPerfCommand(
-      track,
-      workspace.workDir,
-      benchmarkDir,
-      perfRawPath,
-      completionPath,
-      loaded,
-      dockerEnabled,
-      dockerCfg,
-      image,
-    );
+    let perfJson;
+    if (isolated && skipReason) {
+      perfJson = { hashes_per_second: 0, wall_clock_seconds: 0, threads: 1, duration_seconds: 0 };
+    } else if (isolated) {
+      perfJson = await runIsolatedPerf(
+        track,
+        workspace.workDir,
+        perfRawPath,
+        loaded,
+        dockerEnabled,
+        dockerCfg,
+        image,
+      );
+    } else {
+      perfJson = await runPerfCommand(
+        track,
+        workspace.workDir,
+        benchmarkDir,
+        perfRawPath,
+        completionPath,
+        loaded,
+        dockerEnabled,
+        dockerCfg,
+        image,
+      );
+    }
 
     const fixturesTotal = testJson.total ?? 0;
     const fixturesPassed = testJson.passed ?? 0;
@@ -312,12 +373,12 @@ async function acquireReferencePerf(
   resultDir: string,
   dockerEnabled: boolean,
   dockerCfg: DockerConfig | undefined,
-  image: DockerImageIdentity | undefined,
+  referenceImage: DockerImageIdentity | undefined,
 ): Promise<{ perf: PerfResultJson; cached: boolean; measuredAt: string }> {
   const referenceWorkspace = join(loaded.dir, "reference", track.id);
   // In docker mode perf depends on the image, not the host CPU/OS — key the
-  // cache on the image identity; otherwise on the host fingerprint.
-  const envFp = dockerEnabled && image ? imageFingerprint(image) : hostFingerprint();
+  // cache on the reference image identity; otherwise on the host fingerprint.
+  const envFp = dockerEnabled && referenceImage ? imageFingerprint(referenceImage) : hostFingerprint();
   const refSha = await fingerprintReferenceWorkspace(referenceWorkspace);
   const cacheKey = {
     suite: loaded.manifest.suite,
@@ -346,7 +407,15 @@ async function acquireReferencePerf(
     ? { METABENCH_MININGKIT_PATH: miningkitHost }
     : {};
   const exec = await execStage(
-    { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: referenceWorkspace, isReference: true },
+    {
+      loaded,
+      dockerEnabled,
+      dockerCfg,
+      image: referenceImage,
+      hostWorkspaceDir: referenceWorkspace,
+      isReference: true,
+      networkNone: true,
+    },
     track.reference.perf_command,
     outPath,
     extraEnv,
@@ -447,20 +516,45 @@ interface CommandExecCtx {
   image: DockerImageIdentity | undefined;
   hostWorkspaceDir: string; // provisioned agent workspace OR reference dir
   isReference: boolean;
+  // Isolation profile. Defaults reproduce the original behavior (workspace +
+  // _shared + benchmark all mounted, no masking, network on). The respond/perf
+  // steps tighten these so the agent's code runs with NO reference and NO answers.
+  mountWorkspace?: boolean; // mount the workspace at /workspace (default true)
+  mountShared?: boolean;    // mount the suite _shared/ (incl. fixtures) at /_shared (default true)
+  maskReference?: boolean;  // overlay an empty dir at /benchmark/reference (default false)
+  networkNone?: boolean;    // add --network=none (default false)
+  inputsFile?: string;      // host path; mounted RO and exposed as METABENCH_INPUTS
 }
 
-// Single execution seam shared by test, perf, and reference perf. The host
-// branch is byte-for-byte today's behavior; the docker branch runs the same
-// command inside the per-benchmark image with fixed mount points.
+// Empty directory mounted over /benchmark/reference to hide the reference from
+// containers that run the agent's code. Created once, reused (it stays empty).
+let _emptyMaskDir: Promise<string> | undefined;
+function emptyMaskDir(): Promise<string> {
+  if (!_emptyMaskDir) {
+    const p = join(tmpdir(), "metabench-empty-mask");
+    _emptyMaskDir = mkdir(p, { recursive: true }).then(() => p);
+  }
+  return _emptyMaskDir;
+}
+
+// Single execution seam shared by every stage. With default flags the docker
+// branch reproduces the original mount set; the isolation flags let the respond
+// and agent-perf steps run the agent's code in a sandbox with no reference and no
+// expected outputs. The host branch (--no-docker) has no isolation guarantee.
 async function execStage(
   ctx: CommandExecCtx,
   commandTemplate: string,
   outPath: string,
-  extraEnv: Record<string, string>, // e.g. METABENCH_COMPLETION, METABENCH_MININGKIT_PATH
+  extraEnv: Record<string, string>, // e.g. METABENCH_COMPLETION, METABENCH_RESPONSES, METABENCH_MININGKIT_PATH
   timeoutMs: number,
 ): Promise<ExecResult> {
+  const mountWorkspace = ctx.mountWorkspace ?? true;
+  const mountShared = ctx.mountShared ?? true;
+  const maskReference = ctx.maskReference ?? false;
+  const networkNone = ctx.networkNone ?? false;
+
   if (!ctx.dockerEnabled || !ctx.image) {
-    // HOST PATH — byte-for-byte identical to today.
+    // HOST PATH — no container isolation (use docker for the isolation guarantee).
     const cmd = expandCommand(commandTemplate, {
       workspace: ctx.hostWorkspaceDir,
       reference_workspace: ctx.hostWorkspaceDir,
@@ -468,6 +562,7 @@ async function execStage(
     const env: Record<string, string> = {
       METABENCH_OUT: outPath,
       METABENCH_WORKSPACE: ctx.hostWorkspaceDir,
+      ...(ctx.inputsFile ? { METABENCH_INPUTS: ctx.inputsFile } : {}),
       ...extraEnv,
     };
     return runShell(cmd, { cwd: ctx.loaded.dir, env, timeoutMs });
@@ -478,29 +573,40 @@ async function execStage(
   const C_BENCH = "/benchmark";
   const C_SHARED = "/_shared";
   const C_OUT_DIR = "/out";
+  const C_INPUTS_DIR = "/inputs";
   const C_OUT = join(C_OUT_DIR, basename(outPath));
 
   const cmd = expandCommand(commandTemplate, { workspace: C_WS, reference_workspace: C_WS });
 
   const mounts: DockerMount[] = [
-    { host: ctx.hostWorkspaceDir, container: C_WS, readonly: false },
     { host: ctx.loaded.dir, container: C_BENCH, readonly: true },
-    { host: join(dirname(ctx.loaded.dir), "_shared"), container: C_SHARED, readonly: true },
     { host: dirname(outPath), container: C_OUT_DIR, readonly: false },
   ];
+  if (mountWorkspace) {
+    mounts.unshift({ host: ctx.hostWorkspaceDir, container: C_WS, readonly: false });
+  }
+  if (mountShared) {
+    mounts.push({ host: join(dirname(ctx.loaded.dir), "_shared"), container: C_SHARED, readonly: true });
+  }
+  if (maskReference) {
+    mounts.push({ host: await emptyMaskDir(), container: join(C_BENCH, "reference"), readonly: true });
+  }
 
-  const env: Record<string, string> = {
-    METABENCH_OUT: C_OUT,
-    METABENCH_WORKSPACE: C_WS,
-  };
+  const env: Record<string, string> = { METABENCH_OUT: C_OUT };
+  if (mountWorkspace) env.METABENCH_WORKSPACE = C_WS;
+  if (ctx.inputsFile) {
+    const inPath = join(C_INPUTS_DIR, basename(ctx.inputsFile));
+    mounts.push({ host: ctx.inputsFile, container: inPath, readonly: true });
+    env.METABENCH_INPUTS = inPath;
+  }
 
   // Rewrite host-path env values to in-container mount points.
   for (const [k, v] of Object.entries(extraEnv)) {
     if (k === "METABENCH_MININGKIT_PATH") {
       mounts.push({ host: v, container: "/miningkit", readonly: true });
       env[k] = "/miningkit";
-    } else if (k === "METABENCH_COMPLETION") {
-      env[k] = join(C_OUT_DIR, basename(v)); // completion.json lives in the same repeatDir as outPath
+    } else if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES") {
+      env[k] = join(C_OUT_DIR, basename(v)); // these live in the repeat dir, mounted at /out
     } else {
       env[k] = v;
     }
@@ -524,6 +630,8 @@ async function execStage(
     });
   }
 
+  const runArgs = [...(ctx.dockerCfg!.run_args ?? []), ...(networkNone ? ["--network=none"] : [])];
+
   return runInContainer(
     {
       benchmarkDir: ctx.loaded.dir,
@@ -531,7 +639,7 @@ async function execStage(
       mounts,
       env,
       workdir: C_BENCH,
-      runArgs: ctx.dockerCfg!.run_args,
+      runArgs,
       timeoutMs,
     },
     ctx.image,
@@ -553,7 +661,7 @@ async function runTestCommand(
   if (completionPath) extraEnv.METABENCH_COMPLETION = completionPath;
   const exec = await execStage(
     { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: workspaceDir, isReference: false },
-    track.test_command,
+    track.test_command!, // legacy path is only reached when test_command is defined
     outPath,
     extraEnv,
     30 * 60 * 1000,
@@ -579,6 +687,105 @@ async function runPerfCommand(
     track.perf_command,
     outPath,
     extraEnv,
+    15 * 60 * 1000,
+  );
+  return await parseOutput(outPath, exec, PerfResultSchema, "perf");
+}
+
+// Isolated correctness: respond (agent code, sandboxed) -> judge (trusted compare).
+async function runRespondJudge(
+  track: Track,
+  workspaceDir: string,
+  repeatDir: string,
+  testOutPath: string,
+  loaded: LoadedManifest,
+  dockerEnabled: boolean,
+  dockerCfg: DockerConfig | undefined,
+  image: DockerImageIdentity | undefined,
+) {
+  // 1. Derive an inputs-only fixtures view (expected stripped) on the host.
+  const fixturesPath = join(dirname(loaded.dir), "_shared", "parity-fixtures.json");
+  const inputsPath = join(repeatDir, "inputs.json");
+  await deriveInputsFile(fixturesPath, inputsPath);
+
+  // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
+  const outputsPath = join(repeatDir, "outputs.json");
+  const respondExec = await execStage(
+    {
+      loaded,
+      dockerEnabled,
+      dockerCfg,
+      image,
+      hostWorkspaceDir: workspaceDir,
+      isReference: false,
+      mountWorkspace: true,
+      mountShared: false,
+      maskReference: true,
+      networkNone: true,
+      inputsFile: inputsPath,
+    },
+    track.respond_command!,
+    outputsPath,
+    {},
+    30 * 60 * 1000,
+  );
+  try {
+    await stat(outputsPath);
+  } catch {
+    throw new Error(
+      `respond step did not write ${outputsPath}.\nstdout:\n${respondExec.stdout}\nstderr:\n${respondExec.stderr}`,
+    );
+  }
+
+  // 3. Judge — trusted: compares outputs to the fixtures; NO workspace mounted, so
+  // the agent's code never runs alongside the answer key.
+  const judgeExec = await execStage(
+    {
+      loaded,
+      dockerEnabled,
+      dockerCfg,
+      image,
+      hostWorkspaceDir: workspaceDir,
+      isReference: false,
+      mountWorkspace: false,
+      mountShared: true,
+      maskReference: false,
+    },
+    track.judge_command!,
+    testOutPath,
+    { METABENCH_RESPONSES: outputsPath },
+    10 * 60 * 1000,
+  );
+  return await parseOutput(testOutPath, judgeExec, TestResultSchema, "judge");
+}
+
+// Agent perf, isolated: same sandbox as respond (no reference, no answers). The
+// perf driver only feeds a public canonical input and times — it is not an answer.
+async function runIsolatedPerf(
+  track: Track,
+  workspaceDir: string,
+  outPath: string,
+  loaded: LoadedManifest,
+  dockerEnabled: boolean,
+  dockerCfg: DockerConfig | undefined,
+  image: DockerImageIdentity | undefined,
+) {
+  const exec = await execStage(
+    {
+      loaded,
+      dockerEnabled,
+      dockerCfg,
+      image,
+      hostWorkspaceDir: workspaceDir,
+      isReference: false,
+      mountWorkspace: true,
+      mountShared: false,
+      maskReference: true,
+      networkNone: true,
+    },
+    track.perf_command,
+    outPath,
+    {},
     15 * 60 * 1000,
   );
   return await parseOutput(outPath, exec, PerfResultSchema, "perf");

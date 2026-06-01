@@ -16,7 +16,8 @@
       "language": "javascript",
       "workspace_template": "workspace/node",
       "agent_must_produce": ["build.sh"],
-      "test_command": "tests/run-tests.sh {{workspace}}",
+      "respond_command": "tests/respond.sh {{workspace}}",
+      "judge_command": "tests/judge.sh",
       "perf_command": "perf/run-perf.sh {{workspace}}",
       "reference": {
         "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",

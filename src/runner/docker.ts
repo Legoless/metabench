@@ -33,8 +33,9 @@ export async function buildImage(
   dockerfile: string, // relative to benchmarkDir
   ref: string,        // resolved tag
   buildArgs?: Record<string, string>,
+  target?: string,    // multi-stage --target (e.g. "agent" vs "reference")
 ): Promise<DockerImageIdentity> {
-  const key = `${benchmarkDir}|${dockerfile}|${ref}|${JSON.stringify(buildArgs ?? {})}`;
+  const key = `${benchmarkDir}|${dockerfile}|${ref}|${JSON.stringify(buildArgs ?? {})}|${target ?? ""}`;
   const cached = builtImages.get(key);
   if (cached) return cached;
 
@@ -44,6 +45,7 @@ export async function buildImage(
     join(benchmarkDir, dockerfile),
     "-t",
     ref,
+    ...(target ? ["--target", target] : []),
     ...Object.entries(buildArgs ?? {}).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
     benchmarkDir,
   ];

@@ -20,19 +20,37 @@ const DockerConfigSchema = z.object({
   build_args: z.record(z.string()).optional(),
   run_args: z.array(z.string()).default([]),           // extra `docker run` flags (e.g. --cpus=1)
   mounts: z.array(DockerMountSchema).default([]),       // EXTRA mounts beyond the implicit ones
+  // Multi-stage targets: the agent's code runs in `target`; the reference (which
+  // may legitimately contain the answer) is built into `reference_target`, a
+  // distinct image the agent's code never runs in. When unset, a single image
+  // serves both (use only for benchmarks that do NOT bake the reference).
+  target: z.string().min(1).optional(),
+  reference_target: z.string().min(1).optional(),
 });
 
-const TrackSchema = z.object({
-  id: z.string().min(1),
-  language: z.string().min(1),
-  enabled: z.boolean().default(true),
-  workspace_template: z.string().min(1),
-  agent_must_produce: z.array(z.string().min(1)).min(1),
-  test_command: z.string().min(1),
-  perf_command: z.string().min(1),
-  reference: ReferenceSchema,
-  docker: DockerConfigSchema.optional(),
-});
+const TrackSchema = z
+  .object({
+    id: z.string().min(1),
+    language: z.string().min(1),
+    enabled: z.boolean().default(true),
+    workspace_template: z.string().min(1),
+    agent_must_produce: z.array(z.string().min(1)).min(1),
+    // Correctness is defined EITHER by a single `test_command` (legacy: runs the
+    // agent's code and judges it in one step — only safe when the answers are
+    // absent), OR by the isolated pair `respond_command` (runs the agent's code
+    // in a sandbox with no reference and no expected outputs, emitting raw
+    // outputs) + `judge_command` (compares those outputs to the fixtures in a
+    // trusted step the agent's code never touches).
+    test_command: z.string().min(1).optional(),
+    respond_command: z.string().min(1).optional(),
+    judge_command: z.string().min(1).optional(),
+    perf_command: z.string().min(1),
+    reference: ReferenceSchema,
+    docker: DockerConfigSchema.optional(),
+  })
+  .refine((t) => !!t.test_command || (!!t.respond_command && !!t.judge_command), {
+    message: "track must define either test_command or both respond_command and judge_command",
+  });
 
 const BudgetsSchema = z.object({
   wall_clock_seconds: z.number().positive().default(1800),
