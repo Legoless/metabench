@@ -61,8 +61,9 @@ a trusted **judge** step (`judge_command`: fixtures + outputs, **no** workspace)
 that compares byte-for-byte. Agent perf runs in the same sandbox; the reference
 perf runs in a separate image — for a Dockerfile that bakes a reference, make it
 multi-stage and set `docker.target` (agent, no reference) + `docker.reference_target`
-(reference). `examples/*` and `mining/randomx-open` use this model; `mining/randomx`
-and `coingen/*` are not yet converted. `--no-docker` does not sandbox.
+(reference). Every docker'd benchmark uses this model — `examples/*`,
+`mining/randomx-open`, and `mining/randomx`; only the host-only `coingen/*` remain
+on `test_command`. `--no-docker` does not sandbox.
 
 The **reference** baseline must be Linux-buildable in docker mode. MiningKit
 (the Swift reference) is Apple-only and does not build in a Linux container, so
