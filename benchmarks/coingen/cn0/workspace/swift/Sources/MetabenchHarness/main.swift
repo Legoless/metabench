@@ -1,10 +1,14 @@
-// Parity-test driver. DO NOT MODIFY.
+// Respond driver (compute step). DO NOT MODIFY.
 //
-// Invoked by metabench's tests/run-tests.sh:
-//   MetabenchHarness <fixtures.json> <output.json> [algorithmId=cn/0]
+// Invoked by tests/respond.sh INSIDE the isolated container (no reference, no
+// expected hashes present):
+//   MetabenchHarness <inputs.json> <outputs.json> [algorithmId=cn/0]
 //
-// Reads fixtures, runs each cn/0 case through Solution.CryptoNightV0.hash,
-// compares byte-for-byte against expectedHash, writes a JSON summary.
+// Reads the inputs-only fixtures (expectedHash stripped), runs each matching case
+// through Solution.CryptoNightV0.hash, and writes the raw outputs to
+// <outputs.json>. NO comparison happens here — a separate trusted judge step
+// compares these outputs against the committed expected hashes, so the agent's
+// Solution never sees the answer key.
 
 import Foundation
 import Solution
@@ -30,9 +34,7 @@ private func hexToBytes(_ s: String) -> [UInt8]? {
 private func bytesToHex(_ b: [UInt8]) -> String {
     var s = ""
     s.reserveCapacity(b.count * 2)
-    for byte in b {
-        s.append(String(format: "%02x", byte))
-    }
+    for byte in b { s.append(String(format: "%02x", byte)) }
     return s
 }
 
@@ -41,7 +43,7 @@ struct Fixture: Decodable {
     let name: String?
     let inputName: String?
     let inputHex: String?
-    let expectedHash: String
+    let expectedHash: String?  // absent in the inputs-only view; never read here
 }
 
 struct FixtureFile: Decodable {
@@ -49,18 +51,14 @@ struct FixtureFile: Decodable {
     let cases: [Fixture]
 }
 
-struct Failure: Encodable {
+struct Result: Encodable {
+    let algorithm: String
     let name: String
-    let expected: String
-    let actual: String
+    let output_hex: String
 }
 
-struct Output: Encodable {
-    let passed: Int
-    let failed: Int
-    let total: Int
-    let failures: [Failure]
-    let duration_seconds: Double
+struct OutputFile: Encodable {
+    let results: [Result]
 }
 
 func resolveInput(_ fixture: Fixture) -> [UInt8]? {
@@ -69,7 +67,6 @@ func resolveInput(_ fixture: Fixture) -> [UInt8]? {
     }
     switch fixture.inputName {
     case "xmrig76":
-        // Hardcoded named input (mirrors CoinGen's test harness).
         return hexToBytes(
             "0305a0dbd6bf05cf16e503f3a66f78007cbf34144332ecbfc22ed95c8700383b" +
             "309ace1923a0964b00000008ba939a62724c0d7581fce5761e9d8a0e6a1c3f92" +
@@ -82,51 +79,29 @@ func resolveInput(_ fixture: Fixture) -> [UInt8]? {
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
-    FileHandle.standardError.write(Data("usage: MetabenchHarness <fixtures.json> <out.json> [algorithmId=cn/0]\n".utf8))
+    FileHandle.standardError.write(Data("usage: MetabenchHarness <inputs.json> <out.json> [algorithmId=cn/0]\n".utf8))
     exit(2)
 }
-let fixturesPath = args[1]
+let inputsPath = args[1]
 let outPath = args[2]
 let algorithmId = args.count >= 4 ? args[3] : "cn/0"
 
-let raw = try Data(contentsOf: URL(fileURLWithPath: fixturesPath))
+let raw = try Data(contentsOf: URL(fileURLWithPath: inputsPath))
 let file = try JSONDecoder().decode(FixtureFile.self, from: raw)
 
-var passed = 0
-var failed = 0
-var total = 0
-var failures = [Failure]()
-
+var results = [Result]()
 let start = Date()
 for fixture in file.cases where fixture.algorithm == algorithmId {
     guard let input = resolveInput(fixture) else { continue }
-    guard let expected = hexToBytes(fixture.expectedHash) else { continue }
     let actual = CryptoNightV0.hash(input)
-    total += 1
-    if actual == expected {
-        passed += 1
-    } else {
-        failed += 1
-        let label = fixture.name ?? fixture.inputName ?? "<unnamed>"
-        failures.append(Failure(
-            name: "\(fixture.algorithm) - \(label)",
-            expected: fixture.expectedHash,
-            actual: bytesToHex(actual)
-        ))
-    }
+    let label = fixture.name ?? fixture.inputName ?? "<unnamed>"
+    results.append(Result(algorithm: fixture.algorithm, name: label, output_hex: bytesToHex(actual)))
 }
 let duration = Date().timeIntervalSince(start)
 
-let out = Output(
-    passed: passed,
-    failed: failed,
-    total: total,
-    failures: failures,
-    duration_seconds: duration
-)
+let out = OutputFile(results: results)
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-let outData = try encoder.encode(out)
-try outData.write(to: URL(fileURLWithPath: outPath))
+try encoder.encode(out).write(to: URL(fileURLWithPath: outPath))
 
-FileHandle.standardError.write(Data("[harness] algorithm=\(algorithmId) passed=\(passed)/\(total) (\(failed) failed)\n".utf8))
+FileHandle.standardError.write(Data("[respond] algorithm=\(algorithmId) produced \(results.count) outputs in \(String(format: "%.2f", duration))s\n".utf8))

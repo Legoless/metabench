@@ -16,13 +16,21 @@
       "language": "swift",
       "workspace_template": "workspace/swift",
       "agent_must_produce": ["Sources/Solution/CryptoNightV1.swift"],
-      "test_command": "tests/run-tests.sh {{workspace}}",
+      "respond_command": "tests/respond.sh {{workspace}}",
+      "judge_command": "tests/judge.sh",
       "perf_command": "perf/run-perf.sh {{workspace}}",
       "reference": {
-        "perf_command": "perf/run-perf.sh {{reference_workspace}}",
+        "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
         "perf_cache_ttl_seconds": 86400
       }
     }
   ],
-  "docker": { "enabled": false }
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile",
+    "target": "agent",
+    "reference_target": "reference",
+    "run_args": ["--cpus=1", "--memory=4g"],
+    "mounts": []
+  }
 }

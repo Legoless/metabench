@@ -61,9 +61,9 @@ a trusted **judge** step (`judge_command`: fixtures + outputs, **no** workspace)
 that compares byte-for-byte. Agent perf runs in the same sandbox; the reference
 perf runs in a separate image — for a Dockerfile that bakes a reference, make it
 multi-stage and set `docker.target` (agent, no reference) + `docker.reference_target`
-(reference). Every docker'd benchmark uses this model — `examples/*`,
-`mining/randomx-open`, and `mining/randomx`; only the host-only `coingen/*` remain
-on `test_command`. `--no-docker` does not sandbox.
+(reference). **Every** benchmark uses this model — `examples/*`,
+`mining/randomx-open`, `mining/randomx`, and `coingen/{cn0,cn1}` — so nothing runs
+on the host. `--no-docker` exists for local debugging but does not sandbox.
 
 The **reference** baseline must be Linux-buildable in docker mode. MiningKit
 (the Swift reference) is Apple-only and does not build in a Linux container, so
@@ -75,9 +75,10 @@ driver in-container and falls back to the MiningKit Swift reference on the host
 (`--no-docker`). MiningKit is therefore used **only** on the host path; its
 location comes from `METABENCH_MININGKIT_PATH` (required for the mining host /
 reference path — no default is baked into the core) and is never written into
-committed manifests. Benchmarks whose reference has no Linux build yet
-(`coingen/cn0`, `coingen/cn1`) are host-only (`"docker": { "enabled": false }`)
-until they gain a Linux reference (e.g. an xmrig C++ baseline).
+committed manifests. `coingen/cn0` + `coingen/cn1` now run in docker too: their
+reference image builds the canonical Monero CryptoNight (cn/0 + cn/1) portable
+(soft-AES) into `/opt/cnref/cnperf` as the Linux perf baseline, verified against
+the committed XMRig vectors at build time (the agent's image omits it).
 
 Because the reference baseline differs between host (MiningKit Swift) and docker
 (tevador C++), perf ratios are only comparable **within a single run**.

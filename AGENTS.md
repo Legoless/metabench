@@ -65,10 +65,10 @@ reference) + `docker.reference_target` (reference stage) — see
 the agent's code alongside the answers, so only use it where no answer is present.
 `--no-docker` does **not** sandbox — the guarantee is docker-only.
 
-New benchmarks should use `respond_command` + `judge_command`. Every docker'd
-benchmark now follows this model — `examples/*`, `mining/randomx-open`, and
-`mining/randomx`. Only `coingen/*` remain on `test_command`; they are host-only
-(no container), so sandboxing them is a separate (host) effort.
+New benchmarks should use `respond_command` + `judge_command`. **Every** benchmark
+now follows this model — `examples/*`, `mining/randomx-open`, `mining/randomx`, and
+`coingen/cn0`+`coingen/cn1` — so **nothing runs on the host**: the agent's code
+always executes in a sandboxed container with no reference and no answer key.
 
 ## Build and run
 
