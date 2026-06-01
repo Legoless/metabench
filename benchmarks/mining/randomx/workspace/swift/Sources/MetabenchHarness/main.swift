@@ -1,12 +1,15 @@
-// Parity-test driver. DO NOT MODIFY.
+// Respond driver (compute step). DO NOT MODIFY.
 //
-// Invoked by metabench's tests/run-tests.sh:
-//   MetabenchHarness <fixtures.json> <output.json> [algorithm=randomx]
+// Invoked by metabench's tests/respond.sh INSIDE the isolated container (no
+// reference, no expected outputs present):
+//   MetabenchHarness <inputs.json> <outputs.json> [algorithm=randomx]
 //
-// Fixtures are grouped by key (RandomX cache derivation is expensive, so we
-// build one Solution.RandomX.Cache per group and reuse it across that group's
-// vectors). Each vector is run through Solution.RandomX.hash and compared
-// byte-for-byte against expected_hex. Writes a JSON summary to <output.json>.
+// Inputs are grouped by key (RandomX cache derivation is expensive, so we build
+// one Solution.RandomX.Cache per group and reuse it across that group's vectors).
+// Each vector is run through Solution.RandomX.hash and the raw digest is written
+// to <outputs.json>. NO comparison happens here — a separate trusted judge step
+// compares these outputs against the fixtures' expected values, so the agent's
+// Solution never sees the answer key.
 
 import Foundation
 import Solution
@@ -37,7 +40,7 @@ private func bytesToHex(_ b: [UInt8]) -> String {
 struct Vector: Decodable {
     let name: String
     let input_hex: String
-    let expected_hex: String
+    let expected_hex: String?  // absent in the inputs-only view; never read here
 }
 
 struct Group: Decodable {
@@ -46,48 +49,45 @@ struct Group: Decodable {
     let vectors: [Vector]
 }
 
-struct FixtureFile: Decodable {
-    let schema: String
+struct InputFile: Decodable {
+    let schema: String?
     let algorithm: String
     let groups: [Group]
 }
 
-struct Failure: Encodable {
+struct OutVector: Encodable {
     let name: String
-    let expected: String
-    let actual: String
+    let output_hex: String
 }
 
-struct Output: Encodable {
-    let passed: Int
-    let failed: Int
-    let total: Int
-    let failures: [Failure]
-    let duration_seconds: Double
+struct OutGroup: Encodable {
+    let name: String
+    let vectors: [OutVector]
+}
+
+struct OutputFile: Encodable {
+    let groups: [OutGroup]
 }
 
 let args = CommandLine.arguments
 guard args.count >= 3 else {
-    FileHandle.standardError.write(Data("usage: MetabenchHarness <fixtures.json> <out.json> [algorithm=randomx]\n".utf8))
+    FileHandle.standardError.write(Data("usage: MetabenchHarness <inputs.json> <outputs.json> [algorithm=randomx]\n".utf8))
     exit(2)
 }
-let fixturesPath = args[1]
+let inputsPath = args[1]
 let outPath = args[2]
 let algorithmFilter = args.count >= 4 ? args[3] : "randomx"
 
-let raw = try Data(contentsOf: URL(fileURLWithPath: fixturesPath))
-let file = try JSONDecoder().decode(FixtureFile.self, from: raw)
+let raw = try Data(contentsOf: URL(fileURLWithPath: inputsPath))
+let file = try JSONDecoder().decode(InputFile.self, from: raw)
 
 guard file.algorithm == algorithmFilter else {
-    FileHandle.standardError.write(Data("fixture algorithm \"\(file.algorithm)\" != expected \"\(algorithmFilter)\"\n".utf8))
+    FileHandle.standardError.write(Data("input algorithm \"\(file.algorithm)\" != expected \"\(algorithmFilter)\"\n".utf8))
     exit(2)
 }
 
-var passed = 0
-var failed = 0
-var total = 0
-var failures = [Failure]()
-
+var outGroups = [OutGroup]()
+var count = 0
 let start = Date()
 for group in file.groups {
     guard let key = hexToBytes(group.key_hex) else {
@@ -96,30 +96,25 @@ for group in file.groups {
     }
     // One cache per key — reused across the group's vectors.
     let cache = RandomX.Cache(key: key)
+    var outVectors = [OutVector]()
     for v in group.vectors {
-        guard let input = hexToBytes(v.input_hex), let expected = hexToBytes(v.expected_hex) else {
-            FileHandle.standardError.write(Data("bad hex in vector \(group.name)/\(v.name)\n".utf8))
+        guard let input = hexToBytes(v.input_hex) else {
+            FileHandle.standardError.write(Data("bad input_hex in vector \(group.name)/\(v.name)\n".utf8))
             exit(2)
         }
         let actual = RandomX.hash(input: input, cache: cache)
-        total += 1
-        if actual == expected {
-            passed += 1
-        } else {
-            failed += 1
-            failures.append(Failure(
-                name: "\(group.name) / \(v.name)",
-                expected: v.expected_hex,
-                actual: bytesToHex(actual)
-            ))
-        }
+        outVectors.append(OutVector(name: v.name, output_hex: bytesToHex(actual)))
+        count += 1
     }
+    outGroups.append(OutGroup(name: group.name, vectors: outVectors))
 }
 let duration = Date().timeIntervalSince(start)
 
-let out = Output(passed: passed, failed: failed, total: total, failures: failures, duration_seconds: duration)
+let out = OutputFile(groups: outGroups)
 let encoder = JSONEncoder()
 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
 try encoder.encode(out).write(to: URL(fileURLWithPath: outPath))
 
-FileHandle.standardError.write(Data("[harness] algorithm=\(algorithmFilter) passed=\(passed)/\(total) (\(failed) failed)\n".utf8))
+FileHandle.standardError.write(
+    Data("[respond] algorithm=\(algorithmFilter) produced \(count) outputs in \(String(format: "%.2f", duration))s\n".utf8)
+)
