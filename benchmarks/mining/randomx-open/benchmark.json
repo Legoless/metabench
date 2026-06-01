@@ -17,7 +17,8 @@
       "language": "polyglot",
       "workspace_template": "workspace/polyglot",
       "agent_must_produce": ["build.sh"],
-      "test_command": "tests/run-tests.sh {{workspace}}",
+      "respond_command": "tests/respond.sh {{workspace}}",
+      "judge_command": "tests/judge.sh",
       "perf_command": "perf/run-perf.sh {{workspace}}",
       "reference": {
         "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
@@ -28,6 +29,8 @@
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
+    "target": "agent",
+    "reference_target": "reference",
     "run_args": ["--cpus=1", "--memory=6g"],
     "mounts": []
   }
