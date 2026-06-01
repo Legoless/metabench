@@ -51,6 +51,19 @@ the result JSON from the host side of the `/out` mount after the container
 exits. The shell contract is unchanged (write JSON to `$METABENCH_OUT`, exit 0
 = ran cleanly) — only the execution location moves into the container.
 
+**Isolation (anti-cheat).** Running the agent's code in the same container as the
+reference or the fixtures is gameable — a `solve` could read
+`/_shared/parity-fixtures.json` or `exec` a baked reference. Docker benchmarks
+therefore split correctness into a sandboxed **respond** step (`respond_command`:
+workspace + an inputs-only fixtures view, **no** `/_shared`,
+`/benchmark/reference` masked empty, `--network=none`) that emits raw outputs, and
+a trusted **judge** step (`judge_command`: fixtures + outputs, **no** workspace)
+that compares byte-for-byte. Agent perf runs in the same sandbox; the reference
+perf runs in a separate image — for a Dockerfile that bakes a reference, make it
+multi-stage and set `docker.target` (agent, no reference) + `docker.reference_target`
+(reference). `examples/*` and `mining/randomx-open` use this model; `mining/randomx`
+and `coingen/*` are not yet converted. `--no-docker` does not sandbox.
+
 The **reference** baseline must be Linux-buildable in docker mode. MiningKit
 (the Swift reference) is Apple-only and does not build in a Linux container, so
 each benchmark supplies a Linux reference baked into its image:

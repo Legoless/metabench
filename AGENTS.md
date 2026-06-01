@@ -42,6 +42,33 @@ agent's `build.sh` just emits an executable `solve` (a shebang wrapper for
 interpreted languages) — the same `build.sh → solve` contract the Swift/C++
 benchmarks use.
 
+## Isolation (anti-cheat)
+
+The agent's code must never run in a context that holds the answers. Docker
+benchmarks split correctness into two steps so a `solve` cannot read or proxy the
+reference or the fixtures:
+
+- **respond** (`respond_command`) — runs the agent's code in a sandbox: the
+  workspace and an **inputs-only** fixtures view (`$METABENCH_INPUTS`, every
+  `expected_*` stripped) are mounted, but `/_shared` is **not**,
+  `/benchmark/reference` is masked empty, and the container gets `--network=none`.
+  It writes raw outputs to `$METABENCH_OUT`.
+- **judge** (`judge_command`) — a trusted step with the fixtures (`/_shared`) and
+  the respond outputs (`$METABENCH_RESPONSES`) but **no workspace**; it compares
+  byte-for-byte and writes the test-result JSON.
+
+Agent perf runs in the same sandbox; the **reference** perf runs in a separate
+image where the agent's code never executes. If a benchmark bakes a reference into
+its `Dockerfile`, make it multi-stage and set `docker.target` (agent stage, no
+reference) + `docker.reference_target` (reference stage) — see
+`mining/randomx-open`. A legacy single `test_command` is still supported but runs
+the agent's code alongside the answers, so only use it where no answer is present.
+`--no-docker` does **not** sandbox — the guarantee is docker-only.
+
+New benchmarks should use `respond_command` + `judge_command`. `examples/*` and
+`mining/randomx-open` follow this model; `mining/randomx` and `coingen/*` are not
+yet converted (still on `test_command`).
+
 ## Build and run
 
 ```
