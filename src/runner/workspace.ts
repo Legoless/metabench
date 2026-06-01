@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { shouldIgnore } from "./ignore.js";
 
 export interface ProvisionedWorkspace {
   workDir: string;
@@ -20,10 +21,7 @@ export async function provisionWorkspace(
     recursive: true,
     filter: (src) => {
       const base = src.split("/").pop() ?? "";
-      if (base === ".build" || base === ".swiftpm" || base === ".git" || base === "node_modules") {
-        return false;
-      }
-      return true;
+      return !shouldIgnore(base);
     },
   });
   return {
@@ -75,7 +73,7 @@ export async function diffWorkspace(
 async function walk(root: string, dir: string, out: Map<string, FileHash>): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === ".git" || entry.name === "node_modules" || entry.name === ".build") continue;
+    if (shouldIgnore(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       await walk(root, full, out);

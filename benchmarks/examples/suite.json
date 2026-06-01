@@ -1,0 +1,9 @@
+{
+  "schema": "metabench/suite/v1",
+  "suite": "examples",
+  "title": "Example single-language Docker benchmarks",
+  "description": "Minimal, runnable examples that demonstrate per-benchmark Docker toolchains. Each task implements the same tiny iterated-SHA-256 kernel in one language, inside its own pinned image (Node, Ruby, Python), verified byte-for-byte against shared fixtures with a throughput baseline. Intended as copy-paste templates for adding non-Swift benchmarks.",
+  "shared": {
+    "parity_fixtures": "_shared/parity-fixtures.json"
+  }
+}

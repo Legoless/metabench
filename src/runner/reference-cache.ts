@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import type { PerfResultJson } from "../results/schema.js";
 import { hostInfo } from "../util/env.js";
+import { shouldIgnore } from "./ignore.js";
 
 const CACHE_PATH = join(homedir(), ".metabench", "refcache.json");
 
@@ -106,7 +107,7 @@ export async function fingerprintReferenceWorkspace(dir: string): Promise<string
 async function walk(root: string, dir: string, out: { rel: string; sha: string }[]): Promise<void> {
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
-    if (entry.name === ".build" || entry.name === ".swiftpm" || entry.name === ".git" || entry.name === "node_modules") continue;
+    if (shouldIgnore(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       await walk(root, full, out);

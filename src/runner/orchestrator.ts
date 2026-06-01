@@ -337,9 +337,14 @@ async function acquireReferencePerf(
 
   process.stderr.write(`[metabench] measuring reference perf (this can take a while on first run)\n`);
   const outPath = join(resultDir, "perf-reference.json");
-  const miningkitHost =
-    process.env.METABENCH_MININGKIT_PATH ?? "/Users/legoless/Projects/legoless/CoinGen/MiningKit";
-  const extraEnv = { METABENCH_MININGKIT_PATH: miningkitHost };
+  // MiningKit (the Apple-only Swift reference) lives at an environment-specific
+  // host path and is never baked into the core. Pass it through only when the
+  // operator set it; if a reference command actually needs it and it is unset,
+  // that command fails loudly (see mining/*/perf/run-reference-perf.sh).
+  const miningkitHost = process.env.METABENCH_MININGKIT_PATH;
+  const extraEnv: Record<string, string> = miningkitHost
+    ? { METABENCH_MININGKIT_PATH: miningkitHost }
+    : {};
   const exec = await execStage(
     { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: referenceWorkspace, isReference: true },
     track.reference.perf_command,

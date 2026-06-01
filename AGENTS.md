@@ -22,15 +22,25 @@ Test and perf scripts under each benchmark write JSON to `$METABENCH_OUT`. Exit 
 - Test JSON: `{passed, failed, total, failures: [{name, expected, actual}], duration_seconds}`
 - Perf JSON: `{hashes_per_second, wall_clock_seconds, threads, duration_seconds, samples?: number[]}`
 
-By default these scripts run **inside a per-benchmark Docker container**
-(Linux; `swift:6.1-jammy` for Swift tracks) built from the benchmark's
-`Dockerfile`. The workspace is mounted at `/workspace`, the benchmark dir at
-`/benchmark`, the suite `_shared/` at `/_shared`, and `$METABENCH_OUT` under
-`/out`; for Swift references MiningKit is mounted read-only at `/miningkit`
-with `METABENCH_MININGKIT_PATH=/miningkit`. The contract itself is unchanged.
-`--no-docker` (or `"docker": {"enabled": false}` in a manifest) runs on the
-host as before. The reference-perf cache key uses the container image identity
-in docker mode instead of the host fingerprint.
+By default these scripts run **inside a per-benchmark Docker container** built
+from the benchmark's `Dockerfile` — use **any** base image (`swift:6.1-jammy`
+for Swift, `node:22-slim`, `ruby:3.3-slim`, `python:3.12-slim`, …). The image is
+chosen by a `docker` block on the manifest **or per-track**
+(`track.docker ?? manifest.docker`), so one benchmark can run different tracks on
+different toolchains. The workspace is mounted at `/workspace`, the benchmark dir
+at `/benchmark`, the suite `_shared/` at `/_shared`, and `$METABENCH_OUT` under
+`/out`. The contract itself is unchanged. `--no-docker` (or
+`"docker": {"enabled": false}` in a manifest) runs on the host. The
+reference-perf cache key uses the container image identity in docker mode instead
+of the host fingerprint. Mining references additionally need MiningKit on the
+host — set `METABENCH_MININGKIT_PATH` (no default is baked in); in docker mode it
+is mounted read-only at `/miningkit`.
+
+`benchmarks/examples/` (`sha256-node`, `sha256-ruby`, `sha256-python`) are
+minimal templates for non-Swift benchmarks: each brings its own image and the
+agent's `build.sh` just emits an executable `solve` (a shebang wrapper for
+interpreted languages) — the same `build.sh → solve` contract the Swift/C++
+benchmarks use.
 
 ## Build and run
 
@@ -50,3 +60,8 @@ npm run build
   `#if canImport(Glibc)` / `#if canImport(Darwin)` (e.g. `fesetround` via
   `<fenv.h>`, any `Darwin`/`simd` import). `platforms: [.macOS(.v13)]` in
   `Package.swift` does not prevent the Linux build.
+- The workspace ignore-list (build artifacts skipped when provisioning/diffing a
+  workspace and when fingerprinting a reference) is centralized in
+  `src/runner/ignore.ts` (`DEFAULT_WORKSPACE_IGNORE`) and spans ecosystems
+  (`.build`, `.swiftpm`, `node_modules`, `target`, `__pycache__`, `.venv`,
+  `.bundle`, …). Add a basename there if your toolchain emits a new artifact dir.

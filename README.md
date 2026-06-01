@@ -39,8 +39,11 @@ New harnesses can be added by implementing the `HarnessAdapter` interface in `sr
 
 By default, each benchmark's correctness test and perf (both the agent's and
 the reference's) run inside a per-benchmark Linux container built from
-`benchmarks/<suite>/<task>/Dockerfile`. Swift tracks use `swift:6.1-jammy` +
-git; swift-crypto is fetched at build time inside the container. At run time
+`benchmarks/<suite>/<task>/Dockerfile`. Use **any** base image: `swift:6.1-jammy`
++ git for Swift (swift-crypto fetched at build time), or `node:22-slim` /
+`ruby:3.3-slim` / `python:3.12-slim` (see `benchmarks/examples/`). The `docker`
+block may live on the manifest or per-track (`track.docker ?? manifest.docker`),
+so different tracks of one benchmark can use different toolchains. At run time
 the orchestrator bind-mounts the workspace (or reference dir) at `/workspace`,
 the benchmark dir at `/benchmark`, the suite's `_shared/` fixtures at
 `/_shared`, and a writable `$METABENCH_OUT` directory at `/out`; it then reads
@@ -56,8 +59,8 @@ each benchmark supplies a Linux reference baked into its image:
 `reference/cpp/rxperf.cpp` and `perf/run-reference-perf.sh`, which runs the C++
 driver in-container and falls back to the MiningKit Swift reference on the host
 (`--no-docker`). MiningKit is therefore used **only** on the host path; its
-location comes from `METABENCH_MININGKIT_PATH` (default
-`/Users/legoless/Projects/legoless/CoinGen/MiningKit`) and is never written into
+location comes from `METABENCH_MININGKIT_PATH` (required for the mining host /
+reference path — no default is baked into the core) and is never written into
 committed manifests. Benchmarks whose reference has no Linux build yet
 (`coingen/cn0`, `coingen/cn1`) are host-only (`"docker": { "enabled": false }`)
 until they gain a Linux reference (e.g. an xmrig C++ baseline).
@@ -103,12 +106,19 @@ Drop a folder under `benchmarks/<suite>/<task>/` containing:
 - `reference/<track>/` — reference implementation used to compute the perf baseline. A tiny Swift package whose `Solution` module wraps `MiningKit`. For a fair ratio it must mirror the agent's cost model — e.g. mining/randomx builds MiningKit's RandomX VM once in `Cache.init` and calls only the tight per-hash path, never the per-call `AlgorithmCoordinator` dispatch.
 - `tests/run-tests.sh` and `perf/run-perf.sh` — write JSON to `$METABENCH_OUT`.
 - `Dockerfile` — per-benchmark image used to run test + perf in a Linux
-  container (default). Swift benchmarks use `FROM swift:6.1-jammy` + git; the
-  workspace, `_shared/` fixtures, and MiningKit are bind-mounted at run time
-  (not copied). Add an optional `"docker"` block to `benchmark.json`
-  (`enabled`, `dockerfile`, `image?`, `run_args`, `mounts`). Omit the block or
-  set `enabled: false` to keep the benchmark host-only. Swift solutions must
-  build on Linux — guard Apple-only imports with `#if canImport(...)`.
+  container (default). Use **any** base image: `FROM swift:6.1-jammy` + git for
+  Swift, or `node:22-slim` / `ruby:3.3-slim` / `python:3.12-slim`, etc. The
+  workspace, `_shared/` fixtures, and (for mining) MiningKit are bind-mounted at
+  run time (not copied). Add an optional `"docker"` block to `benchmark.json`
+  (`enabled`, `dockerfile`, `image?`, `build_args`, `run_args`, `mounts`) — on
+  the manifest or per-track. Omit the block or set `enabled: false` to keep the
+  benchmark host-only. Swift solutions must build on Linux — guard Apple-only
+  imports with `#if canImport(...)`.
+
+For a **non-Swift / interpreted** benchmark, see `benchmarks/examples/`
+(`sha256-node`, `sha256-ruby`, `sha256-python`): the agent's `build.sh` simply
+emits an executable `solve` (a shebang wrapper), and the same `build.sh → solve`
+shell contract applies. These are the canonical copy-paste templates.
 
 Run `./bin/metabench.js validate <suite>/<task>` to sanity-check.
 
@@ -127,12 +137,13 @@ metabench/
 │   ├── cli.ts                                CLI entrypoint
 │   ├── adapters/{echo,claude-code}.ts
 │   ├── benchmarks/{manifest,discovery,validate,refresh-fixtures}.ts
-│   ├── runner/{orchestrator,workspace,budgets,reference-cache}.ts
+│   ├── runner/{orchestrator,workspace,budgets,reference-cache,ignore}.ts
 │   ├── results/{schema,writer,aggregate,report}.ts
 │   └── util/{env,exec}.ts
 ├── benchmarks/
 │   ├── coingen/{suite.json, _shared/parity-fixtures.json, cn1/, cn0/}
-│   ├── mining/{suite.json, randomx/}
+│   ├── mining/{suite.json, randomx/, randomx-open/}
+│   ├── examples/{suite.json, _shared/, sha256-{node,ruby,python}/}
 │   └── diagnostics/hello/
 ├── results/                                  gitignored
 └── bin/metabench.js                          thin loader for dist/cli.js
