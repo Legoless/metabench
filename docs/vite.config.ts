@@ -1,0 +1,108 @@
+import { defineConfig, type Plugin } from "vite";
+import react from "@vitejs/plugin-react";
+import fs from "node:fs";
+import path from "node:path";
+
+// ── live benchmark file tree ───────────────────────────────────────────────
+// A virtual module that reads the real benchmark folders from disk and exposes
+// each one's file list (+ content for the text/setup files). The agent's
+// reference/ answer is listed for structure but never read. Re-reads on change,
+// so the file browser on the page stays in sync with the repo.
+const IGNORE = new Set([
+  ".build", ".swiftpm", "node_modules", "target", "__pycache__", ".venv", ".bundle", ".git", "dist", ".DS_Store",
+]);
+const TEXT_EXT = new Set([
+  ".json", ".md", ".sh", ".py", ".swift", ".cpp", ".cc", ".h", ".hpp", ".c", ".txt", ".resolved", ".yml", ".yaml", ".toml", ".cfg", ".ts", ".js",
+]);
+const TEXT_NAME = new Set(["Dockerfile", ".dockerignore", ".gitignore", "Makefile"]);
+const MAX_BYTES = 200 * 1024;
+
+interface BenchFile {
+  path: string;
+  content: string | null;
+  held?: boolean;
+}
+
+function isText(name: string): boolean {
+  return TEXT_EXT.has(path.extname(name)) || TEXT_NAME.has(name);
+}
+
+function walk(dir: string, taskDir: string, acc: BenchFile[]) {
+  for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (IGNORE.has(ent.name)) continue;
+    const full = path.join(dir, ent.name);
+    if (ent.isDirectory()) {
+      walk(full, taskDir, acc);
+      continue;
+    }
+    const rel = path.relative(taskDir, full).split(path.sep).join("/");
+    const held = rel.startsWith("reference/"); // never expose the answer
+    let content: string | null = null;
+    if (!held && isText(ent.name)) {
+      try {
+        if (fs.statSync(full).size <= MAX_BYTES) content = fs.readFileSync(full, "utf8");
+      } catch {
+        content = null;
+      }
+    }
+    acc.push({ path: rel, content, held: held || undefined });
+  }
+}
+
+function buildTree(benchDir: string): Record<string, BenchFile[]> {
+  const out: Record<string, BenchFile[]> = {};
+  if (!fs.existsSync(benchDir)) return out;
+  for (const suite of fs.readdirSync(benchDir, { withFileTypes: true })) {
+    if (!suite.isDirectory() || IGNORE.has(suite.name)) continue;
+    for (const task of fs.readdirSync(path.join(benchDir, suite.name), { withFileTypes: true })) {
+      if (!task.isDirectory() || IGNORE.has(task.name)) continue;
+      const taskDir = path.join(benchDir, suite.name, task.name);
+      if (!fs.existsSync(path.join(taskDir, "benchmark.json"))) continue;
+      const acc: BenchFile[] = [];
+      walk(taskDir, taskDir, acc);
+      acc.sort((a, b) => a.path.localeCompare(b.path));
+      out[`${suite.name}/${task.name}`] = acc;
+    }
+  }
+  return out;
+}
+
+function benchmarkFilesPlugin(): Plugin {
+  const VID = "virtual:benchmark-files";
+  const RID = "\0" + VID;
+  const benchDir = path.resolve(import.meta.dirname, "..", "benchmarks");
+  return {
+    name: "metabench-benchmark-files",
+    resolveId(id) {
+      if (id === VID) return RID;
+    },
+    load(id) {
+      if (id === RID) return `export default ${JSON.stringify(buildTree(benchDir))}`;
+    },
+    configureServer(server) {
+      server.watcher.add(benchDir);
+      const onChange = (file: string) => {
+        if (!file.startsWith(benchDir)) return;
+        if (/(^|\/)(\.build|\.swiftpm|node_modules|target|__pycache__|\.git)(\/|$)/.test(file)) return;
+        const mod = server.moduleGraph.getModuleById(RID);
+        if (mod) server.moduleGraph.invalidateModule(mod);
+        server.ws.send({ type: "full-reload" });
+      };
+      server.watcher.on("add", onChange);
+      server.watcher.on("unlink", onChange);
+      server.watcher.on("change", onChange);
+    },
+  };
+}
+
+// ── config ─────────────────────────────────────────────────────────────────
+// The landing app lives in docs/ but reads the *real* benchmark files in
+// ../benchmarks, so the page is always sourced from them — and `vite dev`
+// hot-reloads whenever any of those files change.
+export default defineConfig({
+  base: "./",
+  plugins: [react(), benchmarkFilesPlugin()],
+  server: {
+    fs: { allow: [".."] }, // allow importing ../benchmarks/**
+  },
+});

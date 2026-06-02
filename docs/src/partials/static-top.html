@@ -1,0 +1,302 @@
+<header>
+  <div class="wrap bar">
+    <a class="brand" href="#top"><span class="dot"></span><b>metabench</b><span>v0.1.0</span></a>
+    <nav class="nav">
+      <a href="#principle">principle</a>
+      <a href="#pipeline">pipeline</a>
+      <a href="#axes">axes</a>
+      <a href="#output">output</a>
+      <a href="#adapters">adapters</a>
+      <a href="#benchmarks">benchmarks</a>
+    </nav>
+  </div>
+</header>
+
+<a id="top"></a>
+<section class="hero">
+  <div class="hero-grid"></div>
+  <div class="hero-glow"></div>
+  <svg class="wave" viewBox="0 0 1200 140" preserveAspectRatio="none" aria-hidden="true">
+    <path d="M0,90 C80,90 90,40 160,40 C230,40 230,110 300,110 C360,110 360,55 430,55 C500,55 500,95 560,70 C640,38 700,120 780,100 C860,82 880,30 960,52 C1040,74 1080,108 1200,72"/>
+  </svg>
+  <div class="wrap hero-inner">
+    <span class="kicker">benchmark framework · ai agent harnesses</span>
+    <h1>How a <em>run</em> works<span class="sub">one agent, three measured axes.</span></h1>
+    <p class="lead">metabench runs a coding harness against a task, then independently grades it on <b>correctness</b>, <b>performance</b>, and <b>cost</b>. The defining rule: the agent only ever touches <b>one stage</b> of the pipeline — everything that becomes a score is measured by the framework afterward.</p>
+    <div class="cta-row">
+      <a class="btn btn--primary" href="#pipeline">Trace the pipeline →</a>
+      <a class="btn btn--ghost mono" href="#axes">the three axes</a>
+    </div>
+
+    <div class="readout reveal">
+      <div class="meta">
+        <span class="lbl">last real run</span>
+        <span class="val">20260531·fb05c4</span>
+        <span class="val"><span class="live">●</span> claude-opus-4-8</span>
+      </div>
+      <div class="gauge" style="--c:var(--correct)">
+        <span class="g-lbl">correctness</span>
+        <span class="g-val"><span class="count" data-to="100" data-suffix="%">0%</span></span>
+        <span class="g-note">10 / 10 fixtures</span>
+      </div>
+      <div class="gauge" style="--c:var(--perf)">
+        <span class="g-lbl">throughput</span>
+        <span class="g-val"><span class="count" data-to="0.97" data-dec="2" data-suffix="×">0×</span></span>
+        <span class="g-note">vs. reference impl</span>
+      </div>
+      <div class="gauge" style="--c:var(--cost)">
+        <span class="g-lbl">cost</span>
+        <span class="g-val"><span class="count" data-to="14.30" data-dec="2" data-prefix="$">$0</span></span>
+        <span class="g-note">~2,014 s wall-clock</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="principle" id="principle">
+  <div class="wrap">
+    <span class="kicker">the principle</span>
+    <p>The agent gets <em>one</em> stage. The framework scores <em>everything else.</em></p>
+    <p class="tag">An adapter hands the workspace to a harness — <code class="mono" style="color:var(--bone-dim)">echo</code> or <code class="mono" style="color:var(--bone-dim)">claude-code</code> — and that's the only place a model writes a single byte. Correctness, performance, and the reference baseline are all measured by metabench itself, after the agent stops, straight from the files it left behind. The agent cannot touch its own grade.</p>
+  </div>
+</section>
+
+<section id="pipeline">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <span class="kicker">runBenchmark · src/runner/orchestrator.ts</span>
+        <h2 style="margin-top:14px">The <em>pipeline</em>, as a flow</h2>
+      </div>
+      <div class="sec-no">01</div>
+    </div>
+
+    <div class="flow">
+
+      <!-- PHASE 1 -->
+      <div class="flowphase">
+        <div class="phaselabel"><span class="pno">P1</span><span class="pname">Setup</span><span class="pwhen">once per run</span></div>
+        <div class="node"><span class="n">1</span><div>
+          <h4>Generate run ID + result dir <span class="tag-pill">framework</span></h4>
+          <p>Stamps the run <code>20260531·c692dc</code> and creates <code>results/&lt;id&gt;/&lt;suite&gt;/&lt;task&gt;/</code>.</p>
+        </div></div>
+        <div class="conn"></div>
+        <div class="node"><span class="n">2</span><div>
+          <h4>Build Docker image <span class="tag-pill">framework</span></h4>
+          <p>Per-task Linux image, built once &amp; memoized. <code>--no-docker</code> runs on the host.</p>
+        </div></div>
+        <div class="conn"></div>
+        <div class="node"><span class="n">3</span><div>
+          <h4>Measure reference baseline <span class="tag-pill measured">measured</span></h4>
+          <p>Run (or cache-read) the reference impl's throughput — the H/s every repeat is rated against.</p>
+          <span class="art">perf-reference.json</span>
+        </div></div>
+      </div>
+
+      <div class="conn"></div>
+
+      <!-- PHASE 2 — the repeat loop -->
+      <div class="flowphase">
+        <div class="phaselabel"><span class="pno">P2</span><span class="pname">Execute &amp; measure</span><span class="pwhen">per repeat</span></div>
+        <div class="loop">
+          <span class="looptag">repeat ×N</span>
+
+          <div class="node"><span class="n">4</span><div>
+            <h4>Provision throwaway workspace <span class="tag-pill">framework</span></h4>
+            <p>Copy the scaffold into a fresh tempdir; snapshot a sha256 of every file.</p>
+          </div></div>
+          <div class="conn"></div>
+
+          <div class="node node--agent"><span class="agent-tab">model</span><span class="n">5</span><div>
+            <h4>Run the harness adapter <span class="agent-pill">agent writes here</span></h4>
+            <p>The <em>only</em> stage a model touches. Returns cost, tokens &amp; a completion contract — never a score.</p>
+          </div></div>
+          <div class="conn"></div>
+
+          <div class="node"><span class="n">6</span><div>
+            <h4>Diff the workspace <span class="tag-pill measured">measured</span></h4>
+            <p>Re-snapshot vs. step 4: exactly what was added / modified / removed.</p>
+            <span class="art">workspace-diff.json</span>
+          </div></div>
+          <div class="conn"></div>
+
+          <div class="node"><span class="n">7</span><div>
+            <h4>Validate completion contract <span class="tag-pill measured">measured</span></h4>
+            <p>Every file the agent <em>claims</em> must exist <em>and</em> appear in the diff.</p>
+            <span class="art">completion.json</span>
+          </div></div>
+          <div class="conn"></div>
+
+          <!-- decision gate -->
+          <div class="node node--gate"><span class="n">8</span><div>
+            <h4>Gate <span class="qmark">— contract valid &amp; files present?</span></h4>
+            <p>The one branch point. Decides whether correctness is even measured.</p>
+          </div></div>
+
+          <div class="fork">
+            <span class="lab lab-no">no</span><span class="lab lab-yes">yes</span>
+            <i class="l"></i><i class="r"></i>
+          </div>
+
+          <div class="branch">
+            <div class="node node--skip"><span class="n">8a</span><div>
+              <h4>Skip the test</h4>
+              <p>Contract invalid or files missing → recorded as <code>0 / total</code>, run marked <code>agent_error</code>.</p>
+            </div></div>
+            <div class="node"><span class="n">8b</span><div>
+              <h4>Run test_command <span class="tag-pill measured">measured</span></h4>
+              <p>Contract OK → execute the parity fixtures.</p>
+              <span class="art">test-result.json</span>
+            </div></div>
+          </div>
+
+          <div class="merge"><span class="ar"></span></div>
+
+          <div class="node"><span class="n">9</span><div>
+            <h4>Run the perf harness <span class="tag-pill measured">measured</span></h4>
+            <p>Measures the agent's throughput. <b style="color:var(--bone);font-weight:500">Runs regardless of the gate</b> — even at 0 / total.</p>
+            <span class="art">perf-result.json</span>
+          </div></div>
+          <div class="conn"></div>
+
+          <div class="node"><span class="n">10</span><div>
+            <h4>Compute ratios + write result.json <span class="tag-pill measured">measured</span></h4>
+            <p>Fold the three axes + cost into one record, then delete the tempdir.</p>
+            <span class="art">result.json</span>
+          </div></div>
+        </div>
+      </div>
+
+      <div class="conn"></div>
+
+      <!-- PHASE 3 -->
+      <div class="flowphase">
+        <div class="phaselabel"><span class="pno">P3</span><span class="pname">Aggregate</span><span class="pwhen">after all repeats</span></div>
+        <div class="node"><span class="n">11</span><div>
+          <h4>Reduce repeats → summary.json <span class="tag-pill">framework</span></h4>
+          <p>Every metric collapsed to <code>{ mean, stddev, min, max, n }</code> — the top-level report.</p>
+          <span class="art">summary.json</span>
+        </div></div>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<section id="axes">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <span class="kicker">three independent axes</span>
+        <h2 style="margin-top:14px">What each run <em>measures</em></h2>
+      </div>
+      <div class="sec-no">02</div>
+    </div>
+    <div class="axes">
+      <div class="axis reveal" style="--c:var(--correct)">
+        <span class="ax-no">axis 01</span>
+        <h3>Correctness</h3>
+        <div class="formula">pass_rate <span class="op">=</span> passed <span class="op">/</span> total</div>
+        <p>The fraction of parity fixtures whose output matches the expected hashes exactly. A wrong byte fails the fixture — no partial credit.</p>
+      </div>
+      <div class="axis reveal" style="--c:var(--perf)">
+        <span class="ax-no">axis 02</span>
+        <h3>Performance</h3>
+        <div class="formula">throughput <span class="op">=</span> agent_H/s <span class="op">÷</span> ref_H/s</div>
+        <p>Two ratios against the reference impl: throughput (hashes/sec) and wall-clock. <code>1.0×</code> means parity with the baseline; comparable only within a single run.</p>
+      </div>
+      <div class="axis reveal" style="--c:var(--cost)">
+        <span class="ax-no">axis 03</span>
+        <h3>Cost</h3>
+        <div class="formula">wall · tokens · usd · exit</div>
+        <p>Captured straight from the adapter: wall-clock seconds, tokens in/out/cache, dollars, and why the run ended. Independent of whether it passed.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="output">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <span class="kicker">what a run writes</span>
+        <h2 style="margin-top:14px">Output &amp; a <em>worked</em> example</h2>
+      </div>
+      <div class="sec-no">03</div>
+    </div>
+    <div class="split">
+      <div class="tree reveal">
+<span class="c"># results/&lt;runId&gt;/&lt;suite&gt;/&lt;task&gt;/</span>
+<span class="root">.</span>
+<span class="pipe">├─</span> <span class="f">summary.json</span>          <span class="c">mean ± stddev over repeats</span>
+<span class="pipe">├─</span> <span class="f">perf-reference.json</span>   <span class="c">baseline H/s</span>
+<span class="pipe">└─</span> <span class="root">0/</span>
+<span class="pipe">  ├─</span> <span class="f">result.json</span>        <span class="c">the 3 axes + cost</span>
+<span class="pipe">  ├─</span> <span class="f">test-result.json</span>   <span class="c">fixtures passed/failed</span>
+<span class="pipe">  ├─</span> <span class="f">perf-result.json</span>   <span class="c">agent H/s</span>
+<span class="pipe">  ├─</span> <span class="f">workspace-diff.json</span> <span class="c">files touched</span>
+<span class="pipe">  └─</span> <span class="f">completion.json</span>    <span class="c">agent's claim</span>
+      </div>
+
+      <div class="compare">
+        <div class="card-run good reveal">
+          <div class="crh">
+            <span class="who">claude-opus-4-8 · fb05c4</span>
+            <span class="badge b-good">real agent run</span>
+          </div>
+          <div class="stat3">
+            <div class="s"><div class="sl">correctness</div><div class="sv ok">10/10</div></div>
+            <div class="s"><div class="sl">throughput</div><div class="sv neutral">0.97×</div></div>
+            <div class="s"><div class="sl">cost</div><div class="sv neutral">$14.30</div></div>
+          </div>
+          <p class="note">A genuine RandomX implementation — passes every fixture and lands at <b>parity</b> with the C++ reference. This is signal.</p>
+        </div>
+
+        <div class="card-run stub reveal">
+          <div class="crh">
+            <span class="who">echo · reference-copy · c692dc</span>
+            <span class="badge b-stub">pipeline smoke-test</span>
+          </div>
+          <div class="stat3">
+            <div class="s"><div class="sl">correctness</div><div class="sv warn">0/10</div></div>
+            <div class="s"><div class="sl">throughput</div><div class="sv warn">2515×</div></div>
+            <div class="s"><div class="sl">cost</div><div class="sv neutral">$0.00</div></div>
+          </div>
+          <p class="note">A deliberate stub that prints zero-bytes: fails every fixture <b>by design</b>, yet is trivially fast — so its 2515× is meaningless. Not an agent result.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="gotcha">
+  <div class="wrap">
+    <div class="panel reveal">
+      <span class="lbl">read this before trusting a number</span>
+      <h3>Perf runs even when correctness is <em>zero</em>.</h3>
+      <p>The two axes aren't gated together — see steps 8→9 in the flow. A broken (or stub) solution still posts a throughput ratio, and <b>a fast wrong answer looks spectacular</b> until you notice the 0/10 next to it. Always read <b>pass_rate</b> and <b>throughput_ratio</b> side by side; a perf number is only meaningful once correctness is green.</p>
+    </div>
+  </div>
+</section>
+
+<section id="adapters">
+  <div class="wrap">
+    <div class="sec-head">
+      <div>
+        <span class="kicker">pluggable harnesses</span>
+        <h2 style="margin-top:14px">Two <em>adapters</em> today</h2>
+      </div>
+      <div class="sec-no">04</div>
+    </div>
+    <div class="adapters">
+      <div class="adapter reveal">
+        <div class="an">echo</div>
+        <p>Copies a known-good (or intentionally stubbed) solution into the workspace. Zero cost, no model — it exists to exercise the build → test → perf contract without paying for an agent.</p>
+      </div>
+      <div class="adapter reveal">
+        <div class="an">claude-code</div>
+        <p>Invokes <code class="mono" style="color:var(--signal)">claude -p --output-format stream-json</code>, then parses the NDJSON stream for tokens, dollars, model ID, transcript, and the completion contract. The real thing.</p>
+      </div>
+    </div>
+  </div>
+</section>

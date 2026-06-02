@@ -1,0 +1,158 @@
+import { useMemo, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import type { BenchFile } from "../benchmarks";
+
+interface Row {
+  type: "dir" | "file";
+  name: string;
+  depth: number;
+  path: string;
+  viewable?: boolean;
+  held?: boolean;
+  role?: string;
+}
+
+function roleFor(p: string, isDir: boolean): string | undefined {
+  if (isDir) {
+    return { workspace: "agent input", tests: "judge", perf: "perf", reference: "held-back answer" }[p];
+  }
+  return {
+    "benchmark.json": "manifest",
+    "prompt.md": "task",
+    "test-prompt.md": "test task",
+    Dockerfile: "image",
+  }[p];
+}
+
+function buildRows(files: BenchFile[]): Row[] {
+  const rows: Row[] = [];
+  const seen = new Set<string>();
+  for (const f of files) {
+    const segs = f.path.split("/");
+    for (let i = 0; i < segs.length - 1; i++) {
+      const dirPath = segs.slice(0, i + 1).join("/");
+      if (!seen.has(dirPath)) {
+        seen.add(dirPath);
+        rows.push({ type: "dir", name: segs[i], depth: i, path: dirPath, role: roleFor(segs[i], true) });
+      }
+    }
+    rows.push({
+      type: "file",
+      name: segs[segs.length - 1],
+      depth: segs.length - 1,
+      path: f.path,
+      viewable: f.content != null,
+      held: f.held,
+      role: roleFor(f.path, false),
+    });
+  }
+  return rows;
+}
+
+function langOf(p: string): string {
+  if (p.endsWith(".md")) return "markdown";
+  if (p.endsWith(".json") || p.endsWith(".resolved")) return "json";
+  if (p.endsWith(".sh")) return "shell";
+  if (p.endsWith(".py")) return "python";
+  if (p.endsWith(".swift")) return "swift";
+  if (p.endsWith(".cpp") || p.endsWith(".h") || p.endsWith(".hpp") || p.endsWith(".c")) return "c++";
+  if (p === "Dockerfile") return "dockerfile";
+  return "text";
+}
+
+export function FileBrowser({ files }: { files: BenchFile[] }) {
+  const rows = useMemo(() => buildRows(files), [files]);
+  const defaultPath =
+    files.find((f) => f.path === "benchmark.json")?.path ??
+    files.find((f) => f.content != null)?.path ??
+    files[0]?.path;
+  const [selected, setSelected] = useState<string | undefined>(defaultPath);
+
+  const current = files.find((f) => f.path === selected) ?? files.find((f) => f.path === defaultPath);
+  const [copied, setCopied] = useState(false);
+
+  if (files.length === 0) return null;
+
+  return (
+    <div className="fbrowser">
+      <div className="ftree" role="tree" aria-label="benchmark files">
+        {rows.map((r) =>
+          r.type === "dir" ? (
+            <div key={"d:" + r.path} className="frow dir" style={{ paddingLeft: 6 + r.depth * 14 }}>
+              <span className="ficon">▸</span>
+              <span className="fn">{r.name}/</span>
+              {r.role && <span className="frole">{r.role}</span>}
+            </div>
+          ) : (
+            <div
+              key={"f:" + r.path}
+              className={
+                "frow file" +
+                (r.viewable ? " viewable" : "") +
+                (r.held ? " held" : "") +
+                (r.path === selected ? " sel" : "")
+              }
+              style={{ paddingLeft: 6 + r.depth * 14 }}
+              role={r.viewable ? "button" : undefined}
+              tabIndex={r.viewable ? 0 : undefined}
+              onClick={() => r.viewable && setSelected(r.path)}
+              onKeyDown={(e) => {
+                if (r.viewable && (e.key === "Enter" || e.key === " ")) {
+                  e.preventDefault();
+                  setSelected(r.path);
+                }
+              }}
+            >
+              <span className="ficon">{r.held ? "🔒" : "·"}</span>
+              <span className="fn">{r.name}</span>
+              {r.role && <span className="frole">{r.role}</span>}
+            </div>
+          ),
+        )}
+      </div>
+
+      <div className="fview">
+        {current && (
+          <>
+            <div className="fhead">
+              <span>
+                {current.path}
+                <span className="flang"> · {langOf(current.path)}</span>
+              </span>
+              {current.content != null && !current.path.endsWith(".md") && (
+                <button
+                  className="copy"
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(current.content ?? "").then(() => {
+                      setCopied(true);
+                      setTimeout(() => setCopied(false), 1200);
+                    });
+                  }}
+                >
+                  {copied ? "copied" : "copy"}
+                </button>
+              )}
+            </div>
+            {current.content == null ? (
+              <div className="fnote">
+                {current.held
+                  ? "🔒 held-back answer — the reference is never given to the agent. Listed here for structure only."
+                  : "binary or large file — not shown."}
+              </div>
+            ) : current.path.endsWith(".md") ? (
+              <div className="md fmd">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>{current.content}</ReactMarkdown>
+              </div>
+            ) : (
+              <pre className="fcode">
+                <code>{current.content}</code>
+              </pre>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
