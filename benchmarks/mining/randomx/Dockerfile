@@ -4,12 +4,15 @@
 # Two stages so the agent's Swift code never runs alongside the reference:
 #   * agent     — Swift toolchain (+ git for SwiftPM checkouts) + python3 (for the
 #                 judge step). The agent's MetabenchHarness/MetabenchPerf build and
-#                 run here. It must NOT contain the reference perf driver.
-#   * reference — `agent` plus the canonical tevador/RandomX C++ library and the
-#                 metabench reference perf driver (/opt/rxref/rxperf), used ONLY to
-#                 measure the Linux reference baseline (MiningKit is Apple-only and
-#                 does not build on Linux). The agent's code never runs here.
-# Rebuild only when the toolchain pin, RANDOMX_TAG, or rxperf.cpp changes.
+#                 run here.
+#   * reference — measures the Swift-vs-Swift perf baseline: MiningKit's RandomX
+#                 (rx/0, light mode), built at perf time from the MiningKit checkout
+#                 mounted read-only at /miningkit. MiningKit's Linux backend builds
+#                 on swift:6.1-jammy, so the baseline is Swift, not C++. Nothing
+#                 reference-specific is baked in — the stage is identical to `agent`
+#                 and exists only to keep docker.reference_target meaningful. The
+#                 agent's code never runs in the reference stage.
+# Rebuild only when the toolchain pin or the workspace's SwiftPM deps change.
 
 FROM swift:6.1-jammy AS agent
 
@@ -38,22 +41,10 @@ ENV METABENCH_MININGKIT_PATH=/miningkit
 WORKDIR /benchmark
 CMD ["/bin/bash"]
 
-# --- Reference perf baseline (the agent's code never runs in this stage) ---
+# --- Reference perf baseline: MiningKit Swift, built at perf time from /miningkit ---
+# Identical to `agent` (same Swift toolchain + warmed swift-crypto/swift-asn1
+# cache, whose pins match the reference package). The reference Solution wraps
+# MiningKit, which the runner mounts read-only at /miningkit and compiles offline
+# at perf time — nothing reference-specific is baked into the image, and the
+# agent's code never runs in this stage.
 FROM agent AS reference
-RUN apt-get update \
- && apt-get install -y --no-install-recommends cmake g++ make \
- && rm -rf /var/lib/apt/lists/*
-
-# Build the canonical RandomX C++ reference library (pinned tag).
-ARG RANDOMX_TAG=v1.2.1
-RUN git clone --branch ${RANDOMX_TAG} --depth 1 https://github.com/tevador/RandomX /tmp/RandomX \
- && cmake -S /tmp/RandomX -B /tmp/RandomX/build -DCMAKE_BUILD_TYPE=Release \
- && cmake --build /tmp/RandomX/build --target randomx -j "$(nproc)" \
- && mkdir -p /opt/rxref \
- && cp /tmp/RandomX/build/librandomx.a /opt/rxref/ \
- && cp /tmp/RandomX/src/randomx.h /opt/rxref/
-
-# Compile the metabench reference perf driver against librandomx (static link).
-COPY reference/cpp/rxperf.cpp /opt/rxref/rxperf.cpp
-RUN g++ -O2 -std=c++11 -pthread -I/opt/rxref /opt/rxref/rxperf.cpp /opt/rxref/librandomx.a -o /opt/rxref/rxperf \
- && rm -rf /tmp/RandomX /opt/rxref/rxperf.cpp

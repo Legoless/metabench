@@ -212,8 +212,9 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     run: "# 1 · build metabench once\nnpm install\nnpm run build\n\n# 2 · free smoke test — echo harness copies a known-good solution, no model\n./bin/metabench run --harness echo --benchmark mining/randomx\n\n# 3 · score a real agent (claude-code harness)\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
     facts: [
       ...factsFromManifest(randomxManifest, randomxDockerfile),
+      ["reference", "MiningKit Swift · rx/0 light — Swift-vs-Swift baseline"],
       ["correctness", "byte-for-byte vs _shared/parity-fixtures.json"],
-      ["last real run", "10/10 · 0.97× · $14.30 · claude-opus-4-8"],
+      ["last real run", "10/10 correct · claude-opus-4-8 · perf re-baselining vs MiningKit"],
     ],
     vectors: randomxVectors(),
     filesKey: "mining/randomx",
