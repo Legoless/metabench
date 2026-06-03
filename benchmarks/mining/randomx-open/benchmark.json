@@ -22,7 +22,8 @@
       "perf_command": "perf/run-perf.sh {{workspace}}",
       "reference": {
         "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
-        "perf_cache_ttl_seconds": 86400
+        "perf_cache_ttl_seconds": 86400,
+        "oracle_command": "tests/oracle.sh"
       }
     }
   ],

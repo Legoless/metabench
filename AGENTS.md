@@ -82,7 +82,9 @@ fixtures-compare path unchanged.
 `coingen/cn0`+`coingen/cn1` also use `reference.oracle_command` with the canonical
 C++ Monero CryptoNight prebaked at `/opt/cnref` (build-self-verified against the
 XMRig cn/0+cn/1 vectors, so no MiningKit is needed) as the oracle, graded by
-`(algorithm, name)`.
+`(algorithm, name)`. `mining/randomx-open` likewise sets `oracle_command`, reusing
+its frozen `respond.py` driver against the canonical tevador/RandomX C++ responder
+prebaked at `/opt/rxref/rx_ref_solve`.
 
 New benchmarks should use `respond_command` + `judge_command`. **Every** benchmark
 now follows this model — `examples/*`, `mining/randomx-open`, `mining/randomx`, and
