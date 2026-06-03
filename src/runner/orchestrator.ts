@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -38,6 +38,7 @@ import {
 } from "./reference-cache.js";
 import { diffWorkspace, provisionWorkspace, snapshotDirectory, type WorkspaceDiff } from "./workspace.js";
 import { deriveInputsFile } from "./inputs.js";
+import { generateInputs } from "./generate-inputs.js";
 
 export interface OrchestratorOptions {
   loaded: LoadedManifest;
@@ -132,6 +133,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       dockerEnabled,
       dockerCfg,
       image,
+      referenceImage,
     });
     runs.push(result);
     process.stderr.write(
@@ -159,10 +161,11 @@ interface RunOnceOptions {
   dockerEnabled: boolean;
   dockerCfg: DockerConfig | undefined;
   image: DockerImageIdentity | undefined;
+  referenceImage: DockerImageIdentity | undefined;
 }
 
 async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
-  const { loaded, adapter, track, repeatDir, referencePerf, dockerEnabled, dockerCfg, image } = opts;
+  const { loaded, adapter, track, repeatDir, referencePerf, dockerEnabled, dockerCfg, image, referenceImage } = opts;
   const { manifest, dir: benchmarkDir, prompt } = loaded;
 
   const workspace = await provisionWorkspace(
@@ -245,6 +248,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         dockerEnabled,
         dockerCfg,
         image,
+        referenceImage,
       );
     } else {
       testJson = await runTestCommand(
@@ -605,7 +609,7 @@ async function execStage(
     if (k === "METABENCH_MININGKIT_PATH") {
       mounts.push({ host: v, container: "/miningkit", readonly: true });
       env[k] = "/miningkit";
-    } else if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES") {
+    } else if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES" || k === "METABENCH_TRUTH") {
       env[k] = join(C_OUT_DIR, basename(v)); // these live in the repeat dir, mounted at /out
     } else {
       env[k] = v;
@@ -693,6 +697,17 @@ async function runPerfCommand(
 }
 
 // Isolated correctness: respond (agent code, sandboxed) -> judge (trusted compare).
+// Two correctness sources, selected by track.reference.oracle_command:
+//   - fixtures-compare (default): judge compares respond outputs to the committed
+//     expected_hex over an inputs-only view of the canonical fixtures.
+//   - reference-as-oracle (when oracle_command is set): inputs are SEEDED and
+//     per-run-random (curated edge vectors preserved + fuzz vectors), the trusted
+//     REFERENCE runs over those SAME inputs in the reference image to produce the
+//     truth, and judge compares respond outputs to that truth by position. This
+//     defeats hardcoded constants, precomputed lookup tables, and memorized
+//     canonical vectors — the agent cannot predict the inputs.
+// Either way the respond step is byte-for-byte identical: it just consumes the
+// inputs.json it is handed; it never sees expected, truth, or the seed.
 async function runRespondJudge(
   track: Track,
   workspaceDir: string,
@@ -702,14 +717,137 @@ async function runRespondJudge(
   dockerEnabled: boolean,
   dockerCfg: DockerConfig | undefined,
   image: DockerImageIdentity | undefined,
+  referenceImage: DockerImageIdentity | undefined,
 ) {
-  // 1. Derive an inputs-only fixtures view (expected stripped) on the host.
   const fixturesPath = join(dirname(loaded.dir), "_shared", "parity-fixtures.json");
   const inputsPath = join(repeatDir, "inputs.json");
+  const outputsPath = join(repeatDir, "outputs.json");
+
+  if (track.reference.oracle_command) {
+    // 1. Generate SEEDED, per-run-random inputs (host-side). generateInputs writes
+    // an expected-free inputs.json; the agent receives those inputs but never the
+    // seed that produced them — the seed record (inputs-seed.json) is written only
+    // AFTER respond returns (step 3), so it is absent from the /out mount (which is
+    // repeatDir) while the agent's code runs. A missing/zero/negative fuzz count
+    // falls back to the default 16 so the anti-hardcoding guard can never be
+    // silently disabled by config.
+    const seed = randomBytes(16).toString("hex");
+    const parsedFuzz = Number.parseInt(process.env.METABENCH_FUZZ_VECTORS ?? "", 10);
+    const fuzzPerGroup = Number.isFinite(parsedFuzz) && parsedFuzz >= 1 ? parsedFuzz : 16;
+    const meta = await generateInputs(
+      fixturesPath,
+      inputsPath,
+      seed,
+      fuzzPerGroup,
+      track.algorithm ? [track.algorithm] : undefined,
+    );
+    process.stderr.write(
+      `[metabench] oracle: seed=${seed} inputs_sha256=${meta.sha256} vectors=${meta.count}\n`,
+    );
+
+    // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
+    const respondExec = await execStage(
+      {
+        loaded,
+        dockerEnabled,
+        dockerCfg,
+        image,
+        hostWorkspaceDir: workspaceDir,
+        isReference: false,
+        mountWorkspace: true,
+        mountShared: false,
+        maskReference: true,
+        networkNone: true,
+        inputsFile: inputsPath,
+      },
+      track.respond_command!,
+      outputsPath,
+      {},
+      30 * 60 * 1000,
+    );
+    try {
+      await stat(outputsPath);
+    } catch {
+      throw new Error(
+        `respond step did not write ${outputsPath}.\nstdout:\n${respondExec.stdout}\nstderr:\n${respondExec.stderr}`,
+      );
+    }
+
+    // 3. Record the seed + input digest for reproducibility/audit — only now that
+    // respond has finished, so the agent sandbox (repeatDir is its /out mount) never
+    // observed it.
+    await writeFile(
+      join(repeatDir, "inputs-seed.json"),
+      JSON.stringify(
+        { seed, count: meta.count, inputs_sha256: meta.sha256, generated_at: new Date().toISOString() },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+
+    // 4. Oracle — trusted: the REFERENCE workspace computes truth over the SAME
+    // inputs.json in the reference image. The agent workspace is NEVER mounted
+    // here; agent code never executes in the reference image.
+    const truthPath = join(repeatDir, "truth.json");
+    const miningkitHost = process.env.METABENCH_MININGKIT_PATH;
+    const oracleExtraEnv: Record<string, string> = miningkitHost
+      ? { METABENCH_MININGKIT_PATH: miningkitHost }
+      : {};
+    const oracleExec = await execStage(
+      {
+        loaded,
+        dockerEnabled,
+        dockerCfg,
+        image: referenceImage,
+        hostWorkspaceDir: join(loaded.dir, "reference", track.id),
+        isReference: true,
+        mountWorkspace: true,
+        mountShared: false,
+        maskReference: false,
+        networkNone: true,
+        inputsFile: inputsPath,
+      },
+      track.reference.oracle_command,
+      truthPath,
+      oracleExtraEnv,
+      30 * 60 * 1000,
+    );
+    try {
+      await stat(truthPath);
+    } catch {
+      throw new Error(
+        `oracle step did not write ${truthPath}.\nstdout:\n${oracleExec.stdout}\nstderr:\n${oracleExec.stderr}`,
+      );
+    }
+
+    // 5. Judge — trusted: compares respond outputs to the reference truth by
+    // position; NO workspace mounted, so the agent's code never runs alongside it.
+    const judgeExec = await execStage(
+      {
+        loaded,
+        dockerEnabled,
+        dockerCfg,
+        image,
+        hostWorkspaceDir: workspaceDir,
+        isReference: false,
+        mountWorkspace: false,
+        mountShared: true,
+        maskReference: false,
+      },
+      track.judge_command!,
+      testOutPath,
+      { METABENCH_RESPONSES: outputsPath, METABENCH_TRUTH: truthPath },
+      10 * 60 * 1000,
+    );
+    return await parseOutput(testOutPath, judgeExec, TestResultSchema, "judge");
+  }
+
+  // Default fixtures-compare path (unchanged).
+  // 1. Derive an inputs-only fixtures view (expected stripped) on the host.
   await deriveInputsFile(fixturesPath, inputsPath);
 
   // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
-  const outputsPath = join(repeatDir, "outputs.json");
   const respondExec = await execStage(
     {
       loaded,

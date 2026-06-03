@@ -14,6 +14,7 @@
     {
       "id": "swift",
       "language": "swift",
+      "algorithm": "cn/0",
       "workspace_template": "workspace/swift",
       "agent_must_produce": ["Sources/Solution/CryptoNightV0.swift"],
       "respond_command": "tests/respond.sh {{workspace}}",
@@ -21,7 +22,8 @@
       "perf_command": "perf/run-perf.sh {{workspace}}",
       "reference": {
         "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
-        "perf_cache_ttl_seconds": 86400
+        "perf_cache_ttl_seconds": 86400,
+        "oracle_command": "tests/oracle.sh"
       }
     }
   ],

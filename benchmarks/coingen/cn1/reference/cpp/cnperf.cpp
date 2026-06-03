@@ -2,6 +2,7 @@
 //
 //   cnperf <out.json> [--variant N] [--duration S] [--warmup S] [--input hex]
 //   cnperf verify <variant> <input_hex> <expected_hex>
+//   cnperf hash <variant> [input_hex]
 //
 // Links the canonical Monero CryptoNight (cn_slow_hash), built portable (soft-AES,
 // -DNO_AES) so it runs on arm64 Linux. Used ONLY as the perf baseline in the
@@ -62,6 +63,20 @@ int main(int argc, char **argv) {
     if (got == argv[4]) { fprintf(stderr, "[cnperf] verify v%d OK %s\n", variant, got.c_str()); return 0; }
     fprintf(stderr, "[cnperf] verify v%d FAIL got=%s want=%s\n", variant, got.c_str(), argv[4]);
     return 1;
+  }
+
+  // `hash` mode: compute one cn_slow_hash and print the 32-byte digest as hex.
+  // Used by the reference-as-oracle correctness path (tests/oracle.py) to produce
+  // the TRUSTED truth over seeded inputs. Defaults to CANON when input_hex omitted.
+  if (argc >= 2 && std::strcmp(argv[1], "hash") == 0) {
+    if (argc < 3) { fprintf(stderr, "usage: cnperf hash <variant> [input_hex]\n"); return 2; }
+    int variant = atoi(argv[2]);
+    std::string inhex = argc >= 4 ? argv[3] : CANON;
+    auto in = unhex(inhex);
+    unsigned char out[32];
+    cn_slow_hash(in.data(), in.size(), (char *)out, variant, 0, 0);
+    printf("%s\n", tohex(out, 32).c_str());
+    return 0;
   }
 
   if (argc < 2) { fprintf(stderr, "usage: cnperf <out.json> [--variant N] [--duration S] [--warmup S] [--input hex]\n"); return 2; }

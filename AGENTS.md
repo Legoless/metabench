@@ -65,6 +65,25 @@ reference) + `docker.reference_target` (reference stage) — see
 the agent's code alongside the answers, so only use it where no answer is present.
 `--no-docker` does **not** sandbox — the guarantee is docker-only.
 
+An **optional** `reference.oracle_command` turns the trusted reference into the
+oracle. When set, the judge no longer compares against committed `expected_hex`;
+instead the reference `MetabenchHarness` runs in the reference image (agent code
+absent) over **SEEDED, per-run-random** inputs — the curated edge vectors are
+preserved and fuzz vectors of varied lengths are appended, all derived from a
+per-repeat seed — to produce `truth.json`, which the judge compares against the
+agent's outputs by position. This defeats hardcoded constants, precomputed
+input→output lookup tables, and memorized canonical vectors, since the agent
+cannot predict the inputs. `METABENCH_FUZZ_VECTORS` (default 16) controls the
+fuzz count per group, and the seed + `inputs_sha256` are recorded per repeat in
+`inputs-seed.json`. Tracks without `oracle_command` keep the byte-for-byte
+fixtures-compare path unchanged.
+
+`mining/randomx` uses the MiningKit Swift reference as its oracle, while
+`coingen/cn0`+`coingen/cn1` also use `reference.oracle_command` with the canonical
+C++ Monero CryptoNight prebaked at `/opt/cnref` (build-self-verified against the
+XMRig cn/0+cn/1 vectors, so no MiningKit is needed) as the oracle, graded by
+`(algorithm, name)`.
+
 New benchmarks should use `respond_command` + `judge_command`. **Every** benchmark
 now follows this model — `examples/*`, `mining/randomx-open`, `mining/randomx`, and
 `coingen/cn0`+`coingen/cn1` — so **nothing runs on the host**: the agent's code

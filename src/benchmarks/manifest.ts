@@ -5,6 +5,11 @@ import { z } from "zod";
 const ReferenceSchema = z.object({
   perf_command: z.string(),
   perf_cache_ttl_seconds: z.number().int().positive().default(86400),
+  // OPTIONAL reference-as-oracle: when set, correctness is graded against the
+  // reference's output over SEEDED, per-run-random inputs (computed by this
+  // command in the reference image at judge time) instead of committed
+  // expected_hex. Omitting it keeps the fixtures-compare path unchanged.
+  oracle_command: z.string().min(1).optional(),
 });
 
 const DockerMountSchema = z.object({
@@ -32,6 +37,10 @@ const TrackSchema = z
   .object({
     id: z.string().min(1),
     language: z.string().min(1),
+    // OPTIONAL: the algorithm id the harness/oracle grade (e.g. "cn/0"). Used by
+    // generateInputs to tag fuzz cases for the cases (coingen) fixtures schema.
+    // Omitting it leaves randomx and all other benchmarks unaffected.
+    algorithm: z.string().min(1).optional(),
     enabled: z.boolean().default(true),
     workspace_template: z.string().min(1),
     agent_must_produce: z.array(z.string().min(1)).min(1),
@@ -50,6 +59,13 @@ const TrackSchema = z
   })
   .refine((t) => !!t.test_command || (!!t.respond_command && !!t.judge_command), {
     message: "track must define either test_command or both respond_command and judge_command",
+  })
+  // The reference-as-oracle correctness path (orchestrator's oracle branch) drives
+  // the isolated respond+judge pair, so a track using oracle_command must define
+  // both — enforce it here rather than via the runtime non-null assertions.
+  .refine((t) => !t.reference.oracle_command || (!!t.respond_command && !!t.judge_command), {
+    message:
+      "track with reference.oracle_command must define both respond_command and judge_command",
   });
 
 const BudgetsSchema = z.object({

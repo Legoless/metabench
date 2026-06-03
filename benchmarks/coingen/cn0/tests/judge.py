@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-# Judge driver for coingen (runs in the TRUSTED step — has the fixtures, NOT the
+# Judge driver for coingen (runs in the TRUSTED step — has the truth, NOT the
 # agent's code).
 #
-#   judge.py <fixtures.json>
+#   judge.py        (no arguments)
 #
 # Reads the agent's raw outputs from $METABENCH_RESPONSES ({results:[{algorithm,
-# name, output_hex}]}) and the committed fixtures ({cases:[{algorithm, name,
-# expectedHash, ...}]}), matches each output to its expected hash by
-# (algorithm, name), and compares byte-for-byte. Writes the standard metabench
-# test-result JSON to $METABENCH_OUT. The agent's Solution never runs here, so it
-# can never read the expected hashes it is graded against.
+# name, output_hex}]}) and the TRUSTED truth from $METABENCH_TRUTH (same shape).
+# The truth is produced by the canonical Monero CryptoNight reference
+# (tests/oracle.sh -> /opt/cnref/cnperf) over the SAME seeded, per-run-random
+# inputs the agent's respond step consumed — so correctness is graded against the
+# reference's own output, NOT a committed expectedHash. Matches each output to its
+# truth by (algorithm, name) and compares byte-for-byte. Writes the standard
+# metabench test-result JSON to $METABENCH_OUT. The agent's Solution never runs
+# here, so it can never read the truth it is graded against.
 
 import json
 import os
@@ -18,22 +21,22 @@ import time
 
 
 def main() -> int:
+    truth_path = os.environ["METABENCH_TRUTH"]
     responses_path = os.environ["METABENCH_RESPONSES"]
     out_path = os.environ["METABENCH_OUT"]
-    fixtures = json.load(open(sys.argv[1]))
+    truth = json.load(open(truth_path))
     responses = json.load(open(responses_path))
 
-    expected = {}
-    for c in fixtures.get("cases", []):
-        label = c.get("name") or c.get("inputName") or "<unnamed>"
-        if c.get("expectedHash") is not None:
-            expected[(c["algorithm"], label)] = c["expectedHash"].strip().lower()
+    expected = {
+        (r["algorithm"], r["name"]): (r.get("output_hex") or "").strip().lower()
+        for r in truth.get("results", [])
+    }
 
     results = []  # (name, expected, actual, passed)
     start = time.monotonic()
     for r in responses.get("results", []):
         key = (r.get("algorithm"), r.get("name"))
-        exp = expected.get(key, "<no-fixture>")
+        exp = expected.get(key, "<no-truth>")
         act = (r.get("output_hex") or "").strip().lower()
         name = f"{r.get('algorithm')} - {r.get('name')}"
         results.append((name, exp, act, exp == act))
