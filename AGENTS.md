@@ -1,3 +1,5 @@
+> Maintenance note: `AGENTS.md` and `CLAUDE.md` must stay 1:1 copies of each other. When editing either file, update the other with the exact same change.
+
 # metabench — agent guidance
 
 Benchmark framework for AI agent harnesses and models. Runs a harness against a coding task, captures cost (wall-clock, tokens, dollars), then independently validates correctness (parity fixtures) and performance (vs reference impl).
@@ -7,6 +9,9 @@ Benchmark framework for AI agent harnesses and models. Runs a harness against a 
 - `src/` — TypeScript source. Compiled to `dist/` via `npm run build`.
   - `cli.ts` — commander entry, `metabench run|list|report`
   - `runner/orchestrator.ts` — the pipeline
+  - `runner/stage.ts` — pure, side-effect-free stage planning (mounts, env,
+    isolation profiles) + shell-contract enforcement (`StageError`, per-stage
+    timeouts)
   - `adapters/` — pluggable harness adapters (interface in `types.ts`)
   - `benchmarks/` — manifest schema + discovery
   - `results/` — result schemas, writers, aggregation
@@ -17,7 +22,18 @@ Benchmark framework for AI agent harnesses and models. Runs a harness against a 
 
 ## Shell contracts
 
-Test and perf scripts under each benchmark write JSON to `$METABENCH_OUT`. Exit code 0 = ran cleanly; non-zero = infra error (not a test failure).
+Test and perf scripts under each benchmark write JSON to `$METABENCH_OUT`. Exit
+code 0 = ran cleanly; non-zero or a timeout = contract violation, **enforced**
+(`StageError` in `src/runner/stage.ts`). Stages that run the agent's code fail
+as agent failures (`exit_reason` "agent_error"): respond/legacy test score
+correctness zero (`skipped_reason` on the test JSON); agent perf scores 0 H/s
+(`perf-error.txt`) with correctness untouched. Judge or oracle failing is an
+**infra error**: the repeat records `exit_reason` "infra_error" (message in
+`error.json`, its workspace preserved at `<repeatDir>/workspace`) and the run
+continues — `summary.json` is still written (infra repeats are excluded from
+its stat blocks; see `scored_repeats`), and the CLI exits 1 only when every
+repeat infra-failed. Reference perf runs once **before** the repeats, so its
+failure aborts the run with no `summary.json`.
 
 - Test JSON: `{passed, failed, total, failures: [{name, expected, actual}], duration_seconds}`
 - Perf JSON: `{hashes_per_second, wall_clock_seconds, threads, duration_seconds, samples?: number[]}`
@@ -29,8 +45,16 @@ chosen by a `docker` block on the manifest **or per-track**
 (`track.docker ?? manifest.docker`), so one benchmark can run different tracks on
 different toolchains. The workspace is mounted at `/workspace`, the benchmark dir
 at `/benchmark`, the suite `_shared/` at `/_shared`, and `$METABENCH_OUT` under
-`/out`. The contract itself is unchanged. `--no-docker` (or
-`"docker": {"enabled": false}` in a manifest) runs on the host. The
+`/out`. The contract itself is unchanged. Per-stage timeouts default in
+`src/runner/stage.ts` (`STAGE_TIMEOUTS_MS`); a track can override any via the
+optional `timeouts_seconds` manifest field. Timed-out containers are reaped
+(`docker rm -f` on the run's unique `--name`). Results carry provenance:
+`execution` (`docker_enabled`, `isolated`, image refs/ids),
+`benchmark.content_sha`, `metabench.commit`; `run_cost.wall_clock_seconds` is
+orchestrator-measured around `adapter.run`, while token/cost figures remain
+`usage_source: "harness_reported"`. `--no-docker` (or
+`"docker": {"enabled": false}` in a manifest) runs on the host, prints a loud
+warning, and is flagged in results (`execution.docker_enabled=false`). The
 reference-perf cache key uses the container image identity in docker mode instead
 of the host fingerprint. Mining references additionally need MiningKit on the
 host — set `METABENCH_MININGKIT_PATH` (no default is baked in); in docker mode it
@@ -54,8 +78,9 @@ reference or the fixtures:
   `/benchmark/reference` is masked empty, and the container gets `--network=none`.
   It writes raw outputs to `$METABENCH_OUT`.
 - **judge** (`judge_command`) — a trusted step with the fixtures (`/_shared`) and
-  the respond outputs (`$METABENCH_RESPONSES`) but **no workspace**; it compares
-  byte-for-byte and writes the test-result JSON.
+  the respond outputs (`$METABENCH_RESPONSES`) but **no workspace**, also under
+  `--network=none` (so is the oracle stage); it compares byte-for-byte and writes
+  the test-result JSON.
 
 Agent perf runs in the same sandbox; the **reference** perf runs in a separate
 image where the agent's code never executes. If a benchmark bakes a reference into
@@ -64,6 +89,15 @@ reference) + `docker.reference_target` (reference stage) — see
 `mining/randomx-open`. A legacy single `test_command` is still supported but runs
 the agent's code alongside the answers, so only use it where no answer is present.
 `--no-docker` does **not** sandbox — the guarantee is docker-only.
+
+The **harness phase** is a separate trust boundary: the harness/agent itself runs
+unsandboxed on the host. Mitigations: `benchmarkDir` is passed only to trusted
+adapters (`echo`; `claude-code` never receives it), and a tamper check
+fingerprints the benchmark dir + suite `_shared/` around `adapter.run` — a
+mismatch skips grading (scored zero, `exit_reason` "agent_error",
+`execution.benchmark_fingerprint_ok=false`). Remaining gap: a host-run agent that
+finds the repo path can still **read** the answers; running the harness in a
+container is the eventual fix.
 
 An **optional** `reference.oracle_command` turns the trusted reference into the
 oracle. When set, the judge no longer compares against committed `expected_hex`;

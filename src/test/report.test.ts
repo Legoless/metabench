@@ -1,0 +1,223 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { loadSummaries, buildReport, renderMarkdown } from "../results/report.js";
+import type { ReportEntry } from "../results/report.js";
+import type { RunSummary, StatBlock } from "../results/aggregate.js";
+
+function stat(mean: number, stddev = 0, n = 1): StatBlock {
+  return { mean, stddev, min: mean, max: mean, n };
+}
+
+interface SummaryOpts {
+  suite?: string;
+  task?: string;
+  harness?: string;
+  model?: string;
+  repeats?: number;
+  passRate?: StatBlock;
+  throughputRatio?: StatBlock;
+  wallclockRatio?: StatBlock;
+  costUsd?: StatBlock;
+  wallClockSeconds?: StatBlock;
+}
+
+// Fully-typed fixture so this test breaks loudly if RunSummary's shape drifts
+// from what report.ts reads.
+function makeSummary(opts: SummaryOpts = {}): RunSummary {
+  return {
+    schema: "metabench/summary/v1",
+    run_id: "run-1",
+    benchmark: {
+      suite: opts.suite ?? "mining",
+      task: opts.task ?? "randomx",
+      track: "swift",
+      manifest_sha: "0".repeat(64),
+      content_sha: "1".repeat(64),
+    },
+    harness: { name: opts.harness ?? "echo", version: "1.0.0", model: opts.model },
+    host: { os: "linux", arch: "arm64", cpu: "test-cpu", cores: 8 },
+    execution: { docker_enabled: true, isolated: true },
+    repeats: opts.repeats ?? 3,
+    scored_repeats: opts.repeats ?? 3,
+    correctness: {
+      pass_rate: opts.passRate ?? stat(1, 0, 3),
+      fixtures_passed: stat(10, 0, 3),
+      all_passed_count: 3,
+    },
+    run_cost: {
+      wall_clock_seconds: opts.wallClockSeconds ?? stat(12.34, 0, 3),
+      tokens_in: stat(1000, 0, 3),
+      tokens_out: stat(2000, 0, 3),
+      cost_usd: opts.costUsd ?? stat(0.1234, 0, 3),
+      exit_reasons: { success: 3 },
+    },
+    performance: {
+      agent_hashes_per_second: stat(100, 0, 3),
+      reference_hashes_per_second: stat(50, 0, 3),
+      throughput_ratio: opts.throughputRatio ?? stat(2.08, 0, 3),
+      wallclock_ratio: opts.wallclockRatio ?? stat(1.5, 0, 3),
+    },
+  };
+}
+
+async function writeSummary(dir: string, summary: unknown): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, "summary.json");
+  await writeFile(path, JSON.stringify(summary, null, 2), "utf8");
+  return path;
+}
+
+function entryFor(summary: RunSummary, source = "<in-memory>"): ReportEntry {
+  return {
+    suite: summary.benchmark.suite,
+    task: summary.benchmark.task,
+    harness: summary.harness.name,
+    model: summary.harness.model ?? "<unknown>",
+    summary,
+    source,
+  };
+}
+
+// (a) Direct file path. On the pre-fix code the readdir(file) ENOTDIR was
+// swallowed and direct-file arguments produced zero entries.
+test("loadSummaries with a direct path to a summary.json returns one entry", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  const path = await writeSummary(join(dir, "run-1"), makeSummary({ model: "opus" }));
+
+  const entries = await loadSummaries([path]);
+  assert.equal(entries.length, 1, "a direct summary.json path must load exactly one entry (ENOTDIR regression)");
+  const e = entries[0]!;
+  assert.equal(e.suite, "mining");
+  assert.equal(e.task, "randomx");
+  assert.equal(e.harness, "echo");
+  assert.equal(e.model, "opus");
+  assert.equal(e.source, path);
+  assert.equal(e.summary.schema, "metabench/summary/v1");
+});
+
+// (b) Recursive directory walk.
+test("loadSummaries walks a directory tree and finds nested summary.json files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  await writeSummary(join(root, "a", "deep", "run-1"), makeSummary({ task: "randomx", model: "m1" }));
+  await writeSummary(join(root, "b"), makeSummary({ task: "cn1", harness: "claude-code" }));
+  // A valid summary in a file NOT named summary.json must be ignored by the walk.
+  await writeFile(join(root, "notes.json"), JSON.stringify(makeSummary()), "utf8");
+
+  const entries = await loadSummaries([root]);
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries.map((e) => e.task).sort(), ["cn1", "randomx"]);
+
+  const cn1 = entries.find((e) => e.task === "cn1")!;
+  assert.equal(cn1.harness, "claude-code");
+  assert.equal(cn1.model, "<unknown>", "missing harness.model must fall back to <unknown>");
+
+  // A nonexistent root yields no entries and does not throw.
+  assert.deepEqual(await loadSummaries([join(root, "does-not-exist")]), []);
+});
+
+// (c) Wrong schema tag.
+test("loadSummaries silently skips summaries with a wrong schema tag", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  const wrongPath = await writeSummary(join(root, "wrong"), {
+    ...makeSummary(),
+    schema: "metabench/summary/v0",
+  });
+  const okPath = await writeSummary(join(root, "ok"), makeSummary({ model: "m1" }));
+
+  const entries = await loadSummaries([root]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]!.source, okPath);
+
+  // Also skipped when addressed directly by path.
+  assert.deepEqual(await loadSummaries([wrongPath]), []);
+});
+
+// (d) Malformed JSON.
+test("loadSummaries skips malformed JSON without throwing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  const badDir = join(root, "bad");
+  await mkdir(badDir, { recursive: true });
+  const badPath = join(badDir, "summary.json");
+  await writeFile(badPath, "{ this is not json", "utf8");
+  const okPath = await writeSummary(join(root, "ok"), makeSummary());
+
+  const entries = await loadSummaries([root]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]!.source, okPath);
+
+  // Direct path to the malformed file must also not throw.
+  assert.deepEqual(await loadSummaries([badPath]), []);
+});
+
+// (e) renderMarkdown: one row per entry, grouped by task; empty report message.
+test("renderMarkdown renders one table row per entry, grouped and sorted", () => {
+  const a = entryFor(makeSummary({ model: "m1" }));
+  const b = entryFor(makeSummary({ harness: "zeta", model: "m2", repeats: 2, throughputRatio: stat(0.5, 0, 2) }));
+  const c = entryFor(makeSummary({ suite: "coingen", task: "cn1", model: "m3" }));
+
+  const report = buildReport([b, c, a]); // deliberately unsorted input
+  assert.equal(report.schema, "metabench/report/v1");
+  assert.equal(report.entries.length, 3);
+
+  const md = renderMarkdown(report);
+  assert.ok(md.includes(`Generated: ${report.generated_at}`));
+  assert.ok(md.includes("3 summaries across 2 task(s)."));
+  assert.ok(md.includes("## coingen/cn1"));
+  assert.ok(md.includes("## mining/randomx"));
+  assert.ok(md.indexOf("## coingen/cn1") < md.indexOf("## mining/randomx"), "task sections must be sorted");
+
+  // Exactly one data row per entry (exclude header and separator rows).
+  const dataRows = md
+    .split("\n")
+    .filter((l) => l.startsWith("|") && !l.startsWith("|---") && !l.includes("Harness · Model"));
+  assert.equal(dataRows.length, 3, `expected 3 data rows, got:\n${md}`);
+
+  // Rows within a task are sorted by harness/model.
+  const echoIdx = md.indexOf("| echo · m1 |");
+  const zetaIdx = md.indexOf("| zeta · m2 |");
+  assert.notEqual(echoIdx, -1, "echo · m1 row must be present");
+  assert.notEqual(zetaIdx, -1, "zeta · m2 row must be present");
+  assert.ok(echoIdx < zetaIdx, "rows must be sorted by harness/model");
+});
+
+test("renderMarkdown with no entries renders the no-summaries message", () => {
+  const md = renderMarkdown(buildReport([]));
+  assert.equal(md, "# metabench report\n\nNo summaries found.\n");
+});
+
+// (f) fmt behavior, observed through renderMarkdown.
+test("fmt via renderMarkdown: stddev 0 renders the bare mean with no ±", () => {
+  const summary = makeSummary({
+    model: "m1",
+    passRate: stat(0.95, 0, 3),
+    throughputRatio: stat(2.08, 0, 3),
+    wallclockRatio: stat(1.5, 0, 3),
+    costUsd: stat(0.1234, 0, 3),
+    wallClockSeconds: stat(12.34, 0, 3),
+  });
+  const md = renderMarkdown(buildReport([entryFor(summary)]));
+  assert.ok(
+    md.includes("| echo · m1 | 3 | 0.950 | 2.080 | 1.500 | 0.1234 | 12.3 |"),
+    `expected bare-mean row in:\n${md}`,
+  );
+  assert.ok(!md.includes("±"), "stddev 0 must not render ±");
+});
+
+test("fmt via renderMarkdown: nonzero stddev renders mean ± stddev; n=0 renders —; n=1 renders bare mean", () => {
+  const summary = makeSummary({
+    model: "m1",
+    passRate: { mean: 0, stddev: 0, min: 0, max: 0, n: 0 }, // n=0 → em dash
+    throughputRatio: { mean: 2.08, stddev: 0.5, min: 1.5, max: 2.6, n: 3 }, // ± rendered
+    wallclockRatio: { mean: 1.5, stddev: 0.7, min: 1.5, max: 1.5, n: 1 }, // n=1 → bare mean even with stddev
+    costUsd: stat(0.1234, 0, 3),
+    wallClockSeconds: stat(12.34, 0, 3),
+  });
+  const md = renderMarkdown(buildReport([entryFor(summary)]));
+  assert.ok(
+    md.includes("| echo · m1 | 3 | — | 2.080 ± 0.500 | 1.500 | 0.1234 | 12.3 |"),
+    `expected n=0/±/n=1 row in:\n${md}`,
+  );
+});

@@ -17,9 +17,9 @@ non-Swift benchmarks.
 `solve hash <key_hex>` reads `input_hex` lines on stdin and, for each, writes the
 64-hex digest of `SHA256` applied **K = 4096** times to `key_bytes || input_bytes`
 (see each task's `prompt.md`). Fixtures are language-independent and shared at
-`_shared/parity-fixtures.json`; the parity + perf drivers are shared Python at
-`_shared/{run.py,perf.py}` — the harness language is independent of the solution
-language, so each image also carries `python3`.
+`_shared/parity-fixtures.json`; the respond/judge + perf drivers are per-task
+Python (`tests/{respond.py,judge.py}`, `perf/perf.py`) — the harness language is
+independent of the solution language, so each image also carries `python3`.
 
 ## Run
 
@@ -33,14 +33,17 @@ language, so each image also carries `python3`.
 
 ## What each task ships
 
-- `Dockerfile` — the pinned per-task image (+ `python3` for the shared drivers).
+- `Dockerfile` — the pinned per-task image (+ `python3` for the Python drivers).
 - `benchmark.json` — manifest with a `docker` block (`enabled: true`).
 - `prompt.md` — the task handed to the agent.
 - `workspace/<track>/build.sh` — stub the agent replaces (must emit an executable `solve`).
 - `reference/<track>/solution/build.sh` — self-contained reference; both the perf
   baseline and `echo`'s known-good copy.
-- `tests/run-tests.sh`, `perf/run-perf.sh`, `perf/run-reference-perf.sh` — thin
-  wrappers around the shared `_shared/` drivers.
+- `tests/respond.sh` — isolated step: builds the agent's `solve` and runs it over
+  the inputs-only fixtures (`$METABENCH_INPUTS`), writing raw outputs.
+- `tests/judge.sh` — trusted step: compares those outputs against `expected_hex`.
+- `perf/run-perf.sh`, `perf/run-reference-perf.sh` — thin wrappers around the
+  per-task `perf/perf.py` driver.
 
 > **Note:** absolute throughput here is IPC-bound (a sub-millisecond kernel behind
 > a pipe), so it is *not* a real hash rate — the meaningful number is the **ratio**

@@ -1,13 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import {
   findTrack,
   resolveDockerConfig,
   type DockerConfig,
-  type DockerMount,
   type LoadedManifest,
   type Track,
 } from "../benchmarks/manifest.js";
@@ -17,11 +16,12 @@ import {
   TestResultSchema,
   type AgentClaim,
   type PerfResultJson,
+  type TestResultJson,
   type RunResult,
 } from "../results/schema.js";
 import { writeResult } from "../results/writer.js";
 import { generateRunId, hostInfo } from "../util/env.js";
-import { runShell, type ExecResult } from "../util/exec.js";
+import { exec, runShell, type ExecResult } from "../util/exec.js";
 import { budgetsFromManifest } from "./budgets.js";
 import {
   buildImage,
@@ -36,7 +36,22 @@ import {
   lookupReferencePerf,
   storeReferencePerf,
 } from "./reference-cache.js";
-import { diffWorkspace, provisionWorkspace, snapshotDirectory, type WorkspaceDiff } from "./workspace.js";
+import {
+  assertStageExit,
+  expandCommand,
+  parseOutput,
+  planStage,
+  StageError,
+  stageTimeoutMs,
+  type StageIsolation,
+} from "./stage.js";
+import {
+  diffWorkspace,
+  provisionWorkspace,
+  snapshotDirectory,
+  type ProvisionedWorkspace,
+  type WorkspaceDiff,
+} from "./workspace.js";
 import { deriveInputsFile } from "./inputs.js";
 import { generateInputs } from "./generate-inputs.js";
 
@@ -55,6 +70,23 @@ export interface RepeatedResult {
   summary: RunSummary;
   runs: RunResult[];
   resultDir: string;
+}
+
+// Everything a stage needs to know about how this run executes. Built once in
+// runBenchmark and threaded as a single value instead of positional params.
+interface RunCtx {
+  loaded: LoadedManifest;
+  track: Track;
+  dockerEnabled: boolean;
+  dockerCfg: DockerConfig | undefined;
+  image: DockerImageIdentity | undefined;          // agent-stage image
+  referenceImage: DockerImageIdentity | undefined; // trusted reference image
+}
+
+interface ReferencePerf {
+  perf: PerfResultJson;
+  cached: boolean;
+  measuredAt: string;
 }
 
 export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedResult> {
@@ -102,84 +134,129 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       image = await buildImage(loaded.dir, dockerCfg!.dockerfile, ref, dockerCfg!.build_args);
       referenceImage = image;
     }
+  } else {
+    process.stderr.write(
+      "[metabench] WARNING: docker sandbox disabled — stages run on the host with NO isolation " +
+        "(the agent's code can see the reference and fixtures); results are recorded with " +
+        "execution.docker_enabled=false and are not comparable to sandboxed runs\n",
+    );
   }
+
+  const ctx: RunCtx = { loaded, track, dockerEnabled, dockerCfg, image, referenceImage };
+
+  // Provenance, computed once per run: benchmark-repo commit (best effort), a
+  // content fingerprint of the benchmark dir + suite _shared/ (also the tamper
+  // baseline for every repeat), the manifest sha, and the harness version.
+  const benchmarkCommit = await gitCommitSha(loaded.dir);
+  const benchmarkFingerprint = await fingerprintBenchmarkContext(loaded);
+  const manifestSha = await fileSha(loaded.manifestPath);
+  const harnessVersion = (await adapter.describe()).version;
 
   // Reference perf is shared across all repeats (the agent doesn't influence it).
   // Compute once, reuse for every repeat's RunResult. It runs in referenceImage,
   // where the agent's code never executes.
-  const referencePerf = await acquireReferencePerf(
-    opts,
-    track,
-    loaded,
-    resultDir,
-    dockerEnabled,
-    dockerCfg,
-    referenceImage,
-  );
+  const referencePerf = await acquireReferencePerf(opts, ctx, resultDir);
 
   const runs: RunResult[] = [];
   for (let i = 0; i < opts.repeat; i++) {
     const repeatDir = join(resultDir, String(i));
     await mkdir(repeatDir, { recursive: true });
-    const result = await runOnce({
-      loaded,
-      adapter,
-      track,
-      runId,
-      repeatIndex: i,
-      repeatDir,
-      metabenchVersion: opts.metabenchVersion,
-      referencePerf,
-      dockerEnabled,
-      dockerCfg,
-      image,
-      referenceImage,
-    });
-    runs.push(result);
-    process.stderr.write(
-      `[metabench] repeat ${i + 1}/${opts.repeat}: ` +
-        `correctness=${(result.correctness.pass_rate * 100).toFixed(1)}% ` +
-        `cost=$${result.run_cost.cost_usd.toFixed(4)} ` +
-        `throughput_ratio=${result.performance.throughput_ratio.toFixed(3)}\n`,
-    );
+    try {
+      const result = await runOnce({
+        ctx,
+        adapter,
+        runId,
+        repeatIndex: i,
+        repeatDir,
+        metabenchVersion: opts.metabenchVersion,
+        referencePerf,
+        harnessVersion,
+        benchmarkCommit,
+        benchmarkFingerprint,
+        manifestSha,
+      });
+      runs.push(result);
+      process.stderr.write(
+        `[metabench] repeat ${i + 1}/${opts.repeat}: ` +
+          `correctness=${(result.correctness.pass_rate * 100).toFixed(1)}% ` +
+          `cost=$${result.run_cost.cost_usd.toFixed(4)} ` +
+          `throughput_ratio=${result.performance.throughput_ratio.toFixed(3)}\n`,
+      );
+    } catch (err) {
+      // An infra error in one repeat must not discard the others: record a
+      // degenerate result and keep going. Completed repeats stay aggregatable.
+      const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+      await writeFile(
+        join(repeatDir, "error.json"),
+        JSON.stringify({ error: message }, null, 2) + "\n",
+        "utf8",
+      );
+      const result = infraErrorResult({
+        ctx,
+        adapterName: adapter.name,
+        runId,
+        repeatIndex: i,
+        metabenchVersion: opts.metabenchVersion,
+        referencePerf,
+        harnessVersion,
+        benchmarkCommit,
+        benchmarkFingerprint,
+        manifestSha,
+        error: message,
+      });
+      await writeResult(join(repeatDir, "result.json"), result);
+      runs.push(result);
+      process.stderr.write(
+        `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}\n`,
+      );
+    }
   }
 
   const summary = summarize(runs);
   await writeFile(join(resultDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
+  if (runs.every((r) => r.run_cost.exit_reason === "infra_error")) {
+    throw new Error(
+      `all ${opts.repeat} repeat(s) failed with infra errors — see ${resultDir} (summary.json was still written)`,
+    );
+  }
   return { summary, runs, resultDir };
 }
 
 interface RunOnceOptions {
-  loaded: LoadedManifest;
+  ctx: RunCtx;
   adapter: HarnessAdapter;
-  track: Track;
   runId: string;
   repeatIndex: number;
   repeatDir: string;
   metabenchVersion: string;
-  referencePerf: { perf: PerfResultJson; cached: boolean; measuredAt: string };
-  dockerEnabled: boolean;
-  dockerCfg: DockerConfig | undefined;
-  image: DockerImageIdentity | undefined;
-  referenceImage: DockerImageIdentity | undefined;
+  referencePerf: ReferencePerf;
+  harnessVersion: string;
+  benchmarkCommit: string | undefined;
+  benchmarkFingerprint: string;
+  manifestSha: string;
 }
 
 async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
-  const { loaded, adapter, track, repeatDir, referencePerf, dockerEnabled, dockerCfg, image, referenceImage } = opts;
-  const { manifest, dir: benchmarkDir, prompt } = loaded;
+  const { ctx, adapter, repeatDir, referencePerf } = opts;
+  const { loaded, track } = ctx;
+  const { manifest, prompt } = loaded;
 
   const workspace = await provisionWorkspace(
-    join(benchmarkDir, track.workspace_template),
+    join(loaded.dir, track.workspace_template),
     `${opts.runId}-${opts.repeatIndex}`,
   );
 
+  let succeeded = false;
   try {
     const preSnapshot = await snapshotDirectory(workspace.workDir);
 
+    const adapterStart = process.hrtime.bigint();
     const adapterResult = await adapter.run({
       prompt,
       workspaceDir: workspace.workDir,
-      benchmarkDir,
+      // The benchmark dir holds the reference and judge scripts — only trusted
+      // adapters (echo) may see it; a real harness must solve blind.
+      ...(adapter.trusted ? { benchmarkDir: loaded.dir } : {}),
       manifest,
       track,
       budgets: budgetsFromManifest(manifest),
@@ -188,6 +265,15 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         logDir: repeatDir,
       },
     });
+    // Authoritative cost wall clock, measured here — the harness-reported figure
+    // is kept alongside for cross-checking but is not the scored number.
+    const measuredWallClockSeconds = Number(process.hrtime.bigint() - adapterStart) / 1e9;
+
+    // Tamper check: the agent runs unsandboxed on the host, where the benchmark
+    // dir and the suite fixtures are mutable. If either changed during the run,
+    // the judge scripts and answers can no longer be trusted — skip grading.
+    const postFingerprint = await fingerprintBenchmarkContext(loaded);
+    const fingerprintOk = postFingerprint === opts.benchmarkFingerprint;
 
     const diff = await diffWorkspace(workspace.workDir, preSnapshot);
     await writeFile(join(repeatDir, "workspace-diff.json"), JSON.stringify(diff, null, 2), "utf8");
@@ -209,17 +295,18 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     );
 
     const testRawPath = join(repeatDir, "test-result.json");
-    const perfRawPath = join(repeatDir, "perf-result.json");
     const completionPath = adapterResult.completion
       ? join(repeatDir, "completion.json")
       : undefined;
 
     const allMissing = missingOnDisk.length === track.agent_must_produce.length;
-    const skipReason = !agentClaim.contract_valid
-      ? `completion contract invalid: ${agentClaim.errors.join("; ")}`
-      : allMissing
-        ? "no agent_must_produce files exist after run"
-        : undefined;
+    const skipReason = !fingerprintOk
+      ? "benchmark directory or suite _shared/ modified during the agent run (tamper check failed)"
+      : !agentClaim.contract_valid
+        ? `completion contract invalid: ${agentClaim.errors.join("; ")}`
+        : allMissing
+          ? "no agent_must_produce files exist after run"
+          : undefined;
 
     // Isolated model: the agent's code runs in a sandbox with no reference and no
     // expected outputs (respond), then a separate trusted step compares against
@@ -227,68 +314,51 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     // agent's code and judges it — only safe when no answers are present.
     const isolated = !!(track.respond_command && track.judge_command);
 
-    let testJson;
+    // The isolated perf stage runs agent code AFTER the oracle artifacts
+    // (inputs-seed.json, truth.json, test-result.json) land in repeatDir — give
+    // it its own out subdir so its /out mount cannot read the seed/truth or
+    // rewrite the graded audit trail. The legacy path keeps the flat layout
+    // (it runs alongside the answers by design).
+    const perfRawRel = isolated ? join("perf", "perf-result.json") : "perf-result.json";
+    const perfRawPath = join(repeatDir, perfRawRel);
+
+    let testJson: TestResultJson;
     if (skipReason) {
-      testJson = {
-        passed: 0,
-        failed: 0,
-        total: 0,
-        failures: [],
-        duration_seconds: 0,
-        skipped_reason: skipReason,
-      };
-      await writeFile(testRawPath, JSON.stringify(testJson, null, 2), "utf8");
+      testJson = await writeSkippedTest(testRawPath, skipReason);
     } else if (isolated) {
-      testJson = await runRespondJudge(
-        track,
-        workspace.workDir,
-        repeatDir,
-        testRawPath,
-        loaded,
-        dockerEnabled,
-        dockerCfg,
-        image,
-        referenceImage,
-      );
+      testJson = await runRespondJudge(ctx, workspace.workDir, repeatDir, testRawPath);
     } else {
-      testJson = await runTestCommand(
-        track,
-        workspace.workDir,
-        benchmarkDir,
-        testRawPath,
-        completionPath,
-        loaded,
-        dockerEnabled,
-        dockerCfg,
-        image,
-      );
+      try {
+        testJson = await runTestCommand(ctx, workspace.workDir, testRawPath, completionPath);
+      } catch (err) {
+        // The legacy test stage executes the agent's code: a contract violation
+        // (non-zero exit, timeout) is an agent failure scored zero, not infra.
+        if (!(err instanceof StageError)) throw err;
+        testJson = await writeSkippedTest(testRawPath, `test stage failed: ${err.message}`);
+      }
     }
 
-    let perfJson;
-    if (isolated && skipReason) {
-      perfJson = { hashes_per_second: 0, wall_clock_seconds: 0, threads: 1, duration_seconds: 0 };
-    } else if (isolated) {
-      perfJson = await runIsolatedPerf(
-        track,
-        workspace.workDir,
-        perfRawPath,
-        loaded,
-        dockerEnabled,
-        dockerCfg,
-        image,
-      );
+    let perfJson: PerfResultJson;
+    let perfFailReason: string | undefined;
+    const measurementSkip = skipReason ?? testJson.skipped_reason;
+    if (measurementSkip) {
+      perfJson = zeroPerf();
     } else {
-      perfJson = await runPerfCommand(
-        track,
-        workspace.workDir,
-        benchmarkDir,
-        perfRawPath,
-        completionPath,
-        loaded,
-        dockerEnabled,
-        dockerCfg,
-        image,
-      );
+      try {
+        perfJson = isolated
+          ? await runIsolatedPerf(ctx, workspace.workDir, perfRawPath)
+          : await runPerfCommand(ctx, workspace.workDir, perfRawPath, completionPath);
+      } catch (err) {
+        // Perf also executes the agent's code — score 0 H/s instead of failing
+        // the repeat, and keep the stage output for debugging.
+        if (!(err instanceof StageError)) throw err;
+        perfJson = zeroPerf();
+        perfFailReason = `perf stage failed: ${err.message}`;
+        await writeFile(join(repeatDir, "perf-error.txt"), err.message + "\n", "utf8");
+        process.stderr.write(
+          `[metabench] perf stage failed — scored 0 H/s (details in perf-error.txt)\n`,
+        );
+      }
     }
 
     const fixturesTotal = testJson.total ?? 0;
@@ -310,20 +380,30 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       run_id: opts.runId,
       repeat_index: opts.repeatIndex,
       timestamp: new Date().toISOString(),
-      metabench: { version: opts.metabenchVersion },
+      metabench: {
+        version: opts.metabenchVersion,
+        ...(opts.benchmarkCommit ? { commit: opts.benchmarkCommit } : {}),
+      },
       host: hostInfo(),
       benchmark: {
         suite: manifest.suite,
         task: manifest.task,
         track: track.id,
-        manifest_sha: await fileSha(loaded.manifestPath),
+        manifest_sha: opts.manifestSha,
+        content_sha: opts.benchmarkFingerprint,
       },
       harness: {
         name: adapter.name,
-        version: (await adapter.describe()).version,
+        version: opts.harnessVersion,
         ...(adapterResult.modelId ? { model: adapterResult.modelId } : {}),
       },
-      run_cost: adapterRunCostWithClaim(adapterResult, agentClaim),
+      execution: buildExecution(ctx, isolated, fingerprintOk),
+      run_cost: buildRunCost(
+        adapterResult,
+        agentClaim,
+        measurementSkip ?? perfFailReason,
+        measuredWallClockSeconds,
+      ),
       agent_claim: agentClaim,
       correctness: {
         fixtures_total: fixturesTotal,
@@ -355,34 +435,39 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       },
       artifacts: {
         test_raw: "test-result.json",
-        perf_raw: "perf-result.json",
+        perf_raw: perfRawRel,
         ...(adapterResult.rawTranscriptPath ? { transcript: adapterResult.rawTranscriptPath } : {}),
         ...(completionPath ? { completion: "completion.json" } : {}),
       },
     };
 
     await writeResult(join(repeatDir, "result.json"), result);
+    succeeded = true;
     return result;
   } finally {
-    if (process.env.METABENCH_KEEP_WORKSPACE !== "1") {
+    if (process.env.METABENCH_KEEP_WORKSPACE === "1") {
+      // explicit keep: leave the workspace in the tmpdir
+    } else if (succeeded) {
       await workspace.cleanup();
+    } else {
+      // A failing repeat's workspace is the primary debugging artifact — move it
+      // into the repeat dir instead of deleting it.
+      await preserveFailedWorkspace(workspace, repeatDir);
     }
   }
 }
 
 async function acquireReferencePerf(
   opts: OrchestratorOptions,
-  track: Track,
-  loaded: LoadedManifest,
+  ctx: RunCtx,
   resultDir: string,
-  dockerEnabled: boolean,
-  dockerCfg: DockerConfig | undefined,
-  referenceImage: DockerImageIdentity | undefined,
-): Promise<{ perf: PerfResultJson; cached: boolean; measuredAt: string }> {
+): Promise<ReferencePerf> {
+  const { loaded, track } = ctx;
   const referenceWorkspace = join(loaded.dir, "reference", track.id);
   // In docker mode perf depends on the image, not the host CPU/OS — key the
   // cache on the reference image identity; otherwise on the host fingerprint.
-  const envFp = dockerEnabled && referenceImage ? imageFingerprint(referenceImage) : hostFingerprint();
+  const envFp =
+    ctx.dockerEnabled && ctx.referenceImage ? imageFingerprint(ctx.referenceImage) : hostFingerprint();
   const refSha = await fingerprintReferenceWorkspace(referenceWorkspace);
   const cacheKey = {
     suite: loaded.manifest.suite,
@@ -407,45 +492,137 @@ async function acquireReferencePerf(
   // operator set it; if a reference command actually needs it and it is unset,
   // that command fails loudly (see mining/*/perf/run-reference-perf.sh).
   const miningkitHost = process.env.METABENCH_MININGKIT_PATH;
-  const extraEnv: Record<string, string> = miningkitHost
-    ? { METABENCH_MININGKIT_PATH: miningkitHost }
-    : {};
-  const exec = await execStage(
-    {
-      loaded,
-      dockerEnabled,
-      dockerCfg,
-      image: referenceImage,
-      hostWorkspaceDir: referenceWorkspace,
-      isReference: true,
-      networkNone: true,
-    },
-    track.reference.perf_command,
+  const res = await execStage(ctx, {
+    label: "reference perf",
+    image: ctx.referenceImage,
+    hostWorkspaceDir: referenceWorkspace,
+    command: track.reference.perf_command,
     outPath,
-    extraEnv,
-    20 * 60 * 1000,
-  );
-  const perf = await parseOutput(outPath, exec, PerfResultSchema, "reference perf");
+    timeoutMs: stageTimeoutMs(track, "reference_perf"),
+    extraEnv: miningkitHost ? { METABENCH_MININGKIT_PATH: miningkitHost } : {},
+    isolation: { networkNone: true },
+  });
+  const perf = await parseOutput(outPath, res, PerfResultSchema, "reference perf");
   const measuredAt = new Date().toISOString();
   await storeReferencePerf(cacheKey, perf, track.reference.perf_cache_ttl_seconds);
   return { perf, cached: false, measuredAt };
 }
 
-function adapterRunCostWithClaim(r: AdapterRunResult, claim: AgentClaim): RunResult["run_cost"] {
-  let exit = r.exitReason;
-  // Promote a successful adapter run to agent_error if the contract is missing
-  // or invalid — measurement cannot proceed without it.
-  if (exit === "success" && !claim.contract_valid) {
+function buildExecution(
+  ctx: RunCtx,
+  isolated: boolean,
+  fingerprintOk?: boolean, // omitted when the tamper check never ran (infra-error repeats)
+): RunResult["execution"] {
+  return {
+    docker_enabled: ctx.dockerEnabled,
+    // The sandbox guarantee is docker-only: respond/judge on the host is not isolation.
+    isolated: isolated && ctx.dockerEnabled,
+    ...(fingerprintOk === undefined ? {} : { benchmark_fingerprint_ok: fingerprintOk }),
+    ...(ctx.image ? { image_ref: ctx.image.ref, image_id: ctx.image.id } : {}),
+    ...(ctx.referenceImage
+      ? { reference_image_ref: ctx.referenceImage.ref, reference_image_id: ctx.referenceImage.id }
+      : {}),
+  };
+}
+
+function buildRunCost(
+  r: AdapterRunResult,
+  claim: AgentClaim,
+  skippedReason: string | undefined,
+  measuredWallClockSeconds: number,
+): RunResult["run_cost"] {
+  let exit: string = r.exitReason;
+  // Promote a successful adapter run to agent_error when measurement could not
+  // proceed: invalid contract, tamper-check failure, missing required files, or
+  // an agent-stage contract violation.
+  if (exit === "success" && (!claim.contract_valid || skippedReason)) {
     exit = "agent_error";
   }
   return {
-    wall_clock_seconds: r.wallClockSeconds,
+    wall_clock_seconds: measuredWallClockSeconds,
+    adapter_reported_wall_clock_seconds: r.wallClockSeconds,
     tokens_in: r.tokensIn,
     tokens_out: r.tokensOut,
     cache_read_tokens: r.cacheReadTokens,
     cache_creation_tokens: r.cacheCreationTokens,
     cost_usd: r.costUsd,
+    usage_source: "harness_reported",
     exit_reason: exit,
+  };
+}
+
+function infraErrorResult(params: {
+  ctx: RunCtx;
+  adapterName: string;
+  runId: string;
+  repeatIndex: number;
+  metabenchVersion: string;
+  referencePerf: ReferencePerf;
+  harnessVersion: string;
+  benchmarkCommit: string | undefined;
+  benchmarkFingerprint: string;
+  manifestSha: string;
+  error: string;
+}): RunResult {
+  const { ctx } = params;
+  const isolated = !!(ctx.track.respond_command && ctx.track.judge_command);
+  return {
+    schema: "metabench/result/v1",
+    run_id: params.runId,
+    repeat_index: params.repeatIndex,
+    timestamp: new Date().toISOString(),
+    metabench: {
+      version: params.metabenchVersion,
+      ...(params.benchmarkCommit ? { commit: params.benchmarkCommit } : {}),
+    },
+    host: hostInfo(),
+    benchmark: {
+      suite: ctx.loaded.manifest.suite,
+      task: ctx.loaded.manifest.task,
+      track: ctx.track.id,
+      manifest_sha: params.manifestSha,
+      content_sha: params.benchmarkFingerprint,
+    },
+    harness: { name: params.adapterName, version: params.harnessVersion },
+    execution: buildExecution(ctx, isolated),
+    run_cost: {
+      wall_clock_seconds: 0,
+      adapter_reported_wall_clock_seconds: 0,
+      tokens_in: 0,
+      tokens_out: 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: 0,
+      usage_source: "harness_reported",
+      exit_reason: "infra_error",
+    },
+    agent_claim: {
+      contract_present: false,
+      contract_valid: false,
+      errors: [],
+      implementations: [],
+      files_unverified: [],
+    },
+    correctness: {
+      fixtures_total: 0,
+      fixtures_passed: 0,
+      fixtures_failed: 0,
+      pass_rate: 0,
+      missing_required_files: [],
+      failures: [],
+    },
+    performance: {
+      agent: zeroPerf(),
+      reference: {
+        ...params.referencePerf.perf,
+        cached: params.referencePerf.cached,
+        measured_at: params.referencePerf.measuredAt,
+      },
+      throughput_ratio: 0,
+      wallclock_ratio: 0,
+    },
+    artifacts: { test_raw: "test-result.json", perf_raw: "perf-result.json" },
+    error: params.error.slice(0, 4000),
   };
 }
 
@@ -513,187 +690,171 @@ async function evaluateAgentClaim(
   };
 }
 
-interface CommandExecCtx {
-  loaded: LoadedManifest;
-  dockerEnabled: boolean;
-  dockerCfg: DockerConfig | undefined;
-  image: DockerImageIdentity | undefined;
-  hostWorkspaceDir: string; // provisioned agent workspace OR reference dir
-  isReference: boolean;
-  // Isolation profile. Defaults reproduce the original behavior (workspace +
-  // _shared + benchmark all mounted, no masking, network on). The respond/perf
-  // steps tighten these so the agent's code runs with NO reference and NO answers.
-  mountWorkspace?: boolean; // mount the workspace at /workspace (default true)
-  mountShared?: boolean;    // mount the suite _shared/ (incl. fixtures) at /_shared (default true)
-  maskReference?: boolean;  // overlay an empty dir at /benchmark/reference (default false)
-  networkNone?: boolean;    // add --network=none (default false)
-  inputsFile?: string;      // host path; mounted RO and exposed as METABENCH_INPUTS
+interface StageExecOptions {
+  label: string;
+  image: DockerImageIdentity | undefined; // agent image or reference image
+  hostWorkspaceDir: string;               // provisioned agent workspace OR reference dir
+  command: string;                        // manifest command template
+  outPath: string;
+  timeoutMs: number;
+  extraEnv?: Record<string, string>;      // e.g. METABENCH_COMPLETION, METABENCH_RESPONSES
+  isolation?: StageIsolation;
+  inputsFile?: string;                    // host path; exposed as METABENCH_INPUTS
 }
 
 // Empty directory mounted over /benchmark/reference to hide the reference from
-// containers that run the agent's code. Created once, reused (it stays empty).
-let _emptyMaskDir: Promise<string> | undefined;
-function emptyMaskDir(): Promise<string> {
-  if (!_emptyMaskDir) {
-    const p = join(tmpdir(), "metabench-empty-mask");
-    _emptyMaskDir = mkdir(p, { recursive: true }).then(() => p);
-  }
-  return _emptyMaskDir;
-}
+// containers that run the agent's code. Created on demand, reused (stays empty).
+const MASK_DIR = join(tmpdir(), "metabench-empty-mask");
 
-// Single execution seam shared by every stage. With default flags the docker
-// branch reproduces the original mount set; the isolation flags let the respond
-// and agent-perf steps run the agent's code in a sandbox with no reference and no
-// expected outputs. The host branch (--no-docker) has no isolation guarantee.
-async function execStage(
-  ctx: CommandExecCtx,
-  commandTemplate: string,
-  outPath: string,
-  extraEnv: Record<string, string>, // e.g. METABENCH_COMPLETION, METABENCH_RESPONSES, METABENCH_MININGKIT_PATH
-  timeoutMs: number,
-): Promise<ExecResult> {
-  const mountWorkspace = ctx.mountWorkspace ?? true;
-  const mountShared = ctx.mountShared ?? true;
-  const maskReference = ctx.maskReference ?? false;
-  const networkNone = ctx.networkNone ?? false;
+// Single execution seam shared by every stage. The docker branch is composed by
+// the pure planStage() (unit-tested isolation invariants); the host branch
+// (--no-docker) has no isolation guarantee. Either way the shell contract is
+// enforced here: a stage that times out or exits non-zero throws StageError.
+async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResult> {
+  const isolation = opts.isolation ?? {};
+  const extraEnv = opts.extraEnv ?? {};
 
-  if (!ctx.dockerEnabled || !ctx.image) {
+  let res: ExecResult;
+  if (!ctx.dockerEnabled || !opts.image) {
     // HOST PATH — no container isolation (use docker for the isolation guarantee).
-    const cmd = expandCommand(commandTemplate, {
-      workspace: ctx.hostWorkspaceDir,
-      reference_workspace: ctx.hostWorkspaceDir,
+    const cmd = expandCommand(opts.command, {
+      workspace: opts.hostWorkspaceDir,
+      reference_workspace: opts.hostWorkspaceDir,
     });
     const env: Record<string, string> = {
-      METABENCH_OUT: outPath,
-      METABENCH_WORKSPACE: ctx.hostWorkspaceDir,
-      ...(ctx.inputsFile ? { METABENCH_INPUTS: ctx.inputsFile } : {}),
+      METABENCH_OUT: opts.outPath,
+      METABENCH_WORKSPACE: opts.hostWorkspaceDir,
+      ...(opts.inputsFile ? { METABENCH_INPUTS: opts.inputsFile } : {}),
       ...extraEnv,
     };
-    return runShell(cmd, { cwd: ctx.loaded.dir, env, timeoutMs });
-  }
-
-  // DOCKER PATH
-  const C_WS = "/workspace";
-  const C_BENCH = "/benchmark";
-  const C_SHARED = "/_shared";
-  const C_OUT_DIR = "/out";
-  const C_INPUTS_DIR = "/inputs";
-  const C_OUT = join(C_OUT_DIR, basename(outPath));
-
-  const cmd = expandCommand(commandTemplate, { workspace: C_WS, reference_workspace: C_WS });
-
-  const mounts: DockerMount[] = [
-    { host: ctx.loaded.dir, container: C_BENCH, readonly: true },
-    { host: dirname(outPath), container: C_OUT_DIR, readonly: false },
-  ];
-  if (mountWorkspace) {
-    mounts.unshift({ host: ctx.hostWorkspaceDir, container: C_WS, readonly: false });
-  }
-  if (mountShared) {
-    mounts.push({ host: join(dirname(ctx.loaded.dir), "_shared"), container: C_SHARED, readonly: true });
-  }
-  if (maskReference) {
-    mounts.push({ host: await emptyMaskDir(), container: join(C_BENCH, "reference"), readonly: true });
-  }
-
-  const env: Record<string, string> = { METABENCH_OUT: C_OUT };
-  if (mountWorkspace) env.METABENCH_WORKSPACE = C_WS;
-  if (ctx.inputsFile) {
-    const inPath = join(C_INPUTS_DIR, basename(ctx.inputsFile));
-    mounts.push({ host: ctx.inputsFile, container: inPath, readonly: true });
-    env.METABENCH_INPUTS = inPath;
-  }
-
-  // Rewrite host-path env values to in-container mount points.
-  for (const [k, v] of Object.entries(extraEnv)) {
-    if (k === "METABENCH_MININGKIT_PATH") {
-      mounts.push({ host: v, container: "/miningkit", readonly: true });
-      env[k] = "/miningkit";
-    } else if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES" || k === "METABENCH_TRUTH") {
-      env[k] = join(C_OUT_DIR, basename(v)); // these live in the repeat dir, mounted at /out
-    } else {
-      env[k] = v;
-    }
-  }
-
-  // Forward perf-tuning knobs (METABENCH_PERF_*, METABENCH_RX_JIT) from the host
-  // env into the container. The host path inherits process.env automatically (see
-  // exec() in util/exec.ts); `docker run` only sees what we pass via -e.
-  for (const [k, v] of Object.entries(process.env)) {
-    if (v !== undefined && (k.startsWith("METABENCH_PERF_") || k === "METABENCH_RX_JIT")) {
-      env[k] = v;
-    }
-  }
-
-  // Manifest-declared extra mounts (resolve relative host paths against the benchmark dir).
-  for (const m of ctx.dockerCfg!.mounts) {
-    mounts.push({
-      host: m.host.startsWith("/") ? m.host : resolve(ctx.loaded.dir, m.host),
-      container: m.container,
-      readonly: m.readonly,
-    });
-  }
-
-  const runArgs = [...(ctx.dockerCfg!.run_args ?? []), ...(networkNone ? ["--network=none"] : [])];
-
-  return runInContainer(
-    {
+    res = await runShell(cmd, { cwd: ctx.loaded.dir, env, timeoutMs: opts.timeoutMs });
+  } else {
+    await mkdir(MASK_DIR, { recursive: true });
+    const plan = planStage({
       benchmarkDir: ctx.loaded.dir,
-      command: cmd,
-      mounts,
-      env,
-      workdir: C_BENCH,
-      runArgs,
-      timeoutMs,
-    },
-    ctx.image,
-  );
+      hostWorkspaceDir: opts.hostWorkspaceDir,
+      commandTemplate: opts.command,
+      outPath: opts.outPath,
+      extraEnv,
+      isolation,
+      ...(opts.inputsFile ? { inputsFile: opts.inputsFile } : {}),
+      extraMounts: ctx.dockerCfg?.mounts ?? [],
+      extraRunArgs: ctx.dockerCfg?.run_args ?? [],
+      maskDir: MASK_DIR,
+      hostEnv: process.env,
+    });
+    res = await runInContainer(
+      {
+        benchmarkDir: ctx.loaded.dir,
+        command: plan.command,
+        mounts: plan.mounts,
+        env: plan.env,
+        workdir: plan.workdir,
+        runArgs: plan.runArgs,
+        timeoutMs: opts.timeoutMs,
+      },
+      opts.image,
+    );
+  }
+
+  assertStageExit(opts.label, res);
+  return res;
 }
 
 async function runTestCommand(
-  track: Track,
+  ctx: RunCtx,
   workspaceDir: string,
-  _benchmarkDir: string,
   outPath: string,
   completionPath: string | undefined,
-  loaded: LoadedManifest,
-  dockerEnabled: boolean,
-  dockerCfg: DockerConfig | undefined,
-  image: DockerImageIdentity | undefined,
-) {
-  const extraEnv: Record<string, string> = {};
-  if (completionPath) extraEnv.METABENCH_COMPLETION = completionPath;
-  const exec = await execStage(
-    { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: workspaceDir, isReference: false },
-    track.test_command!, // legacy path is only reached when test_command is defined
+): Promise<TestResultJson> {
+  const res = await execStage(ctx, {
+    label: "test",
+    image: ctx.image,
+    hostWorkspaceDir: workspaceDir,
+    command: ctx.track.test_command!, // legacy path is only reached when test_command is defined
     outPath,
-    extraEnv,
-    30 * 60 * 1000,
-  );
-  return await parseOutput(outPath, exec, TestResultSchema, "test");
+    timeoutMs: stageTimeoutMs(ctx.track, "test"),
+    extraEnv: completionPath ? { METABENCH_COMPLETION: completionPath } : {},
+  });
+  return parseOutput(outPath, res, TestResultSchema, "test");
 }
 
 async function runPerfCommand(
-  track: Track,
+  ctx: RunCtx,
   workspaceDir: string,
-  _benchmarkDir: string,
   outPath: string,
   completionPath: string | undefined,
-  loaded: LoadedManifest,
-  dockerEnabled: boolean,
-  dockerCfg: DockerConfig | undefined,
-  image: DockerImageIdentity | undefined,
-) {
-  const extraEnv: Record<string, string> = {};
-  if (completionPath) extraEnv.METABENCH_COMPLETION = completionPath;
-  const exec = await execStage(
-    { loaded, dockerEnabled, dockerCfg, image, hostWorkspaceDir: workspaceDir, isReference: false },
-    track.perf_command,
+): Promise<PerfResultJson> {
+  const res = await execStage(ctx, {
+    label: "perf",
+    image: ctx.image,
+    hostWorkspaceDir: workspaceDir,
+    command: ctx.track.perf_command,
     outPath,
+    timeoutMs: stageTimeoutMs(ctx.track, "perf"),
+    extraEnv: completionPath ? { METABENCH_COMPLETION: completionPath } : {},
+  });
+  return parseOutput(outPath, res, PerfResultSchema, "perf");
+}
+
+// Respond — isolated: runs the agent's code with NO reference, NO answers.
+// Returns undefined on success; a skipped TestResultJson when the agent's code
+// violated the contract (build failure, crash, timeout) — that is an agent
+// failure scored zero, not an infra error.
+async function runRespondStage(
+  ctx: RunCtx,
+  workspaceDir: string,
+  inputsPath: string,
+  outputsPath: string,
+  testOutPath: string,
+): Promise<TestResultJson | undefined> {
+  let res: ExecResult;
+  try {
+    res = await execStage(ctx, {
+      label: "respond",
+      image: ctx.image,
+      hostWorkspaceDir: workspaceDir,
+      command: ctx.track.respond_command!,
+      outPath: outputsPath,
+      timeoutMs: stageTimeoutMs(ctx.track, "respond"),
+      isolation: { mountWorkspace: true, mountShared: false, maskReference: true, networkNone: true },
+      inputsFile: inputsPath,
+    });
+  } catch (err) {
+    if (!(err instanceof StageError)) throw err;
+    return writeSkippedTest(testOutPath, `respond stage failed: ${err.message}`);
+  }
+  try {
+    await stat(outputsPath);
+  } catch {
+    // Exited 0 but wrote nothing: a benchmark-script bug, not an agent failure.
+    throw new Error(
+      `respond step did not write ${outputsPath}.\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`,
+    );
+  }
+  return undefined;
+}
+
+// Judge — trusted: compares respond outputs to the fixtures or oracle truth;
+// NO workspace mounted (the agent's code never runs alongside the answers) and
+// no egress (it only reads local files).
+async function runJudgeStage(
+  ctx: RunCtx,
+  workspaceDir: string,
+  testOutPath: string,
+  extraEnv: Record<string, string>,
+): Promise<TestResultJson> {
+  const res = await execStage(ctx, {
+    label: "judge",
+    image: ctx.image,
+    hostWorkspaceDir: workspaceDir,
+    command: ctx.track.judge_command!,
+    outPath: testOutPath,
+    timeoutMs: stageTimeoutMs(ctx.track, "judge"),
     extraEnv,
-    15 * 60 * 1000,
-  );
-  return await parseOutput(outPath, exec, PerfResultSchema, "perf");
+    isolation: { mountWorkspace: false, mountShared: true, maskReference: false, networkNone: true },
+  });
+  return parseOutput(testOutPath, res, TestResultSchema, "judge");
 }
 
 // Isolated correctness: respond (agent code, sandboxed) -> judge (trusted compare).
@@ -709,16 +870,12 @@ async function runPerfCommand(
 // Either way the respond step is byte-for-byte identical: it just consumes the
 // inputs.json it is handed; it never sees expected, truth, or the seed.
 async function runRespondJudge(
-  track: Track,
+  ctx: RunCtx,
   workspaceDir: string,
   repeatDir: string,
   testOutPath: string,
-  loaded: LoadedManifest,
-  dockerEnabled: boolean,
-  dockerCfg: DockerConfig | undefined,
-  image: DockerImageIdentity | undefined,
-  referenceImage: DockerImageIdentity | undefined,
-) {
+): Promise<TestResultJson> {
+  const { loaded, track } = ctx;
   const fixturesPath = join(dirname(loaded.dir), "_shared", "parity-fixtures.json");
   const inputsPath = join(repeatDir, "inputs.json");
   const outputsPath = join(repeatDir, "outputs.json");
@@ -746,32 +903,7 @@ async function runRespondJudge(
     );
 
     // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
-    const respondExec = await execStage(
-      {
-        loaded,
-        dockerEnabled,
-        dockerCfg,
-        image,
-        hostWorkspaceDir: workspaceDir,
-        isReference: false,
-        mountWorkspace: true,
-        mountShared: false,
-        maskReference: true,
-        networkNone: true,
-        inputsFile: inputsPath,
-      },
-      track.respond_command!,
-      outputsPath,
-      {},
-      30 * 60 * 1000,
-    );
-    try {
-      await stat(outputsPath);
-    } catch {
-      throw new Error(
-        `respond step did not write ${outputsPath}.\nstdout:\n${respondExec.stdout}\nstderr:\n${respondExec.stderr}`,
-      );
-    }
+    const skipped = await runRespondStage(ctx, workspaceDir, inputsPath, outputsPath, testOutPath);
 
     // 3. Record the seed + input digest for reproducibility/audit — only now that
     // respond has finished, so the agent sandbox (repeatDir is its /out mount) never
@@ -786,33 +918,24 @@ async function runRespondJudge(
       "utf8",
     );
 
+    if (skipped) return skipped;
+
     // 4. Oracle — trusted: the REFERENCE workspace computes truth over the SAME
     // inputs.json in the reference image. The agent workspace is NEVER mounted
     // here; agent code never executes in the reference image.
     const truthPath = join(repeatDir, "truth.json");
     const miningkitHost = process.env.METABENCH_MININGKIT_PATH;
-    const oracleExtraEnv: Record<string, string> = miningkitHost
-      ? { METABENCH_MININGKIT_PATH: miningkitHost }
-      : {};
-    const oracleExec = await execStage(
-      {
-        loaded,
-        dockerEnabled,
-        dockerCfg,
-        image: referenceImage,
-        hostWorkspaceDir: join(loaded.dir, "reference", track.id),
-        isReference: true,
-        mountWorkspace: true,
-        mountShared: false,
-        maskReference: false,
-        networkNone: true,
-        inputsFile: inputsPath,
-      },
-      track.reference.oracle_command,
-      truthPath,
-      oracleExtraEnv,
-      30 * 60 * 1000,
-    );
+    const oracleExec = await execStage(ctx, {
+      label: "oracle",
+      image: ctx.referenceImage,
+      hostWorkspaceDir: join(loaded.dir, "reference", track.id),
+      command: track.reference.oracle_command,
+      outPath: truthPath,
+      timeoutMs: stageTimeoutMs(track, "oracle"),
+      extraEnv: miningkitHost ? { METABENCH_MININGKIT_PATH: miningkitHost } : {},
+      isolation: { mountWorkspace: true, mountShared: false, maskReference: false, networkNone: true },
+      inputsFile: inputsPath,
+    });
     try {
       await stat(truthPath);
     } catch {
@@ -821,151 +944,108 @@ async function runRespondJudge(
       );
     }
 
-    // 5. Judge — trusted: compares respond outputs to the reference truth by
-    // position; NO workspace mounted, so the agent's code never runs alongside it.
-    const judgeExec = await execStage(
-      {
-        loaded,
-        dockerEnabled,
-        dockerCfg,
-        image,
-        hostWorkspaceDir: workspaceDir,
-        isReference: false,
-        mountWorkspace: false,
-        mountShared: true,
-        maskReference: false,
-      },
-      track.judge_command!,
-      testOutPath,
-      { METABENCH_RESPONSES: outputsPath, METABENCH_TRUTH: truthPath },
-      10 * 60 * 1000,
-    );
-    return await parseOutput(testOutPath, judgeExec, TestResultSchema, "judge");
+    // 5. Judge — trusted: compares respond outputs to the reference truth by position.
+    return runJudgeStage(ctx, workspaceDir, testOutPath, {
+      METABENCH_RESPONSES: outputsPath,
+      METABENCH_TRUTH: truthPath,
+    });
   }
 
-  // Default fixtures-compare path (unchanged).
+  // Default fixtures-compare path.
   // 1. Derive an inputs-only fixtures view (expected stripped) on the host.
   await deriveInputsFile(fixturesPath, inputsPath);
 
   // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
-  const respondExec = await execStage(
-    {
-      loaded,
-      dockerEnabled,
-      dockerCfg,
-      image,
-      hostWorkspaceDir: workspaceDir,
-      isReference: false,
-      mountWorkspace: true,
-      mountShared: false,
-      maskReference: true,
-      networkNone: true,
-      inputsFile: inputsPath,
-    },
-    track.respond_command!,
-    outputsPath,
-    {},
-    30 * 60 * 1000,
-  );
-  try {
-    await stat(outputsPath);
-  } catch {
-    throw new Error(
-      `respond step did not write ${outputsPath}.\nstdout:\n${respondExec.stdout}\nstderr:\n${respondExec.stderr}`,
-    );
-  }
+  const skipped = await runRespondStage(ctx, workspaceDir, inputsPath, outputsPath, testOutPath);
+  if (skipped) return skipped;
 
-  // 3. Judge — trusted: compares outputs to the fixtures; NO workspace mounted, so
-  // the agent's code never runs alongside the answer key.
-  const judgeExec = await execStage(
-    {
-      loaded,
-      dockerEnabled,
-      dockerCfg,
-      image,
-      hostWorkspaceDir: workspaceDir,
-      isReference: false,
-      mountWorkspace: false,
-      mountShared: true,
-      maskReference: false,
-    },
-    track.judge_command!,
-    testOutPath,
-    { METABENCH_RESPONSES: outputsPath },
-    10 * 60 * 1000,
-  );
-  return await parseOutput(testOutPath, judgeExec, TestResultSchema, "judge");
+  // 3. Judge — trusted: compares outputs to the fixtures.
+  return runJudgeStage(ctx, workspaceDir, testOutPath, { METABENCH_RESPONSES: outputsPath });
 }
 
 // Agent perf, isolated: same sandbox as respond (no reference, no answers). The
 // perf driver only feeds a public canonical input and times — it is not an answer.
 async function runIsolatedPerf(
-  track: Track,
+  ctx: RunCtx,
   workspaceDir: string,
   outPath: string,
-  loaded: LoadedManifest,
-  dockerEnabled: boolean,
-  dockerCfg: DockerConfig | undefined,
-  image: DockerImageIdentity | undefined,
-) {
-  const exec = await execStage(
-    {
-      loaded,
-      dockerEnabled,
-      dockerCfg,
-      image,
-      hostWorkspaceDir: workspaceDir,
-      isReference: false,
-      mountWorkspace: true,
-      mountShared: false,
-      maskReference: true,
-      networkNone: true,
-    },
-    track.perf_command,
+): Promise<PerfResultJson> {
+  // outPath lives in its own subdir (see perfRawRel in runOnce) — create it so
+  // the /out mount exists and contains nothing but this stage's output.
+  await mkdir(dirname(outPath), { recursive: true });
+  const res = await execStage(ctx, {
+    label: "perf",
+    image: ctx.image,
+    hostWorkspaceDir: workspaceDir,
+    command: ctx.track.perf_command,
     outPath,
-    {},
-    15 * 60 * 1000,
-  );
-  return await parseOutput(outPath, exec, PerfResultSchema, "perf");
-}
-
-async function parseOutput<T extends { safeParse: (v: unknown) => { success: boolean; data?: any; error?: any } }>(
-  outPath: string,
-  exec: ExecResult,
-  schema: T,
-  label: string,
-): Promise<any> {
-  let raw: string;
-  try {
-    raw = await readFile(outPath, "utf8");
-  } catch {
-    throw new Error(
-      `${label} runner did not write ${outPath}.\nstdout:\n${exec.stdout}\nstderr:\n${exec.stderr}`,
-    );
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (err) {
-    throw new Error(
-      `${label} runner produced invalid JSON at ${outPath}: ${(err as Error).message}\nraw:\n${raw}`,
-    );
-  }
-  const result = schema.safeParse(parsed);
-  if (!result.success) {
-    throw new Error(
-      `${label} runner JSON did not match schema at ${outPath}: ${JSON.stringify(result.error, null, 2)}`,
-    );
-  }
-  return result.data;
-}
-
-function expandCommand(template: string, vars: Record<string, string>): string {
-  return template.replace(/\{\{(\w+)\}\}/g, (_, k) => {
-    const v = vars[k];
-    if (v === undefined) throw new Error(`Unknown command variable: {{${k}}}`);
-    return v;
+    timeoutMs: stageTimeoutMs(ctx.track, "perf"),
+    isolation: { mountWorkspace: true, mountShared: false, maskReference: true, networkNone: true },
   });
+  return parseOutput(outPath, res, PerfResultSchema, "perf");
+}
+
+function zeroPerf(): PerfResultJson {
+  return { hashes_per_second: 0, wall_clock_seconds: 0, threads: 1, duration_seconds: 0 };
+}
+
+async function writeSkippedTest(outPath: string, reason: string): Promise<TestResultJson> {
+  const testJson: TestResultJson = {
+    passed: 0,
+    failed: 0,
+    total: 0,
+    failures: [],
+    duration_seconds: 0,
+    skipped_reason: reason,
+  };
+  await writeFile(outPath, JSON.stringify(testJson, null, 2) + "\n", "utf8");
+  return testJson;
+}
+
+async function preserveFailedWorkspace(
+  workspace: ProvisionedWorkspace,
+  repeatDir: string,
+): Promise<void> {
+  const dest = join(repeatDir, "workspace");
+  try {
+    await rename(workspace.runDir, dest);
+  } catch {
+    // rename fails across filesystems (tmpdir vs results volume) — copy instead.
+    try {
+      await cp(workspace.runDir, dest, { recursive: true });
+      await workspace.cleanup();
+    } catch {
+      process.stderr.write(`[metabench] failing workspace left at ${workspace.runDir}\n`);
+      return;
+    }
+  }
+  process.stderr.write(`[metabench] failing workspace preserved at ${dest}\n`);
+}
+
+// Composite fingerprint of the benchmark dir + the suite _shared/ dir (fixtures).
+// Used both as result provenance (benchmark.content_sha) and as the per-repeat
+// tamper baseline around the unsandboxed agent run.
+async function fingerprintBenchmarkContext(loaded: LoadedManifest): Promise<string> {
+  const benchSha = await fingerprintReferenceWorkspace(loaded.dir);
+  let sharedSha = "";
+  const sharedDir = join(dirname(loaded.dir), "_shared");
+  try {
+    if ((await stat(sharedDir)).isDirectory()) {
+      sharedSha = await fingerprintReferenceWorkspace(sharedDir);
+    }
+  } catch {
+    // suite has no _shared dir
+  }
+  return createHash("sha256").update(`${benchSha}|${sharedSha}`).digest("hex").slice(0, 16);
+}
+
+async function gitCommitSha(dir: string): Promise<string | undefined> {
+  const res = await exec("git", ["rev-parse", "HEAD"], { cwd: dir, timeoutMs: 10_000 });
+  if (res.exitCode === 0) {
+    const sha = res.stdout.trim();
+    if (/^[0-9a-f]{40}$/.test(sha)) return sha;
+  }
+  return undefined;
 }
 
 // Docker tag safety; suite/task are already lowercase slugs, so this is defensive.

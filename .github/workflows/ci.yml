@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install xxd (used by diagnostics/hello test script)
+        run: sudo apt-get update && sudo apt-get install -y xxd
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests (pretest builds)
+        run: npm test
+
+      - name: Validate benchmarks
+        run: node bin/metabench.js validate
+
+  docker-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build
+
+      - name: Run echo harness against examples/sha256-node in Docker
+        run: node bin/metabench.js run --harness echo --benchmark examples/sha256-node --repeat 1 --results-dir ci-results
+
+      - name: Assert summary (pass_rate 1, isolated true)
+        run: |
+          node - <<'EOF'
+          const fs = require("fs");
+          const path = require("path");
+
+          function findSummaries(dir) {
+            const found = [];
+            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+              const p = path.join(dir, entry.name);
+              if (entry.isDirectory()) found.push(...findSummaries(p));
+              else if (entry.isFile() && entry.name === "summary.json") found.push(p);
+            }
+            return found;
+          }
+
+          const root = "ci-results";
+          if (!fs.existsSync(root)) {
+            console.error(`FAIL: results dir not found: ${root}`);
+            process.exit(1);
+          }
+
+          const summaries = findSummaries(root);
+          if (summaries.length !== 1) {
+            console.error(`FAIL: expected exactly 1 summary.json under ${root}, found ${summaries.length}:`);
+            for (const s of summaries) console.error(`  - ${s}`);
+            process.exit(1);
+          }
+
+          const file = summaries[0];
+          const summary = JSON.parse(fs.readFileSync(file, "utf8"));
+
+          const passRate = summary?.correctness?.pass_rate?.mean;
+          const isolated = summary?.execution?.isolated;
+
+          if (passRate !== 1) {
+            console.error(`FAIL: ${file}: correctness.pass_rate.mean === ${JSON.stringify(passRate)}, expected 1`);
+            console.error(JSON.stringify(summary, null, 2));
+            process.exit(1);
+          }
+          if (isolated !== true) {
+            console.error(`FAIL: ${file}: execution.isolated === ${JSON.stringify(isolated)}, expected true`);
+            console.error(JSON.stringify(summary, null, 2));
+            process.exit(1);
+          }
+
+          console.log(`OK: ${file} — pass_rate.mean=1, isolated=true`);
+          EOF

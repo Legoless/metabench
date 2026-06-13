@@ -18,7 +18,12 @@ export interface AdapterBudgets {
 export interface AdapterRunInput {
   prompt: string;
   workspaceDir: string;
-  benchmarkDir: string;
+  // Host path of the benchmark dir — it holds the reference solution, the
+  // judge scripts, and (via the sibling _shared/) the answer fixtures. Provided
+  // ONLY to trusted adapters (HarnessAdapter.trusted); real harnesses must
+  // never receive it, so the agent under test cannot be pointed at the answers
+  // while it solves.
+  benchmarkDir?: string;
   manifest: BenchmarkManifest;
   track: Track;
   budgets: AdapterBudgets;
@@ -46,6 +51,10 @@ export interface AdapterRunResult {
 
 export interface HarnessAdapter {
   readonly name: string;
+  // Trusted adapters receive benchmarkDir in AdapterRunInput (the echo adapter
+  // copies the reference solution from it). Never set this on an adapter that
+  // drives a real agent.
+  readonly trusted?: boolean;
   describe(): Promise<{ version: string }>;
   run(input: AdapterRunInput): Promise<AdapterRunResult>;
 }

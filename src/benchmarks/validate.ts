@@ -23,6 +23,17 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
     return { manifestPath, issues, ok: false };
   }
 
+  // A prompt without the completion-contract section is only discovered after a
+  // fully paid harness run (the run is demoted to agent_error when no contract
+  // is emitted) — catch it at validate time instead.
+  if (!loaded.prompt.includes("metabench/completion/v1")) {
+    issues.push({
+      level: "warning",
+      message:
+        "prompt does not mention the metabench/completion/v1 contract — real harness runs will be marked agent_error after full token spend",
+    });
+  }
+
   if (loaded.manifest.test_prompt_file) {
     const testPromptPath = join(loaded.dir, loaded.manifest.test_prompt_file);
     if (!(await isFile(testPromptPath))) {
@@ -50,6 +61,7 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
       track.judge_command,
       track.perf_command,
       track.reference.perf_command,
+      track.reference.oracle_command,
     ]
       .filter((c): c is string => !!c)
       .map(expanded);

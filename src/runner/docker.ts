@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { exec, type ExecResult } from "../util/exec.js";
 import type { DockerMount } from "../benchmarks/manifest.js";
@@ -75,9 +76,15 @@ export async function runInContainer(
   req: DockerRunRequest,
   image: DockerImageIdentity,
 ): Promise<ExecResult> {
+  // Unique name so a timed-out stage can be reaped: the timeout SIGKILLs only
+  // the docker CLI client, and --rm cleanup is daemon-side — it never fires for
+  // a container whose process keeps running.
+  const name = `metabench-${randomBytes(6).toString("hex")}`;
   const argv = [
     "run",
     "--rm",
+    "--name",
+    name,
     ...req.mounts.flatMap((m) => ["-v", `${m.host}:${m.container}${m.readonly ? ":ro" : ""}`]),
     ...Object.entries(req.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
     ...(req.workdir ? ["-w", req.workdir] : []),
@@ -87,5 +94,10 @@ export async function runInContainer(
     "-c",
     req.command,
   ];
-  return exec("docker", argv, { cwd: req.benchmarkDir, timeoutMs: req.timeoutMs });
+  const result = await exec("docker", argv, { cwd: req.benchmarkDir, timeoutMs: req.timeoutMs });
+  if (result.timedOut) {
+    // Best-effort reap; the container may have already exited and auto-removed.
+    await exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 });
+  }
+  return result;
 }

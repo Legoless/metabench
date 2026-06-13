@@ -33,6 +33,19 @@ const DockerConfigSchema = z.object({
   reference_target: z.string().min(1).optional(),
 });
 
+// Optional per-stage timeout overrides (seconds). Absent keys keep the
+// framework defaults in src/runner/stage.ts (STAGE_TIMEOUTS_MS).
+const StageTimeoutsSchema = z
+  .object({
+    test: z.number().positive(),
+    respond: z.number().positive(),
+    judge: z.number().positive(),
+    oracle: z.number().positive(),
+    perf: z.number().positive(),
+    reference_perf: z.number().positive(),
+  })
+  .partial();
+
 const TrackSchema = z
   .object({
     id: z.string().min(1),
@@ -56,6 +69,7 @@ const TrackSchema = z
     perf_command: z.string().min(1),
     reference: ReferenceSchema,
     docker: DockerConfigSchema.optional(),
+    timeouts_seconds: StageTimeoutsSchema.optional(),
   })
   .refine((t) => !!t.test_command || (!!t.respond_command && !!t.judge_command), {
     message: "track must define either test_command or both respond_command and judge_command",

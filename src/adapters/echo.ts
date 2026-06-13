@@ -11,6 +11,9 @@ import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "./types.
  */
 export class EchoAdapter implements HarnessAdapter {
   readonly name = "echo";
+  // Needs benchmarkDir to copy the reference solution — safe because no agent
+  // code runs in this adapter.
+  readonly trusted = true;
 
   async describe(): Promise<{ version: string }> {
     return { version: "0.1.0" };
@@ -18,6 +21,9 @@ export class EchoAdapter implements HarnessAdapter {
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
     const start = process.hrtime.bigint();
+    if (!input.benchmarkDir) {
+      throw new Error("echo adapter requires benchmarkDir (only provided to trusted adapters)");
+    }
     const solutionDir = join(input.benchmarkDir, "reference", input.track.id, "solution");
     await assertDir(solutionDir, `echo adapter requires ${solutionDir}`);
 

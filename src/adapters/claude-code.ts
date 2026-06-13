@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { createWriteStream } from "node:fs";
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { exec } from "../util/exec.js";
 import { parseCompletionFromText } from "./completion.js";
 import type { AdapterRunInput, AdapterRunResult, ExitReason, HarnessAdapter } from "./types.js";
 
@@ -20,14 +21,23 @@ interface UsageBlock {
 
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly name = "claude-code";
+  private version: string | undefined;
   constructor(private readonly opts: ClaudeCodeAdapterOptions = {}) {}
 
+  private bin(): string {
+    return this.opts.binPath ?? process.env.METABENCH_CLAUDE_BIN ?? "claude";
+  }
+
   async describe(): Promise<{ version: string }> {
-    return { version: "claude-code-cli" };
+    if (this.version) return { version: this.version };
+    const res = await exec(this.bin(), ["--version"], { timeoutMs: 15_000 });
+    const v = res.exitCode === 0 ? res.stdout.trim().split("\n")[0]!.trim() : "";
+    this.version = v.length > 0 ? v : "claude-code-cli (version unknown)";
+    return { version: this.version };
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
-    const bin = this.opts.binPath ?? process.env.METABENCH_CLAUDE_BIN ?? "claude";
+    const bin = this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CLAUDE_MODEL;
     const args = [
       "-p",

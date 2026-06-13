@@ -1,7 +1,150 @@
-# CLAUDE.md
+> Maintenance note: `AGENTS.md` and `CLAUDE.md` must stay 1:1 copies of each other. When editing either file, update the other with the exact same change.
 
-Project instructions for this repo live in **AGENTS.md** — the single source of
-truth. It is imported below so Claude Code loads it automatically. Make edits in
-`AGENTS.md`, not here, so the two never drift.
+# metabench — agent guidance
 
-@AGENTS.md
+Benchmark framework for AI agent harnesses and models. Runs a harness against a coding task, captures cost (wall-clock, tokens, dollars), then independently validates correctness (parity fixtures) and performance (vs reference impl).
+
+## Layout
+
+- `src/` — TypeScript source. Compiled to `dist/` via `npm run build`.
+  - `cli.ts` — commander entry, `metabench run|list|report`
+  - `runner/orchestrator.ts` — the pipeline
+  - `runner/stage.ts` — pure, side-effect-free stage planning (mounts, env,
+    isolation profiles) + shell-contract enforcement (`StageError`, per-stage
+    timeouts)
+  - `adapters/` — pluggable harness adapters (interface in `types.ts`)
+  - `benchmarks/` — manifest schema + discovery
+  - `results/` — result schemas, writers, aggregation
+  - `util/` — exec, env, fs helpers
+- `benchmarks/` — pluggable benchmark folders. **Not import paths** — invoked via shell contract only.
+- `results/` — per-run output, gitignored.
+- `bin/metabench.js` — thin shim that loads `dist/cli.js`.
+
+## Shell contracts
+
+Test and perf scripts under each benchmark write JSON to `$METABENCH_OUT`. Exit
+code 0 = ran cleanly; non-zero or a timeout = contract violation, **enforced**
+(`StageError` in `src/runner/stage.ts`). Stages that run the agent's code fail
+as agent failures (`exit_reason` "agent_error"): respond/legacy test score
+correctness zero (`skipped_reason` on the test JSON); agent perf scores 0 H/s
+(`perf-error.txt`) with correctness untouched. Judge or oracle failing is an
+**infra error**: the repeat records `exit_reason` "infra_error" (message in
+`error.json`, its workspace preserved at `<repeatDir>/workspace`) and the run
+continues — `summary.json` is still written (infra repeats are excluded from
+its stat blocks; see `scored_repeats`), and the CLI exits 1 only when every
+repeat infra-failed. Reference perf runs once **before** the repeats, so its
+failure aborts the run with no `summary.json`.
+
+- Test JSON: `{passed, failed, total, failures: [{name, expected, actual}], duration_seconds}`
+- Perf JSON: `{hashes_per_second, wall_clock_seconds, threads, duration_seconds, samples?: number[]}`
+
+By default these scripts run **inside a per-benchmark Docker container** built
+from the benchmark's `Dockerfile` — use **any** base image (`swift:6.1-jammy`
+for Swift, `node:22-slim`, `ruby:3.3-slim`, `python:3.12-slim`, …). The image is
+chosen by a `docker` block on the manifest **or per-track**
+(`track.docker ?? manifest.docker`), so one benchmark can run different tracks on
+different toolchains. The workspace is mounted at `/workspace`, the benchmark dir
+at `/benchmark`, the suite `_shared/` at `/_shared`, and `$METABENCH_OUT` under
+`/out`. The contract itself is unchanged. Per-stage timeouts default in
+`src/runner/stage.ts` (`STAGE_TIMEOUTS_MS`); a track can override any via the
+optional `timeouts_seconds` manifest field. Timed-out containers are reaped
+(`docker rm -f` on the run's unique `--name`). Results carry provenance:
+`execution` (`docker_enabled`, `isolated`, image refs/ids),
+`benchmark.content_sha`, `metabench.commit`; `run_cost.wall_clock_seconds` is
+orchestrator-measured around `adapter.run`, while token/cost figures remain
+`usage_source: "harness_reported"`. `--no-docker` (or
+`"docker": {"enabled": false}` in a manifest) runs on the host, prints a loud
+warning, and is flagged in results (`execution.docker_enabled=false`). The
+reference-perf cache key uses the container image identity in docker mode instead
+of the host fingerprint. Mining references additionally need MiningKit on the
+host — set `METABENCH_MININGKIT_PATH` (no default is baked in); in docker mode it
+is mounted read-only at `/miningkit`.
+
+`benchmarks/examples/` (`sha256-node`, `sha256-ruby`, `sha256-python`) are
+minimal templates for non-Swift benchmarks: each brings its own image and the
+agent's `build.sh` just emits an executable `solve` (a shebang wrapper for
+interpreted languages) — the same `build.sh → solve` contract the Swift/C++
+benchmarks use.
+
+## Isolation (anti-cheat)
+
+The agent's code must never run in a context that holds the answers. Docker
+benchmarks split correctness into two steps so a `solve` cannot read or proxy the
+reference or the fixtures:
+
+- **respond** (`respond_command`) — runs the agent's code in a sandbox: the
+  workspace and an **inputs-only** fixtures view (`$METABENCH_INPUTS`, every
+  `expected_*` stripped) are mounted, but `/_shared` is **not**,
+  `/benchmark/reference` is masked empty, and the container gets `--network=none`.
+  It writes raw outputs to `$METABENCH_OUT`.
+- **judge** (`judge_command`) — a trusted step with the fixtures (`/_shared`) and
+  the respond outputs (`$METABENCH_RESPONSES`) but **no workspace**, also under
+  `--network=none` (so is the oracle stage); it compares byte-for-byte and writes
+  the test-result JSON.
+
+Agent perf runs in the same sandbox; the **reference** perf runs in a separate
+image where the agent's code never executes. If a benchmark bakes a reference into
+its `Dockerfile`, make it multi-stage and set `docker.target` (agent stage, no
+reference) + `docker.reference_target` (reference stage) — see
+`mining/randomx-open`. A legacy single `test_command` is still supported but runs
+the agent's code alongside the answers, so only use it where no answer is present.
+`--no-docker` does **not** sandbox — the guarantee is docker-only.
+
+The **harness phase** is a separate trust boundary: the harness/agent itself runs
+unsandboxed on the host. Mitigations: `benchmarkDir` is passed only to trusted
+adapters (`echo`; `claude-code` never receives it), and a tamper check
+fingerprints the benchmark dir + suite `_shared/` around `adapter.run` — a
+mismatch skips grading (scored zero, `exit_reason` "agent_error",
+`execution.benchmark_fingerprint_ok=false`). Remaining gap: a host-run agent that
+finds the repo path can still **read** the answers; running the harness in a
+container is the eventual fix.
+
+An **optional** `reference.oracle_command` turns the trusted reference into the
+oracle. When set, the judge no longer compares against committed `expected_hex`;
+instead the reference `MetabenchHarness` runs in the reference image (agent code
+absent) over **SEEDED, per-run-random** inputs — the curated edge vectors are
+preserved and fuzz vectors of varied lengths are appended, all derived from a
+per-repeat seed — to produce `truth.json`, which the judge compares against the
+agent's outputs by position. This defeats hardcoded constants, precomputed
+input→output lookup tables, and memorized canonical vectors, since the agent
+cannot predict the inputs. `METABENCH_FUZZ_VECTORS` (default 16) controls the
+fuzz count per group, and the seed + `inputs_sha256` are recorded per repeat in
+`inputs-seed.json`. Tracks without `oracle_command` keep the byte-for-byte
+fixtures-compare path unchanged.
+
+`mining/randomx` uses the MiningKit Swift reference as its oracle, while
+`coingen/cn0`+`coingen/cn1` also use `reference.oracle_command` with the canonical
+C++ Monero CryptoNight prebaked at `/opt/cnref` (build-self-verified against the
+XMRig cn/0+cn/1 vectors, so no MiningKit is needed) as the oracle, graded by
+`(algorithm, name)`. `mining/randomx-open` likewise sets `oracle_command`, reusing
+its frozen `respond.py` driver against the canonical tevador/RandomX C++ responder
+prebaked at `/opt/rxref/rx_ref_solve`.
+
+New benchmarks should use `respond_command` + `judge_command`. **Every** benchmark
+now follows this model — `examples/*`, `mining/randomx-open`, `mining/randomx`, and
+`coingen/cn0`+`coingen/cn1` — so **nothing runs on the host**: the agent's code
+always executes in a sandboxed container with no reference and no answer key.
+
+## Build and run
+
+```
+npm install
+npm run build
+./bin/metabench run --harness echo --benchmark coingen/cn1
+```
+
+## Constraints
+
+- Benchmarks must not import from `src/` — only shell-out contract.
+- Adapters must populate `AdapterRunResult` fully; the runner does file-diffing itself.
+- New benchmarks: drop a folder under `benchmarks/<suite>/<task>/` with manifest. No core changes.
+- Swift solutions must be Linux-portable: tests/perf run on `swift:6.1-jammy`
+  (aarch64) in a container. Guard platform-specific modules/APIs with
+  `#if canImport(Glibc)` / `#if canImport(Darwin)` (e.g. `fesetround` via
+  `<fenv.h>`, any `Darwin`/`simd` import). `platforms: [.macOS(.v13)]` in
+  `Package.swift` does not prevent the Linux build.
+- The workspace ignore-list (build artifacts skipped when provisioning/diffing a
+  workspace and when fingerprinting a reference) is centralized in
+  `src/runner/ignore.ts` (`DEFAULT_WORKSPACE_IGNORE`) and spans ecosystems
+  (`.build`, `.swiftpm`, `node_modules`, `target`, `__pycache__`, `.venv`,
+  `.bundle`, …). Add a basename there if your toolchain emits a new artifact dir.
