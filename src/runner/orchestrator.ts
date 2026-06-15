@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { cp, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
@@ -52,6 +52,7 @@ import {
   type ProvisionedWorkspace,
   type WorkspaceDiff,
 } from "./workspace.js";
+import { materializeRepo, type MaterializedRepo } from "./repo.js";
 import { deriveInputsFile } from "./inputs.js";
 import { generateInputs } from "./generate-inputs.js";
 
@@ -157,58 +158,99 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // where the agent's code never executes.
   const referencePerf = await acquireReferencePerf(opts, ctx, resultDir);
 
+  // Materialize the optional workspace git repo ONCE on the host (clone +
+  // checkout + history erasure), then hand the same checkout to every repeat —
+  // cloning per repeat would re-hit the network and redo history erasure for no
+  // benefit. Each repeat still gets an independent copy (see provisionWorkspace).
+  // repoCacheDir is assigned INSIDE the try so the finally also reaps a clone that
+  // failed partway through materialization (it would otherwise orphan a tmpdir).
+  let materializedRepo: MaterializedRepo | undefined;
+  let repoCacheDir: string | undefined;
   const runs: RunResult[] = [];
-  for (let i = 0; i < opts.repeat; i++) {
-    const repeatDir = join(resultDir, String(i));
-    await mkdir(repeatDir, { recursive: true });
-    try {
-      const result = await runOnce({
-        ctx,
-        adapter,
-        runId,
-        repeatIndex: i,
-        repeatDir,
-        metabenchVersion: opts.metabenchVersion,
-        referencePerf,
-        harnessVersion,
-        benchmarkCommit,
-        benchmarkFingerprint,
-        manifestSha,
+  try {
+    if (track.workspace_repo) {
+      repoCacheDir = join(tmpdir(), `metabench-${runId}-repo-src`);
+      if (track.workspace_repo.history === "keep") {
+        process.stderr.write(
+          "[metabench] WARNING: workspace_repo.history=keep — full git history is exposed to the " +
+            "agent, which can mine prior commits for the answer; this defeats the anti-cheat " +
+            'guarantee. Results are flagged execution.workspace_repo.history="keep".\n',
+        );
+      }
+      materializedRepo = await materializeRepo({
+        source: track.workspace_repo.source,
+        ...(track.workspace_repo.ref ? { ref: track.workspace_repo.ref } : {}),
+        history: track.workspace_repo.history,
+        destDir: repoCacheDir,
+        benchmarkDir: loaded.dir,
       });
-      runs.push(result);
       process.stderr.write(
-        `[metabench] repeat ${i + 1}/${opts.repeat}: ` +
-          `correctness=${(result.correctness.pass_rate * 100).toFixed(1)}% ` +
-          `cost=$${result.run_cost.cost_usd.toFixed(4)} ` +
-          `throughput_ratio=${result.performance.throughput_ratio.toFixed(3)}\n`,
+        `[metabench] workspace_repo materialized: ${materializedRepo.resolvedSource}` +
+          `${materializedRepo.ref ? `@${materializedRepo.ref}` : ""} -> ` +
+          `${materializedRepo.resolvedCommit.slice(0, 12)} (history=${materializedRepo.history})\n`,
       );
-    } catch (err) {
-      // An infra error in one repeat must not discard the others: record a
-      // degenerate result and keep going. Completed repeats stay aggregatable.
-      const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
-      await writeFile(
-        join(repeatDir, "error.json"),
-        JSON.stringify({ error: message }, null, 2) + "\n",
-        "utf8",
-      );
-      const result = infraErrorResult({
-        ctx,
-        adapterName: adapter.name,
-        runId,
-        repeatIndex: i,
-        metabenchVersion: opts.metabenchVersion,
-        referencePerf,
-        harnessVersion,
-        benchmarkCommit,
-        benchmarkFingerprint,
-        manifestSha,
-        error: message,
-      });
-      await writeResult(join(repeatDir, "result.json"), result);
-      runs.push(result);
-      process.stderr.write(
-        `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}\n`,
-      );
+    }
+
+    for (let i = 0; i < opts.repeat; i++) {
+      const repeatDir = join(resultDir, String(i));
+      await mkdir(repeatDir, { recursive: true });
+      try {
+        const result = await runOnce({
+          ctx,
+          adapter,
+          runId,
+          repeatIndex: i,
+          repeatDir,
+          metabenchVersion: opts.metabenchVersion,
+          referencePerf,
+          harnessVersion,
+          benchmarkCommit,
+          benchmarkFingerprint,
+          manifestSha,
+          materializedRepo,
+        });
+        runs.push(result);
+        process.stderr.write(
+          `[metabench] repeat ${i + 1}/${opts.repeat}: ` +
+            `correctness=${(result.correctness.pass_rate * 100).toFixed(1)}% ` +
+            `cost=$${result.run_cost.cost_usd.toFixed(4)} ` +
+            `throughput_ratio=${result.performance.throughput_ratio.toFixed(3)}\n`,
+        );
+      } catch (err) {
+        // An infra error in one repeat must not discard the others: record a
+        // degenerate result and keep going. Completed repeats stay aggregatable.
+        const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+        await writeFile(
+          join(repeatDir, "error.json"),
+          JSON.stringify({ error: message }, null, 2) + "\n",
+          "utf8",
+        );
+        const result = infraErrorResult({
+          ctx,
+          adapterName: adapter.name,
+          runId,
+          repeatIndex: i,
+          metabenchVersion: opts.metabenchVersion,
+          referencePerf,
+          harnessVersion,
+          benchmarkCommit,
+          benchmarkFingerprint,
+          manifestSha,
+          materializedRepo,
+          error: message,
+        });
+        await writeResult(join(repeatDir, "result.json"), result);
+        runs.push(result);
+        process.stderr.write(
+          `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}\n`,
+        );
+      }
+    }
+  } finally {
+    // Drop the shared repo checkout once every repeat has copied from it (kept
+    // for debugging when the workspace is explicitly retained).
+    if (repoCacheDir && process.env.METABENCH_KEEP_WORKSPACE !== "1") {
+      await rm(repoCacheDir, { recursive: true, force: true });
     }
   }
 
@@ -234,6 +276,7 @@ interface RunOnceOptions {
   benchmarkCommit: string | undefined;
   benchmarkFingerprint: string;
   manifestSha: string;
+  materializedRepo: MaterializedRepo | undefined;
 }
 
 async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
@@ -242,7 +285,12 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
   const { manifest, prompt } = loaded;
 
   const workspace = await provisionWorkspace(
-    join(loaded.dir, track.workspace_template),
+    {
+      ...(opts.materializedRepo ? { repoDir: opts.materializedRepo.dir } : {}),
+      ...(track.workspace_template
+        ? { templateDir: join(loaded.dir, track.workspace_template) }
+        : {}),
+    },
     `${opts.runId}-${opts.repeatIndex}`,
   );
 
@@ -390,14 +438,14 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         task: manifest.task,
         track: track.id,
         manifest_sha: opts.manifestSha,
-        content_sha: opts.benchmarkFingerprint,
+        content_sha: contentSha(opts.benchmarkFingerprint, opts.materializedRepo),
       },
       harness: {
         name: adapter.name,
         version: opts.harnessVersion,
         ...(adapterResult.modelId ? { model: adapterResult.modelId } : {}),
       },
-      execution: buildExecution(ctx, isolated, fingerprintOk),
+      execution: buildExecution(ctx, isolated, fingerprintOk, opts.materializedRepo),
       run_cost: buildRunCost(
         adapterResult,
         agentClaim,
@@ -508,10 +556,25 @@ async function acquireReferencePerf(
   return { perf, cached: false, measuredAt };
 }
 
+// benchmark.content_sha must change whenever the agent's starting workspace
+// changes. For a static workspace_template the fingerprint of the benchmark dir
+// covers it, but a workspace_repo base lives in an external checkout outside that
+// dir — so fold the resolved commit in. (The tamper baseline stays the pure dir
+// fingerprint; the repo is external and not part of the benchmark dir integrity
+// check.)
+function contentSha(benchmarkFingerprint: string, repo: MaterializedRepo | undefined): string {
+  if (!repo) return benchmarkFingerprint;
+  return createHash("sha256")
+    .update(`${benchmarkFingerprint}|${repo.resolvedCommit}`)
+    .digest("hex")
+    .slice(0, 16);
+}
+
 function buildExecution(
   ctx: RunCtx,
   isolated: boolean,
   fingerprintOk?: boolean, // omitted when the tamper check never ran (infra-error repeats)
+  repo?: MaterializedRepo,
 ): RunResult["execution"] {
   return {
     docker_enabled: ctx.dockerEnabled,
@@ -521,6 +584,17 @@ function buildExecution(
     ...(ctx.image ? { image_ref: ctx.image.ref, image_id: ctx.image.id } : {}),
     ...(ctx.referenceImage
       ? { reference_image_ref: ctx.referenceImage.ref, reference_image_id: ctx.referenceImage.id }
+      : {}),
+    ...(repo
+      ? {
+          workspace_repo: {
+            source: repo.source,
+            ...(repo.ref ? { ref: repo.ref } : {}),
+            resolved_commit: repo.resolvedCommit,
+            history: repo.history,
+            remote: repo.remote,
+          },
+        }
       : {}),
   };
 }
@@ -562,6 +636,7 @@ function infraErrorResult(params: {
   benchmarkCommit: string | undefined;
   benchmarkFingerprint: string;
   manifestSha: string;
+  materializedRepo: MaterializedRepo | undefined;
   error: string;
 }): RunResult {
   const { ctx } = params;
@@ -581,10 +656,10 @@ function infraErrorResult(params: {
       task: ctx.loaded.manifest.task,
       track: ctx.track.id,
       manifest_sha: params.manifestSha,
-      content_sha: params.benchmarkFingerprint,
+      content_sha: contentSha(params.benchmarkFingerprint, params.materializedRepo),
     },
     harness: { name: params.adapterName, version: params.harnessVersion },
-    execution: buildExecution(ctx, isolated),
+    execution: buildExecution(ctx, isolated, undefined, params.materializedRepo),
     run_cost: {
       wall_clock_seconds: 0,
       adapter_reported_wall_clock_seconds: 0,

@@ -10,20 +10,43 @@ export interface ProvisionedWorkspace {
   cleanup: () => Promise<void>;
 }
 
+// Layers that compose the agent's starting workspace. `repoDir` (a materialized
+// git checkout) is the BASE; `templateDir` is copied ON TOP, so template files
+// override repo files of the same path. At least one must be set.
+export interface ProvisionSources {
+  repoDir?: string;
+  templateDir?: string;
+}
+
 export async function provisionWorkspace(
-  templateDir: string,
+  sources: ProvisionSources,
   runId: string,
 ): Promise<ProvisionedWorkspace> {
   const runDir = join(tmpdir(), `metabench-${runId}`);
   const workDir = join(runDir, "work");
   await mkdir(workDir, { recursive: true });
-  await cp(resolve(templateDir), workDir, {
-    recursive: true,
-    filter: (src) => {
-      const base = src.split("/").pop() ?? "";
-      return !shouldIgnore(base);
-    },
-  });
+
+  if (sources.repoDir) {
+    // Copy the materialized checkout VERBATIM — every tracked file plus the
+    // top-level .git as the history policy left it (present for squash/keep,
+    // already removed for strip). The build-artifact ignore list is deliberately
+    // NOT applied here: a fresh git checkout contains only tracked files (no
+    // generated artifacts), so filtering could only ever drop tracked content —
+    // giving the agent less than the committed tree and leaving squash/keep with
+    // a dirty `git status`. snapshotDirectory/diffWorkspace still ignore .git and
+    // build dirs, so the workspace diff is unaffected. The filter still applies
+    // to the template overlay below, which is a raw dir that may carry untracked
+    // junk.
+    await cp(resolve(sources.repoDir), workDir, { recursive: true });
+  }
+
+  if (sources.templateDir) {
+    await cp(resolve(sources.templateDir), workDir, {
+      recursive: true,
+      filter: (src) => !shouldIgnore(src.split("/").pop() ?? ""),
+    });
+  }
+
   return {
     workDir,
     runDir,

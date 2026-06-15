@@ -1,6 +1,7 @@
 import { access, constants, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join, resolve } from "node:path";
 import { findTrack, loadManifest } from "./manifest.js";
+import { isRemoteUrl } from "../runner/repo.js";
 
 export interface ValidationIssue {
   level: "error" | "warning";
@@ -44,9 +45,40 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
   for (const track of loaded.manifest.tracks) {
     if (track.enabled === false) continue;
 
-    const workspace = join(loaded.dir, track.workspace_template);
-    if (!(await isDir(workspace))) {
-      issues.push({ level: "error", message: `track ${track.id}: workspace_template missing: ${workspace}` });
+    if (track.workspace_template) {
+      const workspace = join(loaded.dir, track.workspace_template);
+      if (!(await isDir(workspace))) {
+        issues.push({ level: "error", message: `track ${track.id}: workspace_template missing: ${workspace}` });
+      }
+    } else if (!track.workspace_repo) {
+      // The schema .refine() already guarantees one is present; defensive only.
+      issues.push({ level: "error", message: `track ${track.id}: must define workspace_template or workspace_repo` });
+    }
+
+    if (track.workspace_repo) {
+      const repo = track.workspace_repo;
+      if (!repo.ref) {
+        issues.push({
+          level: "warning",
+          message: `track ${track.id}: workspace_repo.ref is unset — runs use the source's default-branch HEAD and are not reproducible; pin a commit or tag`,
+        });
+      }
+      if (repo.history === "keep") {
+        issues.push({
+          level: "warning",
+          message: `track ${track.id}: workspace_repo.history="keep" exposes full git history to the agent (defeats anti-cheat) — use "strip" or "squash"`,
+        });
+      }
+      // Best-effort existence check for a local source; remote URLs are skipped.
+      if (!isRemoteUrl(repo.source)) {
+        const abs = isAbsolute(repo.source) ? repo.source : resolve(loaded.dir, repo.source);
+        if (!(await isDir(abs)) && !(await isFile(abs))) {
+          issues.push({
+            level: "warning",
+            message: `track ${track.id}: workspace_repo.source local path not found (may be provisioned externally): ${repo.source}`,
+          });
+        }
+      }
     }
 
     const referenceDir = join(loaded.dir, "reference", track.id);

@@ -12,6 +12,31 @@ const ReferenceSchema = z.object({
   oracle_command: z.string().min(1).optional(),
 });
 
+// OPTIONAL: source the agent's workspace from a git repo instead of (or layered
+// under) a static workspace_template. The runner clones it on the host BEFORE the
+// agent runs, materializes `ref`, and erases history per `history` so the agent
+// gets full code access but cannot mine prior commits for the answer. The repo is
+// the BASE layer; workspace_template (when also set) is copied ON TOP (overlay
+// wins on conflict), so a benchmark can drop task files / a failing test over a
+// real codebase.
+const WorkspaceRepoSchema = z.object({
+  // Git URL (https://, git://, ssh://, or scp-like git@host:path) or a local path.
+  // A relative local path resolves against the benchmark directory.
+  source: z.string().min(1),
+  // Branch, tag, or commit to materialize. Pin a commit or tag for
+  // reproducibility; omitting it uses the source's default-branch HEAD (which can
+  // move between runs).
+  ref: z.string().min(1).optional(),
+  // How prior git history is erased before the agent sees the workspace:
+  //   "strip"  (default) — remove .git entirely; the agent gets files only.
+  //   "squash"           — re-init a fresh repo with a single commit (git stays
+  //                        usable, but prior commits/remotes/tags are gone).
+  //   "keep"             — leave full history intact (escape hatch; defeats the
+  //                        anti-cheat guarantee, warned loudly and flagged in
+  //                        results as execution.workspace_repo.history="keep").
+  history: z.enum(["strip", "squash", "keep"]).default("strip"),
+});
+
 const DockerMountSchema = z.object({
   host: z.string().min(1),       // host path; relative resolved against the benchmark dir
   container: z.string().min(1),  // absolute in-container path
@@ -55,7 +80,11 @@ const TrackSchema = z
     // Omitting it leaves randomx and all other benchmarks unaffected.
     algorithm: z.string().min(1).optional(),
     enabled: z.boolean().default(true),
-    workspace_template: z.string().min(1),
+    // The agent's starting workspace. Define a static template dir, a git repo
+    // (workspace_repo) to clone with history erased, or both (repo is the base,
+    // template overlays on top). At least one is required — enforced by .refine().
+    workspace_template: z.string().min(1).optional(),
+    workspace_repo: WorkspaceRepoSchema.optional(),
     agent_must_produce: z.array(z.string().min(1)).min(1),
     // Correctness is defined EITHER by a single `test_command` (legacy: runs the
     // agent's code and judges it in one step — only safe when the answers are
@@ -70,6 +99,9 @@ const TrackSchema = z
     reference: ReferenceSchema,
     docker: DockerConfigSchema.optional(),
     timeouts_seconds: StageTimeoutsSchema.optional(),
+  })
+  .refine((t) => !!t.workspace_template || !!t.workspace_repo, {
+    message: "track must define workspace_template, workspace_repo, or both",
   })
   .refine((t) => !!t.test_command || (!!t.respond_command && !!t.judge_command), {
     message: "track must define either test_command or both respond_command and judge_command",
@@ -103,6 +135,7 @@ export const BenchmarkManifestSchema = z.object({
 
 export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
 export type Track = z.infer<typeof TrackSchema>;
+export type WorkspaceRepo = z.infer<typeof WorkspaceRepoSchema>;
 export type DockerConfig = z.infer<typeof DockerConfigSchema>;
 export type DockerMount = z.infer<typeof DockerMountSchema>;
 

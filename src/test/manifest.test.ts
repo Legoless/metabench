@@ -151,6 +151,78 @@ test("timeouts_seconds rejects negative and zero values", async () => {
   );
 });
 
+test("workspace_repo loads and defaults history to strip", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        tracks: [
+          makeTrack({
+            workspace_repo: { source: "https://example.com/acme/widget.git", ref: "v1.4.0" },
+          }),
+        ],
+      }),
+    ),
+  );
+  const loaded = await loadManifest(manifestPath);
+  const track = loaded.manifest.tracks[0]!;
+  assert.equal(track.workspace_repo?.source, "https://example.com/acme/widget.git");
+  assert.equal(track.workspace_repo?.ref, "v1.4.0");
+  assert.equal(track.workspace_repo?.history, "strip", "history must default to strip");
+  // workspace_template is still honored when present (overlay base stays the repo).
+  assert.equal(track.workspace_template, "workspace");
+});
+
+test("workspace_repo accepts squash and keep history policies", async () => {
+  for (const history of ["squash", "keep"] as const) {
+    const manifestPath = await writeBenchmark(
+      JSON.stringify(
+        makeManifest({
+          tracks: [makeTrack({ workspace_repo: { source: "./vendor/widget", history } })],
+        }),
+      ),
+    );
+    const loaded = await loadManifest(manifestPath);
+    assert.equal(loaded.manifest.tracks[0]!.workspace_repo?.history, history);
+  }
+});
+
+test("workspace_template optional when workspace_repo is present", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        tracks: [
+          makeTrack({ workspace_template: undefined, workspace_repo: { source: "./vendor/widget" } }),
+        ],
+      }),
+    ),
+  );
+  const loaded = await loadManifest(manifestPath);
+  const track = loaded.manifest.tracks[0]!;
+  assert.equal(track.workspace_template, undefined);
+  assert.equal(track.workspace_repo?.source, "./vendor/widget");
+});
+
+test("track with neither workspace_template nor workspace_repo rejects", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ tracks: [makeTrack({ workspace_template: undefined })] })),
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /track must define workspace_template, workspace_repo, or both/,
+  );
+});
+
+test("workspace_repo rejects an unknown history policy", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        tracks: [makeTrack({ workspace_repo: { source: "./vendor/widget", history: "rewrite" } })],
+      }),
+    ),
+  );
+  await assert.rejects(() => loadManifest(manifestPath), /workspace_repo\.history/);
+});
+
 test("invalid JSON rejects with Failed to parse JSON", async () => {
   const manifestPath = await writeBenchmark("{ this is not json !!!");
   await assert.rejects(() => loadManifest(manifestPath), /Failed to parse JSON/);
