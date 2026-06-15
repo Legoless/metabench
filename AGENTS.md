@@ -121,11 +121,63 @@ its frozen `respond.py` driver against the canonical tevador/RandomX C++ respond
 prebaked at `/opt/rxref/rx_ref_solve`.
 
 New benchmarks should use `respond_command` + `judge_command`. **Every** benchmark
-now follows this model — `examples/*`, `mining/randomx-open`, `mining/randomx`, and
-`coingen/cn0`+`coingen/cn1` — so **nothing runs on the host**: the agent's code
-always executes in a sandboxed container with no reference and no answer key.
+now follows this model — `examples/*`, `mining/randomx-open`, `mining/randomx`,
+`coingen/cn0`+`coingen/cn1`, and `saystack/pluralize` — so **nothing runs on the
+host**: the agent's code always executes in a sandboxed container with no
+reference and no answer key.
 
-## Build and run
+### Workspace from a git repo (history erased)
+
+A track may source the agent's starting workspace from a **git repo** instead of
+(or layered under) a static `workspace_template`, via an optional `workspace_repo`
+block (`src/runner/repo.ts`, schema in `src/benchmarks/manifest.ts`):
+
+```jsonc
+"workspace_repo": {
+  "source": "https://github.com/acme/widget.git", // URL or local path
+  "ref": "v1.4.0",        // branch/tag/commit; pin one for reproducibility
+  "history": "strip"      // "strip" (default) | "squash" | "keep"
+}
+```
+
+The runner materializes the repo **once per run on the host** (`materializeRepo`
+in the orchestrator, before any repeat): clone → checkout `ref` (detached) →
+**erase history** per policy. Each repeat then gets an independent copy
+(`provisionWorkspace` copies the materialized checkout, then overlays
+`workspace_template` on top — **template files win on conflict**, so a benchmark
+can drop a failing test or task files over a real codebase). When `workspace_repo`
+is set, `workspace_template` becomes optional; at least one must be present.
+
+- `history`:
+  - **strip** (default) — remove `.git` entirely; the agent gets files only.
+    Strongest anti-cheat: no `git log`/`git show`, no refs, no remotes to mine.
+  - **squash** — re-init a fresh single-commit repo (git stays usable for agents
+    that rely on it; prior commits/remotes/tags are gone).
+  - **keep** — leave full history (escape hatch). Defeats the anti-cheat
+    guarantee, so the orchestrator **warns loudly** and results are flagged
+    `execution.workspace_repo.history="keep"`.
+- `source` is **remote** when it looks like a URL or `git@host:path`; otherwise
+  it is a local path (relative resolves against the benchmark dir). Local **bare
+  mirrors** matter for true hermeticity — see the gap below.
+- Provenance: the resolved commit (captured **before** history is erased) plus
+  the policy land in `execution.workspace_repo` (`source`, `ref`,
+  `resolved_commit`, `history`, `remote`). Diffing/fingerprinting still ignore
+  `.git`, so a preserved repo never pollutes `workspace-diff.json`.
+- **Known gap:** the harness/agent phase runs on the host *with network*, so a
+  public `source` URL could be re-cloned to recover the history `strip`/`squash`
+  removed. For repos whose upstream history contains the answer, clone from a
+  **local mirror** (no upstream to re-fetch) with a **pinned `ref`** and
+  `history: strip`, or grade via `reference.oracle_command` so committed answers
+  are never the source of truth.
+
+`saystack/pluralize` is the worked `workspace_repo` example: it clones
+`github.com/Legoless/Saystack` (`history: strip`) and tasks the agent with making
+one Foundation-only function (`Pluralize.apply`) faster without changing its
+output. The grader extracts only that file, builds it on Linux against a fixed
+driver, grades **parity** against the unmodified baseline via
+`reference.oracle_command` (seeded curated + fuzz words, so a hardcoded lookup
+fails), and measures **throughput** vs the same baseline (Swift-vs-Swift). It
+needs no MiningKit and no SwiftPM deps.
 
 ```
 npm install

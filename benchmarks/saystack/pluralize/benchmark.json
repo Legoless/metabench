@@ -1,0 +1,39 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "saystack",
+  "task": "pluralize",
+  "title": "Optimize Saystack's Pluralize for throughput",
+  "prompt_file": "prompt.md",
+  "budgets": {
+    "wall_clock_seconds": 3600,
+    "tokens_in": 400000,
+    "tokens_out": 120000,
+    "cost_usd": 15.0
+  },
+  "tracks": [
+    {
+      "id": "swift",
+      "language": "swift",
+      "workspace_repo": {
+        "source": "https://github.com/Legoless/Saystack.git",
+        "ref": "2.0.2",
+        "history": "strip"
+      },
+      "agent_must_produce": ["Code/Extensions/Core/Pluralize.swift"],
+      "respond_command": "tests/respond.sh {{workspace}}",
+      "judge_command": "tests/judge.sh",
+      "perf_command": "perf/run-perf.sh {{workspace}}",
+      "reference": {
+        "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
+        "perf_cache_ttl_seconds": 86400,
+        "oracle_command": "tests/oracle.sh {{reference_workspace}}"
+      }
+    }
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile",
+    "run_args": ["--cpus=1", "--memory=4g"],
+    "mounts": []
+  }
+}
