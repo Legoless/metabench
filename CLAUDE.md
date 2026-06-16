@@ -252,6 +252,54 @@ How it works (`src/adapters/claude-code.ts` + `claude-code-plugins.ts`):
   plugin/skill/MCP spec, still runs against the operator's default `~/.claude` —
   only the augmented harness gets the self-contained config dir.)
 
+## Codex harness (`codex`)
+
+The `codex` harness drives the OpenAI Codex CLI via `codex exec` (CLI only). It
+follows the same model as claude-code — an isolated, **spec-built config that
+never reads the host `~/.codex`**, with explicit env auth — over Codex's
+surfaces (`src/adapters/codex.ts` + `codex-config.ts`):
+
+```
+export OPENAI_API_KEY=...        # or: CODEX_ACCESS_TOKEN=... (ChatGPT plan)
+./bin/metabench run --harness codex --benchmark coingen/cn1
+# add skills/plugins to a codex run (':'-separated):
+METABENCH_CODEX_SKILLS=/path/to/skill ./bin/metabench run --harness codex --benchmark coingen/cn1
+```
+
+- **Plugins / MCP / skills / config, isolated.** `describe()` (once, **outside**
+  the timed `adapter.run` window) builds a dedicated `CODEX_HOME` from the spec:
+  `codex plugin marketplace add <src>` + `codex plugin add <plugin>@<marketplace>`
+  (plugins), `codex mcp add <name> (--url … | -- <cmd…>)` (MCP into config.toml),
+  `SKILL.md` dirs copied into `<CODEX_HOME>/skills/<name>/` (skills), and
+  `-c key=value` TOML overrides applied to `codex exec` (config, e.g.
+  `model_reasoning_effort`). The temp home is removed on exit
+  (`METABENCH_CODEX_HOME` reuses a fixed one).
+- **Auth (explicit env only).** `codex exec` authenticates from
+  `CODEX_HOME/auth.json`, so setup seeds it via `codex login` reading a token
+  from the env — `OPENAI_API_KEY` (`--with-api-key`) or `CODEX_ACCESS_TOKEN`
+  (`--with-access-token`). The host `~/.codex/auth.json` is never read; `describe()`
+  aborts with a clear error before any install if neither is set.
+- **Run.** `codex exec --json --color never --skip-git-repo-check
+  --dangerously-bypass-approvals-and-sandbox -C <workspace>
+  --output-last-message <file>` with the prompt on stdin. Tokens come from the
+  single `turn.completed` `usage` codex emits per exec — which aggregates every
+  internal tool/model step (`input_tokens` / `cached_input_tokens` /
+  `output_tokens` / `reasoning_output_tokens`), taken as the run totals. Codex
+  reports no dollar figure, so `run_cost.cost_usd` is 0 and consumers use the
+  token counts (reasoning tokens recorded under `extra`). The final message is read from
+  `--output-last-message`; provenance (installed plugins+versions, marketplaces,
+  MCP names, skills, config, `CODEX_HOME`) lands in `result.harness.plugins`.
+- **Env config (bare harness).** `METABENCH_CODEX_SKILLS` /
+  `METABENCH_CODEX_PLUGINS` / `METABENCH_CODEX_MARKETPLACES` (`:`-separated) add
+  extensions to any `codex` run; register a named variant in
+  `src/adapters/registry.ts` for a full `CodexExtensionSpec` (incl. MCP + config).
+  `METABENCH_CODEX_BIN` / `METABENCH_CODEX_MODEL` /
+  `METABENCH_CODEX_SETUP_TIMEOUT_MS` tune the binary / model / setup timeout.
+- **Known limits.** Same trust boundary as claude-code (harness phase
+  unsandboxed on the host; grading sandbox separate). Codex's global default
+  marketplaces (e.g. `~/.agents/plugins`) stay *visible* as available sources,
+  but only spec-installed plugins are active in the run.
+
 ## Constraints
 
 - Benchmarks must not import from `src/` — only shell-out contract.

@@ -5,6 +5,9 @@ export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   stdoutLimit?: number;
+  // When set, the string is written to the child's stdin and then closed
+  // (e.g. piping a token into `codex login --with-api-key`).
+  input?: string;
 }
 
 export interface ExecResult {
@@ -26,8 +29,12 @@ export async function exec(
     const child = spawn(command, args, {
       cwd: opts.cwd,
       env: { ...process.env, ...opts.env },
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
     });
+    // stdin is opened but immediately closed (EOF) when no input is supplied —
+    // equivalent to /dev/null for the non-stdin-reading commands exec runs.
+    if (opts.input !== undefined) child.stdin.write(opts.input);
+    child.stdin.end();
     const stdoutLimit = opts.stdoutLimit ?? 4 * 1024 * 1024;
     let stdout = "";
     let stderr = "";

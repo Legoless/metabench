@@ -1,7 +1,13 @@
 import { ClaudeCodeAdapter, type ClaudeCodeAdapterOptions } from "./claude-code.js";
 import { parseSkillsEnv, type ClaudeCodePluginSpec } from "./claude-code-plugins.js";
+import { CodexAdapter, type CodexAdapterOptions } from "./codex.js";
+import { hasCodexWork, type CodexExtensionSpec } from "./codex-config.js";
 import { EchoAdapter } from "./echo.js";
 import type { HarnessAdapter } from "./types.js";
+
+// A ':'-separated env list (paths or plugin selectors); empties dropped.
+const envList = (v: string | undefined): string[] =>
+  (v ?? "").split(":").map((s) => s.trim()).filter(Boolean);
 
 export interface AdapterOptions {
   model?: string;
@@ -49,6 +55,24 @@ registry.set("claude-code-ruflo", (opts: AdapterOptions) => {
   const ccOpts: ClaudeCodeAdapterOptions = { name: "claude-code-ruflo", plugins };
   if (opts.model) ccOpts.model = opts.model;
   return new ClaudeCodeAdapter(ccOpts);
+});
+
+// OpenAI Codex CLI harness (CLI only, via `codex exec`). Extensions —
+// plugins/skills/config — are configurable on the bare harness via env so it is
+// usable without a code change; register a named variant in code for a full
+// CodexExtensionSpec (incl. MCP). When any extension is set, an isolated
+// CODEX_HOME is built from the spec (never the host ~/.codex) and auth is taken
+// from OPENAI_API_KEY / CODEX_ACCESS_TOKEN.
+registry.set("codex", (opts: AdapterOptions) => {
+  const cOpts: CodexAdapterOptions = {};
+  if (opts.model) cOpts.model = opts.model;
+  const ext: CodexExtensionSpec = {
+    skills: parseSkillsEnv(process.env.METABENCH_CODEX_SKILLS),
+    marketplaces: envList(process.env.METABENCH_CODEX_MARKETPLACES),
+    plugins: envList(process.env.METABENCH_CODEX_PLUGINS),
+  };
+  if (hasCodexWork(ext)) cOpts.extensions = ext;
+  return new CodexAdapter(cOpts);
 });
 
 export function registerAdapter(name: string, factory: AdapterFactory): void {

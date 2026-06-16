@@ -48,22 +48,27 @@ export interface AgentClaim {
   notes?: string;
 }
 
-// Provenance of plugins/MCP servers loaded into a harness (e.g. the
-// claude-code-ruflo variant). Recorded so a plugin-augmented run is
-// distinguishable from a bare one, with the resolved versions it actually ran.
+// Provenance of plugins/MCP/skills loaded into a harness (claude-code-ruflo,
+// codex, …). Recorded so an augmented run is distinguishable from a bare one,
+// with the resolved versions it actually ran. Shared across CLIs.
 export interface HarnessPluginProvenance {
-  // Isolated CLAUDE_CONFIG_DIR the plugins were installed into (host config
-  // untouched). The whole `plugins` block is present only when plugin work was
-  // configured and completed; within it, config_dir is always set.
+  // Isolated config dir the extensions were installed into, host config
+  // untouched (CLAUDE_CONFIG_DIR for claude-code, CODEX_HOME for codex). The
+  // whole block is present only when extension work was configured and
+  // completed; within it, config_dir is always set.
   config_dir: string;
-  // Marketplaces added (as reported by `claude plugin marketplace list --json`).
+  // Marketplaces added (claude-code: from `plugin marketplace list --json`;
+  // codex: the configured sources).
   marketplaces: { name?: string; source?: string }[];
-  // Plugins installed and their resolved versions (`claude plugin list --json`).
+  // Plugins installed and their resolved versions (`plugin list --json`).
   installed: { id: string; version?: string; enabled?: boolean }[];
-  // MCP server names registered into the isolated config (user scope).
+  // MCP server names registered into the isolated config.
   mcp_servers: string[];
   // Standalone skills copied into the isolated config's skills/ dir (name + resolved source).
   skills: { name: string; source: string }[];
+  // Harness config overrides applied for the run (e.g. Codex `-c key=value` TOML
+  // settings: model_reasoning_effort, sandbox_mode, …). Absent when none set.
+  config?: Record<string, string>;
 }
 
 export interface RunResult {
