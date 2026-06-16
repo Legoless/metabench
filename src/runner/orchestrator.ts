@@ -15,6 +15,7 @@ import {
   PerfResultSchema,
   TestResultSchema,
   type AgentClaim,
+  type HarnessPluginProvenance,
   type PerfResultJson,
   type TestResultJson,
   type RunResult,
@@ -228,6 +229,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         const result = infraErrorResult({
           ctx,
           adapterName: adapter.name,
+          pluginProvenance: adapter.plugins,
           runId,
           repeatIndex: i,
           metabenchVersion: opts.metabenchVersion,
@@ -444,6 +446,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         name: adapter.name,
         version: opts.harnessVersion,
         ...(adapterResult.modelId ? { model: adapterResult.modelId } : {}),
+        ...(adapterResult.plugins ? { plugins: adapterResult.plugins } : {}),
       },
       execution: buildExecution(ctx, isolated, fingerprintOk, opts.materializedRepo),
       run_cost: buildRunCost(
@@ -628,6 +631,7 @@ function buildRunCost(
 function infraErrorResult(params: {
   ctx: RunCtx;
   adapterName: string;
+  pluginProvenance: HarnessPluginProvenance | undefined;
   runId: string;
   repeatIndex: number;
   metabenchVersion: string;
@@ -658,7 +662,11 @@ function infraErrorResult(params: {
       manifest_sha: params.manifestSha,
       content_sha: contentSha(params.benchmarkFingerprint, params.materializedRepo),
     },
-    harness: { name: params.adapterName, version: params.harnessVersion },
+    harness: {
+      name: params.adapterName,
+      version: params.harnessVersion,
+      ...(params.pluginProvenance ? { plugins: params.pluginProvenance } : {}),
+    },
     execution: buildExecution(ctx, isolated, undefined, params.materializedRepo),
     run_cost: {
       wall_clock_seconds: 0,

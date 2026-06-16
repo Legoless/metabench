@@ -48,6 +48,22 @@ export interface AgentClaim {
   notes?: string;
 }
 
+// Provenance of plugins/MCP servers loaded into a harness (e.g. the
+// claude-code-ruflo variant). Recorded so a plugin-augmented run is
+// distinguishable from a bare one, with the resolved versions it actually ran.
+export interface HarnessPluginProvenance {
+  // Isolated CLAUDE_CONFIG_DIR the plugins were installed into (host config
+  // untouched). The whole `plugins` block is present only when plugin work was
+  // configured and completed; within it, config_dir is always set.
+  config_dir: string;
+  // Marketplaces added (as reported by `claude plugin marketplace list --json`).
+  marketplaces: { name?: string; source?: string }[];
+  // Plugins installed and their resolved versions (`claude plugin list --json`).
+  installed: { id: string; version?: string; enabled?: boolean }[];
+  // MCP server names registered into the isolated config (user scope).
+  mcp_servers: string[];
+}
+
 export interface RunResult {
   schema: "metabench/result/v1";
   run_id: string;
@@ -67,7 +83,7 @@ export interface RunResult {
     // moving upstream HEAD changes content_sha (see execution.workspace_repo).
     content_sha: string;
   };
-  harness: { name: string; version: string; model?: string };
+  harness: { name: string; version: string; model?: string; plugins?: HarnessPluginProvenance };
   // How this run actually executed — consumers must not compare sandboxed and
   // host-mode scores as if they were equivalent.
   execution: {

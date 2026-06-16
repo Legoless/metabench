@@ -1,4 +1,5 @@
 import type { BenchmarkManifest, Track } from "../benchmarks/manifest.js";
+import type { HarnessPluginProvenance } from "../results/schema.js";
 import type { CompletionContract } from "./completion.js";
 
 export type ExitReason =
@@ -47,6 +48,9 @@ export interface AdapterRunResult {
   completionErrors?: string[];
   finalMessage?: string;
   extra?: Record<string, unknown>;
+  // Provenance for harnesses that load plugins/MCP servers (e.g. claude-code-ruflo).
+  // The orchestrator copies this into result.harness.plugins.
+  plugins?: HarnessPluginProvenance;
 }
 
 export interface HarnessAdapter {
@@ -55,6 +59,9 @@ export interface HarnessAdapter {
   // copies the reference solution from it). Never set this on an adapter that
   // drives a real agent.
   readonly trusted?: boolean;
+  // Plugin/MCP provenance captured at describe() time, so the orchestrator can
+  // record it even on a repeat that fails before adapter.run returns a result.
+  readonly plugins?: HarnessPluginProvenance;
   describe(): Promise<{ version: string }>;
   run(input: AdapterRunInput): Promise<AdapterRunResult>;
 }

@@ -1,8 +1,16 @@
 import { spawn } from "node:child_process";
-import { createWriteStream } from "node:fs";
-import { appendFile, mkdir } from "node:fs/promises";
+import { createWriteStream, rmSync } from "node:fs";
+import { appendFile, copyFile, mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { HarnessPluginProvenance } from "../results/schema.js";
 import { exec } from "../util/exec.js";
+import {
+  buildPluginProvenance,
+  hasPluginWork,
+  planPluginSetup,
+  type ClaudeCodePluginSpec,
+} from "./claude-code-plugins.js";
 import { parseCompletionFromText } from "./completion.js";
 import type { AdapterRunInput, AdapterRunResult, ExitReason, HarnessAdapter } from "./types.js";
 
@@ -10,7 +18,20 @@ export interface ClaudeCodeAdapterOptions {
   model?: string;
   binPath?: string;
   extraArgs?: string[];
+  // Overrides the harness name in results (e.g. "claude-code-ruflo"), so a
+  // plugin-augmented harness is reported as a distinct harness.
+  name?: string;
+  // When set, plugins/MCP servers are installed into an isolated CLAUDE_CONFIG_DIR
+  // before the run (see ensurePluginSetup) and loaded for every repeat.
+  plugins?: ClaudeCodePluginSpec;
 }
+
+// Per-stage timeout for the one-time plugin install (clone + npm/npx fetch can
+// be slow). Override via METABENCH_CLAUDE_PLUGIN_SETUP_TIMEOUT_MS.
+const PLUGIN_SETUP_TIMEOUT_MS = (() => {
+  const v = Number(process.env.METABENCH_CLAUDE_PLUGIN_SETUP_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? v : 300_000;
+})();
 
 interface UsageBlock {
   input_tokens?: number;
@@ -20,23 +41,154 @@ interface UsageBlock {
 }
 
 export class ClaudeCodeAdapter implements HarnessAdapter {
-  readonly name = "claude-code";
+  readonly name: string;
   private version: string | undefined;
-  constructor(private readonly opts: ClaudeCodeAdapterOptions = {}) {}
+  // Isolated config dir the plugins were installed into (set by ensurePluginSetup).
+  private pluginConfigDir: string | undefined;
+  private pluginProvenance: HarnessPluginProvenance | undefined;
+  // Memoizes the one-time install so describe()/run() can both trigger it safely.
+  private setupPromise: Promise<void> | undefined;
+
+  constructor(private readonly opts: ClaudeCodeAdapterOptions = {}) {
+    this.name = opts.name ?? "claude-code";
+  }
+
+  // Captured in describe() (before the repeat loop), so it is available even on
+  // repeats that fail with an infra error after the agent ran.
+  get plugins(): HarnessPluginProvenance | undefined {
+    return this.pluginProvenance;
+  }
 
   private bin(): string {
     return this.opts.binPath ?? process.env.METABENCH_CLAUDE_BIN ?? "claude";
   }
 
   async describe(): Promise<{ version: string }> {
-    if (this.version) return { version: this.version };
-    const res = await exec(this.bin(), ["--version"], { timeoutMs: 15_000 });
-    const v = res.exitCode === 0 ? res.stdout.trim().split("\n")[0]!.trim() : "";
-    this.version = v.length > 0 ? v : "claude-code-cli (version unknown)";
+    if (!this.version) {
+      const res = await exec(this.bin(), ["--version"], { timeoutMs: 15_000 });
+      const v = res.exitCode === 0 ? res.stdout.trim().split("\n")[0]!.trim() : "";
+      this.version = v.length > 0 ? v : "claude-code-cli (version unknown)";
+    }
+    // The orchestrator times adapter.run externally and calls describe() once
+    // before the repeat loop — so the slow plugin install belongs here, not in
+    // run(), or it would be charged to the first repeat's wall-clock/cost.
+    await this.ensurePluginSetup();
     return { version: this.version };
   }
 
+  // Install the configured plugins/MCP servers into an isolated CLAUDE_CONFIG_DIR
+  // (idempotent / memoized). No-op when no plugins are configured, so the bare
+  // claude-code adapter is unaffected. Throws on any install failure — that
+  // aborts the run before any repeat (a harness/config error, not an agent one).
+  private ensurePluginSetup(): Promise<void> {
+    if (!hasPluginWork(this.opts.plugins)) return Promise.resolve();
+    if (!this.setupPromise) this.setupPromise = this.doPluginSetup(this.opts.plugins!);
+    return this.setupPromise;
+  }
+
+  private async doPluginSetup(spec: ClaudeCodePluginSpec): Promise<void> {
+    const bin = this.bin();
+    // The host's real config (default ~/.claude, or whatever CLAUDE_CONFIG_DIR
+    // the operator already set) — used only as a source of login credentials.
+    const hostConfigDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+
+    const operatorDir = process.env.METABENCH_CLAUDE_CONFIG_DIR;
+    const configDir = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-claude-")));
+    this.pluginConfigDir = configDir;
+    // We created an ephemeral dir holding a copied OAuth token — best-effort
+    // shred it on exit. An operator-supplied dir is left for reuse/inspection.
+    if (!operatorDir) {
+      process.once("exit", () => {
+        try {
+          rmSync(configDir, { recursive: true, force: true });
+        } catch {
+          /* best effort */
+        }
+      });
+    }
+
+    const env = { CLAUDE_CONFIG_DIR: configDir };
+    await this.seedCredentials(configDir, hostConfigDir);
+
+    for (const cmd of planPluginSetup(spec)) {
+      process.stderr.write(`[claude-code] plugin setup: ${cmd.label}\n`);
+      const res = await exec(bin, cmd.args, { env, timeoutMs: PLUGIN_SETUP_TIMEOUT_MS });
+      if (res.exitCode !== 0) {
+        const why = res.timedOut ? " (timed out)" : "";
+        throw new Error(
+          `[claude-code] plugin setup failed (${cmd.label}): exit=${res.exitCode}${why}\n${res.stderr || res.stdout}`,
+        );
+      }
+    }
+
+    // Provenance is best-effort: the install above already succeeded (those
+    // commands throw on failure), so a flaky list shouldn't abort a paid run —
+    // but warn loudly so an empty provenance block is never read as "no plugins".
+    const pluginList = await exec(bin, ["plugin", "list", "--json"], { env, timeoutMs: 30_000 });
+    const marketplaceList = await exec(bin, ["plugin", "marketplace", "list", "--json"], {
+      env,
+      timeoutMs: 30_000,
+    });
+    for (const [label, res] of [
+      ["plugin list", pluginList],
+      ["marketplace list", marketplaceList],
+    ] as const) {
+      if (res.exitCode !== 0) {
+        process.stderr.write(
+          `[claude-code] warning: \`${label} --json\` exited ${res.exitCode}${res.timedOut ? " (timed out)" : ""}; ` +
+            `recorded plugin provenance may be incomplete\n`,
+        );
+      }
+    }
+    this.pluginProvenance = buildPluginProvenance({
+      configDir,
+      pluginListJson: pluginList.stdout,
+      marketplaceListJson: marketplaceList.stdout,
+      mcpServerNames: (spec.mcpServers ?? []).map((s) => s.name),
+    });
+  }
+
+  // Claude's login lives in the default config dir/keychain, so a fresh isolated
+  // CLAUDE_CONFIG_DIR is "Not logged in" until we seed credentials. Order:
+  // 1) ANTHROPIC_API_KEY in the env => claude uses it, nothing to seed;
+  // 2) a host .credentials.json file (Linux/CI) => copy it;
+  // 3) macOS keychain => export it into the isolated dir.
+  private async seedCredentials(configDir: string, hostConfigDir: string): Promise<void> {
+    if (process.env.ANTHROPIC_API_KEY) return;
+    const dest = join(configDir, ".credentials.json");
+
+    try {
+      await copyFile(join(hostConfigDir, ".credentials.json"), dest);
+      return;
+    } catch {
+      /* no file-based creds — try the keychain below */
+    }
+
+    if (process.platform === "darwin") {
+      const res = await exec(
+        "security",
+        ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+        { timeoutMs: 15_000 },
+      );
+      if (res.exitCode === 0 && res.stdout.trim().length > 0) {
+        await writeFile(dest, res.stdout.trim() + "\n", { mode: 0o600 });
+        return;
+      }
+    }
+
+    throw new Error(
+      "[claude-code] could not seed credentials into the isolated plugin config dir " +
+        "(no ANTHROPIC_API_KEY, no host .credentials.json, no macOS keychain entry). " +
+        "Log in with `claude` on this host, or set ANTHROPIC_API_KEY.",
+    );
+  }
+
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    // Defensive: normally a no-op here because describe() already ran the install
+    // (and the orchestrator always calls describe() first), so this does not add
+    // install time to the measured run.
+    await this.ensurePluginSetup();
+
     const bin = this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CLAUDE_MODEL;
     const args = [
@@ -67,7 +219,14 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     const child = spawn(bin, args, {
       cwd: input.workspaceDir,
-      env: { ...process.env, FORCE_COLOR: "0", NO_COLOR: "1" },
+      env: {
+        ...process.env,
+        FORCE_COLOR: "0",
+        NO_COLOR: "1",
+        // Point claude at the isolated config dir holding the installed plugins
+        // (user-scope installs load automatically); absent for the bare adapter.
+        ...(this.pluginConfigDir ? { CLAUDE_CONFIG_DIR: this.pluginConfigDir } : {}),
+      },
       stdio: ["pipe", "pipe", "pipe"],
     });
 
@@ -206,6 +365,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (finalMessageText) result.finalMessage = finalMessageText;
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
+    if (this.pluginProvenance) result.plugins = this.pluginProvenance;
     return result;
   }
 }
