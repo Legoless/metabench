@@ -300,6 +300,55 @@ METABENCH_CODEX_SKILLS=/path/to/skill ./bin/metabench run --harness codex --benc
   marketplaces (e.g. `~/.agents/plugins`) stay *visible* as available sources,
   but only spec-installed plugins are active in the run.
 
+## opencode harness (`opencode`)
+
+The `opencode` harness drives the sst/opencode CLI via `opencode run` (CLI
+only). opencode is **config-file-driven**, so the harness centerpiece is an
+**arbitrary `opencode.json`** — you can test any configuration
+(`src/adapters/opencode.ts` + `opencode-config.ts`):
+
+```
+export OPENAI_API_KEY=...        # any provider key opencode auto-detects
+# inline config (or a path to an opencode.json):
+METABENCH_OPENCODE_CONFIG='{"model":"openai/gpt-5","mcp":{...},"agent":{...}}' \
+  ./bin/metabench run --harness opencode --benchmark coingen/cn1
+METABENCH_OPENCODE_SKILLS=/path/to/skill ./bin/metabench run --harness opencode --benchmark coingen/cn1
+```
+
+- **Any configuration, isolated.** `describe()` (once, **outside** the timed
+  `adapter.run` window) builds an isolated home from the spec and points opencode
+  at it via `OPENCODE_CONFIG` (the written `opencode.json` — model, `mcp`,
+  `agent`, `plugin`, `instructions`, `permissions`, providers…), with
+  `XDG_CONFIG_HOME` / `XDG_DATA_HOME` redirected to temp dirs so the host
+  `~/.config/opencode` + `~/.local/share/opencode` (config, auth, sessions) never
+  bleed in. Skills (`SKILL.md` dirs) are copied into
+  `<XDG_CONFIG_HOME>/opencode/skills/<name>/`; npm plugins install via
+  `opencode plugin <module>`. Temp home removed on exit (`METABENCH_OPENCODE_HOME`
+  reuses a fixed one).
+- **Auth (explicit env only).** opencode auto-detects provider env keys
+  (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, …) and the
+  isolated data dir holds no host credentials. `describe()` aborts before install
+  if no known provider key is set and the config defines no provider of its own.
+- **Run.** `opencode run --format json -m <provider/model> [--agent <a>] --dir
+  <workspace> -- <prompt>`. Events are parsed (array- or JSONL-tolerant) by pure,
+  unit-tested helpers: usage is **summed across `step_finish` events** (whose
+  `cost`/`tokens` live under `part`) — opencode reports a real **dollar cost**
+  plus `tokens:{input,output,reasoning,cache:{read,write}}`, so
+  `run_cost.cost_usd` is populated (reasoning tokens under `extra`,
+  `cache.write` → `cache_creation_tokens`). The final message is the concatenated
+  `text` events; provenance (config, skills, plugins, mcp names, home) lands in
+  `result.harness.plugins`.
+- **Env config (bare harness).** `METABENCH_OPENCODE_CONFIG` (inline JSON or a
+  file path), `METABENCH_OPENCODE_SKILLS` (`:`-separated SKILL.md dirs),
+  `METABENCH_OPENCODE_PLUGINS` (`:`-separated npm modules), and
+  `METABENCH_OPENCODE_AGENT`; register a named variant in code for a fuller
+  `OpencodeSpec`. `METABENCH_OPENCODE_BIN` / `METABENCH_OPENCODE_MODEL` /
+  `METABENCH_OPENCODE_SETUP_TIMEOUT_MS` tune the binary / model / setup timeout.
+- **Known limits.** Same trust boundary as the other harnesses (harness phase
+  unsandboxed on the host; grading sandbox separate). Because output is parsed
+  after the process exits, the token *budget* is recorded but not enforced
+  mid-run (the wall-clock budget still is).
+
 ## Constraints
 
 - Benchmarks must not import from `src/` — only shell-out contract.

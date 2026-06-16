@@ -1,0 +1,267 @@
+import { spawn } from "node:child_process";
+import { rmSync } from "node:fs";
+import { appendFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import type { HarnessPluginProvenance } from "../results/schema.js";
+import { exec } from "../util/exec.js";
+import { parseCompletionFromText } from "./completion.js";
+import {
+  accumulateOpencodeUsage,
+  buildOpencodeProvenance,
+  extractOpencodeText,
+  hasOpencodeAuth,
+  hasOpencodeError,
+  hasOpencodeWork,
+  OPENCODE_PROVIDER_ENV,
+  parseOpencodeEvents,
+  planOpencodePlugins,
+  planSkillInstalls,
+  type OpencodeSpec,
+} from "./opencode-config.js";
+import type { AdapterRunInput, AdapterRunResult, ExitReason, HarnessAdapter } from "./types.js";
+
+export interface OpencodeAdapterOptions {
+  // opencode model in "provider/model" form.
+  model?: string;
+  binPath?: string;
+  extraArgs?: string[];
+  name?: string;
+  // Arbitrary opencode config + skills/plugins/agent installed into an isolated home.
+  spec?: OpencodeSpec;
+}
+
+const OPENCODE_SETUP_TIMEOUT_MS = (() => {
+  const v = Number(process.env.METABENCH_OPENCODE_SETUP_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? v : 300_000;
+})();
+
+export class OpencodeAdapter implements HarnessAdapter {
+  readonly name: string;
+  private version: string | undefined;
+  // Env that points opencode at the isolated config/data dirs (set during setup).
+  private ocEnv: Record<string, string> = {};
+  private extProvenance: HarnessPluginProvenance | undefined;
+  private setupPromise: Promise<void> | undefined;
+
+  constructor(private readonly opts: OpencodeAdapterOptions = {}) {
+    this.name = opts.name ?? "opencode";
+  }
+
+  get plugins(): HarnessPluginProvenance | undefined {
+    return this.extProvenance;
+  }
+
+  private bin(): string {
+    return this.opts.binPath ?? process.env.METABENCH_OPENCODE_BIN ?? "opencode";
+  }
+
+  async describe(): Promise<{ version: string }> {
+    if (!this.version) {
+      const res = await exec(this.bin(), ["--version"], { timeoutMs: 15_000 });
+      const v = res.exitCode === 0 ? res.stdout.trim().split("\n").pop()!.trim() : "";
+      this.version = v.length > 0 ? `opencode ${v}` : "opencode (version unknown)";
+    }
+    // Setup runs here (once, before the orchestrator's timed loop) so it is not
+    // charged to the first repeat's wall-clock/cost.
+    await this.ensureSetup();
+    return { version: this.version };
+  }
+
+  private ensureSetup(): Promise<void> {
+    if (!hasOpencodeWork(this.opts.spec)) return Promise.resolve();
+    if (!this.setupPromise) this.setupPromise = this.doSetup(this.opts.spec!);
+    return this.setupPromise;
+  }
+
+  private async doSetup(spec: OpencodeSpec): Promise<void> {
+    const bin = this.bin();
+
+    // The harness config + data dirs are built from the spec and isolated from
+    // the host (~/.config/opencode, ~/.local/share/opencode) — so the config
+    // under test is the harness's. Identity must come from the environment;
+    // fail fast if no provider auth is plausibly available.
+    if (!hasOpencodeAuth(process.env, spec)) {
+      throw new Error(
+        "[opencode] no provider auth in the environment. The harness config is built from the spec " +
+          "and isolated from the host ~/.config/opencode, so auth must be supplied explicitly: set a " +
+          `provider key (one of ${OPENCODE_PROVIDER_ENV.slice(0, 4).join(", ")}, …) or define a ` +
+          "provider in the config.",
+      );
+    }
+
+    const operatorDir = process.env.METABENCH_OPENCODE_HOME;
+    const home = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-opencode-")));
+    if (!operatorDir) {
+      process.once("exit", () => {
+        try {
+          rmSync(home, { recursive: true, force: true });
+        } catch {
+          /* best effort */
+        }
+      });
+    }
+
+    const configHome = join(home, "config");
+    const dataHome = join(home, "data");
+    const configFile = join(home, "opencode.json");
+    await mkdir(configHome, { recursive: true });
+    await mkdir(dataHome, { recursive: true });
+
+    // The arbitrary opencode.json — the "any configuration" surface.
+    const config = { $schema: "https://opencode.ai/config.json", ...(spec.config ?? {}) };
+    await writeFile(configFile, JSON.stringify(config, null, 2) + "\n", "utf8");
+
+    // env that makes opencode use the isolated config/data dirs and our config file.
+    this.ocEnv = {
+      OPENCODE_CONFIG: configFile,
+      XDG_CONFIG_HOME: configHome,
+      XDG_DATA_HOME: dataHome,
+    };
+
+    // Skills are a filesystem drop: copy each SKILL.md dir into the isolated
+    // global skills location, <XDG_CONFIG_HOME>/opencode/skills/<name>/.
+    const skillInstalls = planSkillInstalls(spec.skills ?? [], join(configHome, "opencode"));
+    const skillProvenance: { name: string; source: string }[] = [];
+    for (const sk of skillInstalls) {
+      const src = resolve(sk.source);
+      try {
+        await stat(join(src, "SKILL.md"));
+      } catch {
+        throw new Error(`[opencode] skill "${sk.name}" source has no SKILL.md: ${src}`);
+      }
+      process.stderr.write(`[opencode] setup: skill ${sk.name} <- ${src}\n`);
+      await mkdir(dirname(sk.dest), { recursive: true });
+      await cp(src, sk.dest, { recursive: true });
+      skillProvenance.push({ name: sk.name, source: src });
+    }
+
+    for (const cmd of planOpencodePlugins(spec)) {
+      process.stderr.write(`[opencode] setup: ${cmd.label}\n`);
+      const res = await exec(bin, cmd.args, { env: this.ocEnv, timeoutMs: OPENCODE_SETUP_TIMEOUT_MS });
+      if (res.exitCode !== 0) {
+        const why = res.timedOut ? " (timed out)" : "";
+        throw new Error(
+          `[opencode] setup failed (${cmd.label}): exit=${res.exitCode}${why}\n${res.stderr || res.stdout}`,
+        );
+      }
+    }
+
+    this.extProvenance = buildOpencodeProvenance({ configDir: home, spec, skills: skillProvenance });
+  }
+
+  async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    // Defensive: normally a no-op (describe() already ran setup before the timed loop).
+    await this.ensureSetup();
+
+    const bin = this.bin();
+    const model = this.opts.model ?? process.env.METABENCH_OPENCODE_MODEL;
+    const agent = this.opts.spec?.agent;
+    const args = [
+      "run",
+      "--format", "json",
+      ...(model ? ["-m", model] : []),
+      ...(agent ? ["--agent", agent] : []),
+      "--dir", input.workspaceDir,
+      ...(this.opts.extraArgs ?? []),
+      // `--` so a prompt beginning with `-` is treated as the positional message.
+      "--", input.prompt,
+    ];
+
+    const transcriptPath = join(input.env.logDir, "transcript.json");
+    const stderrPath = join(input.env.logDir, "opencode.stderr.log");
+    await mkdir(dirname(transcriptPath), { recursive: true });
+
+    const start = process.hrtime.bigint();
+    let timedOut = false;
+
+    const child = spawn(bin, args, {
+      cwd: input.workspaceDir,
+      env: {
+        ...process.env,
+        FORCE_COLOR: "0",
+        NO_COLOR: "1",
+        // Isolated config/data dirs with the spec's config/skills/plugins; absent
+        // for the bare opencode harness (which uses the host ~/.config/opencode).
+        ...this.ocEnv,
+      },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stdin.end();
+
+    const timeoutMs = Math.max(1, Math.floor(input.budgets.wallClockSeconds * 1000));
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGTERM");
+      setTimeout(() => {
+        try { child.kill("SIGKILL"); } catch { /* already dead */ }
+      }, 5000);
+    }, timeoutMs);
+
+    let stdoutCaptured = "";
+    child.stdout.on("data", (chunk: Buffer) => {
+      stdoutCaptured += chunk.toString("utf8");
+    });
+    let stderrCaptured = "";
+    child.stderr.on("data", (chunk: Buffer) => {
+      stderrCaptured += chunk.toString("utf8");
+    });
+
+    const exitCode = await new Promise<number | null>((resolvePromise) => {
+      child.on("close", (code) => resolvePromise(code));
+      child.on("error", (err) => {
+        stderrCaptured += `\nspawn error: ${(err as Error).message}\n`;
+        resolvePromise(null);
+      });
+    });
+
+    clearTimeout(timeout);
+    const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
+
+    // opencode --format json may emit a final JSON array or JSONL; write it raw
+    // for debugging, then parse with the pure helpers (array-or-JSONL tolerant).
+    await writeFile(transcriptPath, stdoutCaptured, "utf8");
+    if (stderrCaptured.length > 0) await appendFile(stderrPath, stderrCaptured, "utf8");
+
+    const events = parseOpencodeEvents(stdoutCaptured);
+    const usage = accumulateOpencodeUsage(events);
+    const finalMessageText = extractOpencodeText(events) || undefined;
+    const isError = hasOpencodeError(events);
+
+    const exitReason: ExitReason = (() => {
+      if (timedOut) return "timeout";
+      if (isError) return "agent_error";
+      if (exitCode === null) return "crashed";
+      if (exitCode !== 0) return "agent_error";
+      return "success";
+    })();
+
+    const completionParse = finalMessageText
+      ? parseCompletionFromText(finalMessageText)
+      : { errors: ["agent produced no final message"] };
+
+    let modelId = model;
+    for (const e of events) {
+      if (!modelId && typeof e.modelID === "string") modelId = e.modelID;
+    }
+
+    const result: AdapterRunResult = {
+      exitReason,
+      tokensIn: usage.tokensIn,
+      tokensOut: usage.tokensOut,
+      cacheReadTokens: usage.cacheReadTokens,
+      cacheCreationTokens: usage.cacheCreationTokens,
+      // opencode reports a dollar cost (summed across steps).
+      costUsd: usage.costUsd,
+      wallClockSeconds,
+      rawTranscriptPath: transcriptPath,
+      extra: { reasoning_output_tokens: usage.reasoningTokens },
+    };
+    if (modelId) result.modelId = modelId;
+    if (finalMessageText) result.finalMessage = finalMessageText;
+    if (completionParse.contract) result.completion = completionParse.contract;
+    if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
+    if (this.extProvenance) result.plugins = this.extProvenance;
+    return result;
+  }
+}

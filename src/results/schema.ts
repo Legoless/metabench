@@ -66,9 +66,9 @@ export interface HarnessPluginProvenance {
   mcp_servers: string[];
   // Standalone skills copied into the isolated config's skills/ dir (name + resolved source).
   skills: { name: string; source: string }[];
-  // Harness config overrides applied for the run (e.g. Codex `-c key=value` TOML
-  // settings: model_reasoning_effort, sandbox_mode, …). Absent when none set.
-  config?: Record<string, string>;
+  // Harness config applied for the run — Codex `-c key=value` TOML overrides
+  // (model_reasoning_effort, …) or an opencode.json config object. Absent when none.
+  config?: Record<string, unknown>;
 }
 
 export interface RunResult {

@@ -1,7 +1,10 @@
+import { readFileSync } from "node:fs";
 import { ClaudeCodeAdapter, type ClaudeCodeAdapterOptions } from "./claude-code.js";
 import { parseSkillsEnv, type ClaudeCodePluginSpec } from "./claude-code-plugins.js";
 import { CodexAdapter, type CodexAdapterOptions } from "./codex.js";
 import { hasCodexWork, type CodexExtensionSpec } from "./codex-config.js";
+import { OpencodeAdapter, type OpencodeAdapterOptions } from "./opencode.js";
+import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec } from "./opencode-config.js";
 import { EchoAdapter } from "./echo.js";
 import type { HarnessAdapter } from "./types.js";
 
@@ -74,6 +77,48 @@ registry.set("codex", (opts: AdapterOptions) => {
   if (hasCodexWork(ext)) cOpts.extensions = ext;
   return new CodexAdapter(cOpts);
 });
+
+// sst/opencode CLI harness (CLI only, via `opencode run`). Config-file driven,
+// so the spec's centerpiece is an arbitrary opencode.json (METABENCH_OPENCODE_CONFIG,
+// a JSON file path or inline JSON) plus skills (METABENCH_OPENCODE_SKILLS) — all
+// installed into an isolated config/data home (never the host ~/.config/opencode);
+// auth comes from provider env keys. Register a named variant in code for a fuller
+// OpencodeSpec.
+registry.set("opencode", (opts: AdapterOptions) => {
+  const cOpts: OpencodeAdapterOptions = {};
+  if (opts.model) cOpts.model = opts.model;
+  const spec: OpencodeSpec = { skills: parseOcSkillsEnv(process.env.METABENCH_OPENCODE_SKILLS) };
+  const cfg = loadOpencodeConfigEnv(process.env.METABENCH_OPENCODE_CONFIG);
+  if (cfg) spec.config = cfg;
+  const agent = process.env.METABENCH_OPENCODE_AGENT?.trim();
+  if (agent) spec.agent = agent;
+  const plugins = envList(process.env.METABENCH_OPENCODE_PLUGINS);
+  if (plugins.length) spec.plugins = plugins;
+  if (hasOpencodeWork(spec)) cOpts.spec = spec;
+  return new OpencodeAdapter(cOpts);
+});
+
+// METABENCH_OPENCODE_CONFIG may be a path to an opencode.json or inline JSON.
+function loadOpencodeConfigEnv(value: string | undefined): Record<string, unknown> | undefined {
+  const v = value?.trim();
+  if (!v) return undefined;
+  const text = v.startsWith("{") ? v : readFileSyncSafe(v);
+  if (!text) return undefined;
+  try {
+    const parsed = JSON.parse(text);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    throw new Error(`[opencode] METABENCH_OPENCODE_CONFIG is not valid JSON (path or inline): ${v}`);
+  }
+}
+
+function readFileSyncSafe(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    throw new Error(`[opencode] METABENCH_OPENCODE_CONFIG file not readable: ${path}`);
+  }
+}
 
 export function registerAdapter(name: string, factory: AdapterFactory): void {
   registry.set(name, factory);
