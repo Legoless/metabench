@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   buildPluginProvenance,
   hasPluginWork,
+  parseSkillsEnv,
   planPluginSetup,
+  planSkillInstalls,
   type ClaudeCodePluginSpec,
 } from "../adapters/claude-code-plugins.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
@@ -18,9 +20,34 @@ test("hasPluginWork: false for undefined / empty, true when anything is set", ()
   assert.equal(hasPluginWork(undefined), false);
   assert.equal(hasPluginWork({}), false);
   assert.equal(hasPluginWork({ marketplaces: [] }), false);
+  assert.equal(hasPluginWork({ skills: [] }), false);
   assert.equal(hasPluginWork({ marketplaces: ["x"] }), true);
   assert.equal(hasPluginWork({ install: ["x"] }), true);
   assert.equal(hasPluginWork({ mcpServers: [{ name: "x" }] }), true);
+  assert.equal(hasPluginWork({ skills: [{ source: "/s/foo" }] }), true);
+});
+
+test("planSkillInstalls: name defaults to source basename; dest under <configDir>/skills", () => {
+  assert.deepEqual(planSkillInstalls([{ source: "/abs/skills/foo" }], "/cfg"), [
+    { name: "foo", source: "/abs/skills/foo", dest: "/cfg/skills/foo" },
+  ]);
+  // trailing slash stripped, explicit name wins
+  assert.deepEqual(planSkillInstalls([{ source: "/abs/bar/", name: "renamed" }], "/cfg"), [
+    { name: "renamed", source: "/abs/bar/", dest: "/cfg/skills/renamed" },
+  ]);
+});
+
+test("planSkillInstalls: duplicate resolved names are rejected (no silent overwrite)", () => {
+  assert.throws(
+    () => planSkillInstalls([{ source: "/a/foo" }, { source: "/b/foo" }], "/cfg"),
+    /duplicate skill name "foo"/,
+  );
+});
+
+test("parseSkillsEnv: splits a ':'-separated path list, drops empties", () => {
+  assert.deepEqual(parseSkillsEnv(undefined), []);
+  assert.deepEqual(parseSkillsEnv(""), []);
+  assert.deepEqual(parseSkillsEnv("/a/foo: /b/bar :"), [{ source: "/a/foo" }, { source: "/b/bar" }]);
 });
 
 test("planPluginSetup: marketplaces, then installs, then MCP — all user scope", () => {
@@ -102,8 +129,10 @@ test("buildPluginProvenance: parses claude list JSON; degrades to [] on garbage"
       { url: "https://x/y" },
     ]),
     mcpServerNames: ["ruflo"],
+    skills: [{ name: "probe", source: "/abs/skills/probe" }],
   });
   assert.equal(prov.config_dir, "/tmp/iso");
+  assert.deepEqual(prov.skills, [{ name: "probe", source: "/abs/skills/probe" }]);
   assert.deepEqual(prov.installed, [
     { id: "ruflo-core@ruflo", version: "1.2.3", enabled: true },
     { id: "fallback-id", version: "0.1.0" },
@@ -116,9 +145,11 @@ test("buildPluginProvenance: parses claude list JSON; degrades to [] on garbage"
     pluginListJson: "not json",
     marketplaceListJson: "",
     mcpServerNames: [],
+    skills: [],
   });
   assert.deepEqual(empty.installed, []);
   assert.deepEqual(empty.marketplaces, []);
+  assert.deepEqual(empty.skills, []);
 });
 
 test("registry: claude-code-ruflo is registered as a distinct named harness", () => {

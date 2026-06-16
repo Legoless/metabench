@@ -10,7 +10,19 @@
 //   * User-scope installs load (and are trusted) automatically when `claude -p`
 //     runs against the same config dir — no interactive `/plugin` step, no
 //     `.mcp.json` pending-approval gate.
+import { basename, join } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
+
+// A skill is a directory containing SKILL.md. Copying it into the isolated
+// config dir's skills/ folder makes it load (and resolve as /<name>) on the
+// next `claude -p` session — no install command, verified against v2.1.178.
+export interface ClaudeCodeSkill {
+  // Local path to a skill directory that contains SKILL.md (relative paths
+  // resolve against the adapter's cwd).
+  source: string;
+  // Invocation name + install-dir basename (defaults to the source basename).
+  name?: string;
+}
 
 export interface ClaudeCodeMcpServer {
   name: string;
@@ -30,6 +42,8 @@ export interface ClaudeCodePluginSpec {
   install?: string[];
   // MCP servers to register (user scope).
   mcpServers?: ClaudeCodeMcpServer[];
+  // Standalone skills (SKILL.md directories) to load at personal scope.
+  skills?: ClaudeCodeSkill[];
 }
 
 export interface PluginSetupCommand {
@@ -39,9 +53,49 @@ export interface PluginSetupCommand {
   args: string[];
 }
 
+// True when the spec asks for any harness extension work (plugins, MCP, or
+// skills) — the bare claude-code adapter has none and skips the isolated setup.
 export function hasPluginWork(spec: ClaudeCodePluginSpec | undefined): boolean {
   if (!spec) return false;
-  return Boolean(spec.marketplaces?.length || spec.install?.length || spec.mcpServers?.length);
+  return Boolean(
+    spec.marketplaces?.length || spec.install?.length || spec.mcpServers?.length || spec.skills?.length,
+  );
+}
+
+export interface SkillInstall {
+  // Invocation name and the basename of the install dir.
+  name: string;
+  // The configured source path (as given; resolved to absolute by the adapter).
+  source: string;
+  // Destination inside the isolated config dir: <configDir>/skills/<name>.
+  dest: string;
+}
+
+// Pure: map each configured skill to its destination under the isolated config
+// dir's skills/ folder. The adapter performs the actual copy + SKILL.md check.
+// Throws on a duplicate resolved name, which would otherwise silently overwrite.
+export function planSkillInstalls(skills: ClaudeCodeSkill[], configDir: string): SkillInstall[] {
+  const seen = new Set<string>();
+  return skills.map((sk) => {
+    const name = sk.name?.trim() || basename(sk.source.replace(/[\\/]+$/, ""));
+    if (!name) throw new Error(`[claude-code] skill source has no usable name: "${sk.source}"`);
+    if (seen.has(name)) {
+      throw new Error(`[claude-code] duplicate skill name "${name}" (set distinct "name"s)`);
+    }
+    seen.add(name);
+    return { name, source: sk.source, dest: join(configDir, "skills", name) };
+  });
+}
+
+// Parse a METABENCH_CLAUDE_SKILLS env value (path-delimiter-separated skill
+// directories) into a skill list. Empty/whitespace entries are dropped.
+export function parseSkillsEnv(value: string | undefined): ClaudeCodeSkill[] {
+  if (!value) return [];
+  return value
+    .split(":")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((source) => ({ source }));
 }
 
 // The ordered `claude` invocations that install a spec into an isolated config
@@ -95,12 +149,14 @@ export function buildPluginProvenance(args: {
   pluginListJson: string;
   marketplaceListJson: string;
   mcpServerNames: string[];
+  skills: { name: string; source: string }[];
 }): HarnessPluginProvenance {
   return {
     config_dir: args.configDir,
     marketplaces: parseMarketplaces(args.marketplaceListJson),
     installed: parseInstalled(args.pluginListJson),
     mcp_servers: args.mcpServerNames,
+    skills: args.skills,
   };
 }
 

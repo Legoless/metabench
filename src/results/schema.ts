@@ -62,6 +62,8 @@ export interface HarnessPluginProvenance {
   installed: { id: string; version?: string; enabled?: boolean }[];
   // MCP server names registered into the isolated config (user scope).
   mcp_servers: string[];
+  // Standalone skills copied into the isolated config's skills/ dir (name + resolved source).
+  skills: { name: string; source: string }[];
 }
 
 export interface RunResult {

@@ -185,15 +185,18 @@ npm run build
 ./bin/metabench run --harness echo --benchmark coingen/cn1
 ```
 
-## Harness plugins (`claude-code-ruflo`)
+## Harness plugins & skills (`claude-code-ruflo`)
 
-The `claude-code` adapter can run the agent with Claude Code **plugins** and
-**MCP servers** loaded. A plugin set is exposed as its **own named harness** so
-reports compare it against bare `claude-code` — `claude-code-ruflo` is the worked
-example (ruvnet/ruflo: commands/agents/skills + its MCP server):
+The `claude-code` adapter can run the agent with Claude Code **plugins**, **MCP
+servers**, and **skills** loaded. A plugin set is exposed as its **own named
+harness** so reports compare it against bare `claude-code` — `claude-code-ruflo`
+is the worked example (ruvnet/ruflo: commands/agents/skills + its MCP server):
 
 ```
 ./bin/metabench run --harness claude-code-ruflo --benchmark coingen/cn1
+# add skills to ANY claude-code harness (':'-separated SKILL.md dirs):
+METABENCH_CLAUDE_SKILLS=/path/to/skill-a:/path/to/skill-b \
+  ./bin/metabench run --harness claude-code --benchmark coingen/cn1
 ```
 
 How it works (`src/adapters/claude-code.ts` + `claude-code-plugins.ts`):
@@ -208,15 +211,23 @@ How it works (`src/adapters/claude-code.ts` + `claude-code-plugins.ts`):
   The host's real `~/.claude` plugin/marketplace state is **never mutated**; the
   temp config dir is shredded on exit (set `METABENCH_CLAUDE_CONFIG_DIR` to reuse
   a fixed dir across runs).
+- **Skills** need no install command: each configured `SKILL.md` directory is
+  copied into `<configDir>/skills/<name>/` (validated to contain a `SKILL.md`),
+  where personal-scope skills auto-load and resolve as `/<name>` under `claude -p`.
+  Configure them per-harness in a `ClaudeCodePluginSpec.skills` entry, or for any
+  `claude-code` run via the `METABENCH_CLAUDE_SKILLS` env var (a `:`-separated
+  list of skill directories). The run transcript's `system/init` event lists the
+  loaded slash commands if you want to confirm a skill registered.
 - **Auth seeding.** A fresh config dir is "Not logged in", so credentials are
   seeded into it: `ANTHROPIC_API_KEY` (if set, used directly) → host
   `.credentials.json` (Linux/CI) → macOS keychain
   (`security find-generic-password -s "Claude Code-credentials"`). If none is
   available the run aborts with a clear error before any repeat.
 - **Provenance.** The resolved plugin set (ids + versions from
-  `claude plugin list --json`), marketplaces, MCP server names, and the config
-  dir are recorded under `result.harness.plugins`, so a plugin-augmented run is
-  distinguishable and the versions it ran are pinned in the result.
+  `claude plugin list --json`), marketplaces, MCP server names, the loaded skills
+  (name + resolved source), and the config dir are recorded under
+  `result.harness.plugins`, so an augmented run is distinguishable and the
+  versions it ran are pinned in the result.
 - **Pinning / overrides.** Defaults follow ruflo's documented install and are
   overridable via env for reproducibility: `METABENCH_RUFLO_MARKETPLACE`
   (`ruvnet/ruflo`), `METABENCH_RUFLO_PLUGIN` (`ruflo-core@ruflo`),

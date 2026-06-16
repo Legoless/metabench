@@ -1,14 +1,15 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, rmSync } from "node:fs";
-import { appendFile, copyFile, mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
 import { exec } from "../util/exec.js";
 import {
   buildPluginProvenance,
   hasPluginWork,
   planPluginSetup,
+  planSkillInstalls,
   type ClaudeCodePluginSpec,
 } from "./claude-code-plugins.js";
 import { parseCompletionFromText } from "./completion.js";
@@ -110,6 +111,27 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const env = { CLAUDE_CONFIG_DIR: configDir };
     await this.seedCredentials(configDir, hostConfigDir);
 
+    // Skills are a filesystem drop (no install command): copy each SKILL.md dir
+    // into <configDir>/skills/<name>, where personal-scope skills auto-load and
+    // resolve as /<name> on the next `claude -p` session. Done first so a bad
+    // source fails fast before the slower network installs.
+    const skillInstalls = planSkillInstalls(spec.skills ?? [], configDir);
+    const skillProvenance: { name: string; source: string }[] = [];
+    for (const sk of skillInstalls) {
+      const src = resolve(sk.source);
+      try {
+        await stat(join(src, "SKILL.md"));
+      } catch {
+        throw new Error(
+          `[claude-code] skill "${sk.name}" source has no SKILL.md: ${src}`,
+        );
+      }
+      process.stderr.write(`[claude-code] plugin setup: skill ${sk.name} <- ${src}\n`);
+      await mkdir(dirname(sk.dest), { recursive: true });
+      await cp(src, sk.dest, { recursive: true });
+      skillProvenance.push({ name: sk.name, source: src });
+    }
+
     for (const cmd of planPluginSetup(spec)) {
       process.stderr.write(`[claude-code] plugin setup: ${cmd.label}\n`);
       const res = await exec(bin, cmd.args, { env, timeoutMs: PLUGIN_SETUP_TIMEOUT_MS });
@@ -145,6 +167,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       pluginListJson: pluginList.stdout,
       marketplaceListJson: marketplaceList.stdout,
       mcpServerNames: (spec.mcpServers ?? []).map((s) => s.name),
+      skills: skillProvenance,
     });
   }
 
