@@ -193,6 +193,8 @@ harness** so reports compare it against bare `claude-code` — `claude-code-rufl
 is the worked example (ruvnet/ruflo: commands/agents/skills + its MCP server):
 
 ```
+# augmented harnesses need an explicit token (they never read ~/.claude):
+export ANTHROPIC_API_KEY=...        # or: CLAUDE_CODE_OAUTH_TOKEN=$(claude setup-token)
 ./bin/metabench run --harness claude-code-ruflo --benchmark coingen/cn1
 # add skills to ANY claude-code harness (':'-separated SKILL.md dirs):
 METABENCH_CLAUDE_SKILLS=/path/to/skill-a:/path/to/skill-b \
@@ -201,16 +203,20 @@ METABENCH_CLAUDE_SKILLS=/path/to/skill-a:/path/to/skill-b \
 
 How it works (`src/adapters/claude-code.ts` + `claude-code-plugins.ts`):
 
-- **Install-based, isolated.** Before the repeats, `describe()` (called once,
-  **outside** the orchestrator's timed `adapter.run` window, so install time is
-  never charged to a repeat's cost) installs the spec into an **isolated
-  `CLAUDE_CONFIG_DIR`** — `claude plugin marketplace add … --scope user`,
-  `claude plugin install …@… --scope user`, `claude mcp add … --scope user`.
-  User scope means the plugins/MCP load and are trusted automatically under
-  `claude -p` (no interactive `/plugin`, no `.mcp.json` pending-approval gate).
-  The host's real `~/.claude` plugin/marketplace state is **never mutated**; the
-  temp config dir is shredded on exit (set `METABENCH_CLAUDE_CONFIG_DIR` to reuse
-  a fixed dir across runs).
+- **Self-contained config, isolated.** Before the repeats, `describe()` (called
+  once, **outside** the orchestrator's timed `adapter.run` window, so install
+  time is never charged to a repeat's cost) builds a **dedicated
+  `CLAUDE_CONFIG_DIR` entirely from the harness spec** — it never reads, copies,
+  or seeds anything from the local `~/.claude`. Plugins install via
+  `claude plugin marketplace add … --scope user` + `plugin install …@… --scope
+  user`; MCP via `claude mcp add … --scope user`. User scope means they load and
+  are trusted automatically under `claude -p` (no interactive `/plugin`, no
+  `.mcp.json` pending-approval gate). Because the dir *is* the config, the
+  operator's personal plugins/settings/MCP and their claude.ai account
+  integrations never enter the run. The temp dir is removed on exit (set
+  `METABENCH_CLAUDE_CONFIG_DIR` to reuse a fixed dir across runs). A minimal
+  `.claude.json` (`hasCompletedOnboarding`) is written so headless `-p` never
+  hits the first-run wizard.
 - **Skills** need no install command: each configured `SKILL.md` directory is
   copied into `<configDir>/skills/<name>/` (validated to contain a `SKILL.md`),
   where personal-scope skills auto-load and resolve as `/<name>` under `claude -p`.
@@ -218,11 +224,13 @@ How it works (`src/adapters/claude-code.ts` + `claude-code-plugins.ts`):
   `claude-code` run via the `METABENCH_CLAUDE_SKILLS` env var (a `:`-separated
   list of skill directories). The run transcript's `system/init` event lists the
   loaded slash commands if you want to confirm a skill registered.
-- **Auth seeding.** A fresh config dir is "Not logged in", so credentials are
-  seeded into it: `ANTHROPIC_API_KEY` (if set, used directly) → host
-  `.credentials.json` (Linux/CI) → macOS keychain
-  (`security find-generic-password -s "Claude Code-credentials"`). If none is
-  available the run aborts with a clear error before any repeat.
+- **Auth (explicit env only).** Since the config dir never reads `~/.claude`,
+  identity must come from the environment — `ANTHROPIC_API_KEY`,
+  `CLAUDE_CODE_OAUTH_TOKEN` (mint once with `claude setup-token`),
+  `ANTHROPIC_AUTH_TOKEN`, or a Bedrock/Vertex opt-in. If none is set, `describe()`
+  aborts with a clear error **before** any install. No credential is ever copied
+  from the host keychain or config, so a run is reproducible and tied to the
+  token you provide, not to whoever is logged in locally.
 - **Provenance.** The resolved plugin set (ids + versions from
   `claude plugin list --json`), marketplaces, MCP server names, the loaded skills
   (name + resolved source), and the config dir are recorded under
@@ -236,15 +244,13 @@ How it works (`src/adapters/claude-code.ts` + `claude-code-plugins.ts`):
   `METABENCH_CLAUDE_PLUGIN_SETUP_TIMEOUT_MS` (default 300s, for the clone/npx
   fetch). Register more variants in `src/adapters/registry.ts` with a different
   `ClaudeCodePluginSpec`.
-- **Known limits.** The harness phase runs unsandboxed on the host (same trust
-  boundary as the bare `claude-code` adapter). Config-dir isolation scopes
-  plugin/marketplace state and the host's locally-configured (`~/.claude.json`)
-  MCP servers — those are **not** carried into the isolated dir. But **claude.ai
-  account integrations** (e.g. a Google Drive MCP) ride the seeded OAuth
-  credential, so they remain visible to the run; headlessly they surface as
-  "needs authentication" and are inert. `ruflo@latest` / marketplace HEAD are not
-  pinned by default; the recorded provenance captures the resolved versions, and
-  the env overrides above let you pin them.
+- **Known limits.** The harness phase still runs unsandboxed on the host (same
+  trust boundary as the bare `claude-code` adapter — this does not weaken the
+  grading-phase sandbox). `ruflo@latest` / marketplace HEAD are not pinned by
+  default; the recorded provenance captures the resolved versions, and the env
+  overrides above let you pin them. (The bare `claude-code` harness, with no
+  plugin/skill/MCP spec, still runs against the operator's default `~/.claude` —
+  only the augmented harness gets the self-contained config dir.)
 
 ## Constraints
 

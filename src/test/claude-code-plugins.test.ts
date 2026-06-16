@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildPluginProvenance,
+  hasExplicitAuth,
   hasPluginWork,
   parseSkillsEnv,
   planPluginSetup,
@@ -48,6 +49,18 @@ test("parseSkillsEnv: splits a ':'-separated path list, drops empties", () => {
   assert.deepEqual(parseSkillsEnv(undefined), []);
   assert.deepEqual(parseSkillsEnv(""), []);
   assert.deepEqual(parseSkillsEnv("/a/foo: /b/bar :"), [{ source: "/a/foo" }, { source: "/b/bar" }]);
+});
+
+test("hasExplicitAuth: true only for a config-dir-independent auth strategy", () => {
+  assert.equal(hasExplicitAuth({}), false);
+  assert.equal(hasExplicitAuth({ ANTHROPIC_API_KEY: "" }), false);
+  assert.equal(hasExplicitAuth({ ANTHROPIC_API_KEY: "sk-x" }), true);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }), true);
+  assert.equal(hasExplicitAuth({ ANTHROPIC_AUTH_TOKEN: "tok" }), true);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_BEDROCK: "1" }), true);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_BEDROCK: "0" }), false);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_VERTEX: "true" }), true);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_VERTEX: "false" }), false);
 });
 
 test("planPluginSetup: marketplaces, then installs, then MCP — all user scope", () => {

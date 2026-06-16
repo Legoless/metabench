@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, rmSync } from "node:fs";
-import { appendFile, copyFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { appendFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
 import { exec } from "../util/exec.js";
 import {
   buildPluginProvenance,
+  hasExplicitAuth,
   hasPluginWork,
   planPluginSetup,
   planSkillInstalls,
@@ -89,15 +90,25 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
   private async doPluginSetup(spec: ClaudeCodePluginSpec): Promise<void> {
     const bin = this.bin();
-    // The host's real config (default ~/.claude, or whatever CLAUDE_CONFIG_DIR
-    // the operator already set) — used only as a source of login credentials.
-    const hostConfigDir = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+
+    // The harness config dir is built entirely from the spec and never reads or
+    // copies the local ~/.claude — so the configuration under test is the
+    // harness's, not the operator's. Identity must therefore come from the
+    // environment; fail fast (before any install) if no token is provided.
+    if (!hasExplicitAuth(process.env)) {
+      throw new Error(
+        "[claude-code] no Claude auth in the environment. The harness config dir is built from the " +
+          "spec and never reads ~/.claude, so authentication must be supplied explicitly: set " +
+          "ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (run `claude setup-token` once on a machine " +
+          "with a browser), before running a plugin/skill-augmented harness.",
+      );
+    }
 
     const operatorDir = process.env.METABENCH_CLAUDE_CONFIG_DIR;
     const configDir = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-claude-")));
     this.pluginConfigDir = configDir;
-    // We created an ephemeral dir holding a copied OAuth token — best-effort
-    // shred it on exit. An operator-supplied dir is left for reuse/inspection.
+    // We created an ephemeral dir for the harness config — best-effort remove it
+    // on exit. An operator-supplied dir is left for reuse/inspection.
     if (!operatorDir) {
       process.once("exit", () => {
         try {
@@ -109,7 +120,15 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     }
 
     const env = { CLAUDE_CONFIG_DIR: configDir };
-    await this.seedCredentials(configDir, hostConfigDir);
+    // Mark onboarding complete so headless `claude -p` never falls into the
+    // first-run wizard against this fresh dir. Created here (not seeded from the
+    // host); skip if a reused operator dir already has its own state.
+    const onboardingMarker = join(configDir, ".claude.json");
+    try {
+      await stat(onboardingMarker);
+    } catch {
+      await writeFile(onboardingMarker, JSON.stringify({ hasCompletedOnboarding: true }) + "\n", "utf8");
+    }
 
     // Skills are a filesystem drop (no install command): copy each SKILL.md dir
     // into <configDir>/skills/<name>, where personal-scope skills auto-load and
@@ -169,41 +188,6 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       mcpServerNames: (spec.mcpServers ?? []).map((s) => s.name),
       skills: skillProvenance,
     });
-  }
-
-  // Claude's login lives in the default config dir/keychain, so a fresh isolated
-  // CLAUDE_CONFIG_DIR is "Not logged in" until we seed credentials. Order:
-  // 1) ANTHROPIC_API_KEY in the env => claude uses it, nothing to seed;
-  // 2) a host .credentials.json file (Linux/CI) => copy it;
-  // 3) macOS keychain => export it into the isolated dir.
-  private async seedCredentials(configDir: string, hostConfigDir: string): Promise<void> {
-    if (process.env.ANTHROPIC_API_KEY) return;
-    const dest = join(configDir, ".credentials.json");
-
-    try {
-      await copyFile(join(hostConfigDir, ".credentials.json"), dest);
-      return;
-    } catch {
-      /* no file-based creds — try the keychain below */
-    }
-
-    if (process.platform === "darwin") {
-      const res = await exec(
-        "security",
-        ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
-        { timeoutMs: 15_000 },
-      );
-      if (res.exitCode === 0 && res.stdout.trim().length > 0) {
-        await writeFile(dest, res.stdout.trim() + "\n", { mode: 0o600 });
-        return;
-      }
-    }
-
-    throw new Error(
-      "[claude-code] could not seed credentials into the isolated plugin config dir " +
-        "(no ANTHROPIC_API_KEY, no host .credentials.json, no macOS keychain entry). " +
-        "Log in with `claude` on this host, or set ANTHROPIC_API_KEY.",
-    );
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {

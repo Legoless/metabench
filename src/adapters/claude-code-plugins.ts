@@ -87,6 +87,23 @@ export function planSkillInstalls(skills: ClaudeCodeSkill[], configDir: string):
   });
 }
 
+// The isolated harness config dir is built from the spec and never reads
+// ~/.claude, so authentication must be supplied via the environment (no
+// credential is seeded from the host). True when any config-dir-independent
+// auth strategy is present: an API key / bearer / OAuth token, or an opt-in to
+// a cloud provider's ambient credentials (Bedrock/Vertex).
+export function hasExplicitAuth(env: NodeJS.ProcessEnv): boolean {
+  const flag = (v: string | undefined): boolean =>
+    !!v && v !== "0" && v.toLowerCase() !== "false";
+  return Boolean(
+    env.ANTHROPIC_API_KEY ||
+      env.ANTHROPIC_AUTH_TOKEN ||
+      env.CLAUDE_CODE_OAUTH_TOKEN ||
+      flag(env.CLAUDE_CODE_USE_BEDROCK) ||
+      flag(env.CLAUDE_CODE_USE_VERTEX),
+  );
+}
+
 // Parse a METABENCH_CLAUDE_SKILLS env value (path-delimiter-separated skill
 // directories) into a skill list. Empty/whitespace entries are dropped.
 export function parseSkillsEnv(value: string | undefined): ClaudeCodeSkill[] {
