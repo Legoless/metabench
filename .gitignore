@@ -8,6 +8,11 @@ metabench-bin
 report.json
 report.md
 
+# Local secrets — harness auth lives here, never commit it (.env.example is tracked)
+.env
+.env.*
+!.env.example
+
 # Swift build artifacts (Package.resolved IS committed — it pins versions)
 .build/
 .swiftpm/

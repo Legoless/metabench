@@ -20,6 +20,17 @@ Benchmark framework for AI agent harnesses and models. Runs a harness against a 
 - `results/` — per-run output, gitignored.
 - `bin/metabench.js` — thin shim that loads `dist/cli.js`.
 
+## Auth & config via `.env`
+
+On startup `main()` loads a local `.env` (`src/util/dotenv.ts`) into
+`process.env` — from the cwd, or `METABENCH_ENV_FILE` for a custom path — so
+harness **auth** (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
+`CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_ACCESS_TOKEN`, …) and any `METABENCH_*` config
+need not be exported by hand. Precedence is the dotenv standard: **a
+shell-exported var wins; `.env` only fills in what is unset** (so CI can
+override). A missing file is a no-op; loaded key *names* (never values) are
+logged to stderr. `.env` is gitignored; `.env.example` documents the keys.
+
 ## Shell contracts
 
 Test and perf scripts under each benchmark write JSON to `$METABENCH_OUT`. Exit

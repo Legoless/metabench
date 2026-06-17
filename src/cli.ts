@@ -6,10 +6,21 @@ import { refreshFixtures } from "./benchmarks/refresh-fixtures.js";
 import { validateBenchmark } from "./benchmarks/validate.js";
 import { buildReport, loadSummaries, renderMarkdown, writeReport } from "./results/report.js";
 import { runBenchmark } from "./runner/orchestrator.js";
+import { loadDotenv } from "./util/dotenv.js";
 
 const VERSION = "0.1.0";
 
 export async function main(argv: string[] = process.argv): Promise<void> {
+  // Load harness auth + config from a local .env (cwd, or METABENCH_ENV_FILE)
+  // before anything reads process.env. Shell-exported vars win; .env fills the
+  // rest. Done first so every command and adapter sees the values.
+  const env = loadDotenv({ file: process.env.METABENCH_ENV_FILE });
+  if (env.applied.length > 0) {
+    process.stderr.write(
+      `[metabench] loaded ${env.applied.length} var(s) from ${env.path}: ${env.applied.join(", ")}\n`,
+    );
+  }
+
   const program = new Command();
   program
     .name("metabench")
