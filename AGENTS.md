@@ -289,9 +289,15 @@ Cost and performance are made comparable across harnesses and runs:
   the computed figure.
 - **Pin what drifts.** The harness CLI version and base image are build-args
   (`METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_VERSION`, `METABENCH_HARNESS_BASE_IMAGE`),
-  the resolved CLI version lands in `harness.version`, and the model id is captured
-  robustly (codex parses nested event shapes) — pin it via `--model` /
-  `METABENCH_*_MODEL` so `harness.model` is never `<unknown>`.
+  and the resolved CLI version lands in `harness.version`. The **model is optional**:
+  select one (`--model` / `METABENCH_{CLAUDE,CODEX,OPENCODE}_MODEL` / a registered
+  variant) or leave it to the harness's own default. claude-code and opencode report
+  their model in the stream either way, so it is recorded in both cases; **codex
+  emits no model in its `exec` stream** (the session is sqlite), so a codex run
+  records the model only when you select one — with the default, `harness.model` is
+  `<unknown>` and `computed_cost_usd` is absent (cost falls back to the
+  harness-reported figure; the report's ⚠ lint flags it). Pin the model when you
+  need cross-run cost/identity; otherwise the default just works.
 - **Robust stats + a comparability lint.** Every `StatBlock` carries
   `median`/`mad`/`cv` beside `mean`/`stddev` (robust for small, stochastic N);
   `performance.agent_unreliable_count` counts noisy repeats. `metabench report`
