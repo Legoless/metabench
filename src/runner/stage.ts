@@ -42,6 +42,7 @@ export interface StageIsolation {
   mountShared?: boolean;    // mount the suite _shared/ (incl. fixtures) at /_shared (default true)
   maskReference?: boolean;  // overlay an empty dir at /benchmark/reference (default false)
   networkNone?: boolean;    // add --network=none (default false)
+  cpuset?: string;          // --cpuset-cpus pin for perf-stage measurement consistency
 }
 
 export interface StagePlanRequest {
@@ -142,8 +143,13 @@ export function planStage(req: StagePlanRequest): StagePlan {
     });
   }
 
-  // --network=none last so it wins over any manifest run_args.
-  const runArgs = [...req.extraRunArgs, ...(networkNone ? ["--network=none"] : [])];
+  // --network=none last so it wins over any manifest run_args. CPU pinning
+  // (perf stages) is appended too, for measurement consistency.
+  const runArgs = [
+    ...req.extraRunArgs,
+    ...(networkNone ? ["--network=none"] : []),
+    ...(req.isolation.cpuset ? [`--cpuset-cpus=${req.isolation.cpuset}`] : []),
+  ];
 
   return { command, mounts, env, runArgs, workdir: CONTAINER_PATHS.benchmark };
 }

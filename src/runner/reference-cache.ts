@@ -16,8 +16,12 @@ export interface CacheKey {
   envFingerprint: string;
 }
 
+// The cached reference perf carries the aggregated extras (cv/unreliable) so a
+// cache hit keeps the same provenance a fresh measurement records.
+export type StoredPerf = PerfResultJson & { cv?: number; unreliable?: boolean };
+
 export interface CacheEntry extends CacheKey {
-  perf: PerfResultJson;
+  perf: StoredPerf;
   measured_at: string;
   ttl_seconds: number;
 }
@@ -50,7 +54,7 @@ export async function lookupReferencePerf(key: CacheKey): Promise<CacheEntry | u
 
 export async function storeReferencePerf(
   key: CacheKey,
-  perf: PerfResultJson,
+  perf: StoredPerf,
   ttlSeconds: number,
 ): Promise<void> {
   const file = await loadCache();

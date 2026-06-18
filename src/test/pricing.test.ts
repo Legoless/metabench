@@ -1,0 +1,78 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BUILTIN_AS_OF,
+  BUILTIN_PRICES,
+  computeCost,
+  loadPricingTable,
+  normalizeModelId,
+  priceFor,
+} from "../results/pricing.js";
+
+test("normalizeModelId strips a provider prefix to the model segment", () => {
+  assert.equal(normalizeModelId("openai/gpt-5.4"), "gpt-5.4");
+  assert.equal(normalizeModelId("anthropic/claude-opus-4-8"), "claude-opus-4-8");
+  assert.equal(normalizeModelId("openrouter/openai/gpt-5"), "gpt-5");
+  assert.equal(normalizeModelId("Claude-Opus-4-8"), "claude-opus-4-8");
+});
+
+test("priceFor matches most-specific prefix and tolerates date suffixes", () => {
+  assert.equal(priceFor("claude-opus-4-8", BUILTIN_PRICES)?.output, 25);
+  assert.equal(priceFor("claude-opus-4-8-20260115", BUILTIN_PRICES)?.input, 5);
+  // 4.1 is the pricier deprecated tier — must not be shadowed by "claude-opus-4".
+  assert.equal(priceFor("claude-opus-4-1", BUILTIN_PRICES)?.output, 75);
+  assert.equal(priceFor("gpt-5.4-mini", BUILTIN_PRICES)?.input, 0.75);
+  assert.equal(priceFor("openai/gpt-5.3-codex", BUILTIN_PRICES)?.output, 14);
+  assert.equal(priceFor("gpt-5", BUILTIN_PRICES)?.input, 1.25);
+});
+
+test("priceFor returns undefined for an unknown or missing model", () => {
+  assert.equal(priceFor("some-unlisted-model", BUILTIN_PRICES), undefined);
+  assert.equal(priceFor(undefined, BUILTIN_PRICES), undefined);
+});
+
+test("computeCost charges input/output/cache at their rates", () => {
+  const price = { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 };
+  // 1M input + 1M output = $5 + $25.
+  assert.equal(
+    computeCost({ tokens_in: 1_000_000, tokens_out: 1_000_000, cache_read_tokens: 0, cache_creation_tokens: 0 }, price),
+    30,
+  );
+  // cache read billed at the cache rate.
+  assert.equal(
+    computeCost({ tokens_in: 0, tokens_out: 0, cache_read_tokens: 1_000_000, cache_creation_tokens: 0 }, price),
+    0.5,
+  );
+});
+
+test("computeCost falls back cache rates to the input rate when unpriced", () => {
+  const price = { input: 2, output: 8 }; // no cache rates
+  assert.equal(
+    computeCost({ tokens_in: 0, tokens_out: 0, cache_read_tokens: 1_000_000, cache_creation_tokens: 0 }, price),
+    2,
+  );
+});
+
+test("loadPricingTable uses built-ins by default and a file override first", async () => {
+  const builtin = loadPricingTable({});
+  assert.equal(builtin.source, "table");
+  assert.equal(builtin.asOf, BUILTIN_AS_OF);
+  assert.equal(priceFor("claude-opus-4-8", builtin.rules)?.output, 25);
+
+  const dir = await mkdtemp(join(tmpdir(), "metabench-prices-"));
+  const file = join(dir, "prices.json");
+  await writeFile(
+    file,
+    JSON.stringify({ as_of: "2099-01-01", prices: [{ match: "claude-opus-4-8", input: 1, output: 2 }] }),
+    "utf8",
+  );
+  const overridden = loadPricingTable({ METABENCH_PRICES_FILE: file });
+  assert.equal(overridden.source, "file");
+  assert.equal(overridden.asOf, "2099-01-01");
+  assert.equal(priceFor("claude-opus-4-8", overridden.rules)?.output, 2, "file rule wins over the built-in");
+  // built-ins still serve as fallback for models the file omits.
+  assert.equal(priceFor("gpt-5.4", overridden.rules)?.output, 15);
+});

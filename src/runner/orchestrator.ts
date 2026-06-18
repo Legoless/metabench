@@ -60,6 +60,13 @@ import { deriveInputsFile } from "./inputs.js";
 import { generateInputs } from "./generate-inputs.js";
 import { buildAllowlist } from "./network-allowlist.js";
 import { countDenied, startEgressGateway, type EgressGateway } from "./docker-network.js";
+import { computeCost, loadPricingTable, priceFor, type PricingTable } from "../results/pricing.js";
+import {
+  aggregatePerf,
+  perfSampleConfig,
+  type AggregatedPerf,
+  type PerfSampleConfig,
+} from "./perf-stats.js";
 
 export interface OrchestratorOptions {
   loaded: LoadedManifest;
@@ -90,14 +97,33 @@ interface RunCtx {
   // Agent-phase network policy + the live egress gateway (present only when the
   // policy is restricted; the gateway runs for the whole repeat loop).
   netPolicy: ResolvedNetworkPolicy;
+  containerize: boolean; // agent runs in a container (restricted egress OR sandbox)
   gateway: EgressGateway | undefined;
   networkDns: string | undefined; // optional black-hole DNS for the agent container
+  pricing: PricingTable; // for the independently-computed cost
+  perfConfig: PerfSampleConfig; // multi-sample / CPU-pin perf measurement config
 }
 
 interface ReferencePerf {
-  perf: PerfResultJson;
+  perf: AggregatedPerf;
   cached: boolean;
   measuredAt: string;
+}
+
+// Run a perf measurement N times (median scored, every sample recorded, high
+// run-to-run variance flagged). A StageError in any sample propagates (the caller
+// scores it as an agent perf failure).
+async function samplePerf(
+  cfg: PerfSampleConfig,
+  measureOnce: () => Promise<PerfResultJson>,
+): Promise<AggregatedPerf> {
+  const hps: number[] = [];
+  let last: PerfResultJson | undefined;
+  for (let i = 0; i < cfg.warmup + cfg.samples; i++) {
+    last = await measureOnce();
+    if (i >= cfg.warmup) hps.push(last.hashes_per_second);
+  }
+  return aggregatePerf(last!, hps, cfg.cvThreshold);
 }
 
 export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedResult> {
@@ -120,11 +146,16 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // rather than silently downgrade to the unsandboxed host path (which would make
   // execution.network.enforced a lie).
   const netPolicy = resolveNetworkPolicy(manifest, track);
-  if (netPolicy.mode !== "open" && !dockerEnabled) {
+  // The agent runs in a container when egress is restricted (mode != open) OR
+  // sandbox is set (filesystem isolation only). Either way requires docker —
+  // fail loud rather than silently run unsandboxed on the host.
+  const containerize = netPolicy.mode !== "open" || netPolicy.sandbox;
+  if (containerize && !dockerEnabled) {
+    const why = netPolicy.mode !== "open" ? `agent network mode "${netPolicy.mode}"` : "network.sandbox";
     throw new Error(
-      `[metabench] benchmark requests agent network mode "${netPolicy.mode}", which requires the ` +
-        `airtight container egress gateway, but docker is disabled (--no-docker, no docker config, or ` +
-        `docker.enabled=false). Re-run with docker enabled, or set the benchmark's network.mode to "open".`,
+      `[metabench] benchmark requests ${why}, which runs the agent in a container and requires docker, ` +
+        `but docker is disabled (--no-docker, no docker config, or docker.enabled=false). Re-run with ` +
+        `docker enabled, or set network.mode "open" with sandbox false.`,
     );
   }
   const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
@@ -175,8 +206,11 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     image,
     referenceImage,
     netPolicy,
+    containerize,
     gateway: undefined,
     networkDns,
+    pricing: loadPricingTable(process.env),
+    perfConfig: perfSampleConfig(process.env),
   };
 
   // Provenance, computed once per run: benchmark-repo commit (best effort), a
@@ -188,7 +222,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // describe() runs once, OUTSIDE the timed loop. Pass the network mode so a
   // restricted harness builds its container image + synthesizes its config dir
   // here (not charged to a repeat's measured cost).
-  const harnessVersion = (await adapter.describe({ network: { mode: netPolicy.mode } })).version;
+  const harnessVersion = (
+    await adapter.describe({ network: { mode: netPolicy.mode, sandbox: netPolicy.sandbox } })
+  ).version;
 
   // Reference perf is shared across all repeats (the agent doesn't influence it).
   // Compute once, reuse for every repeat's RunResult. It runs in referenceImage,
@@ -370,14 +406,21 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       manifest,
       track,
       budgets: budgetsFromManifest(manifest),
-      ...(ctx.gateway
+      ...(ctx.containerize
         ? {
             network: {
               mode: ctx.netPolicy.mode,
-              dockerNetwork: ctx.gateway.networkName,
-              proxyUrl: ctx.gateway.proxyUrl,
-              allow: ctx.gateway.allow,
-              logPath: ctx.gateway.auditLogPath,
+              containerize: true,
+              allow: ctx.gateway?.allow ?? [],
+              // Egress-gateway fields present only in restricted mode; a
+              // sandbox-only container runs on the default network (no proxy).
+              ...(ctx.gateway
+                ? {
+                    dockerNetwork: ctx.gateway.networkName,
+                    proxyUrl: ctx.gateway.proxyUrl,
+                    logPath: ctx.gateway.auditLogPath,
+                  }
+                : {}),
               ...(ctx.networkDns ? { dns: ctx.networkDns } : {}),
             },
           }
@@ -460,7 +503,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       }
     }
 
-    let perfJson: PerfResultJson;
+    let perfJson: AggregatedPerf;
     let perfFailReason: string | undefined;
     const measurementSkip = skipReason ?? testJson.skipped_reason;
     if (measurementSkip) {
@@ -544,6 +587,8 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         agentClaim,
         measurementSkip ?? perfFailReason,
         measuredWallClockSeconds,
+        adapterResult.modelId,
+        ctx.pricing,
       ),
       agent_claim: agentClaim,
       correctness: {
@@ -561,6 +606,8 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
           threads: perfJson.threads,
           duration_seconds: perfJson.duration_seconds,
           ...(perfJson.samples ? { samples: perfJson.samples } : {}),
+          cv: perfJson.cv,
+          unreliable: perfJson.unreliable,
         },
         reference: {
           hashes_per_second: referencePerf.perf.hashes_per_second,
@@ -568,11 +615,15 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
           threads: referencePerf.perf.threads,
           duration_seconds: referencePerf.perf.duration_seconds,
           ...(referencePerf.perf.samples ? { samples: referencePerf.perf.samples } : {}),
+          cv: referencePerf.perf.cv,
+          unreliable: referencePerf.perf.unreliable,
           cached: referencePerf.cached,
           measured_at: referencePerf.measuredAt,
         },
         throughput_ratio: throughputRatio,
         wallclock_ratio: wallclockRatio,
+        samples_per_measurement: ctx.perfConfig.samples,
+        ...(ctx.perfConfig.cpuset ? { cpuset: ctx.perfConfig.cpuset } : {}),
       },
       artifacts: {
         test_raw: "test-result.json",
@@ -622,7 +673,11 @@ async function acquireReferencePerf(
     const cached = await lookupReferencePerf(cacheKey);
     if (cached) {
       process.stderr.write(`[metabench] reference perf cache hit (measured ${cached.measured_at})\n`);
-      return { perf: cached.perf, cached: true, measuredAt: cached.measured_at };
+      return {
+        perf: { ...cached.perf, cv: cached.perf.cv ?? 0, unreliable: cached.perf.unreliable ?? false },
+        cached: true,
+        measuredAt: cached.measured_at,
+      };
     }
   }
 
@@ -633,17 +688,19 @@ async function acquireReferencePerf(
   // operator set it; if a reference command actually needs it and it is unset,
   // that command fails loudly (see mining/*/perf/run-reference-perf.sh).
   const miningkitHost = process.env.METABENCH_MININGKIT_PATH;
-  const res = await execStage(ctx, {
-    label: "reference perf",
-    image: ctx.referenceImage,
-    hostWorkspaceDir: referenceWorkspace,
-    command: track.reference.perf_command,
-    outPath,
-    timeoutMs: stageTimeoutMs(track, "reference_perf"),
-    extraEnv: miningkitHost ? { METABENCH_MININGKIT_PATH: miningkitHost } : {},
-    isolation: { networkNone: true },
+  const perf = await samplePerf(ctx.perfConfig, async () => {
+    const res = await execStage(ctx, {
+      label: "reference perf",
+      image: ctx.referenceImage,
+      hostWorkspaceDir: referenceWorkspace,
+      command: track.reference.perf_command,
+      outPath,
+      timeoutMs: stageTimeoutMs(track, "reference_perf"),
+      extraEnv: miningkitHost ? { METABENCH_MININGKIT_PATH: miningkitHost } : {},
+      isolation: { networkNone: true, ...(ctx.perfConfig.cpuset ? { cpuset: ctx.perfConfig.cpuset } : {}) },
+    });
+    return parseOutput(outPath, res, PerfResultSchema, "reference perf");
   });
-  const perf = await parseOutput(outPath, res, PerfResultSchema, "reference perf");
   const measuredAt = new Date().toISOString();
   await storeReferencePerf(cacheKey, perf, track.reference.perf_cache_ttl_seconds);
   return { perf, cached: false, measuredAt };
@@ -696,6 +753,9 @@ function buildExecution(
     docker_enabled: ctx.dockerEnabled,
     // The sandbox guarantee is docker-only: respond/judge on the host is not isolation.
     isolated: isolated && ctx.dockerEnabled,
+    // The agent CLI ran in a container (only /workspace mounted — it could not
+    // read the benchmark reference/fixtures). Orthogonal to the network policy.
+    harness_sandboxed: ctx.containerize,
     ...(network ? { network } : {}),
     ...(fingerprintOk === undefined ? {} : { benchmark_fingerprint_ok: fingerprintOk }),
     ...(ctx.image ? { image_ref: ctx.image.ref, image_id: ctx.image.id } : {}),
@@ -721,6 +781,8 @@ function buildRunCost(
   claim: AgentClaim,
   skippedReason: string | undefined,
   measuredWallClockSeconds: number,
+  modelId: string | undefined,
+  pricing: PricingTable,
 ): RunResult["run_cost"] {
   let exit: string = r.exitReason;
   // Promote a successful adapter run to agent_error when measurement could not
@@ -729,7 +791,7 @@ function buildRunCost(
   if (exit === "success" && (!claim.contract_valid || skippedReason)) {
     exit = "agent_error";
   }
-  return {
+  const cost: RunResult["run_cost"] = {
     wall_clock_seconds: measuredWallClockSeconds,
     adapter_reported_wall_clock_seconds: r.wallClockSeconds,
     tokens_in: r.tokensIn,
@@ -740,6 +802,22 @@ function buildRunCost(
     usage_source: "harness_reported",
     exit_reason: exit,
   };
+  // Independently computed cost (consistent across harnesses) when the model is
+  // priced. Left absent (consumers fall back to cost_usd) for unknown models.
+  const price = priceFor(modelId, pricing.rules);
+  if (price && modelId) {
+    cost.computed_cost_usd = computeCost(
+      {
+        tokens_in: r.tokensIn,
+        tokens_out: r.tokensOut,
+        cache_read_tokens: r.cacheReadTokens,
+        cache_creation_tokens: r.cacheCreationTokens,
+      },
+      price,
+    );
+    cost.cost_pricing = { model: modelId, source: pricing.source, as_of: pricing.asOf };
+  }
+  return cost;
 }
 
 function infraErrorResult(params: {
@@ -823,6 +901,8 @@ function infraErrorResult(params: {
       },
       throughput_ratio: 0,
       wallclock_ratio: 0,
+      samples_per_measurement: ctx.perfConfig.samples,
+      ...(ctx.perfConfig.cpuset ? { cpuset: ctx.perfConfig.cpuset } : {}),
     },
     artifacts: { test_raw: "test-result.json", perf_raw: "perf-result.json" },
     error: params.error.slice(0, 4000),
@@ -987,17 +1067,20 @@ async function runPerfCommand(
   workspaceDir: string,
   outPath: string,
   completionPath: string | undefined,
-): Promise<PerfResultJson> {
-  const res = await execStage(ctx, {
-    label: "perf",
-    image: ctx.image,
-    hostWorkspaceDir: workspaceDir,
-    command: ctx.track.perf_command,
-    outPath,
-    timeoutMs: stageTimeoutMs(ctx.track, "perf"),
-    extraEnv: completionPath ? { METABENCH_COMPLETION: completionPath } : {},
+): Promise<AggregatedPerf> {
+  return samplePerf(ctx.perfConfig, async () => {
+    const res = await execStage(ctx, {
+      label: "perf",
+      image: ctx.image,
+      hostWorkspaceDir: workspaceDir,
+      command: ctx.track.perf_command,
+      outPath,
+      timeoutMs: stageTimeoutMs(ctx.track, "perf"),
+      extraEnv: completionPath ? { METABENCH_COMPLETION: completionPath } : {},
+      isolation: ctx.perfConfig.cpuset ? { cpuset: ctx.perfConfig.cpuset } : {},
+    });
+    return parseOutput(outPath, res, PerfResultSchema, "perf");
   });
-  return parseOutput(outPath, res, PerfResultSchema, "perf");
 }
 
 // Respond — isolated: runs the agent's code with NO reference, NO answers.
@@ -1172,24 +1255,32 @@ async function runIsolatedPerf(
   ctx: RunCtx,
   workspaceDir: string,
   outPath: string,
-): Promise<PerfResultJson> {
+): Promise<AggregatedPerf> {
   // outPath lives in its own subdir (see perfRawRel in runOnce) — create it so
   // the /out mount exists and contains nothing but this stage's output.
   await mkdir(dirname(outPath), { recursive: true });
-  const res = await execStage(ctx, {
-    label: "perf",
-    image: ctx.image,
-    hostWorkspaceDir: workspaceDir,
-    command: ctx.track.perf_command,
-    outPath,
-    timeoutMs: stageTimeoutMs(ctx.track, "perf"),
-    isolation: { mountWorkspace: true, mountShared: false, maskReference: true, networkNone: true },
+  return samplePerf(ctx.perfConfig, async () => {
+    const res = await execStage(ctx, {
+      label: "perf",
+      image: ctx.image,
+      hostWorkspaceDir: workspaceDir,
+      command: ctx.track.perf_command,
+      outPath,
+      timeoutMs: stageTimeoutMs(ctx.track, "perf"),
+      isolation: {
+        mountWorkspace: true,
+        mountShared: false,
+        maskReference: true,
+        networkNone: true,
+        ...(ctx.perfConfig.cpuset ? { cpuset: ctx.perfConfig.cpuset } : {}),
+      },
+    });
+    return parseOutput(outPath, res, PerfResultSchema, "perf");
   });
-  return parseOutput(outPath, res, PerfResultSchema, "perf");
 }
 
-function zeroPerf(): PerfResultJson {
-  return { hashes_per_second: 0, wall_clock_seconds: 0, threads: 1, duration_seconds: 0 };
+function zeroPerf(): AggregatedPerf {
+  return { hashes_per_second: 0, wall_clock_seconds: 0, threads: 1, duration_seconds: 0, cv: 0, unreliable: false };
 }
 
 async function writeSkippedTest(outPath: string, reason: string): Promise<TestResultJson> {

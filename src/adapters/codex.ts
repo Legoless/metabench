@@ -63,7 +63,7 @@ export class CodexAdapter implements HarnessAdapter {
   private extProvenance: HarnessPluginProvenance | undefined;
   private setupPromise: Promise<void> | undefined;
   // Linux harness image holding the `codex` CLI, built/resolved in describe() for
-  // the restricted (airtight container) path; undefined on the host path.
+  // the containerize (airtight container) path; undefined on the host path.
   private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: CodexAdapterOptions = {}) {
@@ -81,27 +81,27 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
-    const restricted = !!ctx?.network && ctx.network.mode !== "open";
-    if (restricted && !this.harnessImage) {
+    const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
+    if (containerize && !this.harnessImage) {
       this.harnessImage = await ensureHarnessImage(this.name, process.env);
     }
     if (!this.version) {
-      this.version = await probeVersion(this.name, this.bin(), restricted ? this.harnessImage : undefined);
+      this.version = await probeVersion(this.name, this.bin(), containerize ? this.harnessImage : undefined);
     }
     // The orchestrator times adapter.run externally and calls describe() once
-    // before the repeat loop, so the one-time setup (and, in restricted mode, the
+    // before the repeat loop, so the one-time setup (and, in containerize mode, the
     // CODEX_HOME + auth.json synthesis) belongs here, not in run().
-    await this.ensureSetup(restricted);
+    await this.ensureSetup(containerize);
     return { version: this.version };
   }
 
-  private ensureSetup(restricted: boolean): Promise<void> {
-    if (!restricted && !hasCodexWork(this.opts.extensions)) return Promise.resolve();
-    if (!this.setupPromise) this.setupPromise = this.doSetup(restricted);
+  private ensureSetup(containerize: boolean): Promise<void> {
+    if (!containerize && !hasCodexWork(this.opts.extensions)) return Promise.resolve();
+    if (!this.setupPromise) this.setupPromise = this.doSetup(containerize);
     return this.setupPromise;
   }
 
-  private async doSetup(_restricted: boolean): Promise<void> {
+  private async doSetup(_containerize: boolean): Promise<void> {
     await this.prepareCodexHome();
     if (hasCodexWork(this.opts.extensions)) {
       await this.installExtensions(this.opts.extensions!);
@@ -109,7 +109,7 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   // Build the isolated CODEX_HOME and seed auth.json from the env token. Always
-  // needed in restricted mode (even bare — the agent container has no host
+  // needed in containerize mode (even bare — the agent container has no host
   // ~/.codex) and whenever extensions are configured.
   private async prepareCodexHome(): Promise<void> {
     const bin = this.bin();
@@ -143,7 +143,7 @@ export class CodexAdapter implements HarnessAdapter {
     const env = { CODEX_HOME: codexHome };
 
     // Seed auth.json from the env token (login reads it from stdin). Without
-    // this, `codex exec` against the fresh home is 401 Unauthorized. In restricted
+    // this, `codex exec` against the fresh home is 401 Unauthorized. In containerize
     // mode this host-built auth.json is mounted into the agent container.
     process.stderr.write("[codex] setup: login (auth.json from env token)\n");
     const loginRes = await exec(bin, login.args, { env, input: login.token, timeoutMs: 60_000 });
@@ -206,19 +206,19 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
-    const restricted = !!input.network && input.network.mode !== "open";
+    const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op (describe() already ran setup before the timed
     // loop), so this does not add setup time to the measured run.
-    await this.ensureSetup(restricted);
+    await this.ensureSetup(containerize);
 
     // In container mode run the image's `codex` (a host METABENCH_CODEX_BIN path
     // would not exist inside the container), cd to the mounted /workspace, and
     // write the last message under the workspace so the host can read it back.
-    const launchBin = restricted ? "codex" : this.bin();
+    const launchBin = containerize ? "codex" : this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CODEX_MODEL;
-    const workdirArg = restricted ? "/workspace" : input.workspaceDir;
-    const lastMessageArg = restricted ? CONTAINER_LAST_MESSAGE : join(input.env.logDir, "codex-last-message.txt");
-    const lastMessageHostPath = restricted
+    const workdirArg = containerize ? "/workspace" : input.workspaceDir;
+    const lastMessageArg = containerize ? CONTAINER_LAST_MESSAGE : join(input.env.logDir, "codex-last-message.txt");
+    const lastMessageHostPath = containerize
       ? join(input.workspaceDir, ".codex-last-message.txt")
       : lastMessageArg;
     const args = [
@@ -226,7 +226,7 @@ export class CodexAdapter implements HarnessAdapter {
       "--json",
       "--color", "never",
       "--skip-git-repo-check",
-      // In open mode the harness runs unsandboxed on the host; in restricted mode
+      // In open mode the harness runs unsandboxed on the host; in containerize mode
       // it runs in the airtight egress-gateway container. Either way the agent
       // must freely edit the workspace and run build/test without approval.
       "--dangerously-bypass-approvals-and-sandbox",
@@ -253,12 +253,12 @@ export class CodexAdapter implements HarnessAdapter {
 
     // Use the isolated home with the spec's plugins/skills/mcp + seeded auth;
     // absent for the bare host codex harness (which uses the host ~/.codex). In
-    // restricted mode the home is mounted into the container and auth forwarded
+    // containerize mode the home is mounted into the container and auth forwarded
     // via -e (alongside the mounted auth.json).
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
     const configMounts: ConfigMount[] = [];
     let secretEnv: Record<string, string> | undefined;
-    if (restricted) {
+    if (containerize) {
       if (this.codexHome) {
         configMounts.push({ hostDir: this.codexHome, containerDir: CONTAINER_CODEX_HOME });
         env.CODEX_HOME = CONTAINER_CODEX_HOME;
@@ -315,8 +315,13 @@ export class CodexAdapter implements HarnessAdapter {
       }
       if (!isRecord(event)) return;
 
-      // Capture the model id if codex advertises it on the thread/turn events.
-      if (!modelId && typeof event.model === "string") modelId = event.model;
+      // Capture the model id if codex advertises it anywhere on the stream
+      // (top-level or nested under common event containers). Pinning
+      // METABENCH_CODEX_MODEL / --model is the reliable path; this is best-effort.
+      if (!modelId) {
+        const m = extractModelId(event);
+        if (m) modelId = m;
+      }
 
       if (event.type === "turn.completed" && isRecord(event.usage)) {
         const u = event.usage as CodexUsage;
@@ -422,4 +427,15 @@ export class CodexAdapter implements HarnessAdapter {
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
+}
+
+// Best-effort model-id extraction from a codex JSON event: top-level `model`, or
+// a `model` string nested one level under a common container key.
+function extractModelId(event: Record<string, unknown>): string | undefined {
+  if (typeof event.model === "string") return event.model;
+  for (const k of ["msg", "turn", "session", "thread", "item", "info"]) {
+    const v = event[k];
+    if (isRecord(v) && typeof v.model === "string") return v.model;
+  }
+  return undefined;
 }

@@ -97,6 +97,10 @@ export function renderMarkdown(report: Report): string {
 
   for (const [task, list] of [...tasks.entries()].sort()) {
     md += `## ${task}\n\n`;
+    const warnings = comparabilityWarnings(list);
+    if (warnings.length > 0) {
+      md += `> ⚠ **Comparability:** ${warnings.join("; ")}.\n\n`;
+    }
     md += "| Harness · Model | Repeats | Correctness | Throughput ratio | Wallclock ratio | Cost ($) | Wall (s) |\n";
     md += "|---|---:|---:|---:|---:|---:|---:|\n";
     const rows = [...list].sort((a, b) => `${a.harness}/${a.model}`.localeCompare(`${b.harness}/${b.model}`));
@@ -105,13 +109,46 @@ export function renderMarkdown(report: Report): string {
       const c = s.correctness.pass_rate;
       const t = s.performance.throughput_ratio;
       const w = s.performance.wallclock_ratio;
-      const cost = s.run_cost.cost_usd;
+      // Prefer the independently-computed cost (comparable across harnesses);
+      // fall back to the harness-reported figure when no model was priced.
+      const cost = s.run_cost.computed_cost_usd.n > 0 ? s.run_cost.computed_cost_usd : s.run_cost.cost_usd;
       const wall = s.run_cost.wall_clock_seconds;
       md += `| ${e.harness} · ${e.model} | ${s.repeats} | ${fmt(c)} | ${fmt(t)} | ${fmt(w)} | ${fmt(cost, 4)} | ${fmt(wall, 1)} |\n`;
     }
     md += "\n";
   }
   return md;
+}
+
+// Flag dimensions that differ across the rows for a task: such rows are NOT
+// apples-to-apples and should not be read as a like-for-like comparison.
+function comparabilityWarnings(list: ReportEntry[]): string[] {
+  const out: string[] = [];
+  const distinct = <T>(fn: (s: RunSummary) => T): Set<string> =>
+    new Set(list.map((e) => JSON.stringify(fn(e.summary))));
+
+  if (distinct((s) => s.benchmark.content_sha).size > 1) {
+    out.push("benchmark content differs (content_sha) — different task versions");
+  }
+  if (distinct((s) => s.host.cpu).size > 1) {
+    out.push("different host CPUs — throughput/wall-clock not comparable");
+  }
+  if (distinct((s) => [s.execution.docker_enabled, s.execution.isolated]).size > 1) {
+    out.push("mixed docker/host or isolation modes");
+  }
+  if (distinct((s) => [s.execution.network_mode ?? "open", s.execution.network_enforced ?? false]).size > 1) {
+    out.push("mixed agent network policy (open vs airtight)");
+  }
+  for (const e of list.filter((x) => x.model === "<unknown>")) {
+    out.push(`model unknown for ${e.harness} (pin --model / METABENCH_*_MODEL — cost not computed)`);
+  }
+  const noisy = list.filter(
+    (e) => e.summary.performance.agent_unreliable_count > 0 || e.summary.performance.throughput_ratio.cv > 0.15,
+  );
+  for (const e of noisy) {
+    out.push(`noisy perf for ${e.harness} · ${e.model} (high run-to-run variance — pin CPUs / raise METABENCH_PERF_SAMPLES)`);
+  }
+  return out;
 }
 
 function fmt(stat: StatBlock, digits = 3): string {

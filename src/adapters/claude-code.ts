@@ -62,7 +62,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   // Memoizes the one-time install so describe()/run() can both trigger it safely.
   private setupPromise: Promise<void> | undefined;
   // Linux harness image holding the `claude` CLI, built/resolved in describe()
-  // for the restricted (airtight container) path; undefined on the host path.
+  // for the containerize (airtight container) path; undefined on the host path.
   private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: ClaudeCodeAdapterOptions = {}) {
@@ -80,53 +80,53 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
-    const restricted = !!ctx?.network && ctx.network.mode !== "open";
+    const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     // Build/resolve the Linux harness image first (the host has no Linux `claude`
-    // to probe in restricted mode). Done here, outside the timed loop.
-    if (restricted && !this.harnessImage) {
+    // to probe in containerize mode). Done here, outside the timed loop.
+    if (containerize && !this.harnessImage) {
       this.harnessImage = await ensureHarnessImage(this.name, process.env);
     }
     if (!this.version) {
-      this.version = await probeVersion(this.name, this.bin(), restricted ? this.harnessImage : undefined);
+      this.version = await probeVersion(this.name, this.bin(), containerize ? this.harnessImage : undefined);
     }
     // The orchestrator times adapter.run externally and calls describe() once
-    // before the repeat loop — so the slow plugin install (and, in restricted
+    // before the repeat loop — so the slow plugin install (and, in containerize
     // mode, the config-dir synthesis) belongs here, not in run().
-    await this.ensureSetup(restricted);
+    await this.ensureSetup(containerize);
     return { version: this.version };
   }
 
   // Build the isolated CLAUDE_CONFIG_DIR (idempotent / memoized). Runs when
-  // plugins are configured OR the run is restricted (the agent container has no
+  // plugins are configured OR the run is containerize (the agent container has no
   // host ~/.claude, so even the bare harness needs a synthesized config dir).
   // Throws on any setup failure — that aborts the run before any repeat (a
   // harness/config error, not an agent one).
-  private ensureSetup(restricted: boolean): Promise<void> {
-    if (!restricted && !hasPluginWork(this.opts.plugins)) return Promise.resolve();
-    if (!this.setupPromise) this.setupPromise = this.doSetup(restricted);
+  private ensureSetup(containerize: boolean): Promise<void> {
+    if (!containerize && !hasPluginWork(this.opts.plugins)) return Promise.resolve();
+    if (!this.setupPromise) this.setupPromise = this.doSetup(containerize);
     return this.setupPromise;
   }
 
-  private async doSetup(restricted: boolean): Promise<void> {
-    await this.prepareConfigDir(restricted);
+  private async doSetup(containerize: boolean): Promise<void> {
+    await this.prepareConfigDir(containerize);
     if (hasPluginWork(this.opts.plugins)) {
       await this.installExtensions(this.opts.plugins!);
     }
   }
 
   // Synthesize the isolated config dir + onboarding marker, requiring explicit
-  // env auth. Always needed in restricted mode (even bare) and whenever plugins
+  // env auth. Always needed in containerize mode (even bare) and whenever plugins
   // are configured. The host's ~/.claude is never read or copied.
-  private async prepareConfigDir(restricted: boolean): Promise<void> {
+  private async prepareConfigDir(containerize: boolean): Promise<void> {
     // Identity must come from the environment: the isolated config dir never
-    // reads ~/.claude, and in restricted mode the container has no host login at
+    // reads ~/.claude, and in containerize mode the container has no host login at
     // all. Fail fast (before any install) if no token is provided.
-    if ((restricted || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env)) {
+    if ((containerize || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env)) {
       throw new Error(
         "[claude-code] no Claude auth in the environment. The harness config dir is built from the " +
           "spec and never reads ~/.claude, so authentication must be supplied explicitly: set " +
           "ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (run `claude setup-token` once on a machine " +
-          "with a browser), before running a plugin/skill-augmented or network-restricted harness.",
+          "with a browser), before running a plugin/skill-augmented or network-containerize harness.",
       );
     }
 
@@ -225,11 +225,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
-    const restricted = !!input.network && input.network.mode !== "open";
+    const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op here because describe() already ran setup
     // (and the orchestrator always calls describe() first), so this does not add
     // install time to the measured run.
-    await this.ensureSetup(restricted);
+    await this.ensureSetup(containerize);
 
     const bin = this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CLAUDE_MODEL;
@@ -261,12 +261,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     // Point claude at the isolated config dir holding the installed plugins
     // (user-scope installs load automatically); absent for the bare host adapter.
-    // In restricted mode the config dir is mounted into the agent container and
+    // In containerize mode the config dir is mounted into the agent container and
     // auth is forwarded via -e (the container has no host login).
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
     const configMounts: ConfigMount[] = [];
     let secretEnv: Record<string, string> | undefined;
-    if (restricted) {
+    if (containerize) {
       if (this.pluginConfigDir) {
         configMounts.push({ hostDir: this.pluginConfigDir, containerDir: CONTAINER_CLAUDE_CONFIG_DIR });
         env.CLAUDE_CONFIG_DIR = CONTAINER_CLAUDE_CONFIG_DIR;

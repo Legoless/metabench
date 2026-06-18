@@ -22,7 +22,7 @@ function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
     env: { FORCE_COLOR: "0", CLAUDE_CONFIG_DIR: "/harness-config" },
     secretEnv: { ANTHROPIC_API_KEY: "sk-test" },
     workspaceDir: "/host/ws",
-    network: { mode: "restricted", dockerNetwork: "metabench-net-abc", proxyUrl: "http://egress:8888" },
+    network: { mode: "container", dockerNetwork: "metabench-net-abc", proxyUrl: "http://egress:8888" },
     image: { ref: "metabench-harness-claude:latest", id: "sha256:deadbeef" },
     configMounts: [{ hostDir: "/host/cfg", containerDir: "/harness-config" }],
     ...overrides,
@@ -58,15 +58,25 @@ test("buildDockerRunArgs emits the airtight docker run flags", () => {
 test("buildDockerRunArgs adds --dns when the network requests it", () => {
   const argv = buildDockerRunArgs(
     restrictedSpec({
-      network: { mode: "restricted", dockerNetwork: "n", proxyUrl: "http://egress:8888", dns: "0.0.0.0" },
+      network: { mode: "container", dockerNetwork: "n", proxyUrl: "http://egress:8888", dns: "0.0.0.0" },
     }),
     "fixed",
   );
   assert.equal(flagValues(argv, "--dns")[0], "0.0.0.0");
 });
 
+test("buildDockerRunArgs sandbox-only (no gateway) uses the default network and no proxy", () => {
+  // mode container with no dockerNetwork/proxyUrl: filesystem isolation, full internet.
+  const argv = buildDockerRunArgs(restrictedSpec({ network: { mode: "container" } }), "fixed");
+  assert.ok(!argv.includes("--network"), "no --network => default bridge (internet)");
+  const eVals = flagValues(argv, "-e");
+  assert.ok(!eVals.some((v) => v.startsWith("HTTPS_PROXY=")), "no proxy env without a gateway");
+  // The workspace mount is still the only thing the agent sees (FS isolation).
+  assert.ok(flagValues(argv, "-v").includes("/host/ws:/workspace"));
+});
+
 test("buildDockerRunArgs refuses an open network or a missing image", () => {
-  assert.throws(() => buildDockerRunArgs(restrictedSpec({ network: { mode: "open" } }), "n"), /restricted/);
+  assert.throws(() => buildDockerRunArgs(restrictedSpec({ network: { mode: "open" } }), "n"), /container/);
   const noImage = restrictedSpec();
   delete (noImage as { image?: unknown }).image;
   assert.throws(() => buildDockerRunArgs(noImage, "n"), /image/);
@@ -75,13 +85,18 @@ test("buildDockerRunArgs refuses an open network or a missing image", () => {
 test("toLaunchNetwork maps the orchestrator field (or its absence) to a LaunchNetwork", () => {
   assert.deepEqual(toLaunchNetwork(undefined), { mode: "open" });
   assert.deepEqual(
-    toLaunchNetwork({ mode: "model-apis", allow: [], logPath: "l" }),
+    toLaunchNetwork({ mode: "model-apis", containerize: false, allow: [] }),
     { mode: "open" },
-    "a restricted mode without a docker network/proxy is not enforceable -> open",
+    "containerize=false -> host path",
   );
   assert.deepEqual(
-    toLaunchNetwork({ mode: "model-apis", dockerNetwork: "n", proxyUrl: "u", allow: [], logPath: "l" }),
-    { mode: "restricted", dockerNetwork: "n", proxyUrl: "u" },
+    toLaunchNetwork({ mode: "open", containerize: true, allow: [] }),
+    { mode: "container" },
+    "sandbox-only: containerized, no gateway fields",
+  );
+  assert.deepEqual(
+    toLaunchNetwork({ mode: "model-apis", containerize: true, dockerNetwork: "n", proxyUrl: "u", allow: [], logPath: "l" }),
+    { mode: "container", dockerNetwork: "n", proxyUrl: "u" },
   );
 });
 

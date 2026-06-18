@@ -45,7 +45,16 @@ async function load(raw: string) {
 test("resolveNetworkPolicy defaults to open when neither level defines network", async () => {
   const { manifest } = await load(JSON.stringify(makeManifest()));
   const p = resolveNetworkPolicy(manifest, findTrack(manifest));
-  assert.deepEqual(p, { mode: "open", allow: [], deny: [] });
+  assert.deepEqual(p, { mode: "open", allow: [], deny: [], sandbox: false });
+});
+
+test("resolveNetworkPolicy carries the sandbox flag", async () => {
+  const { manifest } = await load(
+    JSON.stringify(makeManifest({ tracks: [makeTrack({ network: { mode: "open", sandbox: true } })] })),
+  );
+  const p = resolveNetworkPolicy(manifest, findTrack(manifest));
+  assert.equal(p.sandbox, true);
+  assert.equal(p.mode, "open");
 });
 
 test("resolveNetworkPolicy prefers track.network over manifest.network", async () => {
@@ -89,18 +98,18 @@ test("manifest rejects an unknown network mode", async () => {
 });
 
 test("buildAllowlist model-apis is the permissive superset (model + registries)", () => {
-  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [] }, "claude-code", {});
+  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [], sandbox: false }, "claude-code", {});
   for (const h of MODEL_API_HOSTS) assert.ok(allow.includes(h), `missing model host ${h}`);
   for (const h of PACKAGE_REGISTRY_HOSTS) assert.ok(allow.includes(h), `missing registry ${h}`);
 });
 
 test("buildAllowlist none allows only explicit hosts", () => {
-  const allow = buildAllowlist({ mode: "none", allow: ["only.this.test"], deny: [] }, "codex", {});
+  const allow = buildAllowlist({ mode: "none", allow: ["only.this.test"], deny: [], sandbox: false }, "codex", {});
   assert.deepEqual(allow, ["only.this.test"]);
 });
 
 test("buildAllowlist deny removes a host even from the model-apis baseline", () => {
-  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: ["api.openai.com"] }, "codex", {});
+  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: ["api.openai.com"], sandbox: false }, "codex", {});
   assert.ok(!allow.includes("api.openai.com"));
   assert.ok(allow.includes("api.anthropic.com"));
 });

@@ -223,6 +223,13 @@ optional `network` block on a benchmark **or per-track** (resolved
 - **`none`** — the same airtight container with an EMPTY allowlist (no egress).
   Blocks the model API too, so it is for offline / local-model harnesses only.
 
+`network.sandbox: true` is an **orthogonal** axis: run the agent CLI in a container
+with only `/workspace` mounted (so it cannot read `/benchmark`'s reference or the
+fixtures — closing the "host-run agent can read the answers" gap) **independent of
+egress**. A restricted `mode` containerizes already; set `sandbox` with mode `open`
+for filesystem isolation while keeping full internet. Both require docker;
+`execution.harness_sandboxed` records whether the agent ran containerized.
+
 How the airtight path works (`src/runner/docker-network.ts`,
 `src/runner/proxy-source.ts`, `src/adapters/launch.ts`,
 `src/adapters/harness-images.ts`):
@@ -258,6 +265,39 @@ channel the TCP allowlist can't see — set `METABENCH_NETWORK_DNS=0.0.0.0` to
 black-hole the agent container's resolver (the proxy does its own resolution, so
 allowlisted egress still works). Override the proxy base image with
 `METABENCH_PROXY_IMAGE`.
+
+## Benchmark consistency (measurement)
+
+Cost and performance are made comparable across harnesses and runs:
+
+- **Perf is multi-sampled + CPU-pinnable.** Each perf stage (agent AND reference)
+  runs `METABENCH_PERF_SAMPLES` times (default 3); the **median** H/s is scored,
+  every sample is recorded (`performance.agent.samples`), and high run-to-run
+  variance flags `performance.agent.unreliable` (`cv > METABENCH_PERF_CV_THRESHOLD`,
+  default 0.1) — a strong signal of CPU contention / thermal throttling (common on
+  macOS Docker Desktop). Pin cores with `METABENCH_PERF_CPUSET` (`--cpuset-cpus`,
+  recorded in `performance.cpuset`) and optionally discard `METABENCH_PERF_WARMUP`
+  measurements. `throughput_ratio` stays the primary metric (host-relative). The
+  reference-perf cache (`reference.cached`/`measured_at`) is kept; `--rebench-reference`
+  forces a fresh, same-conditions measurement.
+- **Cost is computed independently.** `run_cost.computed_cost_usd` = tokens × a
+  versioned price table (`src/results/pricing.ts`, web-verified `BUILTIN_AS_OF`),
+  consistent across harnesses (codex reports `$0`, others differ). Override prices
+  per run with `METABENCH_PRICES_FILE` (a JSON `{as_of, prices:[{match,input,output,
+  cacheRead?,cacheWrite?}]}` whose rules win over the built-ins). The harness-reported
+  `cost_usd` is kept alongside; the report and the `computed_cost_usd` summary prefer
+  the computed figure.
+- **Pin what drifts.** The harness CLI version and base image are build-args
+  (`METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_VERSION`, `METABENCH_HARNESS_BASE_IMAGE`),
+  the resolved CLI version lands in `harness.version`, and the model id is captured
+  robustly (codex parses nested event shapes) — pin it via `--model` /
+  `METABENCH_*_MODEL` so `harness.model` is never `<unknown>`.
+- **Robust stats + a comparability lint.** Every `StatBlock` carries
+  `median`/`mad`/`cv` beside `mean`/`stddev` (robust for small, stochastic N);
+  `performance.agent_unreliable_count` counts noisy repeats. `metabench report`
+  emits a per-task **⚠ Comparability** note when rows mix `content_sha`, host CPU,
+  docker/host/isolation mode, or network policy — i.e. when they are not
+  apples-to-apples — and flags noisy-perf rows.
 
 ## Harness plugins & skills (`claude-code-ruflo`)
 

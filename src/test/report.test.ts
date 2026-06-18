@@ -8,7 +8,16 @@ import type { ReportEntry } from "../results/report.js";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
-  return { mean, stddev, min: mean, max: mean, n };
+  return {
+    mean,
+    median: mean,
+    stddev,
+    mad: 0,
+    cv: mean !== 0 ? stddev / Math.abs(mean) : 0,
+    min: mean,
+    max: mean,
+    n,
+  };
 }
 
 interface SummaryOpts {
@@ -21,7 +30,9 @@ interface SummaryOpts {
   throughputRatio?: StatBlock;
   wallclockRatio?: StatBlock;
   costUsd?: StatBlock;
+  computedCostUsd?: StatBlock;
   wallClockSeconds?: StatBlock;
+  agentUnreliableCount?: number;
 }
 
 // Fully-typed fixture so this test breaks loudly if RunSummary's shape drifts
@@ -52,6 +63,7 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
       tokens_in: stat(1000, 0, 3),
       tokens_out: stat(2000, 0, 3),
       cost_usd: opts.costUsd ?? stat(0.1234, 0, 3),
+      computed_cost_usd: opts.computedCostUsd ?? stat(0, 0, 0),
       exit_reasons: { success: 3 },
     },
     performance: {
@@ -59,6 +71,7 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
       reference_hashes_per_second: stat(50, 0, 3),
       throughput_ratio: opts.throughputRatio ?? stat(2.08, 0, 3),
       wallclock_ratio: opts.wallclockRatio ?? stat(1.5, 0, 3),
+      agent_unreliable_count: opts.agentUnreliableCount ?? 0,
     },
   };
 }
@@ -209,9 +222,9 @@ test("fmt via renderMarkdown: stddev 0 renders the bare mean with no ±", () => 
 test("fmt via renderMarkdown: nonzero stddev renders mean ± stddev; n=0 renders —; n=1 renders bare mean", () => {
   const summary = makeSummary({
     model: "m1",
-    passRate: { mean: 0, stddev: 0, min: 0, max: 0, n: 0 }, // n=0 → em dash
-    throughputRatio: { mean: 2.08, stddev: 0.5, min: 1.5, max: 2.6, n: 3 }, // ± rendered
-    wallclockRatio: { mean: 1.5, stddev: 0.7, min: 1.5, max: 1.5, n: 1 }, // n=1 → bare mean even with stddev
+    passRate: { mean: 0, median: 0, stddev: 0, mad: 0, cv: 0, min: 0, max: 0, n: 0 }, // n=0 → em dash
+    throughputRatio: { mean: 2.08, median: 2.08, stddev: 0.5, mad: 0, cv: 0, min: 1.5, max: 2.6, n: 3 }, // ± rendered
+    wallclockRatio: { mean: 1.5, median: 1.5, stddev: 0.7, mad: 0, cv: 0, min: 1.5, max: 1.5, n: 1 }, // n=1 → bare mean
     costUsd: stat(0.1234, 0, 3),
     wallClockSeconds: stat(12.34, 0, 3),
   });

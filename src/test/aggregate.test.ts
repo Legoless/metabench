@@ -91,6 +91,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       },
       throughput_ratio: overrides.throughput_ratio ?? 2,
       wallclock_ratio: overrides.wallclock_ratio ?? 1,
+      samples_per_measurement: 1,
     },
     artifacts: { test_raw: "test-result.json", perf_raw: "perf-result.json" },
   };
@@ -110,17 +111,23 @@ test("stats: mean/stddev (Bessel)/min/max/n match hand-computed values", () => {
   assert.equal(summary.repeats, 3);
   assert.deepEqual(summary.run_cost.wall_clock_seconds, {
     mean: 5,
+    median: 4,
     stddev: Math.sqrt(13),
+    mad: 2,
+    cv: Math.sqrt(13) / 5,
     min: 2,
     max: 9,
     n: 3,
   });
 
   // agent hps series 100, 200, 300: mean = 200; sample variance =
-  // (100^2 + 0 + 100^2) / 2 = 10000 => stddev = 100.
+  // (100^2 + 0 + 100^2) / 2 = 10000 => stddev = 100; median 200, MAD 100.
   assert.deepEqual(summary.performance.agent_hashes_per_second, {
     mean: 200,
+    median: 200,
     stddev: 100,
+    mad: 100,
+    cv: 0.5,
     min: 100,
     max: 300,
     n: 3,
@@ -131,7 +138,10 @@ test("stats: n=1 gives stddev 0 and mean=min=max", () => {
   const summary = summarize([makeRun({ wall_clock_seconds: 42 })]);
   assert.deepEqual(summary.run_cost.wall_clock_seconds, {
     mean: 42,
+    median: 42,
     stddev: 0,
+    mad: 0,
+    cv: 0,
     min: 42,
     max: 42,
     n: 1,

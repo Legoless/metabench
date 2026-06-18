@@ -50,10 +50,16 @@ const WorkspaceRepoSchema = z.object({
 //                            egress at all). Blocks the model API too, so it is
 //                            for offline / local-model harnesses only.
 // `allow` adds extra hosts (exact or "*.example.com"); `deny` subtracts (wins).
+// `sandbox` is an ORTHOGONAL axis: run the agent CLI inside a container with only
+// /workspace mounted (it cannot read /benchmark's reference or the fixtures),
+// independent of egress. A restricted `mode` implies the container already; set
+// `sandbox: true` with mode "open" to get filesystem isolation while keeping full
+// internet. Both require docker.
 const NetworkPolicySchema = z.object({
   mode: z.enum(["open", "model-apis", "none"]).default("open"),
   allow: z.array(z.string().min(1)).default([]),
   deny: z.array(z.string().min(1)).default([]),
+  sandbox: z.boolean().default(false),
 });
 
 const DockerMountSchema = z.object({
@@ -169,6 +175,7 @@ export interface ResolvedNetworkPolicy {
   mode: NetworkMode;
   allow: string[];
   deny: string[];
+  sandbox: boolean; // containerize the agent (filesystem isolation), even when mode "open"
 }
 
 export interface LoadedManifest {
@@ -236,5 +243,6 @@ export function resolveNetworkPolicy(
     mode: p?.mode ?? "open",
     allow: p?.allow ?? [],
     deny: p?.deny ?? [],
+    sandbox: p?.sandbox ?? false,
   };
 }

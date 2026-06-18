@@ -97,6 +97,10 @@ export interface RunResult {
     docker_enabled: boolean;
     // respond/judge split active AND docker on; the isolation guarantee is docker-only.
     isolated: boolean;
+    // The agent CLI ran inside a container (filesystem isolation — only /workspace
+    // mounted, so it could not read the reference/fixtures). True for any
+    // restricted network mode and for sandbox-only runs; false on the host path.
+    harness_sandboxed?: boolean;
     // Agent-phase network policy as ENFORCED (not merely declared). enforcement
     // "container-egress-gateway" + enforced:true means the agent ran inside an
     // internal-network container whose only egress was the allowlisting proxy;
@@ -139,6 +143,13 @@ export interface RunResult {
     cache_read_tokens: number;
     cache_creation_tokens: number;
     cost_usd: number;
+    // Independently computed from tokens × a published price table (consistent
+    // across harnesses, unlike the heterogeneous harness-reported cost_usd —
+    // codex reports $0, others report dollars). Present only when the model is
+    // priced; `cost_pricing` records the basis. Consumers should prefer this for
+    // cross-harness comparison.
+    computed_cost_usd?: number;
+    cost_pricing?: { model: string; source: "table" | "file"; as_of?: string };
     // Token/cost figures come from the harness under test; there is no
     // independent measurement yet. Tagged so consumers know the trust level.
     usage_source: "harness_reported";
@@ -154,10 +165,16 @@ export interface RunResult {
     failures: TestFailureJson[];
   };
   performance: {
-    agent: PerfResultJson;
-    reference: PerfResultJson & { cached: boolean; measured_at: string };
+    // hashes_per_second is the MEDIAN across `samples_per_measurement` independent
+    // measurements; `samples` holds each, `cv` the coefficient of variation, and
+    // `unreliable` flags high run-to-run variance (CPU contention / throttling —
+    // common on macOS Docker Desktop — which makes the ratio suspect).
+    agent: PerfResultJson & { cv?: number; unreliable?: boolean };
+    reference: PerfResultJson & { cached: boolean; measured_at: string; cv?: number; unreliable?: boolean };
     throughput_ratio: number;
     wallclock_ratio: number;
+    samples_per_measurement: number;
+    cpuset?: string; // --cpuset-cpus the perf stages were pinned to, if any
   };
   artifacts: {
     transcript?: string;

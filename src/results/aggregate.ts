@@ -2,7 +2,12 @@ import type { RunResult } from "./schema.js";
 
 export interface StatBlock {
   mean: number;
+  // Robust center + spread, alongside mean/stddev: stochastic agents and noisy
+  // perf make the median/MAD more trustworthy than mean/stddev for small N.
+  median: number;
   stddev: number;
+  mad: number; // median absolute deviation
+  cv: number; // coefficient of variation (stddev / |mean|); a high value = unstable
   min: number;
   max: number;
   n: number;
@@ -14,7 +19,14 @@ export interface RunSummary {
   benchmark: RunResult["benchmark"];
   harness: RunResult["harness"];
   host: RunResult["host"];
-  execution: { docker_enabled: boolean; isolated: boolean };
+  // Carried for the report's comparability lint (rows that mix these are not
+  // apples-to-apples). network_* come from execution.network when present.
+  execution: {
+    docker_enabled: boolean;
+    isolated: boolean;
+    network_mode?: "open" | "model-apis" | "none";
+    network_enforced?: boolean;
+  };
   repeats: number;
   // Repeats whose stats are included in the StatBlocks below — infra_error
   // repeats are orchestrator faults, not agent performance, and are excluded
@@ -30,6 +42,9 @@ export interface RunSummary {
     tokens_in: StatBlock;
     tokens_out: StatBlock;
     cost_usd: StatBlock;
+    // Independently computed cost (tokens × price), over the scored repeats that
+    // had a priced model — comparable across harnesses, unlike cost_usd.
+    computed_cost_usd: StatBlock;
     exit_reasons: Record<string, number>;
   };
   performance: {
@@ -37,6 +52,9 @@ export interface RunSummary {
     reference_hashes_per_second: StatBlock;
     throughput_ratio: StatBlock;
     wallclock_ratio: StatBlock;
+    // Scored repeats whose perf measurement was flagged unreliable (high
+    // run-to-run variance / throttling) — the ratio stats are then suspect.
+    agent_unreliable_count: number;
   };
 }
 
@@ -64,6 +82,12 @@ export function summarize(runs: RunResult[]): RunSummary {
     execution: {
       docker_enabled: head.execution.docker_enabled,
       isolated: head.execution.isolated,
+      ...(head.execution.network
+        ? {
+            network_mode: head.execution.network.mode,
+            network_enforced: head.execution.network.enforced,
+          }
+        : {}),
     },
     repeats: runs.length,
     scored_repeats: scored.length,
@@ -77,6 +101,11 @@ export function summarize(runs: RunResult[]): RunSummary {
       tokens_in: stats(scored.map((r) => r.run_cost.tokens_in)),
       tokens_out: stats(scored.map((r) => r.run_cost.tokens_out)),
       cost_usd: stats(scored.map((r) => r.run_cost.cost_usd)),
+      computed_cost_usd: stats(
+        scored
+          .map((r) => r.run_cost.computed_cost_usd)
+          .filter((v): v is number => typeof v === "number"),
+      ),
       exit_reasons: exitReasons,
     },
     performance: {
@@ -84,21 +113,32 @@ export function summarize(runs: RunResult[]): RunSummary {
       reference_hashes_per_second: stats(scored.map((r) => r.performance.reference.hashes_per_second)),
       throughput_ratio: stats(scored.map((r) => r.performance.throughput_ratio)),
       wallclock_ratio: stats(scored.map((r) => r.performance.wallclock_ratio)),
+      agent_unreliable_count: scored.filter((r) => r.performance.agent.unreliable === true).length,
     },
   };
 }
 
+function median(values: number[]): number {
+  if (values.length === 0) return 0;
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 === 1 ? s[mid]! : (s[mid - 1]! + s[mid]!) / 2;
+}
+
 function stats(values: number[]): StatBlock {
   const n = values.length;
-  if (n === 0) return { mean: 0, stddev: 0, min: 0, max: 0, n: 0 };
+  if (n === 0) return { mean: 0, median: 0, stddev: 0, mad: 0, cv: 0, min: 0, max: 0, n: 0 };
   const mean = values.reduce((a, b) => a + b, 0) / n;
   const variance = n > 1 ? values.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1) : 0;
   const stddev = Math.sqrt(variance);
+  const med = median(values);
+  const mad = median(values.map((v) => Math.abs(v - med)));
+  const cv = mean !== 0 ? stddev / Math.abs(mean) : 0;
   let min = values[0]!;
   let max = values[0]!;
   for (const v of values) {
     if (v < min) min = v;
     if (v > max) max = v;
   }
-  return { mean, stddev, min, max, n };
+  return { mean, median: med, stddev, mad, cv, min, max, n };
 }

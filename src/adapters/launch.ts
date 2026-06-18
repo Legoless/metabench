@@ -15,7 +15,10 @@ import type { AdapterNetwork } from "./types.js";
 
 export type LaunchNetwork =
   | { mode: "open" }
-  | { mode: "restricted"; dockerNetwork: string; proxyUrl: string; dns?: string };
+  // Containerized. With dockerNetwork+proxyUrl the agent is on the airtight
+  // egress gateway (restricted); without them it runs on the default network
+  // (sandbox-only — filesystem isolation, full internet).
+  | { mode: "container"; dockerNetwork?: string; proxyUrl?: string; dns?: string };
 
 export interface ConfigMount {
   hostDir: string;
@@ -61,14 +64,14 @@ export const PROXY_ENV_KEYS = [
 ] as const;
 
 // Map the orchestrator's AdapterNetwork (or its absence) to a LaunchNetwork.
+// containerize drives the container path; the egress fields are carried only when
+// the gateway is present (restricted mode).
 export function toLaunchNetwork(network: AdapterNetwork | undefined): LaunchNetwork {
-  if (!network || network.mode === "open" || !network.dockerNetwork || !network.proxyUrl) {
-    return { mode: "open" };
-  }
+  if (!network || !network.containerize) return { mode: "open" };
   return {
-    mode: "restricted",
-    dockerNetwork: network.dockerNetwork,
-    proxyUrl: network.proxyUrl,
+    mode: "container",
+    ...(network.dockerNetwork ? { dockerNetwork: network.dockerNetwork } : {}),
+    ...(network.proxyUrl ? { proxyUrl: network.proxyUrl } : {}),
     ...(network.dns ? { dns: network.dns } : {}),
   };
 }
@@ -82,27 +85,26 @@ export function mergeHostEnv(spec: LaunchSpec): NodeJS.ProcessEnv {
 // Pure: the full `docker run` argv for the restricted path. Deterministic given a
 // container name, so it is asserted in tests without docker present.
 export function buildDockerRunArgs(spec: LaunchSpec, name: string): string[] {
-  if (spec.network.mode !== "restricted") {
-    throw new Error("buildDockerRunArgs requires a restricted network");
+  if (spec.network.mode !== "container") {
+    throw new Error("buildDockerRunArgs requires a container network");
   }
-  if (!spec.image) throw new Error("restricted launch requires a harness image");
+  if (!spec.image) throw new Error("containerized launch requires a harness image");
   const net = spec.network;
-  const args = [
-    "run",
-    "-i",
-    "--rm",
-    "--name",
-    name,
-    "--network",
-    net.dockerNetwork,
-  ];
+  const args = ["run", "-i", "--rm", "--name", name];
+  // Egress gateway (restricted): attach to the internal network and point the
+  // proxy env at the allowlisting proxy. Without it (sandbox-only) the container
+  // uses the default network (full internet) — the win there is filesystem
+  // isolation (only /workspace is mounted), not egress control.
+  if (net.dockerNetwork) args.push("--network", net.dockerNetwork);
   // Optional DNS hardening (off unless the orchestrator set it): only the proxy
   // resolves real hosts, so a black-hole resolver on the agent kills DNS-exfil
   // without breaking proxied egress (the agent only resolves the proxy alias via
   // Docker's embedded DNS, which ignores --dns).
   if (net.dns) args.push("--dns", net.dns);
-  for (const k of PROXY_ENV_KEYS) args.push("-e", `${k}=${net.proxyUrl}`);
-  args.push("-e", "NO_PROXY=", "-e", "no_proxy=", "-e", "NODE_USE_ENV_PROXY=1");
+  if (net.proxyUrl) {
+    for (const k of PROXY_ENV_KEYS) args.push("-e", `${k}=${net.proxyUrl}`);
+    args.push("-e", "NO_PROXY=", "-e", "no_proxy=", "-e", "NODE_USE_ENV_PROXY=1");
+  }
   args.push("-v", `${spec.workspaceDir}:/workspace`);
   for (const m of spec.configMounts ?? []) args.push("-v", `${m.hostDir}:${m.containerDir}`);
   args.push("-w", "/workspace");

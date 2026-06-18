@@ -15,14 +15,19 @@ import { exec } from "../util/exec.js";
 
 export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 
-function dockerfile(installCmd: string): string {
+// `${BASE_IMAGE}` / `${CLI_VERSION}` are Docker ARG references (literal here —
+// these are plain strings, not template literals), pinnable via build-args for
+// reproducibility (default to a moving tag + latest, recorded in provenance).
+function dockerfile(pkg: string): string {
   return (
     [
       "# syntax=docker/dockerfile:1",
-      "FROM node:22-slim",
+      "ARG BASE_IMAGE=node:22-slim",
+      "FROM ${BASE_IMAGE}",
       "RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git python3 \\",
       " && rm -rf /var/lib/apt/lists/*",
-      installCmd,
+      "ARG CLI_VERSION=latest",
+      "RUN npm i -g " + pkg + "@${CLI_VERSION}",
       "RUN mkdir -p /workspace",
       "WORKDIR /workspace",
     ].join("\n") + "\n"
@@ -32,15 +37,22 @@ function dockerfile(installCmd: string): string {
 // The npm packages that ship each CLI. Override the whole image via env if a
 // package name/registry differs.
 export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
-  "claude-code": dockerfile("RUN npm i -g @anthropic-ai/claude-code"),
-  codex: dockerfile("RUN npm i -g @openai/codex"),
-  opencode: dockerfile("RUN npm i -g opencode-ai"),
+  "claude-code": dockerfile("@anthropic-ai/claude-code"),
+  codex: dockerfile("@openai/codex"),
+  opencode: dockerfile("opencode-ai"),
 };
 
 const IMAGE_ENV: Record<HarnessImageKey, string> = {
   "claude-code": "METABENCH_CLAUDE_HARNESS_IMAGE",
   codex: "METABENCH_CODEX_HARNESS_IMAGE",
   opencode: "METABENCH_OPENCODE_HARNESS_IMAGE",
+};
+
+// Pin the CLI version (build-arg CLI_VERSION) for reproducibility.
+const VERSION_ENV: Record<HarnessImageKey, string> = {
+  "claude-code": "METABENCH_CLAUDE_HARNESS_VERSION",
+  codex: "METABENCH_CODEX_HARNESS_VERSION",
+  opencode: "METABENCH_OPENCODE_HARNESS_VERSION",
 };
 
 // Map a harness name (incl. variants like "claude-code-ruflo") to its image key.
@@ -63,7 +75,18 @@ export async function ensureHarnessImage(
   const dir = join(tmpdir(), `metabench-harness-img-${key}`);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "Dockerfile"), HARNESS_DOCKERFILES[key], "utf8");
-  return buildImage(dir, "Dockerfile", `metabench-harness-${key}:latest`);
+  // Pin the CLI version and/or base image via build-args when the operator set them.
+  const buildArgs: Record<string, string> = {};
+  const version = env[VERSION_ENV[key]]?.trim();
+  if (version) buildArgs.CLI_VERSION = version;
+  const base = env.METABENCH_HARNESS_BASE_IMAGE?.trim();
+  if (base) buildArgs.BASE_IMAGE = base;
+  return buildImage(
+    dir,
+    "Dockerfile",
+    `metabench-harness-${key}:latest`,
+    Object.keys(buildArgs).length ? buildArgs : undefined,
+  );
 }
 
 // Parse a harness `--version` line. Pure so both the host probe and the in-image

@@ -22,18 +22,23 @@ export interface AdapterBudgets {
 // path. The adapter maps this to a LaunchNetwork.
 export interface AdapterNetwork {
   mode: NetworkMode;
+  // Run the agent CLI in a container (filesystem isolation) — true for any
+  // restricted mode AND for sandbox-only (mode "open" + sandbox). The egress
+  // fields below are present only with the gateway (restricted mode); a
+  // sandbox-only container runs on the default network with no proxy.
+  containerize: boolean;
   dockerNetwork?: string; // the --internal network the agent container attaches to
   proxyUrl?: string;      // HTTP(S)_PROXY value (the egress allowlist)
   allow: string[];        // resolved allowlist (provenance)
-  logPath: string;        // host path of the proxy audit log
+  logPath?: string;       // host path of the proxy audit log (gateway only)
   dns?: string;           // optional black-hole DNS for the agent container
 }
 
 // Context the orchestrator passes to describe() (once, before the timed loop) so
-// a harness can do restricted-mode setup — build its container image, synthesize
-// a config dir — outside the measured window. Optional everywhere (echo ignores it).
+// a harness can do container-mode setup — build its image, synthesize a config
+// dir — outside the measured window. Optional everywhere (echo ignores it).
 export interface DescribeContext {
-  network?: { mode: NetworkMode };
+  network?: { mode: NetworkMode; sandbox?: boolean };
 }
 
 export interface AdapterRunInput {

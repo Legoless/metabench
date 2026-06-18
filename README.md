@@ -55,8 +55,28 @@ manifest.network`):
 
 Results record the *enforced* reality under `execution.network`
 (`enforcement`/`enforced`/`allow`/`proxy_denied`), and every proxy ALLOW/DENY
-decision is logged to `proxy.log` in the run dir. See AGENTS.md for the full
-mechanism, the permissive-registry rationale, and the residual DNS-exfil note.
+decision is logged to `proxy.log` in the run dir. `network.sandbox: true`
+containerizes the agent (only `/workspace` mounted — it can't read the reference
+or fixtures) **independent** of egress, for filesystem isolation. See AGENTS.md for
+the full mechanism, the permissive-registry rationale, and the residual DNS-exfil note.
+
+## Benchmark consistency
+
+Cost and performance are made comparable across harnesses and runs:
+
+- **Perf** is multi-sampled (median of `METABENCH_PERF_SAMPLES`, default 3),
+  CPU-pinnable (`METABENCH_PERF_CPUSET` → `--cpuset-cpus`), and flags high
+  run-to-run variance as `performance.agent.unreliable` (throttling/contention).
+- **Cost** is computed independently as `run_cost.computed_cost_usd` = tokens × a
+  versioned price table (overridable via `METABENCH_PRICES_FILE`), so it's
+  comparable even when a harness reports `$0` (codex). The report prefers it.
+- **Pinning**: harness CLI version + base image are build-args; the resolved
+  version is in `harness.version`. Pin the model with `--model` so it's recorded.
+- **Stats**: every `StatBlock` carries `median`/`mad`/`cv`; `metabench report`
+  emits a per-task **⚠ Comparability** warning when rows aren't apples-to-apples
+  (different content_sha, CPU, isolation, or network policy) or have noisy perf.
+
+See AGENTS.md for the full knobs.
 
 ## Docker execution
 
