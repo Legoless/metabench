@@ -1,0 +1,124 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { findTrack, loadManifest, resolveNetworkPolicy } from "../benchmarks/manifest.js";
+import {
+  buildAllowlist,
+  defaultAllowFor,
+  MODEL_API_HOSTS,
+  PACKAGE_REGISTRY_HOSTS,
+} from "../runner/network-allowlist.js";
+
+function makeTrack(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: "swift",
+    language: "swift",
+    workspace_template: "workspace",
+    agent_must_produce: ["build.sh"],
+    test_command: "scripts/test.sh",
+    perf_command: "scripts/perf.sh",
+    reference: { perf_command: "scripts/reference-perf.sh" },
+    ...overrides,
+  };
+}
+function makeManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    schema: "metabench/benchmark/v1",
+    suite: "examples",
+    task: "demo",
+    title: "Demo",
+    prompt_file: "prompt.md",
+    tracks: [makeTrack()],
+    ...overrides,
+  };
+}
+async function load(raw: string) {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-net-"));
+  const p = join(dir, "benchmark.json");
+  await writeFile(p, raw, "utf8");
+  await writeFile(join(dir, "prompt.md"), "# demo\n", "utf8");
+  return loadManifest(p);
+}
+
+test("resolveNetworkPolicy defaults to open when neither level defines network", async () => {
+  const { manifest } = await load(JSON.stringify(makeManifest()));
+  const p = resolveNetworkPolicy(manifest, findTrack(manifest));
+  assert.deepEqual(p, { mode: "open", allow: [], deny: [] });
+});
+
+test("resolveNetworkPolicy prefers track.network over manifest.network", async () => {
+  const { manifest } = await load(
+    JSON.stringify(
+      makeManifest({
+        network: { mode: "model-apis" },
+        tracks: [
+          makeTrack({ id: "restricted", network: { mode: "none" } }),
+          makeTrack({ id: "inherits" }),
+        ],
+      }),
+    ),
+  );
+  assert.equal(resolveNetworkPolicy(manifest, findTrack(manifest, "restricted")).mode, "none");
+  assert.equal(
+    resolveNetworkPolicy(manifest, findTrack(manifest, "inherits")).mode,
+    "model-apis",
+    "a track without network falls back to the manifest-level policy",
+  );
+});
+
+test("resolveNetworkPolicy carries allow/deny lists through", async () => {
+  const { manifest } = await load(
+    JSON.stringify(
+      makeManifest({
+        tracks: [makeTrack({ network: { mode: "model-apis", allow: ["x.test"], deny: ["api.openai.com"] } })],
+      }),
+    ),
+  );
+  const p = resolveNetworkPolicy(manifest, findTrack(manifest));
+  assert.deepEqual(p.allow, ["x.test"]);
+  assert.deepEqual(p.deny, ["api.openai.com"]);
+});
+
+test("manifest rejects an unknown network mode", async () => {
+  await assert.rejects(
+    () => load(JSON.stringify(makeManifest({ network: { mode: "everything" } }))),
+    /network/,
+  );
+});
+
+test("buildAllowlist model-apis is the permissive superset (model + registries)", () => {
+  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [] }, "claude-code", {});
+  for (const h of MODEL_API_HOSTS) assert.ok(allow.includes(h), `missing model host ${h}`);
+  for (const h of PACKAGE_REGISTRY_HOSTS) assert.ok(allow.includes(h), `missing registry ${h}`);
+});
+
+test("buildAllowlist none allows only explicit hosts", () => {
+  const allow = buildAllowlist({ mode: "none", allow: ["only.this.test"], deny: [] }, "codex", {});
+  assert.deepEqual(allow, ["only.this.test"]);
+});
+
+test("buildAllowlist deny removes a host even from the model-apis baseline", () => {
+  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: ["api.openai.com"] }, "codex", {});
+  assert.ok(!allow.includes("api.openai.com"));
+  assert.ok(allow.includes("api.anthropic.com"));
+});
+
+test("defaultAllowFor selects the right model host per codex auth mode", () => {
+  assert.ok(defaultAllowFor("codex", { OPENAI_API_KEY: "x" }).includes("api.openai.com"));
+  const chatgpt = defaultAllowFor("codex", { CODEX_ACCESS_TOKEN: "x" });
+  assert.ok(chatgpt.includes("chatgpt.com"), "ChatGPT-plan token routes to chatgpt.com");
+  assert.ok(!chatgpt.includes("api.openai.com"));
+});
+
+test("defaultAllowFor honors a custom ANTHROPIC_BASE_URL for claude", () => {
+  const hosts = defaultAllowFor("claude-code", { ANTHROPIC_BASE_URL: "https://llm.internal:8443/v1" });
+  assert.ok(hosts.includes("llm.internal"));
+});
+
+test("defaultAllowFor maps opencode provider keys to their hosts + catalog", () => {
+  const hosts = defaultAllowFor("opencode", { OPENROUTER_API_KEY: "x" });
+  assert.ok(hosts.includes("openrouter.ai"));
+  assert.ok(hosts.includes("models.dev"));
+});

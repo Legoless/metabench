@@ -97,6 +97,21 @@ export interface RunResult {
     docker_enabled: boolean;
     // respond/judge split active AND docker on; the isolation guarantee is docker-only.
     isolated: boolean;
+    // Agent-phase network policy as ENFORCED (not merely declared). enforcement
+    // "container-egress-gateway" + enforced:true means the agent ran inside an
+    // internal-network container whose only egress was the allowlisting proxy;
+    // "host" + enforced:false is the default unsandboxed host-spawn path. A
+    // restricted mode that could not be enforced errors the run rather than
+    // recording a false enforced:true.
+    network?: {
+      mode: "open" | "model-apis" | "none";
+      enforcement: "container-egress-gateway" | "host" | "none";
+      enforced: boolean;
+      allow: string[];
+      proxy_denied: number; // DENY entries in the proxy audit log (run-cumulative)
+      image_ref?: string;
+      image_id?: string;
+    };
     // false when the benchmark dir or _shared changed during the agent run
     // (tamper check); absent when the check never ran (infra-error repeats).
     benchmark_fingerprint_ok?: boolean;

@@ -196,6 +196,69 @@ npm run build
 ./bin/metabench run --harness echo --benchmark coingen/cn1
 ```
 
+## Agent-phase network control (`network`)
+
+A benchmark can control what the **agent/harness** may reach while it solves —
+distinct from the grading stages, which enforce their own `--network=none`. Set an
+optional `network` block on a benchmark **or per-track** (resolved
+`track.network ?? manifest.network`, schema in `src/benchmarks/manifest.ts`,
+`resolveNetworkPolicy`):
+
+```jsonc
+"network": { "mode": "model-apis", "allow": ["internal.host"], "deny": ["claude.ai"] }
+```
+
+- **`open`** (default) — current behavior: the agent runs as a host subprocess
+  with full, unrestricted network. `execution.network.enforcement="host"`,
+  `enforced=false`. Backward compatible: every manifest with no `network` block
+  resolves to `open`, so nothing changes.
+- **`model-apis`** — **airtight**: the agent CLI runs INSIDE a container attached
+  to an `--internal` Docker network whose only egress is an allowlisting proxy.
+  Raw sockets / unset-env / hard-coded IPs cannot escape (kernel/route enforced,
+  not a cooperative env-proxy). The allowlist is **permissive**: model/auth API
+  hosts **plus** package registries (npm/PyPI/crates/SwiftPM-GitHub/…) so a task's
+  build deps still resolve (the grading sandbox is `--network=none`, so deps must
+  be fetched in this phase). `allow` adds hosts (exact or `*.example.com`); `deny`
+  subtracts.
+- **`none`** — the same airtight container with an EMPTY allowlist (no egress).
+  Blocks the model API too, so it is for offline / local-model harnesses only.
+
+How the airtight path works (`src/runner/docker-network.ts`,
+`src/runner/proxy-source.ts`, `src/adapters/launch.ts`,
+`src/adapters/harness-images.ts`):
+
+- Per run, the orchestrator creates an `--internal` network plus a **dual-homed**
+  proxy container (`node:22-slim` running an embedded, dependency-free
+  CONNECT-allowlist proxy — no proxy image build). The agent container attaches to
+  ONLY the internal network, so its sole route out is the proxy. The proxy
+  validates and dials the SAME canonicalized host (parser-differential hardened:
+  label-wise wildcards, rejects userinfo / control chars / IP literals / unbracketed
+  IPv6), default-denies, and writes an ALLOW/DENY **audit log** to the run dir
+  (`proxy.log`; `execution.network.proxy_denied` counts the DENY lines).
+- Each harness CLI runs in a per-harness Linux image (built from an embedded
+  Dockerfile, or override with `METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_IMAGE`);
+  the workspace + the host-built config dir are mounted, auth is passed via `-e`
+  (never baked), and `HTTP(S)_PROXY`/`NODE_USE_ENV_PROXY=1` point at the proxy. The
+  same streaming launch (`launchHarness`) keeps each adapter's usage parsing +
+  budget kills unchanged; only the process boundary moves from host to `docker run`.
+- A restricted mode REQUIRES docker — `--no-docker` (or no docker config) with a
+  restricted `network` **errors before the loop** rather than silently downgrading
+  to the unsandboxed host path (which would make `enforced` a lie). For codex the
+  proxy host follows the auth mode (`OPENAI_API_KEY`→`api.openai.com` vs
+  `CODEX_ACCESS_TOKEN`→`chatgpt.com`); the permissive baseline covers both.
+- **Provenance is honest**: `execution.network` records the ENFORCED reality
+  (`mode`, `enforcement`, `enforced`, `allow`, `proxy_denied`, harness `image_ref`/
+  `image_id`), never mere intent.
+
+Scope/limits: v1 containerizes the **bare** harnesses; plugin/MCP-augmented runs in
+a container (e.g. ruflo's native MCP deps) are a follow-up (the config dir is
+already mountable; only native deps in the slim image are open). **Residual gap:**
+Docker's embedded DNS forwards unknown names upstream, a low-bandwidth DNS-exfil
+channel the TCP allowlist can't see — set `METABENCH_NETWORK_DNS=0.0.0.0` to
+black-hole the agent container's resolver (the proxy does its own resolution, so
+allowlisted egress still works). Override the proxy base image with
+`METABENCH_PROXY_IMAGE`.
+
 ## Harness plugins & skills (`claude-code-ruflo`)
 
 The `claude-code` adapter can run the agent with Claude Code **plugins**, **MCP

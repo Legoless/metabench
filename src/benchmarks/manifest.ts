@@ -37,6 +37,25 @@ const WorkspaceRepoSchema = z.object({
   history: z.enum(["strip", "squash", "keep"]).default("strip"),
 });
 
+// OPTIONAL per-benchmark agent-phase network policy. Controls what the HARNESS
+// (the agent CLI) may reach while it solves — distinct from the grading stages,
+// which enforce their own `--network=none` isolation independently.
+//   "open"       (default) — current behavior: the agent runs as a host
+//                            subprocess with full, unrestricted network.
+//   "model-apis"           — the agent runs INSIDE a container whose only egress
+//                            is an allowlisting proxy (model/auth APIs + package
+//                            registries + any `allow` hosts). Airtight: raw
+//                            sockets / unset-env / hard-coded IPs cannot escape.
+//   "none"                 — same airtight container, but an EMPTY allowlist (no
+//                            egress at all). Blocks the model API too, so it is
+//                            for offline / local-model harnesses only.
+// `allow` adds extra hosts (exact or "*.example.com"); `deny` subtracts (wins).
+const NetworkPolicySchema = z.object({
+  mode: z.enum(["open", "model-apis", "none"]).default("open"),
+  allow: z.array(z.string().min(1)).default([]),
+  deny: z.array(z.string().min(1)).default([]),
+});
+
 const DockerMountSchema = z.object({
   host: z.string().min(1),       // host path; relative resolved against the benchmark dir
   container: z.string().min(1),  // absolute in-container path
@@ -98,6 +117,7 @@ const TrackSchema = z
     perf_command: z.string().min(1),
     reference: ReferenceSchema,
     docker: DockerConfigSchema.optional(),
+    network: NetworkPolicySchema.optional(),
     timeouts_seconds: StageTimeoutsSchema.optional(),
   })
   .refine((t) => !!t.workspace_template || !!t.workspace_repo, {
@@ -131,6 +151,7 @@ export const BenchmarkManifestSchema = z.object({
   budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
   tracks: z.array(TrackSchema).min(1),
   docker: DockerConfigSchema.optional(),
+  network: NetworkPolicySchema.optional(),
 });
 
 export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
@@ -138,6 +159,17 @@ export type Track = z.infer<typeof TrackSchema>;
 export type WorkspaceRepo = z.infer<typeof WorkspaceRepoSchema>;
 export type DockerConfig = z.infer<typeof DockerConfigSchema>;
 export type DockerMount = z.infer<typeof DockerMountSchema>;
+export type NetworkPolicy = z.infer<typeof NetworkPolicySchema>;
+export type NetworkMode = NetworkPolicy["mode"];
+
+// Resolved policy with all defaults filled — what the orchestrator and adapters
+// consume (the raw NetworkPolicy fields are optional at the field site so a track
+// can fall back to the manifest level, mirroring resolveDockerConfig).
+export interface ResolvedNetworkPolicy {
+  mode: NetworkMode;
+  allow: string[];
+  deny: string[];
+}
 
 export interface LoadedManifest {
   manifest: BenchmarkManifest;
@@ -189,4 +221,20 @@ export function resolveDockerConfig(
   track: Track,
 ): DockerConfig | undefined {
   return track.docker ?? manifest.docker;
+}
+
+// Resolve the agent-phase network policy: track wins over manifest (mirrors
+// resolveDockerConfig), and an absent policy defaults to "open" (backward
+// compatible — every existing manifest with no `network` block keeps the
+// host-spawn, full-network behavior).
+export function resolveNetworkPolicy(
+  manifest: BenchmarkManifest,
+  track: Track,
+): ResolvedNetworkPolicy {
+  const p = track.network ?? manifest.network;
+  return {
+    mode: p?.mode ?? "open",
+    allow: p?.allow ?? [],
+    deny: p?.deny ?? [],
+  };
 }

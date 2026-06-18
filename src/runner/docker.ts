@@ -72,6 +72,25 @@ export async function buildImage(
   return identity;
 }
 
+// Resolve an operator-supplied image ref (e.g. METABENCH_*_HARNESS_IMAGE) to its
+// identity, pulling it once if it is not present locally. Used for harness images
+// the operator provides instead of the in-repo Dockerfile.
+export async function resolveExternalImage(ref: string): Promise<DockerImageIdentity> {
+  const inspectFmt = ["image", "inspect", "--format", "{{.Id}}", ref];
+  let inspect = await exec("docker", inspectFmt, { timeoutMs: 60_000 });
+  if (inspect.exitCode !== 0) {
+    const pull = await exec("docker", ["pull", ref], { timeoutMs: 30 * 60 * 1000 });
+    if (pull.exitCode !== 0) {
+      throw new Error(`docker pull failed for ${ref} (exit ${pull.exitCode}).\n${pull.stderr || pull.stdout}`);
+    }
+    inspect = await exec("docker", inspectFmt, { timeoutMs: 60_000 });
+    if (inspect.exitCode !== 0) {
+      throw new Error(`docker image inspect failed for ${ref} (exit ${inspect.exitCode}).\n${inspect.stderr}`);
+    }
+  }
+  return { ref, id: inspect.stdout.trim() };
+}
+
 export async function runInContainer(
   req: DockerRunRequest,
   image: DockerImageIdentity,

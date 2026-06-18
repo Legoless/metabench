@@ -35,6 +35,29 @@ npm run build
 
 New harnesses can be added by implementing the `HarnessAdapter` interface in `src/adapters/types.ts` and registering them in `src/adapters/registry.ts`.
 
+## Agent network control
+
+A benchmark can restrict what the **agent** may reach while it solves, via an
+optional `network` block (on the manifest or per-track, `track.network ??
+manifest.network`):
+
+- `"open"` (default) — the agent runs as a host subprocess with full network
+  (unchanged behavior).
+- `"model-apis"` — **airtight**: the agent CLI runs inside a container attached to
+  an `--internal` Docker network whose only egress is an allowlisting proxy, so it
+  can reach only model/auth APIs **plus** package registries (and any extra
+  `allow` hosts) — raw sockets / unset-env can't escape. Requires docker.
+- `"none"` — same airtight container, no egress at all (offline / local models).
+
+```jsonc
+"network": { "mode": "model-apis", "allow": ["internal.host"], "deny": ["claude.ai"] }
+```
+
+Results record the *enforced* reality under `execution.network`
+(`enforcement`/`enforced`/`allow`/`proxy_denied`), and every proxy ALLOW/DENY
+decision is logged to `proxy.log` in the run dir. See AGENTS.md for the full
+mechanism, the permissive-registry rationale, and the residual DNS-exfil note.
+
 ## Docker execution
 
 By default, each benchmark's correctness test and perf (both the agent's and

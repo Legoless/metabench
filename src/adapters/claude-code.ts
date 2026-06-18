@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createWriteStream, rmSync } from "node:fs";
 import { appendFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -14,7 +13,19 @@ import {
   type ClaudeCodePluginSpec,
 } from "./claude-code-plugins.js";
 import { parseCompletionFromText } from "./completion.js";
-import type { AdapterRunInput, AdapterRunResult, ExitReason, HarnessAdapter } from "./types.js";
+import { ensureHarnessImage, probeVersion } from "./harness-images.js";
+import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
+import type {
+  AdapterRunInput,
+  AdapterRunResult,
+  DescribeContext,
+  ExitReason,
+  HarnessAdapter,
+} from "./types.js";
+import type { DockerImageIdentity } from "../runner/docker.js";
+
+// Where the host-built CLAUDE_CONFIG_DIR is mounted inside the agent container.
+const CONTAINER_CLAUDE_CONFIG_DIR = "/harness-config";
 
 export interface ClaudeCodeAdapterOptions {
   model?: string;
@@ -24,7 +35,7 @@ export interface ClaudeCodeAdapterOptions {
   // plugin-augmented harness is reported as a distinct harness.
   name?: string;
   // When set, plugins/MCP servers are installed into an isolated CLAUDE_CONFIG_DIR
-  // before the run (see ensurePluginSetup) and loaded for every repeat.
+  // before the run (see ensureSetup) and loaded for every repeat.
   plugins?: ClaudeCodePluginSpec;
 }
 
@@ -45,11 +56,14 @@ interface UsageBlock {
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
-  // Isolated config dir the plugins were installed into (set by ensurePluginSetup).
+  // Isolated config dir the plugins were installed into (set by prepareConfigDir).
   private pluginConfigDir: string | undefined;
   private pluginProvenance: HarnessPluginProvenance | undefined;
   // Memoizes the one-time install so describe()/run() can both trigger it safely.
   private setupPromise: Promise<void> | undefined;
+  // Linux harness image holding the `claude` CLI, built/resolved in describe()
+  // for the restricted (airtight container) path; undefined on the host path.
+  private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: ClaudeCodeAdapterOptions = {}) {
     this.name = opts.name ?? "claude-code";
@@ -65,42 +79,54 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return this.opts.binPath ?? process.env.METABENCH_CLAUDE_BIN ?? "claude";
   }
 
-  async describe(): Promise<{ version: string }> {
+  async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    const restricted = !!ctx?.network && ctx.network.mode !== "open";
+    // Build/resolve the Linux harness image first (the host has no Linux `claude`
+    // to probe in restricted mode). Done here, outside the timed loop.
+    if (restricted && !this.harnessImage) {
+      this.harnessImage = await ensureHarnessImage(this.name, process.env);
+    }
     if (!this.version) {
-      const res = await exec(this.bin(), ["--version"], { timeoutMs: 15_000 });
-      const v = res.exitCode === 0 ? res.stdout.trim().split("\n")[0]!.trim() : "";
-      this.version = v.length > 0 ? v : "claude-code-cli (version unknown)";
+      this.version = await probeVersion(this.name, this.bin(), restricted ? this.harnessImage : undefined);
     }
     // The orchestrator times adapter.run externally and calls describe() once
-    // before the repeat loop — so the slow plugin install belongs here, not in
-    // run(), or it would be charged to the first repeat's wall-clock/cost.
-    await this.ensurePluginSetup();
+    // before the repeat loop — so the slow plugin install (and, in restricted
+    // mode, the config-dir synthesis) belongs here, not in run().
+    await this.ensureSetup(restricted);
     return { version: this.version };
   }
 
-  // Install the configured plugins/MCP servers into an isolated CLAUDE_CONFIG_DIR
-  // (idempotent / memoized). No-op when no plugins are configured, so the bare
-  // claude-code adapter is unaffected. Throws on any install failure — that
-  // aborts the run before any repeat (a harness/config error, not an agent one).
-  private ensurePluginSetup(): Promise<void> {
-    if (!hasPluginWork(this.opts.plugins)) return Promise.resolve();
-    if (!this.setupPromise) this.setupPromise = this.doPluginSetup(this.opts.plugins!);
+  // Build the isolated CLAUDE_CONFIG_DIR (idempotent / memoized). Runs when
+  // plugins are configured OR the run is restricted (the agent container has no
+  // host ~/.claude, so even the bare harness needs a synthesized config dir).
+  // Throws on any setup failure — that aborts the run before any repeat (a
+  // harness/config error, not an agent one).
+  private ensureSetup(restricted: boolean): Promise<void> {
+    if (!restricted && !hasPluginWork(this.opts.plugins)) return Promise.resolve();
+    if (!this.setupPromise) this.setupPromise = this.doSetup(restricted);
     return this.setupPromise;
   }
 
-  private async doPluginSetup(spec: ClaudeCodePluginSpec): Promise<void> {
-    const bin = this.bin();
+  private async doSetup(restricted: boolean): Promise<void> {
+    await this.prepareConfigDir(restricted);
+    if (hasPluginWork(this.opts.plugins)) {
+      await this.installExtensions(this.opts.plugins!);
+    }
+  }
 
-    // The harness config dir is built entirely from the spec and never reads or
-    // copies the local ~/.claude — so the configuration under test is the
-    // harness's, not the operator's. Identity must therefore come from the
-    // environment; fail fast (before any install) if no token is provided.
-    if (!hasExplicitAuth(process.env)) {
+  // Synthesize the isolated config dir + onboarding marker, requiring explicit
+  // env auth. Always needed in restricted mode (even bare) and whenever plugins
+  // are configured. The host's ~/.claude is never read or copied.
+  private async prepareConfigDir(restricted: boolean): Promise<void> {
+    // Identity must come from the environment: the isolated config dir never
+    // reads ~/.claude, and in restricted mode the container has no host login at
+    // all. Fail fast (before any install) if no token is provided.
+    if ((restricted || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env)) {
       throw new Error(
         "[claude-code] no Claude auth in the environment. The harness config dir is built from the " +
           "spec and never reads ~/.claude, so authentication must be supplied explicitly: set " +
           "ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (run `claude setup-token` once on a machine " +
-          "with a browser), before running a plugin/skill-augmented harness.",
+          "with a browser), before running a plugin/skill-augmented or network-restricted harness.",
       );
     }
 
@@ -119,7 +145,6 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       });
     }
 
-    const env = { CLAUDE_CONFIG_DIR: configDir };
     // Mark onboarding complete so headless `claude -p` never falls into the
     // first-run wizard against this fresh dir. Created here (not seeded from the
     // host); skip if a reused operator dir already has its own state.
@@ -129,6 +154,15 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     } catch {
       await writeFile(onboardingMarker, JSON.stringify({ hasCompletedOnboarding: true }) + "\n", "utf8");
     }
+  }
+
+  // Install the configured plugins/MCP servers/skills into the (already-prepared)
+  // isolated config dir, on the host `claude` binary. Only called when plugin
+  // work is configured.
+  private async installExtensions(spec: ClaudeCodePluginSpec): Promise<void> {
+    const bin = this.bin();
+    const configDir = this.pluginConfigDir!;
+    const env = { CLAUDE_CONFIG_DIR: configDir };
 
     // Skills are a filesystem drop (no install command): copy each SKILL.md dir
     // into <configDir>/skills/<name>, where personal-scope skills auto-load and
@@ -191,10 +225,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
-    // Defensive: normally a no-op here because describe() already ran the install
+    const restricted = !!input.network && input.network.mode !== "open";
+    // Defensive: normally a no-op here because describe() already ran setup
     // (and the orchestrator always calls describe() first), so this does not add
     // install time to the measured run.
-    await this.ensurePluginSetup();
+    await this.ensureSetup(restricted);
 
     const bin = this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CLAUDE_MODEL;
@@ -224,30 +259,45 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let killedForBudget = false;
     let finalMessageText: string | undefined;
 
-    const child = spawn(bin, args, {
-      cwd: input.workspaceDir,
-      env: {
-        ...process.env,
-        FORCE_COLOR: "0",
-        NO_COLOR: "1",
-        // Point claude at the isolated config dir holding the installed plugins
-        // (user-scope installs load automatically); absent for the bare adapter.
-        ...(this.pluginConfigDir ? { CLAUDE_CONFIG_DIR: this.pluginConfigDir } : {}),
-      },
-      stdio: ["pipe", "pipe", "pipe"],
+    // Point claude at the isolated config dir holding the installed plugins
+    // (user-scope installs load automatically); absent for the bare host adapter.
+    // In restricted mode the config dir is mounted into the agent container and
+    // auth is forwarded via -e (the container has no host login).
+    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
+    const configMounts: ConfigMount[] = [];
+    let secretEnv: Record<string, string> | undefined;
+    if (restricted) {
+      if (this.pluginConfigDir) {
+        configMounts.push({ hostDir: this.pluginConfigDir, containerDir: CONTAINER_CLAUDE_CONFIG_DIR });
+        env.CLAUDE_CONFIG_DIR = CONTAINER_CLAUDE_CONFIG_DIR;
+      }
+      secretEnv = collectAuthEnv(this.name, process.env);
+    } else if (this.pluginConfigDir) {
+      env.CLAUDE_CONFIG_DIR = this.pluginConfigDir;
+    }
+
+    const handle = launchHarness({
+      bin,
+      args,
+      env,
+      ...(secretEnv ? { secretEnv } : {}),
+      workspaceDir: input.workspaceDir,
+      network: toLaunchNetwork(input.network),
+      ...(this.harnessImage ? { image: this.harnessImage } : {}),
+      ...(configMounts.length ? { configMounts } : {}),
     });
 
-    child.stdin.write(input.prompt);
-    child.stdin.end();
+    handle.stdin.write(input.prompt);
+    handle.stdin.end();
 
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
 
     const timeoutMs = Math.max(1, Math.floor(input.budgets.wallClockSeconds * 1000));
     const timeout = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      handle.kill("SIGTERM");
       setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch { /* already dead */ }
+        try { handle.kill("SIGKILL"); } catch { /* already dead */ }
       }, 5000);
     }, timeoutMs);
 
@@ -256,9 +306,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       if (input.budgets.tokensOut && tokensOut > input.budgets.tokensOut) killedForBudget = true;
       if (input.budgets.costUsd && costUsd > input.budgets.costUsd) killedForBudget = true;
       if (killedForBudget) {
-        child.kill("SIGTERM");
+        handle.kill("SIGTERM");
         setTimeout(() => {
-          try { child.kill("SIGKILL"); } catch { /* already dead */ }
+          try { handle.kill("SIGKILL"); } catch { /* already dead */ }
         }, 5000);
       }
     };
@@ -311,7 +361,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     };
 
     let lineBuffer = "";
-    child.stdout.on("data", (chunk: Buffer) => {
+    handle.stdout.on("data", (chunk: Buffer) => {
       lineBuffer += chunk.toString("utf8");
       let nl = lineBuffer.indexOf("\n");
       while (nl >= 0) {
@@ -323,14 +373,14 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     });
 
     let stderrCaptured = "";
-    child.stderr.on("data", (chunk: Buffer) => {
+    handle.stderr.on("data", (chunk: Buffer) => {
       stderrCaptured += chunk.toString("utf8");
     });
 
     const exitCode = await new Promise<number | null>((resolvePromise) => {
-      child.on("close", (code) => resolvePromise(code));
-      child.on("error", (err) => {
-        stderrCaptured += `\nspawn error: ${(err as Error).message}\n`;
+      handle.onClose((code) => resolvePromise(code));
+      handle.onError((err) => {
+        stderrCaptured += `\nspawn error: ${err.message}\n`;
         resolvePromise(null);
       });
     });
@@ -373,6 +423,13 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
     if (this.pluginProvenance) result.plugins = this.pluginProvenance;
+    if (handle.containerImage) {
+      result.extra = {
+        ...(result.extra ?? {}),
+        harness_image_ref: handle.containerImage.ref,
+        harness_image_id: handle.containerImage.id,
+      };
+    }
     return result;
   }
 }

@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { rmSync } from "node:fs";
 import { appendFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -19,7 +18,20 @@ import {
   planSkillInstalls,
   type OpencodeSpec,
 } from "./opencode-config.js";
-import type { AdapterRunInput, AdapterRunResult, ExitReason, HarnessAdapter } from "./types.js";
+import { ensureHarnessImage, probeVersion } from "./harness-images.js";
+import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
+import type {
+  AdapterRunInput,
+  AdapterRunResult,
+  DescribeContext,
+  ExitReason,
+  HarnessAdapter,
+} from "./types.js";
+import type { DockerImageIdentity } from "../runner/docker.js";
+
+// Where the host-built opencode home (config/, data/, opencode.json) is mounted
+// in the agent container.
+const CONTAINER_OPENCODE_HOME = "/harness-opencode";
 
 export interface OpencodeAdapterOptions {
   // opencode model in "provider/model" form.
@@ -41,8 +53,13 @@ export class OpencodeAdapter implements HarnessAdapter {
   private version: string | undefined;
   // Env that points opencode at the isolated config/data dirs (set during setup).
   private ocEnv: Record<string, string> = {};
+  // The isolated home root (config/, data/, opencode.json) — mounted into the
+  // agent container in restricted mode.
+  private opencodeHome: string | undefined;
   private extProvenance: HarnessPluginProvenance | undefined;
   private setupPromise: Promise<void> | undefined;
+  // Linux harness image holding the `opencode` CLI (restricted path only).
+  private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: OpencodeAdapterOptions = {}) {
     this.name = opts.name ?? "opencode";
@@ -56,32 +73,45 @@ export class OpencodeAdapter implements HarnessAdapter {
     return this.opts.binPath ?? process.env.METABENCH_OPENCODE_BIN ?? "opencode";
   }
 
-  async describe(): Promise<{ version: string }> {
+  async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    const restricted = !!ctx?.network && ctx.network.mode !== "open";
+    if (restricted && !this.harnessImage) {
+      this.harnessImage = await ensureHarnessImage(this.name, process.env);
+    }
     if (!this.version) {
-      const res = await exec(this.bin(), ["--version"], { timeoutMs: 15_000 });
-      const v = res.exitCode === 0 ? res.stdout.trim().split("\n").pop()!.trim() : "";
-      this.version = v.length > 0 ? `opencode ${v}` : "opencode (version unknown)";
+      this.version = await probeVersion(this.name, this.bin(), restricted ? this.harnessImage : undefined);
     }
     // Setup runs here (once, before the orchestrator's timed loop) so it is not
-    // charged to the first repeat's wall-clock/cost.
-    await this.ensureSetup();
+    // charged to the first repeat's wall-clock/cost. In restricted mode the
+    // isolated home is synthesized even for the bare harness (the agent container
+    // has no host ~/.config/opencode).
+    await this.ensureSetup(restricted);
     return { version: this.version };
   }
 
-  private ensureSetup(): Promise<void> {
-    if (!hasOpencodeWork(this.opts.spec)) return Promise.resolve();
-    if (!this.setupPromise) this.setupPromise = this.doSetup(this.opts.spec!);
+  private ensureSetup(restricted: boolean): Promise<void> {
+    if (!restricted && !hasOpencodeWork(this.opts.spec)) return Promise.resolve();
+    if (!this.setupPromise) this.setupPromise = this.doSetup(restricted);
     return this.setupPromise;
   }
 
-  private async doSetup(spec: OpencodeSpec): Promise<void> {
-    const bin = this.bin();
+  private async doSetup(restricted: boolean): Promise<void> {
+    await this.prepareHome(restricted);
+    if (hasOpencodeWork(this.opts.spec)) {
+      await this.installExtensions(this.opts.spec!);
+    }
+  }
+
+  // Build the isolated home (config/, data/, opencode.json). Always needed in
+  // restricted mode (even bare) and whenever a spec is configured.
+  private async prepareHome(restricted: boolean): Promise<void> {
+    const spec = this.opts.spec;
 
     // The harness config + data dirs are built from the spec and isolated from
     // the host (~/.config/opencode, ~/.local/share/opencode) — so the config
     // under test is the harness's. Identity must come from the environment;
     // fail fast if no provider auth is plausibly available.
-    if (!hasOpencodeAuth(process.env, spec)) {
+    if ((restricted || hasOpencodeWork(spec)) && !hasOpencodeAuth(process.env, spec)) {
       throw new Error(
         "[opencode] no provider auth in the environment. The harness config is built from the spec " +
           "and isolated from the host ~/.config/opencode, so auth must be supplied explicitly: set a " +
@@ -92,6 +122,7 @@ export class OpencodeAdapter implements HarnessAdapter {
 
     const operatorDir = process.env.METABENCH_OPENCODE_HOME;
     const home = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-opencode-")));
+    this.opencodeHome = home;
     if (!operatorDir) {
       process.once("exit", () => {
         try {
@@ -109,7 +140,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     await mkdir(dataHome, { recursive: true });
 
     // The arbitrary opencode.json — the "any configuration" surface.
-    const config = { $schema: "https://opencode.ai/config.json", ...(spec.config ?? {}) };
+    const config = { $schema: "https://opencode.ai/config.json", ...(spec?.config ?? {}) };
     await writeFile(configFile, JSON.stringify(config, null, 2) + "\n", "utf8");
 
     // env that makes opencode use the isolated config/data dirs and our config file.
@@ -118,6 +149,12 @@ export class OpencodeAdapter implements HarnessAdapter {
       XDG_CONFIG_HOME: configHome,
       XDG_DATA_HOME: dataHome,
     };
+  }
+
+  private async installExtensions(spec: OpencodeSpec): Promise<void> {
+    const bin = this.bin();
+    const home = this.opencodeHome!;
+    const configHome = join(home, "config");
 
     // Skills are a filesystem drop: copy each SKILL.md dir into the isolated
     // global skills location, <XDG_CONFIG_HOME>/opencode/skills/<name>/.
@@ -151,18 +188,20 @@ export class OpencodeAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    const restricted = !!input.network && input.network.mode !== "open";
     // Defensive: normally a no-op (describe() already ran setup before the timed loop).
-    await this.ensureSetup();
+    await this.ensureSetup(restricted);
 
-    const bin = this.bin();
+    const launchBin = restricted ? "opencode" : this.bin();
     const model = this.opts.model ?? process.env.METABENCH_OPENCODE_MODEL;
     const agent = this.opts.spec?.agent;
+    const dirArg = restricted ? "/workspace" : input.workspaceDir;
     const args = [
       "run",
       "--format", "json",
       ...(model ? ["-m", model] : []),
       ...(agent ? ["--agent", agent] : []),
-      "--dir", input.workspaceDir,
+      "--dir", dirArg,
       ...(this.opts.extraArgs ?? []),
       // `--` so a prompt beginning with `-` is treated as the positional message.
       "--", input.prompt,
@@ -175,42 +214,59 @@ export class OpencodeAdapter implements HarnessAdapter {
     const start = process.hrtime.bigint();
     let timedOut = false;
 
-    const child = spawn(bin, args, {
-      cwd: input.workspaceDir,
-      env: {
-        ...process.env,
-        FORCE_COLOR: "0",
-        NO_COLOR: "1",
-        // Isolated config/data dirs with the spec's config/skills/plugins; absent
-        // for the bare opencode harness (which uses the host ~/.config/opencode).
-        ...this.ocEnv,
-      },
-      stdio: ["pipe", "pipe", "pipe"],
+    // Isolated config/data dirs with the spec's config/skills/plugins; absent for
+    // the bare host opencode harness (which uses the host ~/.config/opencode). In
+    // restricted mode the home is mounted into the container and the XDG/config
+    // env points at the mounted path; provider auth is forwarded via -e.
+    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
+    const configMounts: ConfigMount[] = [];
+    let secretEnv: Record<string, string> | undefined;
+    if (restricted) {
+      if (this.opencodeHome) {
+        configMounts.push({ hostDir: this.opencodeHome, containerDir: CONTAINER_OPENCODE_HOME });
+        env.OPENCODE_CONFIG = `${CONTAINER_OPENCODE_HOME}/opencode.json`;
+        env.XDG_CONFIG_HOME = `${CONTAINER_OPENCODE_HOME}/config`;
+        env.XDG_DATA_HOME = `${CONTAINER_OPENCODE_HOME}/data`;
+      }
+      secretEnv = collectAuthEnv(this.name, process.env);
+    } else {
+      Object.assign(env, this.ocEnv);
+    }
+
+    const handle = launchHarness({
+      bin: launchBin,
+      args,
+      env,
+      ...(secretEnv ? { secretEnv } : {}),
+      workspaceDir: input.workspaceDir,
+      network: toLaunchNetwork(input.network),
+      ...(this.harnessImage ? { image: this.harnessImage } : {}),
+      ...(configMounts.length ? { configMounts } : {}),
     });
-    child.stdin.end();
+    handle.stdin.end();
 
     const timeoutMs = Math.max(1, Math.floor(input.budgets.wallClockSeconds * 1000));
     const timeout = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      handle.kill("SIGTERM");
       setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch { /* already dead */ }
+        try { handle.kill("SIGKILL"); } catch { /* already dead */ }
       }, 5000);
     }, timeoutMs);
 
     let stdoutCaptured = "";
-    child.stdout.on("data", (chunk: Buffer) => {
+    handle.stdout.on("data", (chunk: Buffer) => {
       stdoutCaptured += chunk.toString("utf8");
     });
     let stderrCaptured = "";
-    child.stderr.on("data", (chunk: Buffer) => {
+    handle.stderr.on("data", (chunk: Buffer) => {
       stderrCaptured += chunk.toString("utf8");
     });
 
     const exitCode = await new Promise<number | null>((resolvePromise) => {
-      child.on("close", (code) => resolvePromise(code));
-      child.on("error", (err) => {
-        stderrCaptured += `\nspawn error: ${(err as Error).message}\n`;
+      handle.onClose((code) => resolvePromise(code));
+      handle.onError((err) => {
+        stderrCaptured += `\nspawn error: ${err.message}\n`;
         resolvePromise(null);
       });
     });
@@ -262,6 +318,13 @@ export class OpencodeAdapter implements HarnessAdapter {
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
     if (this.extProvenance) result.plugins = this.extProvenance;
+    if (handle.containerImage) {
+      result.extra = {
+        ...(result.extra ?? {}),
+        harness_image_ref: handle.containerImage.ref,
+        harness_image_id: handle.containerImage.id,
+      };
+    }
     return result;
   }
 }

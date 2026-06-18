@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import { createWriteStream, rmSync } from "node:fs";
 import { appendFile, cp, mkdtemp, mkdir, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -16,7 +15,22 @@ import {
   type CodexExtensionSpec,
 } from "./codex-config.js";
 import { parseCompletionFromText } from "./completion.js";
-import type { AdapterRunInput, AdapterRunResult, ExitReason, HarnessAdapter } from "./types.js";
+import { ensureHarnessImage, probeVersion } from "./harness-images.js";
+import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
+import type {
+  AdapterRunInput,
+  AdapterRunResult,
+  DescribeContext,
+  ExitReason,
+  HarnessAdapter,
+} from "./types.js";
+import type { DockerImageIdentity } from "../runner/docker.js";
+
+// Where the host-built CODEX_HOME (incl. seeded auth.json) is mounted in the
+// agent container, and where the codex last-message lands (under the mounted
+// workspace, so the host can read it back).
+const CONTAINER_CODEX_HOME = "/harness-codex-home";
+const CONTAINER_LAST_MESSAGE = "/workspace/.codex-last-message.txt";
 
 export interface CodexAdapterOptions {
   model?: string;
@@ -48,6 +62,9 @@ export class CodexAdapter implements HarnessAdapter {
   private codexHome: string | undefined;
   private extProvenance: HarnessPluginProvenance | undefined;
   private setupPromise: Promise<void> | undefined;
+  // Linux harness image holding the `codex` CLI, built/resolved in describe() for
+  // the restricted (airtight container) path; undefined on the host path.
+  private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: CodexAdapterOptions = {}) {
     this.name = opts.name ?? "codex";
@@ -63,26 +80,38 @@ export class CodexAdapter implements HarnessAdapter {
     return this.opts.binPath ?? process.env.METABENCH_CODEX_BIN ?? "codex";
   }
 
-  async describe(): Promise<{ version: string }> {
+  async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    const restricted = !!ctx?.network && ctx.network.mode !== "open";
+    if (restricted && !this.harnessImage) {
+      this.harnessImage = await ensureHarnessImage(this.name, process.env);
+    }
     if (!this.version) {
-      const res = await exec(this.bin(), ["--version"], { timeoutMs: 15_000 });
-      const v = res.exitCode === 0 ? res.stdout.trim().split("\n")[0]!.trim() : "";
-      this.version = v.length > 0 ? v : "codex-cli (version unknown)";
+      this.version = await probeVersion(this.name, this.bin(), restricted ? this.harnessImage : undefined);
     }
     // The orchestrator times adapter.run externally and calls describe() once
-    // before the repeat loop, so the one-time setup belongs here (not in run),
-    // or it would be charged to the first repeat's wall-clock/cost.
-    await this.ensureSetup();
+    // before the repeat loop, so the one-time setup (and, in restricted mode, the
+    // CODEX_HOME + auth.json synthesis) belongs here, not in run().
+    await this.ensureSetup(restricted);
     return { version: this.version };
   }
 
-  private ensureSetup(): Promise<void> {
-    if (!hasCodexWork(this.opts.extensions)) return Promise.resolve();
-    if (!this.setupPromise) this.setupPromise = this.doSetup(this.opts.extensions!);
+  private ensureSetup(restricted: boolean): Promise<void> {
+    if (!restricted && !hasCodexWork(this.opts.extensions)) return Promise.resolve();
+    if (!this.setupPromise) this.setupPromise = this.doSetup(restricted);
     return this.setupPromise;
   }
 
-  private async doSetup(spec: CodexExtensionSpec): Promise<void> {
+  private async doSetup(_restricted: boolean): Promise<void> {
+    await this.prepareCodexHome();
+    if (hasCodexWork(this.opts.extensions)) {
+      await this.installExtensions(this.opts.extensions!);
+    }
+  }
+
+  // Build the isolated CODEX_HOME and seed auth.json from the env token. Always
+  // needed in restricted mode (even bare — the agent container has no host
+  // ~/.codex) and whenever extensions are configured.
+  private async prepareCodexHome(): Promise<void> {
     const bin = this.bin();
 
     // The harness config is built entirely from the spec and never reads the
@@ -114,7 +143,8 @@ export class CodexAdapter implements HarnessAdapter {
     const env = { CODEX_HOME: codexHome };
 
     // Seed auth.json from the env token (login reads it from stdin). Without
-    // this, `codex exec` against the fresh home is 401 Unauthorized.
+    // this, `codex exec` against the fresh home is 401 Unauthorized. In restricted
+    // mode this host-built auth.json is mounted into the agent container.
     process.stderr.write("[codex] setup: login (auth.json from env token)\n");
     const loginRes = await exec(bin, login.args, { env, input: login.token, timeoutMs: 60_000 });
     if (loginRes.exitCode !== 0) {
@@ -122,6 +152,12 @@ export class CodexAdapter implements HarnessAdapter {
         `[codex] login failed: exit=${loginRes.exitCode}\n${loginRes.stderr || loginRes.stdout}`,
       );
     }
+  }
+
+  private async installExtensions(spec: CodexExtensionSpec): Promise<void> {
+    const bin = this.bin();
+    const codexHome = this.codexHome!;
+    const env = { CODEX_HOME: codexHome };
 
     // Skills are a filesystem drop: copy each SKILL.md dir into
     // <CODEX_HOME>/skills/<name>/. Done before installs so a bad source fails fast.
@@ -170,24 +206,32 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    const restricted = !!input.network && input.network.mode !== "open";
     // Defensive: normally a no-op (describe() already ran setup before the timed
     // loop), so this does not add setup time to the measured run.
-    await this.ensureSetup();
+    await this.ensureSetup(restricted);
 
-    const bin = this.bin();
+    // In container mode run the image's `codex` (a host METABENCH_CODEX_BIN path
+    // would not exist inside the container), cd to the mounted /workspace, and
+    // write the last message under the workspace so the host can read it back.
+    const launchBin = restricted ? "codex" : this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CODEX_MODEL;
-    const lastMessagePath = join(input.env.logDir, "codex-last-message.txt");
+    const workdirArg = restricted ? "/workspace" : input.workspaceDir;
+    const lastMessageArg = restricted ? CONTAINER_LAST_MESSAGE : join(input.env.logDir, "codex-last-message.txt");
+    const lastMessageHostPath = restricted
+      ? join(input.workspaceDir, ".codex-last-message.txt")
+      : lastMessageArg;
     const args = [
       "exec",
       "--json",
       "--color", "never",
       "--skip-git-repo-check",
-      // The harness phase runs unsandboxed on the host (same trust boundary as
-      // the claude-code adapter); the agent must freely edit the workspace and
-      // run build/test commands without interactive approval.
+      // In open mode the harness runs unsandboxed on the host; in restricted mode
+      // it runs in the airtight egress-gateway container. Either way the agent
+      // must freely edit the workspace and run build/test without approval.
       "--dangerously-bypass-approvals-and-sandbox",
-      "-C", input.workspaceDir,
-      "--output-last-message", lastMessagePath,
+      "-C", workdirArg,
+      "--output-last-message", lastMessageArg,
       ...(model ? ["-m", model] : []),
       ...codexConfigArgs(this.opts.extensions?.config),
       ...(this.opts.extraArgs ?? []),
@@ -207,30 +251,45 @@ export class CodexAdapter implements HarnessAdapter {
     let timedOut = false;
     let killedForBudget = false;
 
-    const child = spawn(bin, args, {
-      cwd: input.workspaceDir,
-      env: {
-        ...process.env,
-        FORCE_COLOR: "0",
-        NO_COLOR: "1",
-        // Use the isolated home with the spec's plugins/skills/mcp + seeded auth;
-        // absent for the bare codex harness (which uses the host ~/.codex).
-        ...(this.codexHome ? { CODEX_HOME: this.codexHome } : {}),
-      },
-      stdio: ["pipe", "pipe", "pipe"],
+    // Use the isolated home with the spec's plugins/skills/mcp + seeded auth;
+    // absent for the bare host codex harness (which uses the host ~/.codex). In
+    // restricted mode the home is mounted into the container and auth forwarded
+    // via -e (alongside the mounted auth.json).
+    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
+    const configMounts: ConfigMount[] = [];
+    let secretEnv: Record<string, string> | undefined;
+    if (restricted) {
+      if (this.codexHome) {
+        configMounts.push({ hostDir: this.codexHome, containerDir: CONTAINER_CODEX_HOME });
+        env.CODEX_HOME = CONTAINER_CODEX_HOME;
+      }
+      secretEnv = collectAuthEnv(this.name, process.env);
+    } else if (this.codexHome) {
+      env.CODEX_HOME = this.codexHome;
+    }
+
+    const handle = launchHarness({
+      bin: launchBin,
+      args,
+      env,
+      ...(secretEnv ? { secretEnv } : {}),
+      workspaceDir: input.workspaceDir,
+      network: toLaunchNetwork(input.network),
+      ...(this.harnessImage ? { image: this.harnessImage } : {}),
+      ...(configMounts.length ? { configMounts } : {}),
     });
 
-    child.stdin.write(input.prompt);
-    child.stdin.end();
+    handle.stdin.write(input.prompt);
+    handle.stdin.end();
 
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
 
     const timeoutMs = Math.max(1, Math.floor(input.budgets.wallClockSeconds * 1000));
     const timeout = setTimeout(() => {
       timedOut = true;
-      child.kill("SIGTERM");
+      handle.kill("SIGTERM");
       setTimeout(() => {
-        try { child.kill("SIGKILL"); } catch { /* already dead */ }
+        try { handle.kill("SIGKILL"); } catch { /* already dead */ }
       }, 5000);
     }, timeoutMs);
 
@@ -238,9 +297,9 @@ export class CodexAdapter implements HarnessAdapter {
       if (input.budgets.tokensIn && tokensIn > input.budgets.tokensIn) killedForBudget = true;
       if (input.budgets.tokensOut && tokensOut > input.budgets.tokensOut) killedForBudget = true;
       if (killedForBudget) {
-        child.kill("SIGTERM");
+        handle.kill("SIGTERM");
         setTimeout(() => {
-          try { child.kill("SIGKILL"); } catch { /* already dead */ }
+          try { handle.kill("SIGKILL"); } catch { /* already dead */ }
         }, 5000);
       }
     };
@@ -278,7 +337,7 @@ export class CodexAdapter implements HarnessAdapter {
     };
 
     let lineBuffer = "";
-    child.stdout.on("data", (chunk: Buffer) => {
+    handle.stdout.on("data", (chunk: Buffer) => {
       lineBuffer += chunk.toString("utf8");
       let nl = lineBuffer.indexOf("\n");
       while (nl >= 0) {
@@ -290,14 +349,14 @@ export class CodexAdapter implements HarnessAdapter {
     });
 
     let stderrCaptured = "";
-    child.stderr.on("data", (chunk: Buffer) => {
+    handle.stderr.on("data", (chunk: Buffer) => {
       stderrCaptured += chunk.toString("utf8");
     });
 
     const exitCode = await new Promise<number | null>((resolvePromise) => {
-      child.on("close", (code) => resolvePromise(code));
-      child.on("error", (err) => {
-        stderrCaptured += `\nspawn error: ${(err as Error).message}\n`;
+      handle.onClose((code) => resolvePromise(code));
+      handle.onError((err) => {
+        stderrCaptured += `\nspawn error: ${err.message}\n`;
         resolvePromise(null);
       });
     });
@@ -314,7 +373,7 @@ export class CodexAdapter implements HarnessAdapter {
 
     let finalMessageText: string | undefined;
     try {
-      const m = (await readFile(lastMessagePath, "utf8")).trim();
+      const m = (await readFile(lastMessageHostPath, "utf8")).trim();
       if (m.length > 0) finalMessageText = m;
     } catch {
       /* no last-message file (e.g. the run errored before producing one) */
@@ -350,6 +409,13 @@ export class CodexAdapter implements HarnessAdapter {
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
     if (this.extProvenance) result.plugins = this.extProvenance;
+    if (handle.containerImage) {
+      result.extra = {
+        ...(result.extra ?? {}),
+        harness_image_ref: handle.containerImage.ref,
+        harness_image_id: handle.containerImage.id,
+      };
+    }
     return result;
   }
 }

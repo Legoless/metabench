@@ -1,4 +1,4 @@
-import type { BenchmarkManifest, Track } from "../benchmarks/manifest.js";
+import type { BenchmarkManifest, NetworkMode, Track } from "../benchmarks/manifest.js";
 import type { HarnessPluginProvenance } from "../results/schema.js";
 import type { CompletionContract } from "./completion.js";
 
@@ -16,6 +16,26 @@ export interface AdapterBudgets {
   costUsd?: number;
 }
 
+// How the agent CLI's network is governed for this run. Present (with a docker
+// network + proxy) only when the benchmark requested a restricted mode AND the
+// egress gateway is up; absent or mode "open" => the host-spawn, full-network
+// path. The adapter maps this to a LaunchNetwork.
+export interface AdapterNetwork {
+  mode: NetworkMode;
+  dockerNetwork?: string; // the --internal network the agent container attaches to
+  proxyUrl?: string;      // HTTP(S)_PROXY value (the egress allowlist)
+  allow: string[];        // resolved allowlist (provenance)
+  logPath: string;        // host path of the proxy audit log
+  dns?: string;           // optional black-hole DNS for the agent container
+}
+
+// Context the orchestrator passes to describe() (once, before the timed loop) so
+// a harness can do restricted-mode setup — build its container image, synthesize
+// a config dir — outside the measured window. Optional everywhere (echo ignores it).
+export interface DescribeContext {
+  network?: { mode: NetworkMode };
+}
+
 export interface AdapterRunInput {
   prompt: string;
   workspaceDir: string;
@@ -28,6 +48,8 @@ export interface AdapterRunInput {
   manifest: BenchmarkManifest;
   track: Track;
   budgets: AdapterBudgets;
+  // Restricted-network execution context (absent => host-spawn, full network).
+  network?: AdapterNetwork;
   env: {
     runId: string;
     logDir: string;
@@ -62,6 +84,6 @@ export interface HarnessAdapter {
   // Plugin/MCP provenance captured at describe() time, so the orchestrator can
   // record it even on a repeat that fails before adapter.run returns a result.
   readonly plugins?: HarnessPluginProvenance;
-  describe(): Promise<{ version: string }>;
+  describe(ctx?: DescribeContext): Promise<{ version: string }>;
   run(input: AdapterRunInput): Promise<AdapterRunResult>;
 }

@@ -1,0 +1,120 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildDockerRunArgs,
+  collectAuthEnv,
+  mergeHostEnv,
+  toLaunchNetwork,
+  type LaunchSpec,
+} from "../adapters/launch.js";
+import { harnessImageKey, parseVersionLine } from "../adapters/harness-images.js";
+
+function flagValues(argv: string[], flag: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < argv.length; i++) if (argv[i] === flag) out.push(argv[i + 1]!);
+  return out;
+}
+
+function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
+  return {
+    bin: "claude",
+    args: ["-p", "--model", "x"],
+    env: { FORCE_COLOR: "0", CLAUDE_CONFIG_DIR: "/harness-config" },
+    secretEnv: { ANTHROPIC_API_KEY: "sk-test" },
+    workspaceDir: "/host/ws",
+    network: { mode: "restricted", dockerNetwork: "metabench-net-abc", proxyUrl: "http://egress:8888" },
+    image: { ref: "metabench-harness-claude:latest", id: "sha256:deadbeef" },
+    configMounts: [{ hostDir: "/host/cfg", containerDir: "/harness-config" }],
+    ...overrides,
+  };
+}
+
+test("buildDockerRunArgs emits the airtight docker run flags", () => {
+  const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed");
+
+  assert.deepEqual(argv.slice(0, 7), [
+    "run", "-i", "--rm", "--name", "metabench-harness-fixed", "--network", "metabench-net-abc",
+  ]);
+
+  const eVals = flagValues(argv, "-e");
+  for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]) {
+    assert.ok(eVals.includes(`${k}=http://egress:8888`), `missing proxy env ${k}`);
+  }
+  assert.ok(eVals.includes("NODE_USE_ENV_PROXY=1"));
+  assert.ok(eVals.includes("NO_PROXY="), "NO_PROXY must be emptied so nothing bypasses the gateway");
+  assert.ok(eVals.includes("CLAUDE_CONFIG_DIR=/harness-config"));
+  assert.ok(eVals.includes("ANTHROPIC_API_KEY=sk-test"), "auth must be forwarded via -e");
+
+  const vVals = flagValues(argv, "-v");
+  assert.ok(vVals.includes("/host/ws:/workspace"));
+  assert.ok(vVals.includes("/host/cfg:/harness-config"));
+  assert.equal(flagValues(argv, "-w")[0], "/workspace");
+
+  // image ref, then the CLI bin + its args, at the very end.
+  assert.deepEqual(argv.slice(-5), ["metabench-harness-claude:latest", "claude", "-p", "--model", "x"]);
+  assert.ok(!argv.includes("--dns"), "no DNS hardening unless requested");
+});
+
+test("buildDockerRunArgs adds --dns when the network requests it", () => {
+  const argv = buildDockerRunArgs(
+    restrictedSpec({
+      network: { mode: "restricted", dockerNetwork: "n", proxyUrl: "http://egress:8888", dns: "0.0.0.0" },
+    }),
+    "fixed",
+  );
+  assert.equal(flagValues(argv, "--dns")[0], "0.0.0.0");
+});
+
+test("buildDockerRunArgs refuses an open network or a missing image", () => {
+  assert.throws(() => buildDockerRunArgs(restrictedSpec({ network: { mode: "open" } }), "n"), /restricted/);
+  const noImage = restrictedSpec();
+  delete (noImage as { image?: unknown }).image;
+  assert.throws(() => buildDockerRunArgs(noImage, "n"), /image/);
+});
+
+test("toLaunchNetwork maps the orchestrator field (or its absence) to a LaunchNetwork", () => {
+  assert.deepEqual(toLaunchNetwork(undefined), { mode: "open" });
+  assert.deepEqual(
+    toLaunchNetwork({ mode: "model-apis", allow: [], logPath: "l" }),
+    { mode: "open" },
+    "a restricted mode without a docker network/proxy is not enforceable -> open",
+  );
+  assert.deepEqual(
+    toLaunchNetwork({ mode: "model-apis", dockerNetwork: "n", proxyUrl: "u", allow: [], logPath: "l" }),
+    { mode: "restricted", dockerNetwork: "n", proxyUrl: "u" },
+  );
+});
+
+test("mergeHostEnv overlays spec env + secrets onto process.env", () => {
+  const merged = mergeHostEnv(restrictedSpec({ env: { FOO: "bar" }, secretEnv: { SEC: "x" } }));
+  assert.equal(merged.FOO, "bar");
+  assert.equal(merged.SEC, "x");
+  assert.ok("PATH" in merged, "inherits process.env");
+});
+
+test("collectAuthEnv forwards only present auth keys per harness", () => {
+  assert.deepEqual(collectAuthEnv("claude-code", { ANTHROPIC_API_KEY: "a", IRRELEVANT: "x" }), {
+    ANTHROPIC_API_KEY: "a",
+  });
+  assert.deepEqual(collectAuthEnv("claude-code-ruflo", { CLAUDE_CODE_OAUTH_TOKEN: "t" }), {
+    CLAUDE_CODE_OAUTH_TOKEN: "t",
+  });
+  assert.deepEqual(collectAuthEnv("codex", { OPENAI_API_KEY: "k" }), { OPENAI_API_KEY: "k" });
+  assert.deepEqual(collectAuthEnv("opencode", { OPENROUTER_API_KEY: "r" }), { OPENROUTER_API_KEY: "r" });
+});
+
+test("harnessImageKey maps variants and rejects unknown harnesses", () => {
+  assert.equal(harnessImageKey("claude-code"), "claude-code");
+  assert.equal(harnessImageKey("claude-code-ruflo"), "claude-code");
+  assert.equal(harnessImageKey("codex"), "codex");
+  assert.equal(harnessImageKey("opencode"), "opencode");
+  assert.throws(() => harnessImageKey("echo"), /no harness image/);
+});
+
+test("parseVersionLine matches each harness's --version shape", () => {
+  assert.equal(parseVersionLine("claude-code", "1.2.3 (Claude Code)\n"), "1.2.3 (Claude Code)");
+  assert.equal(parseVersionLine("codex", "codex-cli 0.139.0\n"), "codex-cli 0.139.0");
+  assert.equal(parseVersionLine("opencode", "\n1.17.7\n"), "opencode 1.17.7");
+  assert.equal(parseVersionLine("claude-code", ""), "claude-code-cli (version unknown)");
+  assert.equal(parseVersionLine("opencode", ""), "opencode (version unknown)");
+});

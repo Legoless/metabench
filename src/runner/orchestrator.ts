@@ -6,8 +6,10 @@ import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import {
   findTrack,
   resolveDockerConfig,
+  resolveNetworkPolicy,
   type DockerConfig,
   type LoadedManifest,
+  type ResolvedNetworkPolicy,
   type Track,
 } from "../benchmarks/manifest.js";
 import { summarize, type RunSummary } from "../results/aggregate.js";
@@ -56,6 +58,8 @@ import {
 import { materializeRepo, type MaterializedRepo } from "./repo.js";
 import { deriveInputsFile } from "./inputs.js";
 import { generateInputs } from "./generate-inputs.js";
+import { buildAllowlist } from "./network-allowlist.js";
+import { countDenied, startEgressGateway, type EgressGateway } from "./docker-network.js";
 
 export interface OrchestratorOptions {
   loaded: LoadedManifest;
@@ -83,6 +87,11 @@ interface RunCtx {
   dockerCfg: DockerConfig | undefined;
   image: DockerImageIdentity | undefined;          // agent-stage image
   referenceImage: DockerImageIdentity | undefined; // trusted reference image
+  // Agent-phase network policy + the live egress gateway (present only when the
+  // policy is restricted; the gateway runs for the whole repeat loop).
+  netPolicy: ResolvedNetworkPolicy;
+  gateway: EgressGateway | undefined;
+  networkDns: string | undefined; // optional black-hole DNS for the agent container
 }
 
 interface ReferencePerf {
@@ -105,6 +114,20 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // the reference perf, and build time is not charged to any stage timeout.
   const dockerCfg = resolveDockerConfig(manifest, track);
   const dockerEnabled = opts.docker && !!dockerCfg && dockerCfg.enabled !== false;
+
+  // Agent-phase network policy. A restricted mode runs the agent inside an
+  // airtight egress-gateway container and therefore REQUIRES docker — fail loud
+  // rather than silently downgrade to the unsandboxed host path (which would make
+  // execution.network.enforced a lie).
+  const netPolicy = resolveNetworkPolicy(manifest, track);
+  if (netPolicy.mode !== "open" && !dockerEnabled) {
+    throw new Error(
+      `[metabench] benchmark requests agent network mode "${netPolicy.mode}", which requires the ` +
+        `airtight container egress gateway, but docker is disabled (--no-docker, no docker config, or ` +
+        `docker.enabled=false). Re-run with docker enabled, or set the benchmark's network.mode to "open".`,
+    );
+  }
+  const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
   // The agent's code runs in `image`; the reference (which may legitimately bake
   // the answer) is built into `referenceImage` — a distinct multi-stage target
   // when the benchmark declares one, otherwise the same image (benchmarks that do
@@ -144,7 +167,17 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     );
   }
 
-  const ctx: RunCtx = { loaded, track, dockerEnabled, dockerCfg, image, referenceImage };
+  const ctx: RunCtx = {
+    loaded,
+    track,
+    dockerEnabled,
+    dockerCfg,
+    image,
+    referenceImage,
+    netPolicy,
+    gateway: undefined,
+    networkDns,
+  };
 
   // Provenance, computed once per run: benchmark-repo commit (best effort), a
   // content fingerprint of the benchmark dir + suite _shared/ (also the tamper
@@ -152,7 +185,10 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const benchmarkCommit = await gitCommitSha(loaded.dir);
   const benchmarkFingerprint = await fingerprintBenchmarkContext(loaded);
   const manifestSha = await fileSha(loaded.manifestPath);
-  const harnessVersion = (await adapter.describe()).version;
+  // describe() runs once, OUTSIDE the timed loop. Pass the network mode so a
+  // restricted harness builds its container image + synthesizes its config dir
+  // here (not charged to a repeat's measured cost).
+  const harnessVersion = (await adapter.describe({ network: { mode: netPolicy.mode } })).version;
 
   // Reference perf is shared across all repeats (the agent doesn't influence it).
   // Compute once, reuse for every repeat's RunResult. It runs in referenceImage,
@@ -169,6 +205,19 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   let repoCacheDir: string | undefined;
   const runs: RunResult[] = [];
   try {
+    // Bring up the airtight egress gateway once for the whole repeat loop. The
+    // allowlist is the resolved hosts for this mode + harness; the agent
+    // containers (started per repeat by the adapter) attach to its internal
+    // network and can reach nothing but the proxy.
+    if (netPolicy.mode !== "open") {
+      const allow = buildAllowlist(netPolicy, adapter.name, process.env);
+      ctx.gateway = await startEgressGateway({ runId, allow, auditLogDir: resultDir });
+      process.stderr.write(
+        `[metabench] egress gateway up: mode=${netPolicy.mode}, ${allow.length} allowed host(s), ` +
+          `network=${ctx.gateway.networkName}\n`,
+      );
+    }
+
     if (track.workspace_repo) {
       repoCacheDir = join(tmpdir(), `metabench-${runId}-repo-src`);
       if (track.workspace_repo.history === "keep") {
@@ -249,6 +298,17 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       }
     }
   } finally {
+    // Tear the egress gateway (proxy container + internal network) down whether
+    // the loop completed, threw, or a repeat timed out.
+    if (ctx.gateway) {
+      try {
+        await ctx.gateway.teardown();
+      } catch (err) {
+        process.stderr.write(
+          `[metabench] WARNING: egress gateway teardown failed: ${(err as Error).message}\n`,
+        );
+      }
+    }
     // Drop the shared repo checkout once every repeat has copied from it (kept
     // for debugging when the workspace is explicitly retained).
     if (repoCacheDir && process.env.METABENCH_KEEP_WORKSPACE !== "1") {
@@ -310,6 +370,18 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       manifest,
       track,
       budgets: budgetsFromManifest(manifest),
+      ...(ctx.gateway
+        ? {
+            network: {
+              mode: ctx.netPolicy.mode,
+              dockerNetwork: ctx.gateway.networkName,
+              proxyUrl: ctx.gateway.proxyUrl,
+              allow: ctx.gateway.allow,
+              logPath: ctx.gateway.auditLogPath,
+              ...(ctx.networkDns ? { dns: ctx.networkDns } : {}),
+            },
+          }
+        : {}),
       env: {
         runId: `${opts.runId}-${opts.repeatIndex}`,
         logDir: repeatDir,
@@ -416,6 +488,24 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     const fixturesFailed = testJson.failed ?? 0;
     const passRate = fixturesTotal > 0 ? fixturesPassed / fixturesTotal : 0;
 
+    // Agent-phase network provenance (read the proxy audit log for the DENY count).
+    const proxyDenied = ctx.gateway
+      ? countDenied(await readFile(ctx.gateway.auditLogPath, "utf8").catch(() => ""))
+      : 0;
+    const harnessImageRef =
+      typeof adapterResult.extra?.harness_image_ref === "string"
+        ? adapterResult.extra.harness_image_ref
+        : undefined;
+    const harnessImageId =
+      typeof adapterResult.extra?.harness_image_id === "string"
+        ? adapterResult.extra.harness_image_id
+        : undefined;
+    const networkProv = networkBlock(ctx, {
+      proxyDenied,
+      ...(harnessImageRef ? { imageRef: harnessImageRef } : {}),
+      ...(harnessImageId ? { imageId: harnessImageId } : {}),
+    });
+
     const throughputRatio =
       referencePerf.perf.hashes_per_second > 0
         ? perfJson.hashes_per_second / referencePerf.perf.hashes_per_second
@@ -448,7 +538,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         ...(adapterResult.modelId ? { model: adapterResult.modelId } : {}),
         ...(adapterResult.plugins ? { plugins: adapterResult.plugins } : {}),
       },
-      execution: buildExecution(ctx, isolated, fingerprintOk, opts.materializedRepo),
+      execution: buildExecution(ctx, isolated, fingerprintOk, opts.materializedRepo, networkProv),
       run_cost: buildRunCost(
         adapterResult,
         agentClaim,
@@ -573,16 +663,40 @@ function contentSha(benchmarkFingerprint: string, repo: MaterializedRepo | undef
     .slice(0, 16);
 }
 
+// The honest agent-phase network provenance. "open" records the unsandboxed host
+// path (enforced:false); a restricted mode records the airtight gateway and is
+// enforced whenever the gateway actually ran (it always does for a restricted
+// run — the orchestrator errors out before the loop otherwise).
+function networkBlock(
+  ctx: RunCtx,
+  o: { proxyDenied: number; imageRef?: string; imageId?: string },
+): RunResult["execution"]["network"] {
+  if (ctx.netPolicy.mode === "open") {
+    return { mode: "open", enforcement: "host", enforced: false, allow: [], proxy_denied: 0 };
+  }
+  return {
+    mode: ctx.netPolicy.mode,
+    enforcement: "container-egress-gateway",
+    enforced: !!ctx.gateway,
+    allow: ctx.gateway?.allow ?? ctx.netPolicy.allow,
+    proxy_denied: o.proxyDenied,
+    ...(o.imageRef ? { image_ref: o.imageRef } : {}),
+    ...(o.imageId ? { image_id: o.imageId } : {}),
+  };
+}
+
 function buildExecution(
   ctx: RunCtx,
   isolated: boolean,
   fingerprintOk?: boolean, // omitted when the tamper check never ran (infra-error repeats)
   repo?: MaterializedRepo,
+  network?: RunResult["execution"]["network"],
 ): RunResult["execution"] {
   return {
     docker_enabled: ctx.dockerEnabled,
     // The sandbox guarantee is docker-only: respond/judge on the host is not isolation.
     isolated: isolated && ctx.dockerEnabled,
+    ...(network ? { network } : {}),
     ...(fingerprintOk === undefined ? {} : { benchmark_fingerprint_ok: fingerprintOk }),
     ...(ctx.image ? { image_ref: ctx.image.ref, image_id: ctx.image.id } : {}),
     ...(ctx.referenceImage
@@ -667,7 +781,13 @@ function infraErrorResult(params: {
       version: params.harnessVersion,
       ...(params.pluginProvenance ? { plugins: params.pluginProvenance } : {}),
     },
-    execution: buildExecution(ctx, isolated, undefined, params.materializedRepo),
+    execution: buildExecution(
+      ctx,
+      isolated,
+      undefined,
+      params.materializedRepo,
+      networkBlock(ctx, { proxyDenied: 0 }),
+    ),
     run_cost: {
       wall_clock_seconds: 0,
       adapter_reported_wall_clock_seconds: 0,
