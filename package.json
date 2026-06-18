@@ -14,7 +14,8 @@
     "test": "node --test dist/test/**/*.test.js",
     "test:e2e": "node --test dist/test/e2e-*.test.js",
     "typecheck": "tsc --noEmit",
-    "binary": "bun build src/cli.ts --compile --outfile metabench-bin"
+    "binary": "bun build src/cli.ts --compile --outfile metabench-bin",
+    "skills:install": "bash skills/install.sh"
   },
   "engines": {
     "node": ">=20"

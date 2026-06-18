@@ -17,3 +17,6 @@ report.md
 .build/
 .swiftpm/
 
+
+# Claude Code skills install target (source of truth is skills/; run skills/install.sh --project)
+/.claude/skills/

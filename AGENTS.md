@@ -19,8 +19,11 @@ Benchmark framework for AI agent harnesses and models. Runs a harness against a 
 - `benchmarks/` — pluggable benchmark folders. **Not import paths** — invoked via shell contract only.
 - `results/` — per-run output, gitignored.
 - `bin/metabench.js` — thin shim that loads `dist/cli.js`.
-- `.claude/skills/` — authoring skills (`create-benchmark`, `create-harness-config`)
-  that scaffold a new benchmark or harness config from the contracts below.
+- `skills/` — resharable Claude Code authoring skills (`create-benchmark`,
+  `create-harness-config`) that scaffold a new benchmark or harness config from the
+  contracts below, plus `install.sh` (`npm run skills:install -- --project|--agents|
+  --dest DIR`, default `~/.claude/skills`). Distinct from harness skills (loaded
+  *into* a harness). `.claude/skills/` is a gitignored install target.
 
 ## Auth & config via `.env`
 
