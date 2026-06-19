@@ -20,3 +20,6 @@ report.md
 
 # Claude Code skills install target (source of truth is skills/; run skills/install.sh --project)
 /.claude/skills/
+
+# oh-my-claudecode local state
+.omc/
