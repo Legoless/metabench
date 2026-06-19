@@ -1,0 +1,225 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { validateBenchmark } from "../benchmarks/validate.js";
+
+const PROMPT = "# Demo task\n\nWrite the solution. metabench/completion/v1\n";
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const cliPath = join(repoRoot, "bin", "metabench.js");
+
+interface CliResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function writeBenchmark(
+  trackOverrides: Record<string, unknown> = {},
+  extras: { prompt?: string; testPrompt?: string; guidance?: string } = {},
+): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-validate-"));
+  return writeBenchmarkAt(dir, trackOverrides, extras);
+}
+
+async function writeBenchmarkAt(
+  dir: string,
+  trackOverrides: Record<string, unknown> = {},
+  extras: { prompt?: string; testPrompt?: string; guidance?: string } = {},
+): Promise<string> {
+  await mkdir(join(dir, "workspace"), { recursive: true });
+  await mkdir(join(dir, "reference", "js"), { recursive: true });
+  await mkdir(join(dir, "scripts"), { recursive: true });
+
+  const scripts = [
+    "respond.sh",
+    "judge.sh",
+    "perf.sh",
+    "reference-perf.sh",
+    "oracle.sh",
+    "test.sh",
+  ];
+  for (const script of scripts) {
+    const path = join(dir, "scripts", script);
+    await writeFile(path, "#!/bin/sh\nexit 0\n", "utf8");
+    await chmod(path, 0o755);
+  }
+
+  const track = {
+    id: "js",
+    language: "javascript",
+    workspace_template: "workspace",
+    agent_must_produce: ["solve.js"],
+    respond_command: "scripts/respond.sh {{workspace}}",
+    judge_command: "scripts/judge.sh",
+    perf_command: "scripts/perf.sh",
+    reference: {
+      perf_command: "scripts/reference-perf.sh",
+      oracle_command: "scripts/oracle.sh",
+    },
+    ...trackOverrides,
+  };
+
+  const manifest = {
+    schema: "metabench/benchmark/v1",
+    suite: "examples",
+    task: "demo",
+    title: "Demo benchmark",
+    prompt_file: "prompt.md",
+    test_prompt_file: extras.testPrompt ? "test-prompt.md" : undefined,
+    tracks: [track],
+  };
+
+  await writeFile(join(dir, "benchmark.json"), JSON.stringify(manifest), "utf8");
+  await writeFile(join(dir, "prompt.md"), extras.prompt ?? PROMPT, "utf8");
+  if (extras.testPrompt) await writeFile(join(dir, "test-prompt.md"), extras.testPrompt, "utf8");
+  if (extras.guidance) await writeFile(join(dir, "AGENTS.md"), extras.guidance, "utf8");
+  return join(dir, "benchmark.json");
+}
+
+function runCli(args: string[]): Promise<CliResult> {
+  return new Promise((resolveRun, rejectRun) => {
+    execFile(
+      process.execPath,
+      [cliPath, ...args],
+      { cwd: repoRoot, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolveRun({ exitCode: 0, stdout, stderr });
+          return;
+        }
+        const code = (err as NodeJS.ErrnoException).code;
+        if (typeof code === "number") {
+          resolveRun({ exitCode: code, stdout, stderr });
+          return;
+        }
+        rejectRun(new Error(`CLI did not exit normally: ${err.message}\nstderr:\n${stderr}`));
+      },
+    );
+  });
+}
+
+test("basic validation does not allocate a deep audit", async () => {
+  const manifestPath = await writeBenchmark();
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.audit, undefined);
+});
+
+test("deep validation records split correctness and oracle evidence", async () => {
+  const manifestPath = await writeBenchmark();
+  const result = await validateBenchmark(manifestPath, { deep: true });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.audit?.schema, "metabench/audit/v1");
+  assert.equal(result.audit?.ok, true);
+  assert.ok(result.audit?.findings.some((f) => f.code === "isolation.respond_judge_split"));
+  assert.ok(result.audit?.findings.some((f) => f.code === "oracle.command_present"));
+  assert.ok(result.audit?.findings.some((f) => f.code === "noop.required_outputs_declared"));
+});
+
+test("deep validation warns on legacy test_command without failing the benchmark", async () => {
+  const manifestPath = await writeBenchmark({
+    test_command: "scripts/test.sh",
+    respond_command: undefined,
+    judge_command: undefined,
+    reference: { perf_command: "scripts/reference-perf.sh" },
+  });
+  const result = await validateBenchmark(manifestPath, { deep: true });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.audit?.ok, true);
+  assert.ok(
+    result.audit?.findings.some(
+      (f) => f.code === "isolation.legacy_test_command" && f.level === "warning",
+    ),
+  );
+  assert.ok(
+    result.audit?.findings.some(
+      (f) => f.code === "oracle.command_absent" && f.level === "warning",
+    ),
+  );
+});
+
+test("CLI validate --deep --audit-out writes warning-only audit reports without failing", async () => {
+  const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-"));
+  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
+    test_command: "scripts/test.sh",
+    respond_command: undefined,
+    judge_command: undefined,
+    reference: { perf_command: "scripts/reference-perf.sh" },
+  });
+  const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-")), "audit.json");
+
+  const res = await runCli([
+    "validate",
+    "examples/demo",
+    "--benchmarks-dir", benchmarksRoot,
+    "--deep",
+    "--audit-out", outPath,
+  ]);
+
+  assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.match(res.stdout, /\[OK\] examples\/demo/);
+  assert.match(res.stdout, /isolation\.legacy_test_command/);
+
+  const report = JSON.parse(await readFile(outPath, "utf8")) as {
+    schema: string;
+    ok: boolean;
+    audits: Array<{ schema: string; ok: boolean; findings: Array<{ code: string }> }>;
+  };
+  assert.equal(report.schema, "metabench/audit-report/v1");
+  assert.equal(report.ok, true);
+  assert.equal(report.audits.length, 1);
+  assert.equal(report.audits[0]!.schema, "metabench/audit/v1");
+  assert.ok(report.audits[0]!.findings.some((f) => f.code === "isolation.legacy_test_command"));
+});
+
+test("CLI validate --deep --audit-out exits non-zero on concrete validation errors", async () => {
+  const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-fail-"));
+  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
+    perf_command: "scripts/missing.sh",
+  });
+  const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-fail-")), "audit.json");
+
+  const res = await runCli([
+    "validate",
+    "examples/demo",
+    "--benchmarks-dir", benchmarksRoot,
+    "--audit-out", outPath,
+  ]);
+
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.match(res.stdout, /\[FAIL\] examples\/demo/);
+
+  const report = JSON.parse(await readFile(outPath, "utf8")) as {
+    ok: boolean;
+    audits: Array<{ ok: boolean; findings: Array<{ code: string }> }>;
+  };
+  assert.equal(report.ok, false);
+  assert.equal(report.audits[0]!.ok, false);
+  assert.ok(report.audits[0]!.findings.some((f) => f.code === "script.missing"));
+});
+
+test("deep validation warns on static answer-leak markers in prompt guidance", async () => {
+  const manifestPath = await writeBenchmark(
+    {},
+    { guidance: "Do not reveal expected_hex from the answer key.\n" },
+  );
+  const result = await validateBenchmark(manifestPath, { deep: true });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.audit?.ok, true);
+  assert.ok(
+    result.audit?.findings.some(
+      (f) =>
+        f.code === "prompt.possible_answer_leak" &&
+        f.level === "warning" &&
+        f.path === "AGENTS.md",
+    ),
+  );
+});

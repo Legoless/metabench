@@ -1,6 +1,6 @@
-import { access, constants, stat } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
-import { findTrack, loadManifest } from "./manifest.js";
+import { access, constants, readFile, stat } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { findTrack, loadManifest, resolveNetworkPolicy, type LoadedManifest, type Track } from "./manifest.js";
 import { isRemoteUrl } from "../runner/repo.js";
 
 export interface ValidationIssue {
@@ -8,22 +8,68 @@ export interface ValidationIssue {
   message: string;
 }
 
+export interface ValidationOptions {
+  deep?: boolean;
+}
+
+export interface AuditFinding {
+  level: "pass" | "warning" | "error";
+  code: string;
+  message: string;
+  track?: string;
+  path?: string;
+}
+
+export interface BenchmarkAudit {
+  schema: "metabench/audit/v1";
+  generated_at: string;
+  manifestPath: string;
+  suite: string;
+  task: string;
+  findings: AuditFinding[];
+  ok: boolean;
+}
+
+export interface AuditReport {
+  schema: "metabench/audit-report/v1";
+  generated_at: string;
+  audits: BenchmarkAudit[];
+  ok: boolean;
+}
+
 export interface ValidationResult {
   manifestPath: string;
   issues: ValidationIssue[];
   ok: boolean;
+  audit?: BenchmarkAudit;
 }
 
-export async function validateBenchmark(manifestPath: string): Promise<ValidationResult> {
+interface ScriptCheck {
+  rel: string;
+  exists: boolean;
+  executable: boolean;
+}
+
+export async function validateBenchmark(
+  manifestPath: string,
+  options: ValidationOptions = {},
+): Promise<ValidationResult> {
   const issues: ValidationIssue[] = [];
   let loaded;
   try {
     loaded = await loadManifest(manifestPath);
   } catch (err) {
-    issues.push({ level: "error", message: `manifest load failed: ${(err as Error).message}` });
-    return { manifestPath, issues, ok: false };
+    const message = `manifest load failed: ${(err as Error).message}`;
+    issues.push({ level: "error", message });
+    return {
+      manifestPath,
+      issues,
+      ok: false,
+      audit: options.deep ? failedLoadAudit(manifestPath, message) : undefined,
+    };
   }
 
+  const scriptChecksByTrack = new Map<Track, ScriptCheck[]>();
   // A prompt without the completion-contract section is only discovered after a
   // fully paid harness run (the run is demoted to agent_error when no contract
   // is emitted) — catch it at validate time instead.
@@ -86,26 +132,15 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
       issues.push({ level: "warning", message: `track ${track.id}: reference/${track.id}/ missing — reference perf will fail` });
     }
 
-    const expanded = (cmd: string): string => cmd.replace(/\{\{\w+\}\}/g, "<placeholder>");
-    const cmds = [
-      track.test_command,
-      track.respond_command,
-      track.judge_command,
-      track.perf_command,
-      track.reference.perf_command,
-      track.reference.oracle_command,
-    ]
-      .filter((c): c is string => !!c)
-      .map(expanded);
-    const scriptPaths = collectScripts(...cmds);
-    for (const rel of scriptPaths) {
-      const abs = join(loaded.dir, rel);
-      if (!(await isFile(abs))) {
-        issues.push({ level: "error", message: `track ${track.id}: script not found: ${rel}` });
+    const scriptChecks = await checkTrackScripts(loaded.dir, track);
+    scriptChecksByTrack.set(track, scriptChecks);
+    for (const check of scriptChecks) {
+      if (!check.exists) {
+        issues.push({ level: "error", message: `track ${track.id}: script not found: ${check.rel}` });
         continue;
       }
-      if (!(await isExecutable(abs))) {
-        issues.push({ level: "warning", message: `track ${track.id}: script not executable: ${rel}` });
+      if (!check.executable) {
+        issues.push({ level: "warning", message: `track ${track.id}: script not executable: ${check.rel}` });
       }
     }
 
@@ -134,7 +169,239 @@ export async function validateBenchmark(manifestPath: string): Promise<Validatio
   }
 
   const ok = !issues.some((i) => i.level === "error");
-  return { manifestPath, issues, ok };
+  const audit = options.deep ? await buildAudit(loaded, issues, scriptChecksByTrack) : undefined;
+  return {
+    manifestPath,
+    issues,
+    ok: ok && (audit?.ok ?? true),
+    audit,
+  };
+}
+
+export function buildAuditReport(audits: BenchmarkAudit[]): AuditReport {
+  return {
+    schema: "metabench/audit-report/v1",
+    generated_at: new Date().toISOString(),
+    audits,
+    ok: audits.every((a) => a.ok),
+  };
+}
+
+async function buildAudit(
+  loaded: LoadedManifest,
+  issues: ValidationIssue[],
+  scriptChecksByTrack: Map<Track, ScriptCheck[]>,
+): Promise<BenchmarkAudit> {
+  const findings: AuditFinding[] = issues.map((issue) => ({
+    level: issue.level,
+    code: issue.level === "error" ? "baseline.validation_error" : "baseline.validation_warning",
+    message: issue.message,
+  }));
+
+  for (const track of loaded.manifest.tracks) {
+    if (track.enabled === false) continue;
+    findings.push(...auditTrack(loaded, track, scriptChecksByTrack.get(track) ?? []));
+  }
+
+  findings.push(...(await auditPromptAndGuidance(loaded)));
+
+  return {
+    schema: "metabench/audit/v1",
+    generated_at: new Date().toISOString(),
+    manifestPath: loaded.manifestPath,
+    suite: loaded.manifest.suite,
+    task: loaded.manifest.task,
+    findings,
+    ok: !findings.some((f) => f.level === "error"),
+  };
+}
+
+function auditTrack(loaded: LoadedManifest, track: Track, scriptChecks: ScriptCheck[]): AuditFinding[] {
+  const findings: AuditFinding[] = [];
+
+  if (track.respond_command && track.judge_command) {
+    findings.push({
+      level: "pass",
+      code: "isolation.respond_judge_split",
+      track: track.id,
+      message: "correctness uses isolated respond_command plus trusted judge_command",
+    });
+  } else if (track.test_command) {
+    findings.push({
+      level: "warning",
+      code: "isolation.legacy_test_command",
+      track: track.id,
+      message:
+        "legacy test_command runs agent code and judgment together; only use it for answer-free diagnostics",
+    });
+  } else {
+    findings.push({
+      level: "error",
+      code: "isolation.missing_correctness_contract",
+      track: track.id,
+      message: "track has neither test_command nor respond_command plus judge_command",
+    });
+  }
+
+  if (track.reference.oracle_command) {
+    findings.push({
+      level: "pass",
+      code: "oracle.command_present",
+      track: track.id,
+      message: "reference oracle command is present for seeded or reference-backed grading",
+    });
+  } else {
+    findings.push({
+      level: "warning",
+      code: "oracle.command_absent",
+      track: track.id,
+      message:
+        "no reference oracle command; committed expected outputs remain easier to memorize or hard-code",
+    });
+  }
+
+  const network = resolveNetworkPolicy(loaded.manifest, track);
+  if (network.sandbox || network.mode !== "open") {
+    findings.push({
+      level: "pass",
+      code: "harness.filesystem_sandboxed",
+      track: track.id,
+      message: `agent harness is containerized by network policy (${network.mode})`,
+    });
+  } else {
+    findings.push({
+      level: "warning",
+      code: "harness.unsandboxed",
+      track: track.id,
+      message:
+        "agent harness runs on the host with benchmark files discoverable; set network.sandbox or a restricted network mode for filesystem isolation",
+    });
+  }
+
+  if (track.agent_must_produce.length > 0) {
+    findings.push({
+      level: "pass",
+      code: "noop.required_outputs_declared",
+      track: track.id,
+      message: `agent_must_produce declares ${track.agent_must_produce.length} required output path(s)`,
+    });
+  }
+
+  for (const check of scriptChecks) {
+    if (check.exists) {
+      findings.push({
+        level: "pass",
+        code: "script.exists",
+        track: track.id,
+        path: check.rel,
+        message: `referenced script exists: ${check.rel}`,
+      });
+    } else {
+      findings.push({
+        level: "error",
+        code: "script.missing",
+        track: track.id,
+        path: check.rel,
+        message: `referenced script is missing: ${check.rel}`,
+      });
+    }
+  }
+
+  return findings;
+}
+
+async function auditPromptAndGuidance(loaded: LoadedManifest): Promise<AuditFinding[]> {
+  const files: Array<{ abs: string; content: string }> = [
+    { abs: loaded.promptPath, content: loaded.prompt },
+  ];
+  if (loaded.manifest.test_prompt_file) {
+    const abs = join(loaded.dir, loaded.manifest.test_prompt_file);
+    if (await isFile(abs)) files.push({ abs, content: await readFile(abs, "utf8") });
+  }
+  for (const abs of explicitGuidanceFiles(loaded.dir)) {
+    if (await isFile(abs)) files.push({ abs, content: await readFile(abs, "utf8") });
+  }
+
+  const findings: AuditFinding[] = [];
+  for (const file of files) {
+    const rel = relative(loaded.dir, file.abs) || file.abs;
+    const hits = leakPatternHits(file.content);
+    if (hits.length === 0) {
+      findings.push({
+        level: "pass",
+        code: "prompt.no_static_leak_markers",
+        path: rel,
+        message: `no static answer-leak markers found in ${rel}`,
+      });
+    } else {
+      findings.push({
+        level: "warning",
+        code: "prompt.possible_answer_leak",
+        path: rel,
+        message: `possible answer-leak marker(s) in ${rel}: ${hits.join(", ")}`,
+      });
+    }
+  }
+  return findings;
+}
+
+function failedLoadAudit(manifestPath: string, message: string): BenchmarkAudit {
+  return {
+    schema: "metabench/audit/v1",
+    generated_at: new Date().toISOString(),
+    manifestPath,
+    suite: "<unknown>",
+    task: "<unknown>",
+    findings: [{ level: "error", code: "baseline.manifest_load_failed", message }],
+    ok: false,
+  };
+}
+
+const LEAK_PATTERNS: Array<{ label: string; pattern: RegExp }> = [
+  { label: "expected_hex", pattern: /\bexpected[_-]?hex\b/i },
+  { label: "expected_*", pattern: /\bexpected_[a-z0-9_]+\b/i },
+  { label: "truth.json", pattern: /\btruth\.json\b/i },
+  { label: "answer key", pattern: /\banswer\s+key\b/i },
+  { label: "correct answer", pattern: /\bcorrect\s+answer\b/i },
+  { label: "/_shared", pattern: /\/_shared\b/i },
+  { label: "parity-fixtures.json", pattern: /\bparity-fixtures\.json\b/i },
+];
+
+function leakPatternHits(content: string): string[] {
+  return LEAK_PATTERNS.filter(({ pattern }) => pattern.test(content)).map(({ label }) => label);
+}
+
+function explicitGuidanceFiles(root: string): string[] {
+  return [join(root, "AGENTS.md"), join(root, "CLAUDE.md")];
+}
+
+async function checkTrackScripts(root: string, track: Track): Promise<ScriptCheck[]> {
+  const checks: ScriptCheck[] = [];
+  for (const rel of collectTrackScripts(track)) {
+    const abs = join(root, rel);
+    const exists = await isFile(abs);
+    checks.push({
+      rel,
+      exists,
+      executable: exists ? await isExecutable(abs) : false,
+    });
+  }
+  return checks;
+}
+
+function collectTrackScripts(track: Track): string[] {
+  const expanded = (cmd: string): string => cmd.replace(/\{\{\w+\}\}/g, "<placeholder>");
+  const cmds = [
+    track.test_command,
+    track.respond_command,
+    track.judge_command,
+    track.perf_command,
+    track.reference.perf_command,
+    track.reference.oracle_command,
+  ]
+    .filter((c): c is string => !!c)
+    .map(expanded);
+  return collectScripts(...cmds);
 }
 
 function collectScripts(...cmds: string[]): string[] {

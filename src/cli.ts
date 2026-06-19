@@ -1,9 +1,10 @@
 import { Command } from "commander";
-import { resolve } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
 import { discoverBenchmarks, findBenchmarksRoot, resolveBenchmark } from "./benchmarks/discovery.js";
 import { refreshFixtures } from "./benchmarks/refresh-fixtures.js";
-import { validateBenchmark } from "./benchmarks/validate.js";
+import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import { buildReport, loadSummaries, renderMarkdown, writeReport } from "./results/report.js";
 import { runBenchmark } from "./runner/orchestrator.js";
 import { loadDotenv } from "./util/dotenv.js";
@@ -120,6 +121,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .description("Sanity-check a benchmark manifest, workspace, reference, and scripts")
     .argument("[slug]", 'Benchmark "suite/task" (default: validate all)')
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
+    .option("--deep", "Run task-quality audit checks in addition to basic validation")
+    .option("--audit-out <path>", "Write a structured deep audit JSON report")
     .action(async (slug, opts) => {
       const benchmarksRoot = opts.benchmarksDir
         ? resolve(opts.benchmarksDir)
@@ -133,15 +136,32 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         process.exitCode = 1;
         return;
       }
+      const deep = opts.deep === true || !!opts.auditOut;
+      const audits: BenchmarkAudit[] = [];
       let hadError = false;
       for (const b of targets) {
-        const result = await validateBenchmark(b.manifestPath);
+        const result = await validateBenchmark(b.manifestPath, { deep });
         const tag = result.ok ? "OK" : "FAIL";
         console.log(`[${tag}] ${b.suite}/${b.task}`);
         for (const issue of result.issues) {
           console.log(`  ${issue.level}: ${issue.message}`);
         }
+        if (result.audit) {
+          audits.push(result.audit);
+          for (const finding of result.audit.findings) {
+            if (finding.level === "pass" || finding.code.startsWith("baseline.")) continue;
+            const track = finding.track ? ` track=${finding.track}` : "";
+            const path = finding.path ? ` path=${finding.path}` : "";
+            console.log(`  audit ${finding.level}: [${finding.code}]${track}${path} ${finding.message}`);
+          }
+        }
         if (!result.ok) hadError = true;
+      }
+      if (opts.auditOut) {
+        const outPath = resolve(opts.auditOut);
+        await mkdir(dirname(outPath), { recursive: true });
+        await writeFile(outPath, `${JSON.stringify(buildAuditReport(audits), null, 2)}\n`, "utf8");
+        console.error(`[metabench] wrote ${outPath}`);
       }
       if (hadError) process.exitCode = 1;
     });
