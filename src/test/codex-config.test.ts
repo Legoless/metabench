@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import {
   buildCodexProvenance,
   codexConfigArgs,
+  codexEventMessage,
   codexLoginPlan,
+  codexSetupPlan,
   hasCodexAuth,
   hasCodexWork,
+  isCodexMetadataFallback,
+  parseCodexConfigEnv,
   planCodexSetup,
   type CodexExtensionSpec,
 } from "../adapters/codex-config.js";
@@ -21,6 +25,68 @@ test("hasCodexWork: false for empty, true when any surface is set", () => {
   assert.equal(hasCodexWork({ mcpServers: [{ name: "x" }] }), true);
   assert.equal(hasCodexWork({ skills: [{ source: "/s" }] }), true);
   assert.equal(hasCodexWork({ config: { model_reasoning_effort: "high" } }), true);
+});
+
+test("codexSetupPlan: ALWAYS prepares the isolated home, even for a bare run", () => {
+  // Regression: a bare codex run on the host path must still build an isolated
+  // CODEX_HOME (never fall back to the operator's host ~/.codex).
+  assert.deepEqual(codexSetupPlan(undefined), { prepareHome: true, installExtensions: false });
+  assert.deepEqual(codexSetupPlan({}), { prepareHome: true, installExtensions: false });
+  // Extensions are only installed when the spec actually defines work.
+  assert.deepEqual(codexSetupPlan({ config: { model_reasoning_effort: "high" } }), {
+    prepareHome: true,
+    installExtensions: true,
+  });
+  assert.equal(codexSetupPlan({ skills: [{ source: "/s" }] }).installExtensions, true);
+});
+
+test("parseCodexConfigEnv: JSON object -> TOML override map; coerces, validates", () => {
+  assert.equal(parseCodexConfigEnv(undefined), undefined);
+  assert.equal(parseCodexConfigEnv("  "), undefined);
+  assert.equal(parseCodexConfigEnv("{}"), undefined);
+  assert.deepEqual(parseCodexConfigEnv('{"model_reasoning_effort":"high"}'), {
+    model_reasoning_effort: "high",
+  });
+  // non-string values are JSON-encoded so codex parses them as TOML
+  assert.deepEqual(parseCodexConfigEnv('{"a":1,"b":true}'), { a: "1", b: "true" });
+  // feeds straight into codexConfigArgs
+  assert.deepEqual(
+    codexConfigArgs(parseCodexConfigEnv('{"model_reasoning_effort":"high"}')),
+    ["-c", "model_reasoning_effort=high"],
+  );
+  assert.throws(() => parseCodexConfigEnv("not json"), /not valid JSON/);
+  assert.throws(() => parseCodexConfigEnv("[1,2]"), /must be a JSON object/);
+});
+
+test("isCodexMetadataFallback: detects the unrecognized-model fallback notice", () => {
+  assert.equal(isCodexMetadataFallback(undefined), false);
+  assert.equal(isCodexMetadataFallback(""), false);
+  assert.equal(isCodexMetadataFallback("everything is fine"), false);
+  // the exact notices codex emits for an unrecognized id (the gpt-5-codex decline cause)
+  assert.equal(
+    isCodexMetadataFallback("Model metadata for `gpt-5-codex` not found. Defaulting to fallback metadata; this can degrade performance and cause issues."),
+    true,
+  );
+  assert.equal(isCodexMetadataFallback("Defaulting to fallback metadata"), true);
+  assert.equal(isCodexMetadataFallback("model metadata for gpt-9 NOT FOUND"), true);
+});
+
+test("codexEventMessage: reads the REAL codex event shape the detector fires on", () => {
+  // The exact event codex emits on the --json stdout stream for an unrecognized id
+  // (verified against captured transcripts) — locks that the detector reads the
+  // stream codex actually uses, not just that the matcher works on a raw string.
+  const realEvent = {
+    type: "item.completed",
+    item: {
+      id: "item_0",
+      type: "error",
+      message: "Model metadata for `gpt-5-codex` not found. Defaulting to fallback metadata; this can degrade performance and cause issues.",
+    },
+  };
+  assert.equal(isCodexMetadataFallback(codexEventMessage(realEvent)), true);
+  // top-level message and the empty cases
+  assert.equal(codexEventMessage({ message: "hi" }), "hi");
+  assert.equal(codexEventMessage({ type: "turn.completed" }), undefined);
 });
 
 test("planCodexSetup: marketplaces, then plugins, then MCP", () => {

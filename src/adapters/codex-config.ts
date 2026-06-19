@@ -60,6 +60,19 @@ export function hasCodexWork(spec: CodexExtensionSpec | undefined): boolean {
   );
 }
 
+// What the one-time codex setup must do for a given spec. The codex harness is
+// always hermetic: it builds an isolated CODEX_HOME seeded from env auth and
+// NEVER reads the host ~/.codex — so the home is prepared for EVERY run (bare or
+// augmented, host or containerized; a previous bug skipped this for bare host
+// runs and silently fell back to the operator's ~/.codex). Extensions are only
+// *installed* when the spec actually defines work.
+export function codexSetupPlan(spec: CodexExtensionSpec | undefined): {
+  prepareHome: boolean;
+  installExtensions: boolean;
+} {
+  return { prepareHome: true, installExtensions: hasCodexWork(spec) };
+}
+
 // Ordered `codex` invocations that install the spec into an isolated CODEX_HOME
 // (all run with CODEX_HOME set to that dir). Marketplaces precede the plugins
 // that reference them; MCP servers come last. Skills are a filesystem copy
@@ -102,6 +115,53 @@ export function codexConfigArgs(config: Record<string, string> | undefined): str
   const args: string[] = [];
   for (const [k, v] of Object.entries(config ?? {})) args.push("-c", `${k}=${v}`);
   return args;
+}
+
+// Parse METABENCH_CODEX_CONFIG (inline JSON object of TOML overrides, e.g.
+// '{"model_reasoning_effort":"high"}') into the `-c key=value` config map applied
+// to `codex exec`. Scalar/array values are JSON-encoded into valid TOML; nested
+// objects/null become literal strings (codex falls back to a literal when a `-c`
+// value isn't TOML), so prefer flat scalar overrides. Returns undefined when
+// unset/empty; throws on malformed input so a typo fails loudly.
+export function parseCodexConfigEnv(raw: string | undefined): Record<string, string> | undefined {
+  const s = raw?.trim();
+  if (!s) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(s);
+  } catch (e) {
+    throw new Error(`[codex] METABENCH_CODEX_CONFIG is not valid JSON: ${(e as Error).message}`);
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("[codex] METABENCH_CODEX_CONFIG must be a JSON object of TOML key=value overrides");
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+    out[k] = typeof v === "string" ? v : JSON.stringify(v);
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+// Detect codex's "unrecognized model id → fallback metadata" notice on the event
+// stream (e.g. `Model metadata for 'gpt-5-codex' not found. Defaulting to fallback
+// metadata`). An unrecognized id silently degrades codex — it may under-perform or
+// spuriously DECLINE large tasks ("beyond what I can produce within this session")
+// — so the adapter warns and flags the run when it sees this. Pin a recognized id.
+export function isCodexMetadataFallback(message: string | undefined): boolean {
+  if (!message) return false;
+  return /model metadata for .+ not found|defaulting to fallback metadata/i.test(message);
+}
+
+// Extract the human-readable message from a codex `--json` stream event: top-level
+// `message`, or one nested under `item` (codex emits the metadata-fallback notice
+// as an `item.completed` error carrying `item.message`). Feeds isCodexMetadataFallback.
+export function codexEventMessage(event: Record<string, unknown>): string | undefined {
+  if (typeof event.message === "string") return event.message;
+  const item = event.item;
+  if (item && typeof item === "object" && typeof (item as Record<string, unknown>).message === "string") {
+    return (item as Record<string, unknown>).message as string;
+  }
+  return undefined;
 }
 
 // Codex exec authenticates from CODEX_HOME/auth.json, not from the bare env var,

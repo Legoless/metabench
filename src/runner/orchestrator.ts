@@ -579,6 +579,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         name: adapter.name,
         version: opts.harnessVersion,
         ...(adapterResult.modelId ? { model: adapterResult.modelId } : {}),
+        ...(adapterResult.extra?.model_unrecognized === true ? { model_unrecognized: true } : {}),
         ...(adapterResult.plugins ? { plugins: adapterResult.plugins } : {}),
       },
       execution: buildExecution(ctx, isolated, fingerprintOk, opts.materializedRepo, networkProv),

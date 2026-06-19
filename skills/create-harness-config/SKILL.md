@@ -38,7 +38,8 @@ run), so install time is never charged to a repeat. No host credential is ever c
 ### A. Env only (no code) — quickest
 
 - **claude-code skills:** `METABENCH_CLAUDE_SKILLS=/path/a:/path/b` (`:`-separated SKILL.md dirs).
-- **codex:** `METABENCH_CODEX_SKILLS`, `METABENCH_CODEX_PLUGINS`, `METABENCH_CODEX_MARKETPLACES`.
+- **codex:** `METABENCH_CODEX_SKILLS`, `METABENCH_CODEX_PLUGINS`, `METABENCH_CODEX_MARKETPLACES`,
+  `METABENCH_CODEX_CONFIG` (inline JSON object of `-c key=value` TOML overrides, e.g. `'{"model_reasoning_effort":"high"}'`).
 - **opencode:** `METABENCH_OPENCODE_CONFIG` (inline JSON or a path to an `opencode.json`),
   `METABENCH_OPENCODE_SKILLS`, `METABENCH_OPENCODE_PLUGINS`, `METABENCH_OPENCODE_AGENT`.
 - **Binary / model / timeout:** `METABENCH_{CLAUDE,CODEX,OPENCODE}_BIN`,

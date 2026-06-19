@@ -7,9 +7,11 @@ import { exec } from "../util/exec.js";
 import {
   buildCodexProvenance,
   codexConfigArgs,
+  codexEventMessage,
   codexLoginPlan,
+  codexSetupPlan,
   hasCodexAuth,
-  hasCodexWork,
+  isCodexMetadataFallback,
   planCodexSetup,
   planSkillInstalls,
   type CodexExtensionSpec,
@@ -89,28 +91,30 @@ export class CodexAdapter implements HarnessAdapter {
       this.version = await probeVersion(this.name, this.bin(), containerize ? this.harnessImage : undefined);
     }
     // The orchestrator times adapter.run externally and calls describe() once
-    // before the repeat loop, so the one-time setup (and, in containerize mode, the
-    // CODEX_HOME + auth.json synthesis) belongs here, not in run().
-    await this.ensureSetup(containerize);
+    // before the repeat loop, so the one-time setup — the isolated CODEX_HOME +
+    // auth.json synthesis (every run) plus any extension installs — belongs here,
+    // not in run().
+    await this.ensureSetup();
     return { version: this.version };
   }
 
-  private ensureSetup(containerize: boolean): Promise<void> {
-    if (!containerize && !hasCodexWork(this.opts.extensions)) return Promise.resolve();
-    if (!this.setupPromise) this.setupPromise = this.doSetup(containerize);
+  private ensureSetup(): Promise<void> {
+    if (!this.setupPromise) this.setupPromise = this.doSetup();
     return this.setupPromise;
   }
 
-  private async doSetup(_containerize: boolean): Promise<void> {
-    await this.prepareCodexHome();
-    if (hasCodexWork(this.opts.extensions)) {
-      await this.installExtensions(this.opts.extensions!);
-    }
+  private async doSetup(): Promise<void> {
+    // The codex harness is always hermetic: build the isolated CODEX_HOME for
+    // every run (never the host ~/.codex) and only install the extensions the
+    // spec actually defines. See codexSetupPlan.
+    const plan = codexSetupPlan(this.opts.extensions);
+    if (plan.prepareHome) await this.prepareCodexHome();
+    if (plan.installExtensions) await this.installExtensions(this.opts.extensions!);
   }
 
-  // Build the isolated CODEX_HOME and seed auth.json from the env token. Always
-  // needed in containerize mode (even bare — the agent container has no host
-  // ~/.codex) and whenever extensions are configured.
+  // Build the isolated CODEX_HOME and seed auth.json from the env token. Run for
+  // EVERY codex run (bare or augmented, host or containerized) so the harness is
+  // hermetic and never reads the host ~/.codex — auth comes only from the env.
   private async prepareCodexHome(): Promise<void> {
     const bin = this.bin();
 
@@ -209,7 +213,7 @@ export class CodexAdapter implements HarnessAdapter {
     const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op (describe() already ran setup before the timed
     // loop), so this does not add setup time to the measured run.
-    await this.ensureSetup(containerize);
+    await this.ensureSetup();
 
     // In container mode run the image's `codex` (a host METABENCH_CODEX_BIN path
     // would not exist inside the container), cd to the mounted /workspace, and
@@ -250,9 +254,10 @@ export class CodexAdapter implements HarnessAdapter {
     let isError = false;
     let timedOut = false;
     let killedForBudget = false;
+    let modelUnrecognized = false;
 
-    // Use the isolated home with the spec's plugins/skills/mcp + seeded auth;
-    // absent for the bare host codex harness (which uses the host ~/.codex). In
+    // Always use the isolated home (built in describe() for every run) with the
+    // spec's plugins/skills/mcp + seeded auth — never the host ~/.codex. In
     // containerize mode the home is mounted into the container and auth forwarded
     // via -e (alongside the mounted auth.json).
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
@@ -304,6 +309,16 @@ export class CodexAdapter implements HarnessAdapter {
       }
     };
 
+    const warnModelUnrecognized = (): void => {
+      if (modelUnrecognized) return;
+      modelUnrecognized = true;
+      process.stderr.write(
+        `[codex] WARNING: model "${model ?? modelId ?? "<default>"}" is not recognized by this codex CLI ` +
+          `(${this.version ?? "?"}) — it fell back to default metadata, which can make codex under-perform ` +
+          `or spuriously decline large tasks. Pin a recognized model id (e.g. gpt-5.5).\n`,
+      );
+    };
+
     const handleLine = (line: string): void => {
       if (line.length === 0) return;
       transcript.write(line + "\n");
@@ -339,6 +354,12 @@ export class CodexAdapter implements HarnessAdapter {
       }
 
       if (event.type === "error" || event.type === "turn.failed") isError = true;
+
+      // An unrecognized model id makes codex fall back to default metadata, which
+      // can make it under-perform or spuriously decline. The notice arrives as an
+      // item.completed error on the JSON stream (item.message); stderr is also
+      // scanned below in case a codex version logs it there instead.
+      if (isCodexMetadataFallback(codexEventMessage(event))) warnModelUnrecognized();
     };
 
     let lineBuffer = "";
@@ -355,7 +376,11 @@ export class CodexAdapter implements HarnessAdapter {
 
     let stderrCaptured = "";
     handle.stderr.on("data", (chunk: Buffer) => {
-      stderrCaptured += chunk.toString("utf8");
+      const text = chunk.toString("utf8");
+      stderrCaptured += text;
+      // Hedge: some codex versions may log the metadata-fallback notice to stderr
+      // rather than as a JSON stream event. warnModelUnrecognized is once-guarded.
+      if (isCodexMetadataFallback(text)) warnModelUnrecognized();
     });
 
     const exitCode = await new Promise<number | null>((resolvePromise) => {
@@ -409,6 +434,7 @@ export class CodexAdapter implements HarnessAdapter {
       rawTranscriptPath: transcriptPath,
       extra: { reasoning_output_tokens: reasoningTokens },
     };
+    if (modelUnrecognized) result.extra = { ...result.extra, model_unrecognized: true };
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;
     if (completionParse.contract) result.completion = completionParse.contract;

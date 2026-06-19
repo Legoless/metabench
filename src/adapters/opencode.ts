@@ -11,7 +11,7 @@ import {
   extractOpencodeText,
   hasOpencodeAuth,
   hasOpencodeError,
-  hasOpencodeWork,
+  opencodeSetupPlan,
   OPENCODE_PROVIDER_ENV,
   parseOpencodeEvents,
   planOpencodePlugins,
@@ -82,36 +82,37 @@ export class OpencodeAdapter implements HarnessAdapter {
       this.version = await probeVersion(this.name, this.bin(), containerize ? this.harnessImage : undefined);
     }
     // Setup runs here (once, before the orchestrator's timed loop) so it is not
-    // charged to the first repeat's wall-clock/cost. In containerize mode the
-    // isolated home is synthesized even for the bare harness (the agent container
-    // has no host ~/.config/opencode).
-    await this.ensureSetup(containerize);
+    // charged to the first repeat's wall-clock/cost. The isolated home is built
+    // for every run (bare or augmented) so opencode never reads the host config.
+    await this.ensureSetup();
     return { version: this.version };
   }
 
-  private ensureSetup(containerize: boolean): Promise<void> {
-    if (!containerize && !hasOpencodeWork(this.opts.spec)) return Promise.resolve();
-    if (!this.setupPromise) this.setupPromise = this.doSetup(containerize);
+  private ensureSetup(): Promise<void> {
+    if (!this.setupPromise) this.setupPromise = this.doSetup();
     return this.setupPromise;
   }
 
-  private async doSetup(containerize: boolean): Promise<void> {
-    await this.prepareHome(containerize);
-    if (hasOpencodeWork(this.opts.spec)) {
-      await this.installExtensions(this.opts.spec!);
-    }
+  private async doSetup(): Promise<void> {
+    // The opencode harness is always hermetic: build the isolated config/data
+    // home for every run (never the host ~/.config/opencode) and only install the
+    // extensions the spec actually defines. See opencodeSetupPlan.
+    const plan = opencodeSetupPlan(this.opts.spec);
+    if (plan.prepareHome) await this.prepareHome();
+    if (plan.installExtensions) await this.installExtensions(this.opts.spec!);
   }
 
-  // Build the isolated home (config/, data/, opencode.json). Always needed in
-  // containerize mode (even bare) and whenever a spec is configured.
-  private async prepareHome(containerize: boolean): Promise<void> {
+  // Build the isolated home (config/, data/, opencode.json). Run for EVERY
+  // opencode run so the harness is hermetic and never reads the host
+  // ~/.config/opencode + ~/.local/share/opencode (config, sessions, stored auth).
+  private async prepareHome(): Promise<void> {
     const spec = this.opts.spec;
 
     // The harness config + data dirs are built from the spec and isolated from
     // the host (~/.config/opencode, ~/.local/share/opencode) — so the config
     // under test is the harness's. Identity must come from the environment;
     // fail fast if no provider auth is plausibly available.
-    if ((containerize || hasOpencodeWork(spec)) && !hasOpencodeAuth(process.env, spec)) {
+    if (!hasOpencodeAuth(process.env, spec)) {
       throw new Error(
         "[opencode] no provider auth in the environment. The harness config is built from the spec " +
           "and isolated from the host ~/.config/opencode, so auth must be supplied explicitly: set a " +
@@ -190,7 +191,7 @@ export class OpencodeAdapter implements HarnessAdapter {
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
     const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op (describe() already ran setup before the timed loop).
-    await this.ensureSetup(containerize);
+    await this.ensureSetup();
 
     const launchBin = containerize ? "opencode" : this.bin();
     const model = this.opts.model ?? process.env.METABENCH_OPENCODE_MODEL;
@@ -214,8 +215,8 @@ export class OpencodeAdapter implements HarnessAdapter {
     const start = process.hrtime.bigint();
     let timedOut = false;
 
-    // Isolated config/data dirs with the spec's config/skills/plugins; absent for
-    // the bare host opencode harness (which uses the host ~/.config/opencode). In
+    // Always use the isolated config/data dirs (built in describe() for every run)
+    // with the spec's config/skills/plugins — never the host ~/.config/opencode. In
     // containerize mode the home is mounted into the container and the XDG/config
     // env points at the mounted path; provider auth is forwarded via -e.
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };

@@ -90,7 +90,15 @@ export interface RunResult {
     // moving upstream HEAD changes content_sha (see execution.workspace_repo).
     content_sha: string;
   };
-  harness: { name: string; version: string; model?: string; plugins?: HarnessPluginProvenance };
+  harness: {
+    name: string;
+    version: string;
+    model?: string;
+    // Set when the harness CLI did not recognize the pinned model id and fell back
+    // to default metadata (codex) — a strong signal the run may be degraded.
+    model_unrecognized?: boolean;
+    plugins?: HarnessPluginProvenance;
+  };
   // How this run actually executed — consumers must not compare sandboxed and
   // host-mode scores as if they were equivalent.
   execution: {

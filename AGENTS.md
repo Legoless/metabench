@@ -302,7 +302,12 @@ Cost and performance are made comparable across harnesses and runs:
   records the model only when you select one — with the default, `harness.model` is
   `<unknown>` and `computed_cost_usd` is absent (cost falls back to the
   harness-reported figure; the report's ⚠ lint flags it). Pin the model when you
-  need cross-run cost/identity; otherwise the default just works.
+  need cross-run cost/identity; otherwise the default just works. But pinning an
+  id the CLI does **not** recognize is worse than the default: codex falls back to
+  default metadata and may under-perform or **spuriously decline** ("beyond what I
+  can produce within this session") — so the codex adapter **warns on stderr and
+  sets `harness.model_unrecognized: true`** when it sees the fallback notice.
+  Verify a pinned codex id is recognized (e.g. `gpt-5.5`); `gpt-5-codex` is retired.
 - **Robust stats + a comparability lint.** Every `StatBlock` carries
   `median`/`mad`/`cv` beside `mean`/`stddev` (robust for small, stochastic N);
   `performance.agent_unreliable_count` counts noisy repeats. `metabench report`
@@ -403,7 +408,11 @@ METABENCH_CODEX_SKILLS=/path/to/skill ./bin/metabench run --harness codex --benc
   `CODEX_HOME/auth.json`, so setup seeds it via `codex login` reading a token
   from the env — `OPENAI_API_KEY` (`--with-api-key`) or `CODEX_ACCESS_TOKEN`
   (`--with-access-token`). The host `~/.codex/auth.json` is never read; `describe()`
-  aborts with a clear error before any install if neither is set.
+  aborts with a clear error before any install if neither is set. The isolated
+  home is built for **every** codex run — bare or augmented, host or
+  containerized — so a bare host run never silently falls back to the operator's
+  `~/.codex` (a host login of the wrong auth mode would otherwise reject an
+  API-only model like `gpt-5-codex`).
 - **Run.** `codex exec --json --color never --skip-git-repo-check
   --dangerously-bypass-approvals-and-sandbox -C <workspace>
   --output-last-message <file>` with the prompt on stdin. Tokens come from the
@@ -416,8 +425,10 @@ METABENCH_CODEX_SKILLS=/path/to/skill ./bin/metabench run --harness codex --benc
   MCP names, skills, config, `CODEX_HOME`) lands in `result.harness.plugins`.
 - **Env config (bare harness).** `METABENCH_CODEX_SKILLS` /
   `METABENCH_CODEX_PLUGINS` / `METABENCH_CODEX_MARKETPLACES` (`:`-separated) add
-  extensions to any `codex` run; register a named variant in
-  `src/adapters/registry.ts` for a full `CodexExtensionSpec` (incl. MCP + config).
+  extensions to any `codex` run; `METABENCH_CODEX_CONFIG` (an inline JSON object)
+  applies `-c key=value` TOML overrides to `codex exec`
+  (e.g. `'{"model_reasoning_effort":"high"}'`); register a named variant in
+  `src/adapters/registry.ts` for a full `CodexExtensionSpec` (incl. MCP).
   `METABENCH_CODEX_BIN` / `METABENCH_CODEX_MODEL` /
   `METABENCH_CODEX_SETUP_TIMEOUT_MS` tune the binary / model / setup timeout.
 - **Known limits.** Same trust boundary as claude-code (harness phase
@@ -452,7 +463,10 @@ METABENCH_OPENCODE_SKILLS=/path/to/skill ./bin/metabench run --harness opencode 
   reuses a fixed one).
 - **Auth (explicit env only).** opencode auto-detects provider env keys
   (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, …) and the
-  isolated data dir holds no host credentials. `describe()` aborts before install
+  isolated data dir holds no host credentials. The isolated config/data home is
+  built for **every** run (bare or augmented, host or containerized), so a bare
+  host run never falls back to the host `~/.config/opencode` /
+  `~/.local/share/opencode` (config, sessions, stored auth); `describe()` aborts
   if no known provider key is set and the config defines no provider of its own.
 - **Run.** `opencode run --format json -m <provider/model> [--agent <a>] --dir
   <workspace> -- <prompt>`. Events are parsed (array- or JSONL-tolerant) by pure,

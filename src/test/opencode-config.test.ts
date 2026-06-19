@@ -8,6 +8,7 @@ import {
   hasOpencodeAuth,
   hasOpencodeError,
   hasOpencodeWork,
+  opencodeSetupPlan,
   parseOpencodeEvents,
   planOpencodePlugins,
 } from "../adapters/opencode-config.js";
@@ -22,6 +23,15 @@ test("hasOpencodeWork: false for empty, true when any surface is set", () => {
   assert.equal(hasOpencodeWork({ skills: [{ source: "/s" }] }), true);
   assert.equal(hasOpencodeWork({ plugins: ["@scope/p"] }), true);
   assert.equal(hasOpencodeWork({ agent: "build" }), true);
+});
+
+test("opencodeSetupPlan: ALWAYS prepares the isolated home, even for a bare run", () => {
+  // Regression: a bare opencode run on the host path must still build an isolated
+  // config/data home (never fall back to the host ~/.config/opencode + stored auth).
+  assert.deepEqual(opencodeSetupPlan(undefined), { prepareHome: true, installExtensions: false });
+  assert.deepEqual(opencodeSetupPlan({}), { prepareHome: true, installExtensions: false });
+  assert.equal(opencodeSetupPlan({ agent: "build" }).installExtensions, true);
+  assert.equal(opencodeSetupPlan({ config: { model: "openai/gpt-5" } }).installExtensions, true);
 });
 
 test("planOpencodePlugins: one `plugin <module>` install per module", () => {
