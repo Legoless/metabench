@@ -12,6 +12,21 @@ import type { HarnessAdapter } from "./types.js";
 const envList = (v: string | undefined): string[] =>
   (v ?? "").split(":").map((s) => s.trim()).filter(Boolean);
 
+function envJsonStringArray(name: string): string[] {
+  const value = process.env[name]?.trim();
+  if (!value) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    throw new Error(`${name} must be a JSON string array`);
+  }
+  if (!Array.isArray(parsed) || parsed.some((item) => typeof item !== "string")) {
+    throw new Error(`${name} must be a JSON string array`);
+  }
+  return parsed;
+}
+
 export interface AdapterOptions {
   model?: string;
 }
@@ -26,6 +41,8 @@ const envSkills = () => parseSkillsEnv(process.env.METABENCH_CLAUDE_SKILLS);
 registry.set("claude-code", (opts: AdapterOptions) => {
   const ccOpts: ClaudeCodeAdapterOptions = {};
   if (opts.model) ccOpts.model = opts.model;
+  const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
+  if (extraArgs.length) ccOpts.extraArgs = extraArgs;
   const skills = envSkills();
   if (skills.length) ccOpts.plugins = { skills };
   return new ClaudeCodeAdapter(ccOpts);
@@ -57,6 +74,8 @@ registry.set("claude-code-ruflo", (opts: AdapterOptions) => {
   if (skills.length) plugins.skills = skills;
   const ccOpts: ClaudeCodeAdapterOptions = { name: "claude-code-ruflo", plugins };
   if (opts.model) ccOpts.model = opts.model;
+  const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
+  if (extraArgs.length) ccOpts.extraArgs = extraArgs;
   return new ClaudeCodeAdapter(ccOpts);
 });
 

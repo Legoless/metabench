@@ -82,6 +82,14 @@ export function mergeHostEnv(spec: LaunchSpec): NodeJS.ProcessEnv {
   return { ...process.env, ...spec.env, ...(spec.secretEnv ?? {}) };
 }
 
+function currentDockerUser(): string | undefined {
+  if (typeof process.getuid !== "function" || typeof process.getgid !== "function") return undefined;
+  const uid = process.getuid();
+  const gid = process.getgid();
+  if (!Number.isInteger(uid) || !Number.isInteger(gid) || uid === 0) return undefined;
+  return `${uid}:${gid}`;
+}
+
 // Pure: the full `docker run` argv for the restricted path. Deterministic given a
 // container name, so it is asserted in tests without docker present.
 export function buildDockerRunArgs(spec: LaunchSpec, name: string): string[] {
@@ -91,6 +99,8 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string): string[] {
   if (!spec.image) throw new Error("containerized launch requires a harness image");
   const net = spec.network;
   const args = ["run", "-i", "--rm", "--name", name];
+  const user = currentDockerUser();
+  if (user) args.push("--user", user);
   // Egress gateway (restricted): attach to the internal network and point the
   // proxy env at the allowlisting proxy. Without it (sandbox-only) the container
   // uses the default network (full internet) — the win there is filesystem
@@ -105,6 +115,7 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string): string[] {
     for (const k of PROXY_ENV_KEYS) args.push("-e", `${k}=${net.proxyUrl}`);
     args.push("-e", "NO_PROXY=", "-e", "no_proxy=", "-e", "NODE_USE_ENV_PROXY=1");
   }
+  if (user) args.push("-e", "HOME=/tmp");
   args.push("-v", `${spec.workspaceDir}:/workspace`);
   for (const m of spec.configMounts ?? []) args.push("-v", `${m.hostDir}:${m.containerDir}`);
   args.push("-w", "/workspace");

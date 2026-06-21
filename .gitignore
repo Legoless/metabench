@@ -1,6 +1,8 @@
 node_modules/
 dist/
 /results/
+/benchmarks/lego/_shared/parity-fixtures.json
+/benchmarks/lego/ldraw-76897/
 *.log
 .DS_Store
 .metabench-cache/

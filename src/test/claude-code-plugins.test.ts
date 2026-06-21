@@ -172,3 +172,18 @@ test("registry: claude-code-ruflo is registered as a distinct named harness", ()
   // Bare claude-code keeps its identity (no plugin work, no name override).
   assert.equal(getAdapter("claude-code").name, "claude-code");
 });
+
+test("registry: claude-code extra args are configurable via env", () => {
+  const prior = process.env.METABENCH_CLAUDE_EXTRA_ARGS;
+  try {
+    process.env.METABENCH_CLAUDE_EXTRA_ARGS = JSON.stringify([
+      "--disallowedTools",
+      "WebSearch,WebFetch",
+    ]);
+    const adapter = getAdapter("claude-code") as unknown as { opts: { extraArgs?: string[] } };
+    assert.deepEqual(adapter.opts.extraArgs, ["--disallowedTools", "WebSearch,WebFetch"]);
+  } finally {
+    if (prior === undefined) delete process.env.METABENCH_CLAUDE_EXTRA_ARGS;
+    else process.env.METABENCH_CLAUDE_EXTRA_ARGS = prior;
+  }
+});

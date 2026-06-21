@@ -32,9 +32,11 @@ function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
 test("buildDockerRunArgs emits the airtight docker run flags", () => {
   const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed");
 
-  assert.deepEqual(argv.slice(0, 7), [
-    "run", "-i", "--rm", "--name", "metabench-harness-fixed", "--network", "metabench-net-abc",
-  ]);
+  assert.deepEqual(argv.slice(0, 5), ["run", "-i", "--rm", "--name", "metabench-harness-fixed"]);
+  assert.equal(flagValues(argv, "--network")[0], "metabench-net-abc");
+  if (typeof process.getuid === "function" && typeof process.getgid === "function" && process.getuid() !== 0) {
+    assert.equal(flagValues(argv, "--user")[0], `${process.getuid()}:${process.getgid()}`);
+  }
 
   const eVals = flagValues(argv, "-e");
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]) {
@@ -44,6 +46,9 @@ test("buildDockerRunArgs emits the airtight docker run flags", () => {
   assert.ok(eVals.includes("NO_PROXY="), "NO_PROXY must be emptied so nothing bypasses the gateway");
   assert.ok(eVals.includes("CLAUDE_CONFIG_DIR=/harness-config"));
   assert.ok(eVals.includes("ANTHROPIC_API_KEY=sk-test"), "auth must be forwarded via -e");
+  if (typeof process.getuid === "function" && process.getuid() !== 0) {
+    assert.ok(eVals.includes("HOME=/tmp"), "non-root containers need a writable HOME");
+  }
 
   const vVals = flagValues(argv, "-v");
   assert.ok(vVals.includes("/host/ws:/workspace"));
