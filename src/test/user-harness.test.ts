@@ -160,6 +160,49 @@ test("user harness profile: copied homes skip Unix socket files", async () => {
   }
 });
 
+test("user harness profile: codex from-local copies portable config subset", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-codex-slim-"));
+  const localCodex = join(root, ".codex");
+  await mkdir(join(localCodex, "skills", "probe"), { recursive: true });
+  await mkdir(join(localCodex, "plugins", "cache", "local", "p"), { recursive: true });
+  await mkdir(join(localCodex, "plugins", ".plugin-appserver"), { recursive: true });
+  await mkdir(join(localCodex, "sessions"), { recursive: true });
+  await mkdir(join(localCodex, "worktrees"), { recursive: true });
+  await mkdir(join(localCodex, "cache"), { recursive: true });
+  await mkdir(join(localCodex, "generated_images"), { recursive: true });
+  await writeFile(join(localCodex, "auth.json"), "{}\n", "utf8");
+  await writeFile(join(localCodex, "config.toml"), "model = \"gpt-5.5\"\n", "utf8");
+  await writeFile(join(localCodex, "AGENTS.md"), "Use local agents.\n", "utf8");
+  await writeFile(join(localCodex, "skills", "probe", "SKILL.md"), "---\nname: probe\n---\n", "utf8");
+  await writeFile(join(localCodex, "plugins", "cache", "local", "p", "plugin.json"), "{}\n", "utf8");
+  await writeFile(join(localCodex, "plugins", ".plugin-appserver", "state.json"), "{}\n", "utf8");
+  await writeFile(join(localCodex, "sessions", "old.jsonl"), "{}\n", "utf8");
+  await writeFile(join(localCodex, "worktrees", "big.txt"), "x\n", "utf8");
+  await writeFile(join(localCodex, "cache", "blob"), "x\n", "utf8");
+  await writeFile(join(localCodex, "logs_2.sqlite"), "sqlite\n", "utf8");
+  await writeFile(join(localCodex, "generated_images", "image.png"), "png\n", "utf8");
+  try {
+    const profile = await createUserHarnessProfile({
+      env: { METABENCH_HOME: join(root, "home") },
+      name: "codex-slim",
+      type: "codex",
+      fromLocal: localCodex,
+    });
+    const copiedHome = join(profile.profileDir, "home");
+    assert.equal(await readFile(join(copiedHome, "config.toml"), "utf8"), "model = \"gpt-5.5\"\n");
+    assert.equal(await readFile(join(copiedHome, "skills", "probe", "SKILL.md"), "utf8"), "---\nname: probe\n---\n");
+    assert.equal(await readFile(join(copiedHome, "plugins", "cache", "local", "p", "plugin.json"), "utf8"), "{}\n");
+    await assert.rejects(() => readFile(join(copiedHome, "plugins", ".plugin-appserver", "state.json"), "utf8"));
+    await assert.rejects(() => readFile(join(copiedHome, "sessions", "old.jsonl"), "utf8"));
+    await assert.rejects(() => readFile(join(copiedHome, "worktrees", "big.txt"), "utf8"));
+    await assert.rejects(() => readFile(join(copiedHome, "cache", "blob"), "utf8"));
+    await assert.rejects(() => readFile(join(copiedHome, "logs_2.sqlite"), "utf8"));
+    await assert.rejects(() => readFile(join(copiedHome, "generated_images", "image.png"), "utf8"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("user harness profile: opencode config overrides merge onto copied templates", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-opencode-merge-"));
   const localOpencode = join(root, ".config", "opencode");

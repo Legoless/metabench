@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
 import type { CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
@@ -11,6 +11,38 @@ export const USER_HARNESS_SCHEMA = "metabench/harness/v1" as const;
 export type UserHarnessType = "claude-code" | "codex" | "opencode";
 
 const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "opencode"]);
+const PORTABLE_HOME_TOP_LEVEL: Record<Exclude<UserHarnessType, "opencode">, Set<string>> = {
+  "claude-code": new Set([
+    ".credentials.json",
+    "CLAUDE.md",
+    "AGENTS.md",
+    "settings.json",
+    "settings.local.json",
+    "agents",
+    "commands",
+    "hooks.json",
+    "mcp_servers.json",
+    "plugins",
+    "skills",
+  ]),
+  codex: new Set([
+    ".codex-global-state.json",
+    ".omx",
+    "AGENTS.md",
+    "MEMORY.md",
+    "agents",
+    "auth.json",
+    "config.toml",
+    "hooks.json",
+    "installation_id",
+    "memory",
+    "plugins",
+    "prompts",
+    "skills",
+    "version.json",
+  ]),
+};
+const PORTABLE_PLUGIN_SKIP = new Set([".plugin-appserver", ".remote-plugin-install-staging"]);
 
 export interface UserHarnessManifest {
   schema: typeof USER_HARNESS_SCHEMA;
@@ -310,12 +342,22 @@ async function copyLocalHarnessHome(
   homeDir: string,
 ): Promise<string> {
   if (type !== "opencode") {
-    await cp(localPath, homeDir, { recursive: true, force: false, errorOnExist: true, filter: profileCopyFilter });
+    await cp(localPath, homeDir, {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      filter: createProfileCopyFilter(type, localPath),
+    });
     return "home";
   }
   const configDest = join(homeDir, "config", "opencode");
   await mkdir(join(homeDir, "config"), { recursive: true });
-  await cp(localPath, configDest, { recursive: true, force: false, errorOnExist: true, filter: profileCopyFilter });
+  await cp(localPath, configDest, {
+    recursive: true,
+    force: false,
+    errorOnExist: true,
+    filter: createProfileCopyFilter(type, localPath),
+  });
   const configJson = join(localPath, "opencode.json");
   if (existsSync(configJson)) await cp(configJson, join(homeDir, "opencode.json"));
   return "home/config/opencode";
@@ -465,10 +507,24 @@ function directoryExists(path: string): boolean {
 function profileCopyFilter(source: string): boolean {
   try {
     const s = lstatSync(source);
-    return !s.isSocket() && !s.isFIFO();
+    return !s.isSocket() && !s.isFIFO() && basename(source) !== ".DS_Store";
   } catch {
     return true;
   }
+}
+
+function createProfileCopyFilter(type: UserHarnessType, root: string): (source: string) => boolean {
+  return (source: string): boolean => {
+    if (!profileCopyFilter(source)) return false;
+    if (type === "opencode") return true;
+    const rel = relative(root, source);
+    if (!rel) return true;
+    const parts = rel.split(sep);
+    const top = parts[0];
+    if (!top || !PORTABLE_HOME_TOP_LEVEL[type].has(top)) return false;
+    if (top === "plugins" && parts.length > 1 && PORTABLE_PLUGIN_SKIP.has(parts[1]!)) return false;
+    return true;
+  };
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

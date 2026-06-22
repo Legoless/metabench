@@ -52,11 +52,14 @@ like built-ins:
 ./bin/metabench.js run --harness codex-local --benchmark coingen/cn1
 ```
 
-`--from-local` copies the local `.claude`, `.codex`, or opencode config folder
-into the profile so containerized harness runs can mount that stored profile
-instead of the host config path. Built-in adapters still exist for code-level
-extensions; add a new adapter by implementing `HarnessAdapter` in
-`src/adapters/types.ts` and registering it in `src/adapters/registry.ts`.
+`--from-local` copies the portable parts of the local `.claude`, `.codex`, or
+opencode config folder into the profile so containerized harness runs can mount
+that stored profile instead of the host config path. For Codex this keeps config,
+auth, agents, prompts, skills, and plugins, while skipping runtime bulk such as
+sessions, worktrees, logs, sqlite state, generated images, and temp/cache folders.
+Built-in adapters still exist for code-level extensions; add a new adapter by
+implementing `HarnessAdapter` in `src/adapters/types.ts` and registering it in
+`src/adapters/registry.ts`.
 
 ## Agent network control
 
