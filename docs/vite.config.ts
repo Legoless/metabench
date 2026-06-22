@@ -28,6 +28,7 @@ function isText(name: string): boolean {
 }
 
 function walk(dir: string, taskDir: string, acc: BenchFile[]) {
+  const exposeReferenceFixtures = taskDir.split(path.sep).slice(-2).join("/") === "kingdomslashers/pathways";
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     if (IGNORE.has(ent.name)) continue;
     const full = path.join(dir, ent.name);
@@ -36,7 +37,7 @@ function walk(dir: string, taskDir: string, acc: BenchFile[]) {
       continue;
     }
     const rel = path.relative(taskDir, full).split(path.sep).join("/");
-    const held = rel.startsWith("reference/"); // never expose the answer
+    const held = rel.startsWith("reference/") && !exposeReferenceFixtures; // default: never expose the answer
     let content: string | null = null;
     if (!held && isText(ent.name)) {
       try {

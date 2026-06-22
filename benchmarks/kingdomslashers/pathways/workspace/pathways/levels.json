@@ -1,0 +1,55 @@
+{
+  "schema": "kingdomslashers/pathway-inputs/v1",
+  "levels": [
+    {
+      "id": "level1",
+      "name": "Brackwater Cove",
+      "image": "maps/level1.png",
+      "map_size": [
+        1536,
+        1024
+      ],
+      "expected_path_count": 1
+    },
+    {
+      "id": "level2",
+      "name": "Emberfield Downs",
+      "image": "maps/level2.png",
+      "map_size": [
+        1536,
+        1024
+      ],
+      "expected_path_count": 2
+    },
+    {
+      "id": "level3",
+      "name": "Duskmoor Hold",
+      "image": "maps/level3.png",
+      "map_size": [
+        1536,
+        1024
+      ],
+      "expected_path_count": 2
+    },
+    {
+      "id": "level4",
+      "name": "Thornwylde Reach",
+      "image": "maps/level4.png",
+      "map_size": [
+        1536,
+        1024
+      ],
+      "expected_path_count": 2
+    },
+    {
+      "id": "level5",
+      "name": "Ashenspire Keep",
+      "image": "maps/level5.png",
+      "map_size": [
+        1536,
+        1024
+      ],
+      "expected_path_count": 2
+    }
+  ]
+}

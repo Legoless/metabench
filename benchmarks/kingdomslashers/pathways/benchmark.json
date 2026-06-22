@@ -1,0 +1,54 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "kingdomslashers",
+  "task": "pathways",
+  "title": "KingdomSlashers enemy pathway tracing",
+  "prompt_file": "prompt.md",
+  "budgets": {
+    "wall_clock_seconds": 1800,
+    "cost_usd": 5.0
+  },
+  "network": {
+    "mode": "model-apis",
+    "deny": [
+      "codeload.github.com",
+      "crates.io",
+      "files.pythonhosted.org",
+      "github.com",
+      "objects.githubusercontent.com",
+      "proxy.golang.org",
+      "pypi.org",
+      "raw.githubusercontent.com",
+      "registry.npmjs.org",
+      "static.crates.io"
+    ],
+    "sandbox": true
+  },
+  "tracks": [
+    {
+      "id": "pathways",
+      "language": "json",
+      "workspace_template": "workspace/pathways",
+      "agent_must_produce": ["paths.json"],
+      "respond_command": "tests/respond.sh {{workspace}}",
+      "judge_command": "tests/judge.sh",
+      "perf_command": "perf/run-perf.sh {{workspace}}",
+      "reference": {
+        "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
+        "perf_cache_ttl_seconds": 86400
+      },
+      "timeouts_seconds": {
+        "respond": 60,
+        "judge": 60,
+        "perf": 30,
+        "reference_perf": 30
+      }
+    }
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile",
+    "run_args": ["--cpus=1", "--memory=1g"],
+    "mounts": []
+  }
+}

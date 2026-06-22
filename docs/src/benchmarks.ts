@@ -26,6 +26,9 @@ import cnDockerfile from "../../benchmarks/coingen/cn1/Dockerfile?raw";
 
 import helloManifest from "../../benchmarks/diagnostics/hello/benchmark.json";
 
+import kingdomSlashersManifest from "../../benchmarks/kingdomslashers/pathways/benchmark.json";
+import kingdomSlashersDockerfile from "../../benchmarks/kingdomslashers/pathways/Dockerfile?raw";
+
 // ── types ────────────────────────────────────────────────────────────────
 interface Track {
   id: string;
@@ -195,6 +198,12 @@ export const BENCH_CARDS: BenchCard[] = [
     tags: [{ label: "swift", kind: "lang" }, { label: "parity vs Monero cn/0 · cn/1" }],
   },
   {
+    key: "kingdomslashers/pathways",
+    name: "kingdomslashers/pathways",
+    desc: "Trace enemy path centerlines from five KingdomSlashers map backgrounds. The judge scores each generated polyline against human-approved routes by geometric closeness and path count.",
+    tags: [{ label: "json", kind: "lang" }, { label: "vision · path geometry" }],
+  },
+  {
     key: "diagnostics/hello",
     name: "diagnostics/hello",
     desc: "The trivial host-path smoke test — write a file, verify it. Proves the pipeline end-to-end without Docker.",
@@ -209,7 +218,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "swift"], ["", "docker · isolated"], ["", "sample"]],
     summary:
       "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against the canonical tevador test vectors. Throughput is timed against the C++ reference. Floating-point divergence anywhere in the VM produces a wrong digest, so there is no partial credit.",
-    run: "# 1 · build metabench once\nnpm install\nnpm run build\n\n# 2 · free smoke test — echo harness copies a known-good solution, no model\n./bin/metabench run --harness echo --benchmark mining/randomx\n\n# 3 · score a real agent (claude-code harness)\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
+    run: "# 1 · build Metabench once\nnpm install\nnpm run build\n\n# 2 · free smoke test — echo harness copies a known-good solution, no model\n./bin/metabench run --harness echo --benchmark mining/randomx\n\n# 3 · score a real agent (claude-code harness)\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
     facts: [
       ...factsFromManifest(randomxManifest, randomxDockerfile),
       ["reference", "MiningKit Swift · rx/0 light — Swift-vs-Swift baseline"],
@@ -256,6 +265,25 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     filesKey: "coingen/cn1",
     files: filesFor("coingen/cn1"),
     source: "benchmarks/coingen/{cn0,cn1}/",
+  },
+  "kingdomslashers/pathways": {
+    slug: "kingdomslashers / pathways",
+    title: M(kingdomSlashersManifest).title,
+    chips: [["lang", "json"], ["", "vision · path tracing"], ["", "docker · isolated"]],
+    summary:
+      "A visual path-tracing benchmark built from KingdomSlashers levels. The agent sees five 1536x1024 background images plus level metadata, writes paths.json with route polylines, and the judge compares those paths to human-approved fixtures using sampled geometric distance and path-count similarity.",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark kingdomslashers/pathways\nMETABENCH_OPENCODE_MODEL=openrouter/anthropic/claude-opus-4.8 \\\n  ./bin/metabench run --harness opencode --benchmark kingdomslashers/pathways",
+    facts: [
+      ...factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
+      ["input fixtures", "5 map PNGs · levels.json metadata"],
+      ["grading fixtures", "reference/pathways/expected-paths.json · solution/paths.json"],
+      ["human path points", "73 · 71/71 · 51/58 · 40/58 · 43/44"],
+      ["correctness", "sampled polyline distance vs human-approved paths"],
+      ["scoring", "100 points per level · 500 total"],
+    ],
+    filesKey: "kingdomslashers/pathways",
+    files: filesFor("kingdomslashers/pathways"),
+    source: "benchmarks/kingdomslashers/pathways/",
   },
   "diagnostics/hello": {
     slug: "diagnostics / hello",

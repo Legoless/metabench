@@ -1,6 +1,6 @@
 <header>
   <div class="wrap bar">
-    <a class="brand" href="#top"><span class="dot"></span><b>metabench</b><span>v0.1.0</span></a>
+    <a class="brand" href="#top"><span class="dot"></span><b>Metabench</b><span>v0.1.0</span></a>
     <nav class="nav">
       <a href="#principle">principle</a>
       <a href="#pipeline">pipeline</a>
@@ -20,12 +20,12 @@
     <path d="M0,90 C80,90 90,40 160,40 C230,40 230,110 300,110 C360,110 360,55 430,55 C500,55 500,95 560,70 C640,38 700,120 780,100 C860,82 880,30 960,52 C1040,74 1080,108 1200,72"/>
   </svg>
   <div class="wrap hero-inner">
-    <span class="kicker">benchmark framework · ai agent harnesses</span>
-    <h1>How a <em>run</em> works<span class="sub">one agent, three measured axes.</span></h1>
-    <p class="lead">metabench runs a coding harness against a task, then independently grades it on <b>correctness</b>, <b>performance</b>, and <b>cost</b>. The defining rule: the agent only ever touches <b>one stage</b> of the pipeline — everything that becomes a score is measured by the framework afterward.</p>
+    <span class="kicker">personal benchmark library · ai harnesses · llms</span>
+    <h1>A benchmark library for <em>your own cases</em><span class="sub">compare the agents you actually use.</span></h1>
+    <p class="lead">Metabench turns real work from your projects into repeatable benchmarks, then runs each AI harness or LLM against the same case. You get your own evidence for <b>correctness</b>, <b>performance</b>, and <b>cost</b> instead of relying on generic leaderboard tasks.</p>
     <div class="cta-row">
-      <a class="btn btn--primary" href="#pipeline">Trace the pipeline →</a>
-      <a class="btn btn--ghost mono" href="#axes">the three axes</a>
+      <a class="btn btn--primary" href="#benchmarks">Browse the library →</a>
+      <a class="btn btn--ghost mono" href="#pipeline">how scoring works</a>
     </div>
 
     <div class="readout reveal">
@@ -56,8 +56,8 @@
 <section class="principle" id="principle">
   <div class="wrap">
     <span class="kicker">the principle</span>
-    <p>The agent gets <em>one</em> stage. The framework scores <em>everything else.</em></p>
-    <p class="tag">An adapter hands the workspace to a harness — <code class="mono" style="color:var(--bone-dim)">echo</code> or <code class="mono" style="color:var(--bone-dim)">claude-code</code> — and that's the only place a model writes a single byte. Correctness, performance, and the reference baseline are all measured by metabench itself, after the agent stops, straight from the files it left behind. The agent cannot touch its own grade.</p>
+    <p>Your cases become <em>repeatable</em> tests for the models you want to trust.</p>
+    <p class="tag">Each benchmark packages a real task, the starting workspace, the expected outputs, and the scoring logic. An adapter runs the same case through a harness — Codex, Claude Code, opencode, or another CLI — while Metabench measures the result afterward. That makes harness and LLM choices comparable on work that actually matters to you.</p>
   </div>
 </section>
 
@@ -284,7 +284,7 @@
     <div class="sec-head">
       <div>
         <span class="kicker">pluggable harnesses</span>
-        <h2 style="margin-top:14px">Two <em>adapters</em> today</h2>
+        <h2 style="margin-top:14px">Evaluate the <em>agents</em> you use</h2>
       </div>
       <div class="sec-no">04</div>
     </div>
@@ -296,6 +296,14 @@
       <div class="adapter reveal">
         <div class="an">claude-code</div>
         <p>Invokes <code class="mono" style="color:var(--signal)">claude -p --output-format stream-json</code>, then parses the NDJSON stream for tokens, dollars, model ID, transcript, and the completion contract. The real thing.</p>
+      </div>
+      <div class="adapter reveal">
+        <div class="an">codex</div>
+        <p>Runs <code class="mono" style="color:var(--signal)">codex exec</code> in an isolated harness home, records the model output and usage, then lets the benchmark judge the files it produced.</p>
+      </div>
+      <div class="adapter reveal">
+        <div class="an">opencode</div>
+        <p>Runs <code class="mono" style="color:var(--signal)">opencode run</code> with a pinned provider/model config, so the same personal benchmark can compare OpenAI, Anthropic, OpenRouter, and other model routes.</p>
       </div>
     </div>
   </div>
