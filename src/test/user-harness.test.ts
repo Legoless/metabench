@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { harnessImageKey } from "../adapters/harness-images.js";
@@ -125,6 +126,36 @@ test("user harness profile: exact manifest type wins over built-in name prefixes
   } finally {
     if (priorHome === undefined) delete process.env.METABENCH_HOME;
     else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: copied homes skip Unix socket files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "mb-"));
+  const localCodex = join(root, "c");
+  const socketPath = join(localCodex, "s");
+  await mkdir(localCodex, { recursive: true });
+  await writeFile(join(localCodex, "auth.json"), "{}\n", "utf8");
+  const server = createServer();
+  let listening = false;
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => {
+      listening = true;
+      resolve();
+    });
+  });
+  try {
+    const profile = await createUserHarnessProfile({
+      env: { METABENCH_HOME: join(root, "home") },
+      name: "codex-socket",
+      type: "codex",
+      fromLocal: localCodex,
+    });
+    assert.equal(await readFile(join(profile.profileDir, "home", "auth.json"), "utf8"), "{}\n");
+    await assert.rejects(() => readFile(join(profile.profileDir, "home", "fsmonitor.ipc"), "utf8"));
+  } finally {
+    if (listening) await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(root, { recursive: true, force: true });
   }
 });

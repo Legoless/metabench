@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -224,7 +224,7 @@ export async function readJsonConfigOption(pathOrJson: string): Promise<Record<s
 
 export async function copyProfileTemplateToTemp(templateDir: string, prefix: string): Promise<string> {
   const dest = await mkdtemp(join(tmpdir(), prefix));
-  await cp(templateDir, dest, { recursive: true });
+  await cp(templateDir, dest, { recursive: true, filter: profileCopyFilter });
   process.once("exit", () => {
     try {
       rmSync(dest, { recursive: true, force: true });
@@ -310,12 +310,12 @@ async function copyLocalHarnessHome(
   homeDir: string,
 ): Promise<string> {
   if (type !== "opencode") {
-    await cp(localPath, homeDir, { recursive: true, force: false, errorOnExist: true });
+    await cp(localPath, homeDir, { recursive: true, force: false, errorOnExist: true, filter: profileCopyFilter });
     return "home";
   }
   const configDest = join(homeDir, "config", "opencode");
   await mkdir(join(homeDir, "config"), { recursive: true });
-  await cp(localPath, configDest, { recursive: true, force: false, errorOnExist: true });
+  await cp(localPath, configDest, { recursive: true, force: false, errorOnExist: true, filter: profileCopyFilter });
   const configJson = join(localPath, "opencode.json");
   if (existsSync(configJson)) await cp(configJson, join(homeDir, "opencode.json"));
   return "home/config/opencode";
@@ -336,7 +336,7 @@ async function copyLocalMarketplaces(sources: string[], profileDir: string): Pro
     const destRel = join("marketplaces", destName);
     const dest = join(profileDir, destRel);
     await mkdir(join(profileDir, "marketplaces"), { recursive: true });
-    await cp(local, dest, { recursive: true, force: false, errorOnExist: true });
+    await cp(local, dest, { recursive: true, force: false, errorOnExist: true, filter: profileCopyFilter });
     out.push(destRel);
   }
   return out;
@@ -459,6 +459,15 @@ function directoryExists(path: string): boolean {
     return statSync(path).isDirectory();
   } catch {
     return false;
+  }
+}
+
+function profileCopyFilter(source: string): boolean {
+  try {
+    const s = lstatSync(source);
+    return !s.isSocket() && !s.isFIFO();
+  } catch {
+    return true;
   }
 }
 
