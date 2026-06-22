@@ -2,6 +2,14 @@ import { Command } from "commander";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
+import {
+  createUserHarnessProfile,
+  detectLocalHarnessSources,
+  listUserHarnessesSync,
+  metabenchHome,
+  readJsonConfigOption,
+  type UserHarnessType,
+} from "./adapters/user-harness.js";
 import { discoverBenchmarks, findBenchmarksRoot, resolveBenchmark } from "./benchmarks/discovery.js";
 import { refreshFixtures } from "./benchmarks/refresh-fixtures.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
@@ -10,6 +18,11 @@ import { runBenchmark } from "./runner/orchestrator.js";
 import { loadDotenv } from "./util/dotenv.js";
 
 const VERSION = "0.1.0";
+
+function collectOption(value: string, previous: string[]): string[] {
+  previous.push(value);
+  return previous;
+}
 
 export async function main(argv: string[] = process.argv): Promise<void> {
   // Load harness auth + config from a local .env (cwd, or METABENCH_ENV_FILE)
@@ -117,6 +130,117 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     });
 
   program
+    .command("harness")
+    .description("Manage user-defined harness profiles in ~/.metabench/harnesses")
+    .option("--create [name]", "Create a user harness profile")
+    .option("--type <type>", "Base harness type: claude-code, codex, or opencode")
+    .option("--from-local [path]", "Copy a local .claude/.codex/opencode config folder into the profile")
+    .option("--model <model>", "Default model for the profile")
+    .option("--skill <path>", "Add a SKILL.md directory to the profile", collectOption, [])
+    .option("--plugin <selector>", "Add a plugin selector/module to the profile", collectOption, [])
+    .option("--marketplace <source>", "Add a plugin marketplace source", collectOption, [])
+    .option("--config <json-or-path>", "Adapter config JSON object or path")
+    .option("--agent <name>", "Default opencode agent")
+    .option("--extra-arg <arg>", "Extra CLI arg to pass to the harness", collectOption, [])
+    .option("--claude-md <path>", "Copy a CLAUDE.md file into the profile")
+    .option("--agents-md <path>", "Copy an AGENTS.md file into the profile")
+    .option("--force", "Replace an existing profile with the same name")
+    .option("--list", "List user harness profiles")
+    .option("--show <name>", "Print a user harness manifest")
+    .action(async (opts) => {
+      if (opts.list) {
+        const profiles = listUserHarnessesSync();
+        if (profiles.length === 0) {
+          console.log(`No user harness profiles found in ${metabenchHome()}/harnesses`);
+          return;
+        }
+        for (const p of profiles) {
+          const model = p.manifest.model ? ` model=${p.manifest.model}` : "";
+          console.log(`${p.manifest.name}\t${p.manifest.type}${model}\t${p.profileDir}`);
+        }
+        return;
+      }
+
+      if (opts.show) {
+        const profile = listUserHarnessesSync().find((p) => p.manifest.name === opts.show);
+        if (!profile) {
+          console.error(`[metabench] user harness "${opts.show}" not found`);
+          process.exitCode = 1;
+          return;
+        }
+        console.log(JSON.stringify(profile.manifest, null, 2));
+        return;
+      }
+
+      if (opts.create !== undefined) {
+        const type = parseHarnessType(opts.type);
+        const fromLocal = opts.fromLocal === undefined ? undefined : opts.fromLocal === true ? true : String(opts.fromLocal);
+        const config = opts.config ? await readJsonConfigOption(String(opts.config)) : undefined;
+        if (opts.create === true && fromLocal === true && !type) {
+          const detected = detectLocalHarnessSources();
+          if (detected.length === 0) {
+            console.error("[metabench] --from-local found no local .claude, .codex, or opencode config folders");
+            process.exitCode = 1;
+            return;
+          }
+          const profiles = [];
+          for (const source of detected) {
+            const profile = await createUserHarnessProfile({
+              name: source.defaultName,
+              type: source.type,
+              fromLocal: source.path,
+              ...(opts.model ? { model: String(opts.model) } : {}),
+              skills: opts.skill,
+              plugins: opts.plugin,
+              marketplaces: opts.marketplace,
+              ...(config ? { config } : {}),
+              ...(opts.agent ? { agent: String(opts.agent) } : {}),
+              extraArgs: opts.extraArg,
+              ...(opts.claudeMd ? { claudeMd: String(opts.claudeMd) } : {}),
+              ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
+              force: opts.force === true,
+            });
+            profiles.push(profile);
+            console.error(`[metabench] wrote ${profile.manifestPath}`);
+          }
+          console.log(JSON.stringify(profiles.map((p) => p.manifest), null, 2));
+          return;
+        }
+        const inferredType = type ?? inferHarnessTypeFromLocalArg(fromLocal);
+        const fallbackName = inferredType ? `${inferredType}-local` : undefined;
+        const name = typeof opts.create === "string" ? opts.create : fallbackName;
+        if (!name) {
+          console.error(
+            "[metabench] --create needs a name unless --type is provided or --from-local points at .claude/.codex/opencode",
+          );
+          process.exitCode = 1;
+          return;
+        }
+        const profile = await createUserHarnessProfile({
+          name,
+          ...(type ? { type } : {}),
+          ...(fromLocal !== undefined ? { fromLocal } : {}),
+          ...(opts.model ? { model: String(opts.model) } : {}),
+          skills: opts.skill,
+          plugins: opts.plugin,
+          marketplaces: opts.marketplace,
+          ...(config ? { config } : {}),
+          ...(opts.agent ? { agent: String(opts.agent) } : {}),
+          extraArgs: opts.extraArg,
+          ...(opts.claudeMd ? { claudeMd: String(opts.claudeMd) } : {}),
+          ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
+          force: opts.force === true,
+        });
+        console.error(`[metabench] wrote ${profile.manifestPath}`);
+        console.log(JSON.stringify(profile.manifest, null, 2));
+        return;
+      }
+
+      console.log("User harness profiles:");
+      for (const p of listUserHarnessesSync()) console.log(`  ${p.manifest.name} (${p.manifest.type})`);
+    });
+
+  program
     .command("validate")
     .description("Sanity-check a benchmark manifest, workspace, reference, and scripts")
     .argument("[slug]", 'Benchmark "suite/task" (default: validate all)')
@@ -186,6 +310,21 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     });
 
   await program.parseAsync(argv);
+}
+
+function parseHarnessType(value: unknown): UserHarnessType | undefined {
+  if (value === undefined) return undefined;
+  if (value === "claude-code" || value === "codex" || value === "opencode") return value;
+  throw new Error(`[metabench] unsupported harness type "${String(value)}"`);
+}
+
+function inferHarnessTypeFromLocalArg(value: string | true | undefined): UserHarnessType | undefined {
+  if (typeof value !== "string") return undefined;
+  const base = value.replace(/[\\/]+$/, "").split(/[\\/]/).pop();
+  if (base === ".claude" || base === "claude") return "claude-code";
+  if (base === ".codex" || base === "codex") return "codex";
+  if (base === "opencode") return "opencode";
+  return undefined;
 }
 
 // Auto-invoke when this file is the entry point (e.g., under `bun build --compile`).

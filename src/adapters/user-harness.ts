@@ -1,0 +1,467 @@
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
+import { basename, isAbsolute, join, resolve } from "node:path";
+import type { ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
+import type { CodexExtensionSpec } from "./codex-config.js";
+import type { OpencodeSpec } from "./opencode-config.js";
+
+export const USER_HARNESS_SCHEMA = "metabench/harness/v1" as const;
+
+export type UserHarnessType = "claude-code" | "codex" | "opencode";
+
+const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "opencode"]);
+
+export interface UserHarnessManifest {
+  schema: typeof USER_HARNESS_SCHEMA;
+  name: string;
+  type: UserHarnessType;
+  model?: string;
+  // A copied or hand-authored harness home/config dir, relative to the profile
+  // dir by default. Mounted as CLAUDE_CONFIG_DIR / CODEX_HOME / opencode home.
+  homeDir?: string;
+  source?: {
+    kind: "local";
+    path: string;
+    copied_to: string;
+  };
+  instructions?: {
+    claudeMd?: string;
+    agentsMd?: string;
+  };
+  claude?: {
+    plugins?: ClaudeCodePluginSpec;
+    extraArgs?: string[];
+  };
+  codex?: {
+    extensions?: CodexExtensionSpec;
+    extraArgs?: string[];
+  };
+  opencode?: {
+    spec?: OpencodeSpec;
+    extraArgs?: string[];
+  };
+}
+
+export interface LoadedUserHarness {
+  manifest: UserHarnessManifest;
+  profileDir: string;
+  manifestPath: string;
+}
+
+export interface DetectedLocalHarnessSource {
+  type: UserHarnessType;
+  path: string;
+  defaultName: string;
+}
+
+export interface CreateUserHarnessOptions {
+  name: string;
+  type?: UserHarnessType;
+  fromLocal?: string | true;
+  model?: string;
+  skills?: string[];
+  plugins?: string[];
+  marketplaces?: string[];
+  config?: Record<string, unknown>;
+  agent?: string;
+  extraArgs?: string[];
+  claudeMd?: string;
+  agentsMd?: string;
+  force?: boolean;
+  env?: NodeJS.ProcessEnv;
+}
+
+export function metabenchHome(env: NodeJS.ProcessEnv = process.env): string {
+  return resolve(expandHome(env.METABENCH_HOME?.trim() || join(homedir(), ".metabench")));
+}
+
+export function userHarnessesDir(env: NodeJS.ProcessEnv = process.env): string {
+  return join(metabenchHome(env), "harnesses");
+}
+
+export function userHarnessProfileDir(name: string, env: NodeJS.ProcessEnv = process.env): string {
+  return join(userHarnessesDir(env), name);
+}
+
+export function detectLocalHarnessSources(env: NodeJS.ProcessEnv = process.env): DetectedLocalHarnessSource[] {
+  const home = env.HOME ? resolve(env.HOME) : homedir();
+  return [
+    { type: "claude-code" as const, path: join(home, ".claude"), defaultName: "claude-code-local" },
+    { type: "codex" as const, path: join(home, ".codex"), defaultName: "codex-local" },
+    { type: "opencode" as const, path: join(home, ".config", "opencode"), defaultName: "opencode-local" },
+  ].filter((candidate) => directoryExists(candidate.path));
+}
+
+export function listUserHarnessesSync(env: NodeJS.ProcessEnv = process.env): LoadedUserHarness[] {
+  const root = userHarnessesDir(env);
+  if (!existsSync(root)) return [];
+  return readdirSync(root)
+    .map((name) => loadUserHarnessSync(name, env))
+    .filter((h): h is LoadedUserHarness => h !== undefined)
+    .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
+}
+
+export function loadUserHarnessSync(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+): LoadedUserHarness | undefined {
+  const profileDir = userHarnessProfileDir(name, env);
+  const manifestPath = join(profileDir, "harness.json");
+  if (!existsSync(manifestPath)) return undefined;
+  const manifest = parseManifest(readFileSync(manifestPath, "utf8"), manifestPath);
+  if (manifest.name !== name) {
+    throw new Error(`[metabench] user harness "${name}" manifest name is "${manifest.name}"`);
+  }
+  return { manifest, profileDir, manifestPath };
+}
+
+export function resolveProfilePath(profileDir: string, path: string): string {
+  const expanded = expandHome(path);
+  return isAbsolute(expanded) ? expanded : join(profileDir, expanded);
+}
+
+export function resolveClaudePluginSpec(
+  spec: ClaudeCodePluginSpec | undefined,
+  profileDir: string,
+): ClaudeCodePluginSpec | undefined {
+  if (!spec) return undefined;
+  return {
+    ...spec,
+    marketplaces: resolveMarketplaceSources(spec.marketplaces, profileDir),
+    skills: resolveSkills(spec.skills, profileDir),
+  };
+}
+
+export function resolveCodexExtensionSpec(
+  spec: CodexExtensionSpec | undefined,
+  profileDir: string,
+): CodexExtensionSpec | undefined {
+  if (!spec) return undefined;
+  return {
+    ...spec,
+    marketplaces: resolveMarketplaceSources(spec.marketplaces, profileDir),
+    skills: resolveSkills(spec.skills, profileDir),
+  };
+}
+
+export function resolveOpencodeSpec(spec: OpencodeSpec | undefined, profileDir: string): OpencodeSpec | undefined {
+  if (!spec) return undefined;
+  return { ...spec, skills: resolveSkills(spec.skills, profileDir) };
+}
+
+export function loadProfileInstructions(profile: LoadedUserHarness): string | undefined {
+  const parts: string[] = [];
+  const add = (label: string, path: string | undefined): void => {
+    if (!path) return;
+    const text = readFileSync(resolveProfilePath(profile.profileDir, path), "utf8").trim();
+    if (text) parts.push(`## ${label}\n${text}`);
+  };
+  add("CLAUDE.md", profile.manifest.instructions?.claudeMd);
+  add("AGENTS.md", profile.manifest.instructions?.agentsMd);
+  return parts.length ? `# Harness Profile Instructions\n\n${parts.join("\n\n")}` : undefined;
+}
+
+export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): Promise<LoadedUserHarness> {
+  validateHarnessName(opts.name);
+  if (RESERVED_HARNESS_NAMES.has(opts.name)) {
+    throw new Error(`[metabench] user harness name "${opts.name}" conflicts with a built-in harness`);
+  }
+  const env = opts.env ?? process.env;
+  const type = resolveCreateType(opts);
+  const profileDir = userHarnessProfileDir(opts.name, env);
+  const manifestPath = join(profileDir, "harness.json");
+  const homeDir = join(profileDir, "home");
+
+  if (existsSync(profileDir)) {
+    if (!opts.force) throw new Error(`[metabench] user harness "${opts.name}" already exists; pass --force to replace`);
+    await rm(profileDir, { recursive: true, force: true });
+  }
+  await mkdir(profileDir, { recursive: true });
+
+  const marketplaces = await copyLocalMarketplaces(opts.marketplaces ?? [], profileDir);
+  let manifestHomeDir: string | undefined;
+  let source: UserHarnessManifest["source"];
+  const instructions: UserHarnessManifest["instructions"] = {};
+  if (opts.fromLocal) {
+    const localPath = resolveLocalSource(type, opts.fromLocal, env);
+    await assertDirectory(localPath, "--from-local");
+    const copiedTo = await copyLocalHarnessHome(type, localPath, homeDir);
+    manifestHomeDir = "home";
+    source = { kind: "local", path: localPath, copied_to: copiedTo };
+  }
+
+  const claudeMd = await copyInstructionFile(opts.claudeMd, "CLAUDE.md", profileDir);
+  if (claudeMd) instructions.claudeMd = claudeMd.profilePath;
+  const agentsMd = await copyInstructionFile(opts.agentsMd, "AGENTS.md", profileDir);
+  if (agentsMd) instructions.agentsMd = agentsMd.profilePath;
+
+  const manifest = buildManifest({
+    ...opts,
+    type,
+    homeDir: manifestHomeDir,
+    source,
+    marketplaces,
+    instructions: Object.keys(instructions).length ? instructions : undefined,
+  });
+  await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  return { manifest, profileDir, manifestPath };
+}
+
+export async function readJsonConfigOption(pathOrJson: string): Promise<Record<string, unknown>> {
+  const text = pathOrJson.trim().startsWith("{") ? pathOrJson : await readFile(expandHome(pathOrJson), "utf8");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`[metabench] --config must be a JSON object or path to one: ${(e as Error).message}`);
+  }
+  if (!isRecord(parsed) || Array.isArray(parsed)) {
+    throw new Error("[metabench] --config must be a JSON object");
+  }
+  return parsed;
+}
+
+export async function copyProfileTemplateToTemp(templateDir: string, prefix: string): Promise<string> {
+  const dest = await mkdtemp(join(tmpdir(), prefix));
+  await cp(templateDir, dest, { recursive: true });
+  process.once("exit", () => {
+    try {
+      rmSync(dest, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  });
+  return dest;
+}
+
+function buildManifest(
+  opts: CreateUserHarnessOptions & {
+    type: UserHarnessType;
+    homeDir?: string;
+    source?: UserHarnessManifest["source"];
+    instructions?: UserHarnessManifest["instructions"];
+  },
+): UserHarnessManifest {
+  const base: UserHarnessManifest = {
+    schema: USER_HARNESS_SCHEMA,
+    name: opts.name,
+    type: opts.type,
+  };
+  if (opts.model) base.model = opts.model;
+  if (opts.homeDir) base.homeDir = opts.homeDir;
+  if (opts.source) base.source = opts.source;
+  if (opts.instructions) base.instructions = opts.instructions;
+
+  const skills = (opts.skills ?? []).map((source) => ({ source }));
+  if (opts.type === "claude-code") {
+    const plugins: ClaudeCodePluginSpec = {};
+    if (opts.marketplaces?.length) plugins.marketplaces = opts.marketplaces;
+    if (opts.plugins?.length) plugins.install = opts.plugins;
+    if (skills.length) plugins.skills = skills;
+    if (Object.keys(plugins).length || opts.extraArgs?.length) {
+      base.claude = {};
+      if (Object.keys(plugins).length) base.claude.plugins = plugins;
+      if (opts.extraArgs?.length) base.claude.extraArgs = opts.extraArgs;
+    }
+  }
+  if (opts.type === "codex") {
+    const extensions: CodexExtensionSpec = {};
+    if (opts.marketplaces?.length) extensions.marketplaces = opts.marketplaces;
+    if (opts.plugins?.length) extensions.plugins = opts.plugins;
+    if (skills.length) extensions.skills = skills;
+    if (opts.config) extensions.config = stringifyConfigValues(opts.config);
+    if (Object.keys(extensions).length || opts.extraArgs?.length) {
+      base.codex = {};
+      if (Object.keys(extensions).length) base.codex.extensions = extensions;
+      if (opts.extraArgs?.length) base.codex.extraArgs = opts.extraArgs;
+    }
+  }
+  if (opts.type === "opencode") {
+    const spec: OpencodeSpec = {};
+    if (opts.config) spec.config = opts.config;
+    if (skills.length) spec.skills = skills;
+    if (opts.plugins?.length) spec.plugins = opts.plugins;
+    if (opts.agent) spec.agent = opts.agent;
+    if (Object.keys(spec).length || opts.extraArgs?.length) {
+      base.opencode = {};
+      if (Object.keys(spec).length) base.opencode.spec = spec;
+      if (opts.extraArgs?.length) base.opencode.extraArgs = opts.extraArgs;
+    }
+  }
+  return base;
+}
+
+async function copyInstructionFile(
+  sourcePath: string | undefined,
+  destName: "CLAUDE.md" | "AGENTS.md",
+  profileDir: string,
+): Promise<{ profilePath: string } | undefined> {
+  if (!sourcePath) return undefined;
+  const source = resolve(expandHome(sourcePath));
+  await stat(source);
+  await cp(source, join(profileDir, destName));
+  return { profilePath: destName };
+}
+
+async function copyLocalHarnessHome(
+  type: UserHarnessType,
+  localPath: string,
+  homeDir: string,
+): Promise<string> {
+  if (type !== "opencode") {
+    await cp(localPath, homeDir, { recursive: true, force: false, errorOnExist: true });
+    return "home";
+  }
+  const configDest = join(homeDir, "config", "opencode");
+  await mkdir(join(homeDir, "config"), { recursive: true });
+  await cp(localPath, configDest, { recursive: true, force: false, errorOnExist: true });
+  const configJson = join(localPath, "opencode.json");
+  if (existsSync(configJson)) await cp(configJson, join(homeDir, "opencode.json"));
+  return "home/config/opencode";
+}
+
+async function copyLocalMarketplaces(sources: string[], profileDir: string): Promise<string[]> {
+  const out: string[] = [];
+  for (const source of sources) {
+    const local = await localDirectoryIfPresent(source);
+    if (!local) {
+      if (looksPathLike(source)) {
+        throw new Error(`[metabench] marketplace path does not exist or is not a directory: ${source}`);
+      }
+      out.push(source);
+      continue;
+    }
+    const destName = basename(local.replace(/[\\/]+$/, ""));
+    const destRel = join("marketplaces", destName);
+    const dest = join(profileDir, destRel);
+    await mkdir(join(profileDir, "marketplaces"), { recursive: true });
+    await cp(local, dest, { recursive: true, force: false, errorOnExist: true });
+    out.push(destRel);
+  }
+  return out;
+}
+
+async function localDirectoryIfPresent(source: string): Promise<string | undefined> {
+  const path = resolve(expandHome(source));
+  try {
+    const s = await stat(path);
+    return s.isDirectory() ? path : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveCreateType(opts: CreateUserHarnessOptions): UserHarnessType {
+  if (opts.type) return opts.type;
+  if (typeof opts.fromLocal === "string") {
+    const inferred = inferTypeFromLocalPath(opts.fromLocal);
+    if (inferred) return inferred;
+  }
+  throw new Error("[metabench] --type is required unless --from-local points at .claude, .codex, or opencode");
+}
+
+function resolveLocalSource(type: UserHarnessType, fromLocal: string | true, env: NodeJS.ProcessEnv): string {
+  if (fromLocal !== true) return resolve(expandHome(fromLocal));
+  const home = env.HOME ? resolve(env.HOME) : homedir();
+  if (type === "claude-code") return join(home, ".claude");
+  if (type === "codex") return join(home, ".codex");
+  return join(home, ".config", "opencode");
+}
+
+function inferTypeFromLocalPath(path: string): UserHarnessType | undefined {
+  const base = basename(path.replace(/[\\/]+$/, ""));
+  if (base === ".claude" || base === "claude") return "claude-code";
+  if (base === ".codex" || base === "codex") return "codex";
+  if (base === "opencode") return "opencode";
+  return undefined;
+}
+
+async function assertDirectory(path: string, label: string): Promise<void> {
+  let s;
+  try {
+    s = await stat(path);
+  } catch {
+    throw new Error(`[metabench] ${label} directory does not exist: ${path}`);
+  }
+  if (!s.isDirectory()) throw new Error(`[metabench] ${label} is not a directory: ${path}`);
+}
+
+function parseManifest(text: string, path: string): UserHarnessManifest {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new Error(`[metabench] invalid user harness manifest ${path}: ${(e as Error).message}`);
+  }
+  if (!isRecord(parsed)) throw new Error(`[metabench] user harness manifest ${path} must be an object`);
+  if (parsed.schema !== USER_HARNESS_SCHEMA) {
+    throw new Error(`[metabench] user harness manifest ${path} has unsupported schema`);
+  }
+  if (typeof parsed.name !== "string" || !parsed.name.trim()) {
+    throw new Error(`[metabench] user harness manifest ${path} needs a non-empty name`);
+  }
+  validateHarnessName(parsed.name);
+  if (!isHarnessType(parsed.type)) {
+    throw new Error(`[metabench] user harness manifest ${path} has unsupported type "${String(parsed.type)}"`);
+  }
+  return parsed as unknown as UserHarnessManifest;
+}
+
+function validateHarnessName(name: string): void {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
+    throw new Error(`[metabench] invalid harness name "${name}"`);
+  }
+}
+
+function isHarnessType(v: unknown): v is UserHarnessType {
+  return v === "claude-code" || v === "codex" || v === "opencode";
+}
+
+function resolveSkills(
+  skills: ClaudeCodeSkill[] | undefined,
+  profileDir: string,
+): ClaudeCodeSkill[] | undefined {
+  return skills?.map((sk) => ({ ...sk, source: resolveProfilePath(profileDir, sk.source) }));
+}
+
+function resolveMarketplaceSources(sources: string[] | undefined, profileDir: string): string[] | undefined {
+  return sources?.map((source) => {
+    if (source.startsWith("marketplaces/") || looksPathLike(source)) return resolveProfilePath(profileDir, source);
+    return source;
+  });
+}
+
+function stringifyConfigValues(config: Record<string, unknown>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(config)) out[k] = typeof v === "string" ? v : JSON.stringify(v);
+  return out;
+}
+
+function expandHome(path: string): string {
+  if (path === "~") return homedir();
+  if (path.startsWith("~/")) return join(homedir(), path.slice(2));
+  return path;
+}
+
+function looksPathLike(source: string): boolean {
+  return (
+    source.startsWith(".") ||
+    source.startsWith("/") ||
+    source.startsWith("~/") ||
+    source.startsWith("~\\") ||
+    source.includes("\\")
+  );
+}
+
+function directoryExists(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}

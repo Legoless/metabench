@@ -24,6 +24,8 @@ npm run build
 ./bin/metabench.js run --harness echo --benchmark diagnostics/hello
 ./bin/metabench.js run --harness claude-code --benchmark coingen/cn1 \
     --model sonnet --repeat 3                     # Real Claude Code run
+./bin/metabench.js harness --create codex-local --type codex --from-local ~/.codex
+./bin/metabench.js run --harness codex-local --benchmark coingen/cn1
 ./bin/metabench.js report results/                # Aggregate + markdown table
 ./bin/metabench.js refresh-fixtures --coingen ../CoinGen
 ```
@@ -32,8 +34,29 @@ npm run build
 
 - `echo` — copies a known-good reference solution into the workspace; useful for testing the framework without paying for a real agent run.
 - `claude-code` — invokes `claude -p --output-format stream-json --verbose --dangerously-skip-permissions` and captures token/cost/transcript from the NDJSON stream.
+- `codex` — invokes `codex exec` from an isolated `CODEX_HOME`.
+- `opencode` — invokes `opencode run` from an isolated config/data home.
 
-New harnesses can be added by implementing the `HarnessAdapter` interface in `src/adapters/types.ts` and registering them in `src/adapters/registry.ts`.
+User-defined harness profiles live under `~/.metabench/harnesses/<name>/` (or
+`$METABENCH_HOME/harnesses/<name>/`). Each profile has a `harness.json` manifest
+and can carry a copied harness home under `home/`, default model, skills,
+plugins, marketplaces, config, and instruction files. Profiles are used exactly
+like built-ins:
+
+```
+./bin/metabench.js harness --create codex-local --type codex --from-local ~/.codex \
+  --model gpt-5.5 --skill ~/skills/probe --config '{"model_reasoning_effort":"high"}'
+./bin/metabench.js harness --create --from-local  # auto-detect ~/.claude, ~/.codex, opencode
+./bin/metabench.js harness --list
+./bin/metabench.js harness --show codex-local
+./bin/metabench.js run --harness codex-local --benchmark coingen/cn1
+```
+
+`--from-local` copies the local `.claude`, `.codex`, or opencode config folder
+into the profile so containerized harness runs can mount that stored profile
+instead of the host config path. Built-in adapters still exist for code-level
+extensions; add a new adapter by implementing `HarnessAdapter` in
+`src/adapters/types.ts` and registering it in `src/adapters/registry.ts`.
 
 ## Agent network control
 

@@ -1,0 +1,333 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { harnessImageKey } from "../adapters/harness-images.js";
+import { getAdapter, listAdapters } from "../adapters/registry.js";
+import {
+  createUserHarnessProfile,
+  listUserHarnessesSync,
+  loadUserHarnessSync,
+  resolveProfilePath,
+} from "../adapters/user-harness.js";
+import { collectAuthEnv } from "../adapters/launch.js";
+import { defaultAllowFor } from "../runner/network-allowlist.js";
+import { main } from "../cli.js";
+
+test("user harness profile: creates a codex profile from local config and resolves as an adapter", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-"));
+  const localCodex = join(root, ".codex");
+  const marketplace = join(root, "marketplace");
+  const skill = join(root, "skills", "probe");
+  const agents = join(root, "AGENTS.md");
+  await mkdir(localCodex, { recursive: true });
+  await mkdir(marketplace, { recursive: true });
+  await mkdir(skill, { recursive: true });
+  await writeFile(join(localCodex, "auth.json"), '{"token":"copied"}\n', "utf8");
+  await writeFile(join(marketplace, "plugin.json"), "{}\n", "utf8");
+  await writeFile(join(skill, "SKILL.md"), "---\nname: probe\n---\n", "utf8");
+  await writeFile(agents, "Use profile-specific Codex instructions.\n", "utf8");
+
+  const priorHome = process.env.METABENCH_HOME;
+  process.env.METABENCH_HOME = join(root, "home");
+  try {
+    const profile = await createUserHarnessProfile({
+      env: process.env,
+      name: "nightly",
+      fromLocal: localCodex,
+      model: "gpt-5.5",
+      agentsMd: agents,
+      skills: [skill],
+      marketplaces: [marketplace],
+      plugins: ["reviewer@codex-plugins"],
+      config: { model_reasoning_effort: "high", approval_policy: "never" },
+    });
+
+    assert.equal(profile.manifest.name, "nightly");
+    assert.equal(profile.manifest.type, "codex");
+    assert.equal(profile.manifest.homeDir, "home");
+    assert.equal(await readFile(join(profile.profileDir, "home", "auth.json"), "utf8"), '{"token":"copied"}\n');
+    assert.deepEqual(profile.manifest.codex?.extensions?.config, {
+      model_reasoning_effort: "high",
+      approval_policy: "never",
+    });
+    assert.equal(profile.manifest.codex?.extensions?.marketplaces?.[0], "marketplaces/marketplace");
+    assert.equal(profile.manifest.instructions?.agentsMd, "AGENTS.md");
+
+    const loaded = loadUserHarnessSync("nightly");
+    assert.equal(loaded?.manifestPath, profile.manifestPath);
+    assert.ok(listAdapters().includes("nightly"));
+    assert.equal(harnessImageKey("nightly"), "codex");
+    assert.ok(defaultAllowFor("nightly", { CODEX_ACCESS_TOKEN: "tok" }).includes("chatgpt.com"));
+    assert.ok(defaultAllowFor("nightly", {}).includes("api.openai.com"));
+    assert.ok(defaultAllowFor("nightly", {}).includes("chatgpt.com"));
+
+    const adapter = getAdapter("nightly") as unknown as {
+      name: string;
+      opts: {
+        model?: string;
+        homeTemplateDir?: string;
+        instructions?: string;
+        extensions?: { skills?: { source: string }[]; marketplaces?: string[] };
+      };
+    };
+    assert.equal(adapter.name, "nightly");
+    assert.equal(adapter.opts.model, "gpt-5.5");
+    assert.equal(adapter.opts.homeTemplateDir, resolveProfilePath(profile.profileDir, "home"));
+    assert.equal(adapter.opts.extensions?.marketplaces?.[0], join(profile.profileDir, "marketplaces", "marketplace"));
+    assert.equal(adapter.opts.extensions?.skills?.[0]?.source, skill);
+    assert.match(adapter.opts.instructions ?? "", /Use profile-specific Codex instructions/);
+  } finally {
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: creates opencode from local config in the adapter home layout", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-"));
+  const localOpencode = join(root, ".config", "opencode");
+  await mkdir(localOpencode, { recursive: true });
+  await writeFile(join(localOpencode, "opencode.json"), '{"model":"openai/gpt-5"}\n', "utf8");
+
+  const env = { METABENCH_HOME: join(root, "home") };
+  try {
+    const profile = await createUserHarnessProfile({
+      env,
+      name: "oc-local",
+      type: "opencode",
+      fromLocal: localOpencode,
+    });
+    assert.equal(profile.manifest.type, "opencode");
+    assert.equal(profile.manifest.source?.copied_to, "home/config/opencode");
+    assert.equal(await readFile(join(profile.profileDir, "home", "opencode.json"), "utf8"), '{"model":"openai/gpt-5"}\n');
+    assert.equal(listUserHarnessesSync(env).map((p) => p.manifest.name).join(","), "oc-local");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: exact manifest type wins over built-in name prefixes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-prefix-"));
+  const priorHome = process.env.METABENCH_HOME;
+  process.env.METABENCH_HOME = join(root, "home");
+  try {
+    await createUserHarnessProfile({
+      name: "codex-claude",
+      type: "claude-code",
+    });
+    assert.equal(harnessImageKey("codex-claude"), "claude-code");
+    assert.deepEqual(defaultAllowFor("codex-claude", {}), ["api.anthropic.com"]);
+    assert.deepEqual(collectAuthEnv("codex-claude", { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }), {
+      ANTHROPIC_API_KEY: "a",
+    });
+  } finally {
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: opencode config overrides merge onto copied templates", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-opencode-merge-"));
+  const localOpencode = join(root, ".config", "opencode");
+  const priorHome = process.env.METABENCH_HOME;
+  await mkdir(localOpencode, { recursive: true });
+  await writeFile(
+    join(localOpencode, "opencode.json"),
+    JSON.stringify({
+      provider: { openai: { options: { apiKey: "from-template" } } },
+      model: "openai/gpt-4o",
+      custom: true,
+    }) + "\n",
+    "utf8",
+  );
+  try {
+    process.env.METABENCH_HOME = join(root, "home");
+    await createUserHarnessProfile({
+      name: "oc-merge",
+      type: "opencode",
+      fromLocal: localOpencode,
+      config: { model: "openai/gpt-5", theme: "dark" },
+    });
+    const adapter = getAdapter("oc-merge") as unknown as {
+      prepareHome(): Promise<void>;
+      opencodeHome?: string;
+    };
+    await adapter.prepareHome();
+    const merged = JSON.parse(await readFile(join(adapter.opencodeHome!, "opencode.json"), "utf8"));
+    assert.deepEqual(merged.provider, { openai: { options: { apiKey: "from-template" } } });
+    assert.equal(merged.model, "openai/gpt-5");
+    assert.equal(merged.theme, "dark");
+    assert.equal(merged.custom, true);
+  } finally {
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI harness --create writes a user profile from a local codex home", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-"));
+  const localCodex = join(root, ".codex");
+  await mkdir(localCodex, { recursive: true });
+  await writeFile(join(localCodex, "auth.json"), "{}\n", "utf8");
+
+  const priorHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const priorError = console.error;
+  process.env.METABENCH_HOME = join(root, "home");
+  console.log = () => undefined;
+  console.error = () => undefined;
+  try {
+    await main([
+      "node",
+      "metabench",
+      "harness",
+      "--create",
+      "cli-codex",
+      "--type",
+      "codex",
+      "--from-local",
+      localCodex,
+      "--model",
+      "gpt-5.5",
+    ]);
+    const loaded = loadUserHarnessSync("cli-codex");
+    assert.equal(loaded?.manifest.type, "codex");
+    assert.equal(loaded?.manifest.model, "gpt-5.5");
+  } finally {
+    console.log = priorLog;
+    console.error = priorError;
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI harness --create --from-local auto-creates detected local profiles", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-auto-"));
+  const fakeHome = join(root, "user");
+  await mkdir(join(fakeHome, ".claude"), { recursive: true });
+  await mkdir(join(fakeHome, ".codex"), { recursive: true });
+  await writeFile(join(fakeHome, ".claude", ".credentials.json"), "{}\n", "utf8");
+  await writeFile(join(fakeHome, ".codex", "auth.json"), "{}\n", "utf8");
+
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorHome = process.env.HOME;
+  const priorLog = console.log;
+  const priorError = console.error;
+  process.env.METABENCH_HOME = join(root, "metabench");
+  process.env.HOME = fakeHome;
+  console.log = () => undefined;
+  console.error = () => undefined;
+  try {
+    await main(["node", "metabench", "harness", "--create", "--from-local"]);
+    assert.equal(loadUserHarnessSync("claude-code-local")?.manifest.type, "claude-code");
+    assert.equal(loadUserHarnessSync("codex-local")?.manifest.type, "codex");
+  } finally {
+    console.log = priorLog;
+    console.error = priorError;
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    if (priorHome === undefined) delete process.env.HOME;
+    else process.env.HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: rejects names that would be shadowed by built-ins", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-reserved-"));
+  try {
+    await assert.rejects(
+      () => createUserHarnessProfile({ env: { METABENCH_HOME: root }, name: "codex", type: "codex" }),
+      /conflicts with a built-in harness/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: instruction-only profiles do not create a runtime home template", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-instructions-"));
+  const agents = join(root, "AGENTS.md");
+  await writeFile(agents, "Use only profile instructions.\n", "utf8");
+  try {
+    const profile = await createUserHarnessProfile({
+      env: { METABENCH_HOME: join(root, "home") },
+      name: "codex-instructions",
+      type: "codex",
+      agentsMd: agents,
+    });
+    assert.equal(profile.manifest.homeDir, undefined);
+    assert.equal(profile.manifest.instructions?.agentsMd, "AGENTS.md");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: relative local marketplaces are copied into the profile", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-marketplaces-"));
+  const priorCwd = process.cwd();
+  const priorHome = process.env.METABENCH_HOME;
+  await mkdir(join(root, "marketplace"), { recursive: true });
+  await mkdir(join(root, "foo", "bar"), { recursive: true });
+  await writeFile(join(root, "marketplace", "plugin.json"), "{}\n", "utf8");
+  await writeFile(join(root, "foo", "bar", "plugin.json"), "{}\n", "utf8");
+  try {
+    process.chdir(root);
+    process.env.METABENCH_HOME = join(root, "home");
+    const profile = await createUserHarnessProfile({
+      name: "codex-marketplaces",
+      type: "codex",
+      marketplaces: ["./marketplace", "foo/bar"],
+    });
+    assert.deepEqual(profile.manifest.codex?.extensions?.marketplaces, [
+      "marketplaces/marketplace",
+      "marketplaces/bar",
+    ]);
+    const adapter = getAdapter("codex-marketplaces") as unknown as {
+      opts: { extensions?: { marketplaces?: string[] } };
+    };
+    assert.deepEqual(adapter.opts.extensions?.marketplaces, [
+      join(profile.profileDir, "marketplaces", "marketplace"),
+      join(profile.profileDir, "marketplaces", "bar"),
+    ]);
+  } finally {
+    process.chdir(priorCwd);
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: claude config templates are copied to runtime homes without plugins", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-claude-template-"));
+  const localClaude = join(root, ".claude");
+  const priorHome = process.env.METABENCH_HOME;
+  await mkdir(localClaude, { recursive: true });
+  await writeFile(join(localClaude, ".credentials.json"), "{}\n", "utf8");
+  try {
+    process.env.METABENCH_HOME = join(root, "home");
+    const profile = await createUserHarnessProfile({
+      name: "claude-local",
+      type: "claude-code",
+      fromLocal: localClaude,
+    });
+    const adapter = getAdapter("claude-local") as unknown as {
+      ensureSetup(containerize: boolean): Promise<void>;
+      pluginConfigDir?: string;
+      opts: { configTemplateDir?: string };
+    };
+    assert.equal(adapter.opts.configTemplateDir, join(profile.profileDir, "home"));
+    await adapter.ensureSetup(false);
+    assert.ok(adapter.pluginConfigDir);
+    assert.notEqual(adapter.pluginConfigDir, join(profile.profileDir, "home"));
+    assert.equal(await readFile(join(adapter.pluginConfigDir!, ".credentials.json"), "utf8"), "{}\n");
+  } finally {
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});

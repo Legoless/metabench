@@ -7,6 +7,16 @@ import { OpencodeAdapter, type OpencodeAdapterOptions } from "./opencode.js";
 import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec } from "./opencode-config.js";
 import { EchoAdapter } from "./echo.js";
 import type { HarnessAdapter } from "./types.js";
+import {
+  listUserHarnessesSync,
+  loadProfileInstructions,
+  loadUserHarnessSync,
+  resolveClaudePluginSpec,
+  resolveCodexExtensionSpec,
+  resolveOpencodeSpec,
+  resolveProfilePath,
+  type LoadedUserHarness,
+} from "./user-harness.js";
 
 // A ':'-separated env list (paths or plugin selectors); empties dropped.
 const envList = (v: string | undefined): string[] =>
@@ -147,13 +157,50 @@ export function registerAdapter(name: string, factory: AdapterFactory): void {
 
 export function getAdapter(name: string, opts: AdapterOptions = {}): HarnessAdapter {
   const factory = registry.get(name);
-  if (!factory) {
-    const available = [...registry.keys()].join(", ");
-    throw new Error(`Unknown harness "${name}". Available: ${available}`);
-  }
-  return factory(opts);
+  if (factory) return factory(opts);
+  const userHarness = loadUserHarnessSync(name);
+  if (userHarness) return adapterFromUserHarness(userHarness, opts);
+  const available = listAdapters().join(", ");
+  throw new Error(`Unknown harness "${name}". Available: ${available}`);
 }
 
 export function listAdapters(): string[] {
-  return [...registry.keys()];
+  const names = new Set([...registry.keys()]);
+  for (const h of listUserHarnessesSync()) names.add(h.manifest.name);
+  return [...names].sort();
+}
+
+function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions): HarnessAdapter {
+  const { manifest, profileDir } = profile;
+  const model = opts.model ?? manifest.model;
+  const homeDir = manifest.homeDir ? resolveProfilePath(profileDir, manifest.homeDir) : undefined;
+  const instructions = loadProfileInstructions(profile);
+  if (manifest.type === "claude-code") {
+    const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };
+    if (model) ccOpts.model = model;
+    if (homeDir) ccOpts.configTemplateDir = homeDir;
+    if (instructions) ccOpts.instructions = instructions;
+    if (manifest.claude?.extraArgs?.length) ccOpts.extraArgs = manifest.claude.extraArgs;
+    const plugins = resolveClaudePluginSpec(manifest.claude?.plugins, profileDir);
+    if (plugins) ccOpts.plugins = plugins;
+    return new ClaudeCodeAdapter(ccOpts);
+  }
+  if (manifest.type === "codex") {
+    const cOpts: CodexAdapterOptions = { name: manifest.name };
+    if (model) cOpts.model = model;
+    if (homeDir) cOpts.homeTemplateDir = homeDir;
+    if (instructions) cOpts.instructions = instructions;
+    if (manifest.codex?.extraArgs?.length) cOpts.extraArgs = manifest.codex.extraArgs;
+    const extensions = resolveCodexExtensionSpec(manifest.codex?.extensions, profileDir);
+    if (extensions) cOpts.extensions = extensions;
+    return new CodexAdapter(cOpts);
+  }
+  const oOpts: OpencodeAdapterOptions = { name: manifest.name };
+  if (model) oOpts.model = model;
+  if (homeDir) oOpts.homeTemplateDir = homeDir;
+  if (instructions) oOpts.instructions = instructions;
+  if (manifest.opencode?.extraArgs?.length) oOpts.extraArgs = manifest.opencode.extraArgs;
+  const spec = resolveOpencodeSpec(manifest.opencode?.spec, profileDir);
+  if (spec) oOpts.spec = spec;
+  return new OpencodeAdapter(oOpts);
 }

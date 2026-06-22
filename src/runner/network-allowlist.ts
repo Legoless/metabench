@@ -2,6 +2,7 @@
 // the concrete egress allowlist handed to the proxy container. Kept side-effect
 // free so the host-selection logic is unit-tested without docker.
 import type { ResolvedNetworkPolicy } from "../benchmarks/manifest.js";
+import { loadUserHarnessSync, type LoadedUserHarness } from "../adapters/user-harness.js";
 
 // Model / auth API hosts the supported harnesses contact. A "model-apis" run
 // allows all of these (cheap superset) so the common path works without
@@ -76,22 +77,37 @@ function hostOf(value: string | undefined): string | undefined {
 // extra union for "model-apis" (covers a custom base-URL host not in the baseline).
 export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string[] {
   const hosts: string[] = [];
-  if (harness.startsWith("claude-code")) {
+  const profile = loadUserHarnessSync(harness);
+  const family = harnessFamily(harness, profile);
+  if (family === "claude-code") {
     hosts.push(hostOf(env.ANTHROPIC_BASE_URL) ?? "api.anthropic.com");
-    if (env.CLAUDE_CODE_OAUTH_TOKEN) hosts.push("platform.claude.com", "claude.ai");
-  } else if (harness.startsWith("codex")) {
+    if (env.CLAUDE_CODE_OAUTH_TOKEN || profile?.manifest.homeDir) hosts.push("platform.claude.com", "claude.ai");
+  } else if (family === "codex") {
     // ChatGPT-plan token routes model calls to chatgpt.com, NOT api.openai.com.
     if (env.CODEX_ACCESS_TOKEN && !env.OPENAI_API_KEY) hosts.push("chatgpt.com", "auth.openai.com");
+    else if (profile?.manifest.homeDir && !env.OPENAI_API_KEY) hosts.push("api.openai.com", "chatgpt.com", "auth.openai.com");
     else hosts.push("api.openai.com");
-  } else if (harness.startsWith("opencode")) {
+  } else if (family === "opencode") {
     for (const [key, host] of Object.entries(OPENCODE_PROVIDER_HOST)) {
       if (env[key]) hosts.push(host);
     }
+    if (profile?.manifest.homeDir && hosts.length === 0) hosts.push(...MODEL_API_HOSTS);
     hosts.push("models.dev");
     const base = hostOf(env.OPENAI_BASE_URL) ?? hostOf(env.ANTHROPIC_BASE_URL);
     if (base) hosts.push(base);
   }
   return hosts;
+}
+
+function harnessFamily(
+  harness: string,
+  profile?: LoadedUserHarness,
+): "claude-code" | "codex" | "opencode" | undefined {
+  if (profile) return profile.manifest.type;
+  if (harness.startsWith("claude-code")) return "claude-code";
+  if (harness.startsWith("codex")) return "codex";
+  if (harness.startsWith("opencode")) return "opencode";
+  return undefined;
 }
 
 // Build the concrete allowlist for a restricted run. "model-apis" is the

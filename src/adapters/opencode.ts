@@ -1,5 +1,5 @@
 import { rmSync } from "node:fs";
-import { appendFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
+import { access, appendFile, cp, mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
@@ -20,6 +20,7 @@ import {
 } from "./opencode-config.js";
 import { ensureHarnessImage, probeVersion } from "./harness-images.js";
 import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
+import { copyProfileTemplateToTemp } from "./user-harness.js";
 import type {
   AdapterRunInput,
   AdapterRunResult,
@@ -38,6 +39,11 @@ export interface OpencodeAdapterOptions {
   model?: string;
   binPath?: string;
   extraArgs?: string[];
+  // Reusable operator-managed opencode home.
+  homeDir?: string;
+  // Stored profile template copied to a temp runtime opencode home before use.
+  homeTemplateDir?: string;
+  instructions?: string;
   name?: string;
   // Arbitrary opencode config + skills/plugins/agent installed into an isolated home.
   spec?: OpencodeSpec;
@@ -112,7 +118,8 @@ export class OpencodeAdapter implements HarnessAdapter {
     // the host (~/.config/opencode, ~/.local/share/opencode) — so the config
     // under test is the harness's. Identity must come from the environment;
     // fail fast if no provider auth is plausibly available.
-    if (!hasOpencodeAuth(process.env, spec)) {
+    const operatorDir = this.opts.homeDir ?? process.env.METABENCH_OPENCODE_HOME;
+    if (!operatorDir && !this.opts.homeTemplateDir && !hasOpencodeAuth(process.env, spec)) {
       throw new Error(
         "[opencode] no provider auth in the environment. The harness config is built from the spec " +
           "and isolated from the host ~/.config/opencode, so auth must be supplied explicitly: set a " +
@@ -121,8 +128,15 @@ export class OpencodeAdapter implements HarnessAdapter {
       );
     }
 
-    const operatorDir = process.env.METABENCH_OPENCODE_HOME;
-    const home = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-opencode-")));
+    const home = this.opts.homeTemplateDir
+      ? await copyProfileTemplateToTemp(this.opts.homeTemplateDir, "metabench-opencode-profile-")
+      : operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-opencode-")));
+    if ((operatorDir || this.opts.homeTemplateDir) && !hasOpencodeAuth(process.env, spec) && !(await hasOpencodeHomeAuth(home))) {
+      throw new Error(
+        "[opencode] no provider auth in the environment or stored harness profile. Set a provider key, " +
+          "define a provider in the profile config, or create the profile from a home that contains auth/provider config.",
+      );
+    }
     this.opencodeHome = home;
     if (!operatorDir) {
       process.once("exit", () => {
@@ -140,9 +154,14 @@ export class OpencodeAdapter implements HarnessAdapter {
     await mkdir(configHome, { recursive: true });
     await mkdir(dataHome, { recursive: true });
 
-    // The arbitrary opencode.json — the "any configuration" surface.
-    const config = { $schema: "https://opencode.ai/config.json", ...(spec?.config ?? {}) };
-    await writeFile(configFile, JSON.stringify(config, null, 2) + "\n", "utf8");
+    // The arbitrary opencode.json — the "any configuration" surface. A copied
+    // profile may already provide it; when the manifest supplies config, layer it
+    // over the copied template instead of replacing provider/auth-bearing config.
+    if (spec?.config || !(await fileExists(configFile))) {
+      const existing = spec?.config ? await readJsonObjectIfExists(configFile) : undefined;
+      const config = { $schema: "https://opencode.ai/config.json", ...(existing ?? {}), ...(spec?.config ?? {}) };
+      await writeFile(configFile, JSON.stringify(config, null, 2) + "\n", "utf8");
+    }
 
     // env that makes opencode use the isolated config/data dirs and our config file.
     this.ocEnv = {
@@ -197,6 +216,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     const model = this.opts.model ?? process.env.METABENCH_OPENCODE_MODEL;
     const agent = this.opts.spec?.agent;
     const dirArg = containerize ? "/workspace" : input.workspaceDir;
+    const prompt = this.opts.instructions ? `${this.opts.instructions}\n\n${input.prompt}` : input.prompt;
     const args = [
       "run",
       "--format", "json",
@@ -205,7 +225,7 @@ export class OpencodeAdapter implements HarnessAdapter {
       "--dir", dirArg,
       ...(this.opts.extraArgs ?? []),
       // `--` so a prompt beginning with `-` is treated as the positional message.
-      "--", input.prompt,
+      "--", prompt,
     ];
 
     const transcriptPath = join(input.env.logDir, "transcript.json");
@@ -328,4 +348,49 @@ export class OpencodeAdapter implements HarnessAdapter {
     }
     return result;
   }
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readJsonObjectIfExists(path: string): Promise<Record<string, unknown> | undefined> {
+  if (!(await fileExists(path))) return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await readFile(path, "utf8"));
+  } catch (e) {
+    throw new Error(`[opencode] invalid copied opencode config ${path}: ${(e as Error).message}`);
+  }
+  if (!isRecord(parsed) || Array.isArray(parsed)) {
+    throw new Error(`[opencode] copied opencode config ${path} must be a JSON object`);
+  }
+  return parsed;
+}
+
+async function hasOpencodeHomeAuth(home: string): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(await readFile(join(home, "opencode.json"), "utf8")) as unknown;
+    if (parsed && typeof parsed === "object" && "provider" in parsed) return true;
+  } catch {
+    /* fall through to known auth-file checks */
+  }
+  for (const file of ["auth.json", join("data", "opencode", "auth.json"), join("data", "auth.json")]) {
+    try {
+      const s = await stat(join(home, file));
+      if (s.isFile()) return true;
+    } catch {
+      /* try the next known auth file */
+    }
+  }
+  return false;
+}
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
 }

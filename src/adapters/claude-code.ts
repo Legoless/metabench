@@ -15,6 +15,7 @@ import {
 import { parseCompletionFromText } from "./completion.js";
 import { ensureHarnessImage, probeVersion } from "./harness-images.js";
 import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
+import { copyProfileTemplateToTemp } from "./user-harness.js";
 import type {
   AdapterRunInput,
   AdapterRunResult,
@@ -31,6 +32,11 @@ export interface ClaudeCodeAdapterOptions {
   model?: string;
   binPath?: string;
   extraArgs?: string[];
+  // Reusable operator-managed CLAUDE_CONFIG_DIR.
+  configDir?: string;
+  // Stored profile template copied to a temp runtime CLAUDE_CONFIG_DIR before use.
+  configTemplateDir?: string;
+  instructions?: string;
   // Overrides the harness name in results (e.g. "claude-code-ruflo"), so a
   // plugin-augmented harness is reported as a distinct harness.
   name?: string;
@@ -102,7 +108,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   // Throws on any setup failure — that aborts the run before any repeat (a
   // harness/config error, not an agent one).
   private ensureSetup(containerize: boolean): Promise<void> {
-    if (!containerize && !hasPluginWork(this.opts.plugins)) return Promise.resolve();
+    if (!containerize && !hasPluginWork(this.opts.plugins) && !this.opts.configDir && !this.opts.configTemplateDir) {
+      return Promise.resolve();
+    }
     if (!this.setupPromise) this.setupPromise = this.doSetup(containerize);
     return this.setupPromise;
   }
@@ -121,7 +129,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // Identity must come from the environment: the isolated config dir never
     // reads ~/.claude, and in containerize mode the container has no host login at
     // all. Fail fast (before any install) if no token is provided.
-    if ((containerize || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env)) {
+    const configuredDir = this.opts.configDir ?? this.opts.configTemplateDir ?? process.env.METABENCH_CLAUDE_CONFIG_DIR;
+    const hasConfigAuth = configuredDir ? await hasClaudeConfigAuth(configuredDir) : false;
+    if ((containerize || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env) && !hasConfigAuth) {
       throw new Error(
         "[claude-code] no Claude auth in the environment. The harness config dir is built from the " +
           "spec and never reads ~/.claude, so authentication must be supplied explicitly: set " +
@@ -130,8 +140,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       );
     }
 
-    const operatorDir = process.env.METABENCH_CLAUDE_CONFIG_DIR;
-    const configDir = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-claude-")));
+    const operatorDir = this.opts.configDir ?? process.env.METABENCH_CLAUDE_CONFIG_DIR;
+    const configDir = this.opts.configTemplateDir
+      ? await copyProfileTemplateToTemp(this.opts.configTemplateDir, "metabench-claude-profile-")
+      : operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-claude-")));
     this.pluginConfigDir = configDir;
     // We created an ephemeral dir for the harness config — best-effort remove it
     // on exit. An operator-supplied dir is left for reuse/inspection.
@@ -241,6 +253,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       ...(model ? ["--model", model] : []),
       ...(this.opts.extraArgs ?? []),
     ];
+    const prompt = this.opts.instructions ? `${this.opts.instructions}\n\n${input.prompt}` : input.prompt;
 
     const transcriptPath = join(input.env.logDir, "transcript.ndjson");
     const stderrPath = join(input.env.logDir, "claude-code.stderr.log");
@@ -287,7 +300,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       ...(configMounts.length ? { configMounts } : {}),
     });
 
-    handle.stdin.write(input.prompt);
+    handle.stdin.write(prompt);
     handle.stdin.end();
 
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
@@ -438,3 +451,14 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null;
 }
 
+async function hasClaudeConfigAuth(configDir: string): Promise<boolean> {
+  for (const file of [".credentials.json", "credentials.json", "auth.json"]) {
+    try {
+      const s = await stat(join(configDir, file));
+      if (s.isFile()) return true;
+    } catch {
+      /* try the next known auth file */
+    }
+  }
+  return false;
+}

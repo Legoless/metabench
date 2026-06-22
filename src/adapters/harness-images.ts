@@ -12,6 +12,7 @@ import {
   type DockerImageIdentity,
 } from "../runner/docker.js";
 import { exec } from "../util/exec.js";
+import { loadUserHarnessSync } from "./user-harness.js";
 
 export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 
@@ -57,10 +58,18 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 
 // Map a harness name (incl. variants like "claude-code-ruflo") to its image key.
 export function harnessImageKey(harness: string): HarnessImageKey {
+  const key = harnessImageKeyMaybe(harness);
+  if (key) return key;
+  throw new Error(`[metabench] no harness image is defined for harness "${harness}"`);
+}
+
+export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefined {
+  const profile = loadUserHarnessSync(harness);
+  if (profile) return profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
   if (harness.startsWith("opencode")) return "opencode";
-  throw new Error(`[metabench] no harness image is defined for harness "${harness}"`);
+  return undefined;
 }
 
 // Build the in-repo image (Docker layer cache makes repeats cheap) or resolve an
@@ -97,12 +106,13 @@ export function parseVersionLine(harness: string, stdout: string): string {
     .split("\n")
     .map((s) => s.trim())
     .filter(Boolean);
-  if (harness.startsWith("opencode")) {
+  const key = harnessImageKeyMaybe(harness);
+  if (key === "opencode") {
     const v = lines.length ? lines[lines.length - 1]! : "";
     return v ? `opencode ${v}` : "opencode (version unknown)";
   }
   const v = lines.length ? lines[0]! : "";
-  if (harness.startsWith("codex")) return v || "codex-cli (version unknown)";
+  if (key === "codex") return v || "codex-cli (version unknown)";
   return v || "claude-code-cli (version unknown)";
 }
 
