@@ -16,8 +16,6 @@ function makeTrack(overrides: Record<string, unknown> = {}): Record<string, unkn
     workspace_template: "workspace",
     agent_must_produce: ["build.sh"],
     test_command: "scripts/test.sh",
-    perf_command: "scripts/perf.sh",
-    reference: { perf_command: "scripts/reference-perf.sh" },
     ...overrides,
   };
 }
@@ -63,11 +61,7 @@ test("minimal manifest with test_command loads and applies defaults", async () =
   const track = loaded.manifest.tracks[0]!;
   assert.equal(track.enabled, true, "track.enabled must default to true");
   assert.equal(track.test_command, "scripts/test.sh");
-  assert.equal(
-    track.reference.perf_cache_ttl_seconds,
-    86400,
-    "reference cache TTL must default to 86400",
-  );
+  assert.deepEqual(track.reference, {}, "reference defaults to an empty object");
 });
 
 test("track with respond_command + judge_command and no test_command loads", async () => {
@@ -108,7 +102,6 @@ test("reference.oracle_command without respond/judge pair rejects", async () => 
         tracks: [
           makeTrack({
             reference: {
-              perf_command: "scripts/reference-perf.sh",
               oracle_command: "scripts/oracle.sh",
             },
           }),

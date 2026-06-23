@@ -69,7 +69,6 @@ interface SummaryJson {
   scored_repeats: number;
   correctness: { all_passed_count: number; pass_rate: { mean: number } };
   run_cost: { exit_reasons: Record<string, number> };
-  performance: { throughput_ratio: { mean: number } };
   execution: { docker_enabled: boolean; isolated: boolean };
 }
 
@@ -192,65 +191,6 @@ test(
 );
 
 test(
-  "e2e: a failing perf stage keeps correctness but is promoted to agent_error",
-  { timeout: 60_000 },
-  async () => {
-    // Sabotage only the AGENT perf command: reference.perf_command keeps the
-    // original script (it is a trusted stage — its failure would abort the run),
-    // while the agent perf stage hits a contract violation. Correctness must
-    // keep its real score; perf scores 0 H/s; exit_reason becomes agent_error.
-    const benchRoot = await mkdtemp(join(tmpdir(), "metabench-e2e-hello-perf-"));
-    const srcBench = join(repoRoot, "benchmarks", "diagnostics", "hello");
-    const dstBench = join(benchRoot, "diagnostics", "hello");
-    await mkdir(dirname(dstBench), { recursive: true });
-    await cp(srcBench, dstBench, { recursive: true });
-
-    const failingPerf = join(dstBench, "perf", "fail-perf.sh");
-    await writeFile(failingPerf, "#!/usr/bin/env bash\nexit 7\n", "utf8");
-    await chmod(failingPerf, 0o755);
-
-    const manifestPath = join(dstBench, "benchmark.json");
-    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
-      tracks: { perf_command: string }[];
-    };
-    manifest.tracks[0]!.perf_command = "perf/fail-perf.sh {{workspace}}";
-    await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
-
-    const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-hello-perffail-"));
-    const res = await runCli([
-      "run",
-      "--harness", "echo",
-      "--benchmark", "diagnostics/hello",
-      "--repeat", "1",
-      "--results-dir", resultsDir,
-      "--benchmarks-dir", benchRoot,
-    ]);
-    assert.equal(
-      res.exitCode,
-      0,
-      `a perf-stage agent failure must not fail the CLI.\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`,
-    );
-
-    const { summary, dir } = await readSummary(resultsDir);
-    assert.equal(summary.scored_repeats, 1);
-    assert.deepEqual(
-      summary.run_cost.exit_reasons,
-      { agent_error: 1 },
-      "a failing perf stage must promote the repeat to agent_error",
-    );
-    assert.equal(
-      summary.correctness.pass_rate.mean,
-      1,
-      "correctness keeps its real score when only perf failed",
-    );
-    assert.equal(summary.performance.throughput_ratio.mean, 0, "perf scores 0 H/s");
-
-    const perfError = await readFile(join(dir, "0", "perf-error.txt"), "utf8");
-    assert.match(perfError, /perf stage failed|exit code 7/);
-  },
-);
-
-test(
   "e2e: matrix run writes chart-ready report data",
   { timeout: 60_000 },
   async () => {
@@ -275,20 +215,19 @@ test(
     const report = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
       schema: string;
       charts: {
-        cost_vs_correctness: { suite: string; task: string; correctness: number; completion: number }[];
+        cost_vs_completion: { suite: string; task: string; completion: number }[];
         cost_vs_score: unknown[];
       };
     };
     assert.equal(report.schema, "metabench/report/v1");
-    assert.equal(report.charts.cost_vs_correctness.length, 1);
-    assert.equal(report.charts.cost_vs_correctness[0]!.suite, "diagnostics");
-    assert.equal(report.charts.cost_vs_correctness[0]!.task, "hello");
-    assert.equal(report.charts.cost_vs_correctness[0]!.correctness, 100);
-    assert.equal(report.charts.cost_vs_correctness[0]!.completion, 100);
+    assert.equal(report.charts.cost_vs_completion.length, 1);
+    assert.equal(report.charts.cost_vs_completion[0]!.suite, "diagnostics");
+    assert.equal(report.charts.cost_vs_completion[0]!.task, "hello");
+    assert.equal(report.charts.cost_vs_completion[0]!.completion, 100);
     assert.deepEqual(report.charts.cost_vs_score, []);
 
     const md = await readFile(join(reportDir, "report.md"), "utf8");
     assert.ok(md.includes("## Chart data"));
-    assert.ok(md.includes("### Cost vs correctness"));
+    assert.ok(md.includes("### Cost vs completion"));
   },
 );

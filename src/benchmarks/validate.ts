@@ -127,9 +127,11 @@ export async function validateBenchmark(
       }
     }
 
-    const referenceDir = join(loaded.dir, "reference", track.id);
-    if (!(await isDir(referenceDir))) {
-      issues.push({ level: "warning", message: `track ${track.id}: reference/${track.id}/ missing — reference perf will fail` });
+    if (track.reference.oracle_command) {
+      const referenceDir = join(loaded.dir, "reference", track.id);
+      if (!(await isDir(referenceDir))) {
+        issues.push({ level: "warning", message: `track ${track.id}: reference/${track.id}/ missing — oracle command may fail` });
+      }
     }
 
     const scriptChecks = await checkTrackScripts(loaded.dir, track);
@@ -395,8 +397,6 @@ function collectTrackScripts(track: Track): string[] {
     track.test_command,
     track.respond_command,
     track.judge_command,
-    track.perf_command,
-    track.reference.perf_command,
     track.reference.oracle_command,
   ]
     .filter((c): c is string => !!c)

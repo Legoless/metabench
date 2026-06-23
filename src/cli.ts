@@ -44,17 +44,11 @@ function entryForSummary(summary: RunSummary, source: string): ReportEntry {
 
 function logSummary(summary: RunSummary): void {
   const c = summary.correctness;
-  const p = summary.performance;
   const rc = summary.run_cost;
   const score = c.score.n > 0 ? ` score=${c.score.mean.toFixed(3)}` : "";
   console.error(
     `  completion:  ${c.completion.mean.toFixed(1)}% correctness=${c.pass_rate.mean.toFixed(3)}${score} ` +
       `(all-passed ${c.all_passed_count}/${summary.repeats})`,
-  );
-  console.error(
-    `  perf:        agent=${p.agent_hashes_per_second.mean.toFixed(1)}±${p.agent_hashes_per_second.stddev.toFixed(1)} H/s ` +
-      `reference=${p.reference_hashes_per_second.mean.toFixed(1)} H/s ` +
-      `ratio=${p.throughput_ratio.mean.toFixed(3)}±${p.throughput_ratio.stddev.toFixed(3)}`,
   );
   console.error(
     `  cost:        $${rc.cost_usd.mean.toFixed(4)}±${rc.cost_usd.stddev.toFixed(4)} ` +
@@ -92,8 +86,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--results-dir <path>", "Results output directory", "results")
     .option("--report-dir <path>", "Output directory for the matrix report (default: <results-dir>/report)")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
-    .option("--rebench-reference", "Force re-measurement of reference perf (ignore cache)")
-    .option("--no-docker", "Run test/perf on the host instead of in per-benchmark Docker containers")
+    .option("--rebench-reference", "Deprecated no-op: reference scoring has been removed")
+    .option("--no-docker", "Run benchmark stages on the host instead of in per-benchmark Docker containers")
     .action(async (opts) => {
       const benchmarksRoot = opts.benchmarksDir
         ? resolve(opts.benchmarksDir)

@@ -18,8 +18,8 @@ export interface DockerRunRequest {
   timeoutMs?: number;
 }
 
-// Memoize built images per process so the toolchain is identical across the
-// agent test/perf and the reference (fairness), and so build time is paid once.
+// Memoize built images per process so the toolchain is identical across grading
+// stages and build time is paid once.
 const builtImages = new Map<string, DockerImageIdentity>();
 
 export async function ensureDockerAvailable(): Promise<void> {

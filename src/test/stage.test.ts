@@ -35,7 +35,6 @@ function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanReques
     extraMounts: [],
     extraRunArgs: [],
     maskDir: MASK_DIR,
-    hostEnv: {},
     ...overrides,
   };
 }
@@ -188,7 +187,7 @@ test("default profile mounts workspace, /_shared, and /benchmark with no mask an
 });
 
 // ---------------------------------------------------------------------------
-// (4) env handling — MiningKit rewrite and host-env forwarding allowlist.
+// (4) env handling — MiningKit rewrite.
 // ---------------------------------------------------------------------------
 
 test("METABENCH_MININGKIT_PATH is mounted readonly at /miningkit and rewritten", () => {
@@ -199,27 +198,6 @@ test("METABENCH_MININGKIT_PATH is mounted readonly at /miningkit and rewritten",
   assert.equal(miningkit.host, "/host/opt/MiningKit");
   assert.equal(miningkit.readonly, true);
   assert.equal(plan.env.METABENCH_MININGKIT_PATH, "/miningkit");
-});
-
-test("forwards METABENCH_PERF_* and METABENCH_RX_JIT from hostEnv, nothing else", () => {
-  const plan = planStage(
-    makeRequest({
-      hostEnv: {
-        METABENCH_PERF_FOO: "7",
-        METABENCH_RX_JIT: "1",
-        PATH: "/usr/bin",
-        HOME: "/Users/someone",
-        METABENCH_SECRET: "nope",
-        METABENCH_PERF_UNSET: undefined,
-      },
-    }),
-  );
-  assert.equal(plan.env.METABENCH_PERF_FOO, "7");
-  assert.equal(plan.env.METABENCH_RX_JIT, "1");
-  assert.ok(!("PATH" in plan.env));
-  assert.ok(!("HOME" in plan.env));
-  assert.ok(!("METABENCH_SECRET" in plan.env));
-  assert.ok(!("METABENCH_PERF_UNSET" in plan.env));
 });
 
 // ---------------------------------------------------------------------------
@@ -277,10 +255,10 @@ test("assertStageExit throws a StageError naming the label on a non-zero exit", 
 
 test("assertStageExit throws on timeout even when exitCode is 0", () => {
   assert.throws(
-    () => assertStageExit("perf", execResult({ exitCode: 0, timedOut: true })),
+    () => assertStageExit("respond", execResult({ exitCode: 0, timedOut: true })),
     (err: unknown) => {
       assert.ok(err instanceof StageError);
-      assert.equal(err.label, "perf");
+      assert.equal(err.label, "respond");
       assert.ok(err.message.includes("timed out"));
       return true;
     },
@@ -356,7 +334,7 @@ test("stageTimeoutMs converts a per-track timeouts_seconds override to milliseco
   const track = { timeouts_seconds: { judge: 5 } } as unknown as Track;
   assert.equal(stageTimeoutMs(track, "judge"), 5000);
   // Other stages keep the framework default.
-  assert.equal(stageTimeoutMs(track, "perf"), STAGE_TIMEOUTS_MS.perf);
+  assert.equal(stageTimeoutMs(track, "respond"), STAGE_TIMEOUTS_MS.respond);
 });
 
 // ---------------------------------------------------------------------------

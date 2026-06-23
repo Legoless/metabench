@@ -3,8 +3,10 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 
 const ReferenceSchema = z.object({
-  perf_command: z.string(),
-  perf_cache_ttl_seconds: z.number().int().positive().default(86400),
+  // Legacy measurement fields are accepted for old manifests but ignored by the
+  // runner.
+  perf_command: z.string().min(1).optional(),
+  perf_cache_ttl_seconds: z.number().int().positive().optional(),
   // OPTIONAL reference-as-oracle: when set, correctness is graded against the
   // reference's output over SEEDED, per-run-random inputs (computed by this
   // command in the reference image at judge time) instead of committed
@@ -91,8 +93,6 @@ const StageTimeoutsSchema = z
     respond: z.number().positive(),
     judge: z.number().positive(),
     oracle: z.number().positive(),
-    perf: z.number().positive(),
-    reference_perf: z.number().positive(),
   })
   .partial();
 
@@ -120,8 +120,9 @@ const TrackSchema = z
     test_command: z.string().min(1).optional(),
     respond_command: z.string().min(1).optional(),
     judge_command: z.string().min(1).optional(),
-    perf_command: z.string().min(1),
-    reference: ReferenceSchema,
+    // Legacy perf_command is accepted for old manifests but ignored.
+    perf_command: z.string().min(1).optional(),
+    reference: ReferenceSchema.default({}),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
     timeouts_seconds: StageTimeoutsSchema.optional(),

@@ -23,7 +23,7 @@
   <div class="wrap hero-inner">
     <span class="kicker">personal benchmark library · ai harnesses · llms</span>
     <h1>A benchmark framework for <em>your own cases</em><span class="sub">because generic LLM benchmarks rarely match your work.</span></h1>
-    <p class="lead">Metabench addresses the objection that benchmarks do not matter because your problems are different. It turns your real tasks into repeatable cases, then scores the harnesses and models you actually use for <b>correctness</b>, <b>performance</b>, and <b>cost</b>.</p>
+    <p class="lead">Metabench addresses the objection that benchmarks do not matter because your problems are different. It turns your real tasks into repeatable cases, then scores the harnesses and models you actually use for <b>completion</b>, optional <b>score</b>, and <b>cost</b>.</p>
     <div class="cta-row">
       <a class="btn btn--primary" href="#benchmarks">How to Setup →</a>
       <a class="btn btn--ghost mono" href="#pipeline">how scoring works</a>
@@ -36,14 +36,14 @@
         <span class="val"><span class="live">●</span> claude-opus-4-8</span>
       </div>
       <div class="gauge" style="--c:var(--correct)">
-        <span class="g-lbl">correctness</span>
+        <span class="g-lbl">completion</span>
         <span class="g-val"><span class="count" data-to="100" data-suffix="%">0%</span></span>
         <span class="g-note">10 / 10 fixtures</span>
       </div>
-      <div class="gauge" style="--c:var(--perf)">
-        <span class="g-lbl">tokens</span>
-        <span class="g-val"><span class="count" data-to="153" data-suffix="k">0k</span></span>
-        <span class="g-note">9.3k in · 143.9k out</span>
+      <div class="gauge" style="--c:var(--score)">
+        <span class="g-lbl">score</span>
+        <span class="g-val"><span class="count" data-to="77.5" data-dec="1">0</span></span>
+        <span class="g-note">only where defined</span>
       </div>
       <div class="gauge" style="--c:var(--cost)">
         <span class="g-lbl">cost</span>
@@ -58,7 +58,7 @@
   <div class="wrap">
     <span class="kicker">the principle</span>
     <p>Benchmark your <em>own setup</em> on the problems you actually run.</p>
-    <p class="tag">Metabench packages your real tasks as repeatable cases, then runs the same case through Codex, Claude Code, opencode, or any configured harness. Add a skill, plugin, model, or config change, run it again, and see whether it improved correctness, performance, or cost on your work.</p>
+    <p class="tag">Metabench packages your real tasks as repeatable cases, then runs the same case through Codex, Claude Code, opencode, or any configured harness. Add a skill, plugin, model, or config change, run it again, and see whether it improved completion, score, or cost on your work.</p>
   </div>
 </section>
 
@@ -118,7 +118,7 @@
 
           <div class="node"><span class="n">5</span><div>
             <h4>Install benchmark code into that container <span class="tag-pill measured">measured</span></h4>
-            <p>The benchmark's build, respond, judge, oracle, and perf scripts are mounted under the shell contract with network disabled.</p>
+            <p>The benchmark's build, respond, judge, and optional oracle scripts are mounted under the shell contract with network disabled.</p>
           </div></div>
           <div class="conn"></div>
 
@@ -136,8 +136,8 @@
       <div class="flowphase">
         <div class="phaselabel"><span class="pno">P3</span><span class="pname">Report</span><span class="pwhen">after the matrix</span></div>
         <div class="node"><span class="n">R</span><div>
-          <h4>Chart cost vs correctness and score <span class="tag-pill">framework</span></h4>
-          <p>The aggregate report keeps cost-vs-correctness points for every summary and cost-vs-score points only where a score exists.</p>
+          <h4>Chart cost vs completion and score <span class="tag-pill">framework</span></h4>
+          <p>The aggregate report keeps cost-vs-completion points for every summary and cost-vs-score points only where a score exists.</p>
           <span class="art">report.json · report.md</span>
         </div></div>
       </div>
@@ -160,19 +160,19 @@
         <span class="ax-no">axis 01</span>
         <h3>Completion</h3>
         <div class="formula">completion <span class="op">=</span> 0-100%</div>
-        <p>Every benchmark reports a completion percentage. Fixture-based tasks also keep pass rate and failure details for correctness audits.</p>
+        <p>Every benchmark reports a completion percentage. Fixture-based tasks can still keep pass rate and failure details as grading evidence.</p>
       </div>
-      <div class="axis reveal" style="--c:var(--perf)">
+      <div class="axis reveal" style="--c:var(--score)">
         <span class="ax-no">axis 02</span>
-        <h3>Performance</h3>
-        <div class="formula">throughput <span class="op">=</span> agent_H/s <span class="op">÷</span> ref_H/s</div>
-        <p>Two ratios against the reference impl: throughput (hashes/sec) and wall-clock. <code>1.0×</code> means parity with the baseline; comparable only within a single run.</p>
+        <h3>Score</h3>
+        <div class="formula">score <span class="op">=</span> deterministic benchmark metric</div>
+        <p>Score is emitted only by benchmarks that define a meaningful deterministic scalar. Parity-only benchmarks can omit it and still report completion.</p>
       </div>
       <div class="axis reveal" style="--c:var(--cost)">
         <span class="ax-no">axis 03</span>
-        <h3>Cost &amp; score</h3>
-        <div class="formula">usd <span class="op">×</span> completion · usd <span class="op">×</span> score</div>
-        <p>Cost is captured from the adapter, then charted against completion/correctness. Score charts are emitted only by deterministic score-bearing benchmarks.</p>
+        <h3>Cost</h3>
+        <div class="formula">cost_usd <span class="op">=</span> tokens × price table</div>
+        <p>Cost is captured from adapter usage and computed independently where pricing is available. It is separate from score, so cheap does not imply correct.</p>
       </div>
     </div>
   </div>
@@ -197,11 +197,9 @@
 <span class="c"># results/&lt;runId&gt;/&lt;suite&gt;/&lt;task&gt;/</span>
 <span class="root">.</span>
 <span class="pipe">├─</span> <span class="f">summary.json</span>          <span class="c">mean ± stddev over repeats</span>
-<span class="pipe">├─</span> <span class="f">perf-reference.json</span>   <span class="c">baseline H/s</span>
 <span class="pipe">└─</span> <span class="root">0/</span>
-<span class="pipe">  ├─</span> <span class="f">result.json</span>        <span class="c">the 3 axes + cost</span>
+<span class="pipe">  ├─</span> <span class="f">result.json</span>        <span class="c">completion, score, cost</span>
 <span class="pipe">  ├─</span> <span class="f">test-result.json</span>   <span class="c">completion, failures, optional score</span>
-<span class="pipe">  ├─</span> <span class="f">perf-result.json</span>   <span class="c">agent H/s</span>
 <span class="pipe">  ├─</span> <span class="f">workspace-diff.json</span> <span class="c">files touched</span>
 <span class="pipe">  └─</span> <span class="f">completion.json</span>    <span class="c">agent's claim</span>
       </div>
@@ -213,11 +211,11 @@
             <span class="badge b-good">real agent run</span>
           </div>
           <div class="stat3">
-            <div class="s"><div class="sl">correctness</div><div class="sv ok">10/10</div></div>
-            <div class="s"><div class="sl">throughput</div><div class="sv neutral">0.97×</div></div>
+            <div class="s"><div class="sl">completion</div><div class="sv ok">100%</div></div>
+            <div class="s"><div class="sl">score</div><div class="sv neutral">77.5</div></div>
             <div class="s"><div class="sl">cost</div><div class="sv neutral">$14.30</div></div>
           </div>
-          <p class="note">A genuine RandomX implementation — passes every fixture and lands at <b>parity</b> with the C++ reference. This is signal.</p>
+          <p class="note">A genuine benchmark run — reaches full completion and reports a deterministic score from the judge. Cost is tracked beside it, not folded into it.</p>
         </div>
 
         <div class="card-run stub reveal">
@@ -226,11 +224,11 @@
             <span class="badge b-stub">pipeline smoke-test</span>
           </div>
           <div class="stat3">
-            <div class="s"><div class="sl">correctness</div><div class="sv warn">0/10</div></div>
-            <div class="s"><div class="sl">throughput</div><div class="sv warn">2515×</div></div>
+            <div class="s"><div class="sl">completion</div><div class="sv warn">0%</div></div>
+            <div class="s"><div class="sl">score</div><div class="sv warn">—</div></div>
             <div class="s"><div class="sl">cost</div><div class="sv neutral">$0.00</div></div>
           </div>
-          <p class="note">A deliberate stub that prints zero-bytes: fails every fixture <b>by design</b>, yet is trivially fast — so its 2515× is meaningless. Not an agent result.</p>
+          <p class="note">A deliberate stub can be cheap and still fail. Rows without a benchmark-defined score stay out of the score chart instead of inventing one.</p>
         </div>
       </div>
     </div>
@@ -242,7 +240,7 @@
     <div class="panel reveal">
       <span class="lbl">read this before trusting a number</span>
       <h3>Score charts are emitted only when a benchmark has a <em>score</em>.</h3>
-      <p>Every row can be plotted by cost against completion/correctness. Deterministic score is optional and benchmark-defined, so rows without a score stay out of the cost-vs-score chart rather than inventing a comparable number.</p>
+      <p>Every row can be plotted by cost against completion. Deterministic score is optional and benchmark-defined, so rows without a score stay out of the cost-vs-score chart rather than inventing a comparable number.</p>
     </div>
   </div>
 </section>
@@ -259,7 +257,7 @@
     <div class="adapters">
       <div class="adapter reveal">
         <div class="an">echo</div>
-        <p>Copies a known-good (or intentionally stubbed) solution into the workspace. Zero cost, no model — it exists to exercise the build → test → perf contract without paying for an agent.</p>
+        <p>Copies a known-good (or intentionally stubbed) solution into the workspace. Zero cost, no model — it exists to exercise the build → judge contract without paying for an agent.</p>
       </div>
       <div class="adapter reveal">
         <div class="an">claude-code</div>

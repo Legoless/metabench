@@ -17,7 +17,6 @@ export interface ReportChartPoint {
   harness: string;
   model: string;
   cost_usd: number;
-  correctness: number;
   completion: number;
   score?: number;
   score_label?: string;
@@ -29,7 +28,7 @@ export interface Report {
   generated_at: string;
   entries: ReportEntry[];
   charts: {
-    cost_vs_correctness: ReportChartPoint[];
+    cost_vs_completion: ReportChartPoint[];
     cost_vs_score: ReportChartPoint[];
   };
 }
@@ -95,7 +94,7 @@ export function buildReport(entries: ReportEntry[]): Report {
     generated_at: new Date().toISOString(),
     entries,
     charts: {
-      cost_vs_correctness: points,
+      cost_vs_completion: points,
       cost_vs_score: points.filter((p) => typeof p.score === "number"),
     },
   };
@@ -124,19 +123,18 @@ export function renderMarkdown(report: Report): string {
     if (warnings.length > 0) {
       md += `> ⚠ **Comparability:** ${warnings.join("; ")}.\n\n`;
     }
-    md += "| Harness · Model | Repeats | Correctness | Throughput ratio | Wallclock ratio | Cost ($) | Wall (s) |\n";
-    md += "|---|---:|---:|---:|---:|---:|---:|\n";
+    md += "| Harness · Model | Repeats | Completion (%) | Score | Cost ($) | Wall (s) |\n";
+    md += "|---|---:|---:|---:|---:|---:|\n";
     const rows = [...list].sort((a, b) => `${a.harness}/${a.model}`.localeCompare(`${b.harness}/${b.model}`));
     for (const e of rows) {
       const s = e.summary;
-      const c = s.correctness.pass_rate;
-      const t = s.performance.throughput_ratio;
-      const w = s.performance.wallclock_ratio;
+      const completion = s.correctness.completion;
+      const score = s.correctness.score;
       // Prefer the independently-computed cost (comparable across harnesses);
       // fall back to the harness-reported figure when no model was priced.
       const cost = preferredCost(s);
       const wall = s.run_cost.wall_clock_seconds;
-      md += `| ${e.harness} · ${e.model} | ${s.repeats} | ${fmt(c)} | ${fmt(t)} | ${fmt(w)} | ${fmt(cost, 4)} | ${fmt(wall, 1)} |\n`;
+      md += `| ${e.harness} · ${e.model} | ${s.repeats} | ${fmt(completion, 1)} | ${fmt(score)} | ${fmt(cost, 4)} | ${fmt(wall, 1)} |\n`;
     }
     md += "\n";
   }
@@ -145,11 +143,11 @@ export function renderMarkdown(report: Report): string {
 
 function renderChartTables(report: Report): string {
   let md = "## Chart data\n\n";
-  md += "### Cost vs correctness\n\n";
-  md += "| Task | Harness · Model | Cost ($) | Correctness (%) | Completion (%) |\n";
-  md += "|---|---|---:|---:|---:|\n";
-  for (const p of report.charts.cost_vs_correctness) {
-    md += `| ${p.suite}/${p.task} | ${p.harness} · ${p.model} | ${p.cost_usd.toFixed(4)} | ${p.correctness.toFixed(1)} | ${p.completion.toFixed(1)} |\n`;
+  md += "### Cost vs completion\n\n";
+  md += "| Task | Harness · Model | Cost ($) | Completion (%) |\n";
+  md += "|---|---|---:|---:|\n";
+  for (const p of report.charts.cost_vs_completion) {
+    md += `| ${p.suite}/${p.task} | ${p.harness} · ${p.model} | ${p.cost_usd.toFixed(4)} | ${p.completion.toFixed(1)} |\n`;
   }
   md += "\n### Cost vs score\n\n";
   if (report.charts.cost_vs_score.length === 0) {
@@ -174,7 +172,6 @@ function chartPoint(e: ReportEntry): ReportChartPoint {
     harness: e.harness,
     model: e.model,
     cost_usd: preferredCost(s).mean,
-    correctness: s.correctness.pass_rate.mean * 100,
     completion: s.correctness.completion.mean,
     ...(typeof score === "number" ? { score } : {}),
     ...(s.correctness.score.n > 0 ? { score_label: s.correctness.score_label ?? "score" } : {}),
@@ -198,9 +195,6 @@ function comparabilityWarnings(list: ReportEntry[]): string[] {
   if (distinct((s) => s.benchmark.content_sha).size > 1) {
     out.push("benchmark content differs (content_sha) — different task versions");
   }
-  if (distinct((s) => s.host.cpu).size > 1) {
-    out.push("different host CPUs — throughput/wall-clock not comparable");
-  }
   if (distinct((s) => [s.execution.docker_enabled, s.execution.isolated]).size > 1) {
     out.push("mixed docker/host or isolation modes");
   }
@@ -209,12 +203,6 @@ function comparabilityWarnings(list: ReportEntry[]): string[] {
   }
   for (const e of list.filter((x) => x.model === "<unknown>")) {
     out.push(`model unknown for ${e.harness} (pin --model / METABENCH_*_MODEL — cost not computed)`);
-  }
-  const noisy = list.filter(
-    (e) => e.summary.performance.agent_unreliable_count > 0 || e.summary.performance.throughput_ratio.cv > 0.15,
-  );
-  for (const e of noisy) {
-    out.push(`noisy perf for ${e.harness} · ${e.model} (high run-to-run variance — pin CPUs / raise METABENCH_PERF_SAMPLES)`);
   }
   return out;
 }

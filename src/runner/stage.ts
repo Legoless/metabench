@@ -11,8 +11,6 @@ export const STAGE_TIMEOUTS_MS = {
   respond: 30 * 60_000,
   oracle: 30 * 60_000,
   judge: 10 * 60_000,
-  perf: 15 * 60_000,
-  reference_perf: 20 * 60_000,
 } as const;
 
 export type StageName = keyof typeof STAGE_TIMEOUTS_MS;
@@ -35,14 +33,13 @@ export const CONTAINER_PATHS = {
 
 // Isolation profile. Defaults reproduce the permissive legacy behavior
 // (workspace + _shared + benchmark all mounted, no masking, network on). The
-// respond/perf steps tighten these so the agent's code runs with NO reference
-// and NO answers; judge/oracle run network-none because they never need egress.
+// respond tightens these so the agent's code runs with NO reference and NO
+// answers; judge/oracle run network-none because they never need egress.
 export interface StageIsolation {
   mountWorkspace?: boolean; // mount the workspace at /workspace (default true)
   mountShared?: boolean;    // mount the suite _shared/ (incl. fixtures) at /_shared (default true)
   maskReference?: boolean;  // overlay an empty dir at /benchmark/reference (default false)
   networkNone?: boolean;    // add --network=none (default false)
-  cpuset?: string;          // --cpuset-cpus pin for perf-stage measurement consistency
 }
 
 export interface StagePlanRequest {
@@ -56,7 +53,6 @@ export interface StagePlanRequest {
   extraMounts: DockerMount[]; // manifest-declared docker.mounts
   extraRunArgs: string[];     // manifest-declared docker.run_args
   maskDir: string;            // host path of an EMPTY dir overlaid on /benchmark/reference
-  hostEnv: Record<string, string | undefined>; // usually process.env; injected for purity
 }
 
 export interface StagePlan {
@@ -125,15 +121,6 @@ export function planStage(req: StagePlanRequest): StagePlan {
     }
   }
 
-  // Forward perf-tuning knobs (METABENCH_PERF_*, METABENCH_RX_JIT) from the host
-  // env into the container. The host path inherits process.env automatically;
-  // `docker run` only sees what we pass via -e.
-  for (const [k, v] of Object.entries(req.hostEnv)) {
-    if (v !== undefined && (k.startsWith("METABENCH_PERF_") || k === "METABENCH_RX_JIT")) {
-      env[k] = v;
-    }
-  }
-
   // Manifest-declared extra mounts (resolve relative host paths against the benchmark dir).
   for (const m of req.extraMounts) {
     mounts.push({
@@ -143,12 +130,10 @@ export function planStage(req: StagePlanRequest): StagePlan {
     });
   }
 
-  // --network=none last so it wins over any manifest run_args. CPU pinning
-  // (perf stages) is appended too, for measurement consistency.
+  // --network=none last so it wins over any manifest run_args.
   const runArgs = [
     ...req.extraRunArgs,
     ...(networkNone ? ["--network=none"] : []),
-    ...(req.isolation.cpuset ? [`--cpuset-cpus=${req.isolation.cpuset}`] : []),
   ];
 
   return { command, mounts, env, runArgs, workdir: CONTAINER_PATHS.benchmark };

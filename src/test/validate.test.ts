@@ -37,8 +37,6 @@ async function writeBenchmarkAt(
   const scripts = [
     "respond.sh",
     "judge.sh",
-    "perf.sh",
-    "reference-perf.sh",
     "oracle.sh",
     "test.sh",
   ];
@@ -55,9 +53,7 @@ async function writeBenchmarkAt(
     agent_must_produce: ["solve.js"],
     respond_command: "scripts/respond.sh {{workspace}}",
     judge_command: "scripts/judge.sh",
-    perf_command: "scripts/perf.sh",
     reference: {
-      perf_command: "scripts/reference-perf.sh",
       oracle_command: "scripts/oracle.sh",
     },
     ...trackOverrides,
@@ -127,7 +123,7 @@ test("deep validation warns on legacy test_command without failing the benchmark
     test_command: "scripts/test.sh",
     respond_command: undefined,
     judge_command: undefined,
-    reference: { perf_command: "scripts/reference-perf.sh" },
+    reference: {},
   });
   const result = await validateBenchmark(manifestPath, { deep: true });
 
@@ -151,7 +147,7 @@ test("CLI validate --deep --audit-out writes warning-only audit reports without 
     test_command: "scripts/test.sh",
     respond_command: undefined,
     judge_command: undefined,
-    reference: { perf_command: "scripts/reference-perf.sh" },
+    reference: {},
   });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-")), "audit.json");
 
@@ -182,7 +178,7 @@ test("CLI validate --deep --audit-out writes warning-only audit reports without 
 test("CLI validate --deep --audit-out exits non-zero on concrete validation errors", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-fail-"));
   await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
-    perf_command: "scripts/missing.sh",
+    judge_command: "scripts/missing.sh",
   });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-fail-")), "audit.json");
 

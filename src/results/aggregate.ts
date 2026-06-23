@@ -2,8 +2,8 @@ import type { RunResult } from "./schema.js";
 
 export interface StatBlock {
   mean: number;
-  // Robust center + spread, alongside mean/stddev: stochastic agents and noisy
-  // perf make the median/MAD more trustworthy than mean/stddev for small N.
+  // Robust center + spread, alongside mean/stddev: stochastic agents make the
+  // median/MAD more trustworthy than mean/stddev for small N.
   median: number;
   stddev: number;
   mad: number; // median absolute deviation
@@ -29,8 +29,8 @@ export interface RunSummary {
   };
   repeats: number;
   // Repeats whose stats are included in the StatBlocks below — infra_error
-  // repeats are orchestrator faults, not agent performance, and are excluded
-  // (they still count in `repeats` and the exit_reasons histogram).
+  // repeats are orchestrator faults and are excluded (they still count in
+  // `repeats` and the exit_reasons histogram).
   scored_repeats: number;
   correctness: {
     pass_rate: StatBlock;
@@ -49,15 +49,6 @@ export interface RunSummary {
     // had a priced model — comparable across harnesses, unlike cost_usd.
     computed_cost_usd: StatBlock;
     exit_reasons: Record<string, number>;
-  };
-  performance: {
-    agent_hashes_per_second: StatBlock;
-    reference_hashes_per_second: StatBlock;
-    throughput_ratio: StatBlock;
-    wallclock_ratio: StatBlock;
-    // Scored repeats whose perf measurement was flagged unreliable (high
-    // run-to-run variance / throttling) — the ratio stats are then suspect.
-    agent_unreliable_count: number;
   };
 }
 
@@ -117,13 +108,6 @@ export function summarize(runs: RunResult[]): RunSummary {
           .filter((v): v is number => typeof v === "number"),
       ),
       exit_reasons: exitReasons,
-    },
-    performance: {
-      agent_hashes_per_second: stats(scored.map((r) => r.performance.agent.hashes_per_second)),
-      reference_hashes_per_second: stats(scored.map((r) => r.performance.reference.hashes_per_second)),
-      throughput_ratio: stats(scored.map((r) => r.performance.throughput_ratio)),
-      wallclock_ratio: stats(scored.map((r) => r.performance.wallclock_ratio)),
-      agent_unreliable_count: scored.filter((r) => r.performance.agent.unreliable === true).length,
     },
   };
 }

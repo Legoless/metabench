@@ -25,16 +25,7 @@ export const TestResultSchema = z.object({
   skipped_reason: z.string().optional(),
 });
 
-export const PerfResultSchema = z.object({
-  hashes_per_second: z.number().nonnegative(),
-  wall_clock_seconds: z.number().nonnegative(),
-  threads: z.number().int().positive().default(1),
-  duration_seconds: z.number().nonnegative().default(0),
-  samples: z.array(z.number()).optional(),
-});
-
 export type TestResultJson = z.infer<typeof TestResultSchema>;
-export type PerfResultJson = z.infer<typeof PerfResultSchema>;
 export type TestFailureJson = z.infer<typeof TestFailureSchema>;
 
 export interface AgentClaimedImplementation {
@@ -185,22 +176,9 @@ export interface RunResult {
     missing_required_files: string[];
     failures: TestFailureJson[];
   };
-  performance: {
-    // hashes_per_second is the MEDIAN across `samples_per_measurement` independent
-    // measurements; `samples` holds each, `cv` the coefficient of variation, and
-    // `unreliable` flags high run-to-run variance (CPU contention / throttling —
-    // common on macOS Docker Desktop — which makes the ratio suspect).
-    agent: PerfResultJson & { cv?: number; unreliable?: boolean };
-    reference: PerfResultJson & { cached: boolean; measured_at: string; cv?: number; unreliable?: boolean };
-    throughput_ratio: number;
-    wallclock_ratio: number;
-    samples_per_measurement: number;
-    cpuset?: string; // --cpuset-cpus the perf stages were pinned to, if any
-  };
   artifacts: {
     transcript?: string;
     test_raw: string;
-    perf_raw: string;
     completion?: string;
   };
   // Present only on degenerate results recorded when a repeat failed with an

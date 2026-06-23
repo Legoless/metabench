@@ -12,10 +12,6 @@ interface RunOverrides {
   tokens_out?: number;
   cost_usd?: number;
   exit_reason?: string;
-  agent_hps?: number;
-  reference_hps?: number;
-  throughput_ratio?: number;
-  wallclock_ratio?: number;
   completion?: number;
   score?: number;
   score_label?: string;
@@ -80,26 +76,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       missing_required_files: [],
       failures: [],
     },
-    performance: {
-      agent: {
-        hashes_per_second: overrides.agent_hps ?? 100,
-        wall_clock_seconds: 5,
-        threads: 1,
-        duration_seconds: 5,
-      },
-      reference: {
-        hashes_per_second: overrides.reference_hps ?? 50,
-        wall_clock_seconds: 5,
-        threads: 1,
-        duration_seconds: 5,
-        cached: true,
-        measured_at: "2026-06-11T00:00:00.000Z",
-      },
-      throughput_ratio: overrides.throughput_ratio ?? 2,
-      wallclock_ratio: overrides.wallclock_ratio ?? 1,
-      samples_per_measurement: 1,
-    },
-    artifacts: { test_raw: "test-result.json", perf_raw: "perf-result.json" },
+    artifacts: { test_raw: "test-result.json" },
   };
 }
 
@@ -107,9 +84,9 @@ test("stats: mean/stddev (Bessel)/min/max/n match hand-computed values", () => {
   // wall_clock series 2, 4, 9: mean = 15/3 = 5; sample variance =
   // ((2-5)^2 + (4-5)^2 + (9-5)^2) / (3-1) = (9 + 1 + 16) / 2 = 13.
   const runs = [
-    makeRun({ repeat_index: 0, wall_clock_seconds: 2, agent_hps: 100 }),
-    makeRun({ repeat_index: 1, wall_clock_seconds: 4, agent_hps: 200 }),
-    makeRun({ repeat_index: 2, wall_clock_seconds: 9, agent_hps: 300 }),
+    makeRun({ repeat_index: 0, wall_clock_seconds: 2 }),
+    makeRun({ repeat_index: 1, wall_clock_seconds: 4 }),
+    makeRun({ repeat_index: 2, wall_clock_seconds: 9 }),
   ];
   const summary = summarize(runs);
 
@@ -123,19 +100,6 @@ test("stats: mean/stddev (Bessel)/min/max/n match hand-computed values", () => {
     cv: Math.sqrt(13) / 5,
     min: 2,
     max: 9,
-    n: 3,
-  });
-
-  // agent hps series 100, 200, 300: mean = 200; sample variance =
-  // (100^2 + 0 + 100^2) / 2 = 10000 => stddev = 100; median 200, MAD 100.
-  assert.deepEqual(summary.performance.agent_hashes_per_second, {
-    mean: 200,
-    median: 200,
-    stddev: 100,
-    mad: 100,
-    cv: 0.5,
-    min: 100,
-    max: 300,
     n: 3,
   });
 });
@@ -173,7 +137,7 @@ test("infra_error repeats are excluded from the scored stat blocks", () => {
   // A perfect agent with one orchestrator-fault repeat must not have its
   // means deflated by the degenerate zeros.
   const runs = [
-    makeRun({ repeat_index: 0, pass_rate: 1, cost_usd: 2, throughput_ratio: 2 }),
+    makeRun({ repeat_index: 0, pass_rate: 1, cost_usd: 2 }),
     makeRun({
       repeat_index: 1,
       exit_reason: "infra_error",
@@ -181,10 +145,8 @@ test("infra_error repeats are excluded from the scored stat blocks", () => {
       fixtures_passed: 0,
       cost_usd: 0,
       wall_clock_seconds: 0,
-      throughput_ratio: 0,
-      agent_hps: 0,
     }),
-    makeRun({ repeat_index: 2, pass_rate: 1, cost_usd: 4, throughput_ratio: 2 }),
+    makeRun({ repeat_index: 2, pass_rate: 1, cost_usd: 4 }),
   ];
   const summary = summarize(runs);
   assert.equal(summary.repeats, 3);
@@ -193,7 +155,6 @@ test("infra_error repeats are excluded from the scored stat blocks", () => {
   assert.equal(summary.correctness.pass_rate.n, 2);
   assert.equal(summary.correctness.all_passed_count, 2);
   assert.equal(summary.run_cost.cost_usd.mean, 3);
-  assert.equal(summary.performance.throughput_ratio.mean, 2);
   // The infra repeat still shows up where it belongs.
   assert.equal(summary.run_cost.exit_reasons.infra_error, 1);
 });

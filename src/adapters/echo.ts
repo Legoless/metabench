@@ -6,8 +6,8 @@ import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "./types.
 /**
  * Stub adapter that copies a known-good solution from the benchmark's
  * reference/<track>/solution/ directory into the agent_must_produce paths.
- * Used to validate the test+perf shell contract without paying for a real
- * agent run.
+ * Used to validate the benchmark shell contract without paying for a real agent
+ * run.
  */
 export class EchoAdapter implements HarnessAdapter {
   readonly name = "echo";

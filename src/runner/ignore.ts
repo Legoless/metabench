@@ -1,8 +1,8 @@
 // Basenames skipped when provisioning a workspace, diffing it, and
-// fingerprinting a reference workspace. Covers VCS metadata plus common
+// fingerprinting benchmark/workspace content. Covers VCS metadata plus common
 // build-artifact / dependency directories across ecosystems, so a benchmark's
 // toolchain output (Rust `target/`, Python `__pycache__`, Ruby `.bundle`, …)
-// never pollutes `workspace-diff.json` or perturbs the reference-perf cache key.
+// never pollutes `workspace-diff.json` or content fingerprints.
 // Matched by path segment (basename), not by full path.
 export const DEFAULT_WORKSPACE_IGNORE: readonly string[] = [
   // VCS

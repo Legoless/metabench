@@ -30,12 +30,9 @@ interface SummaryOpts {
   completion?: StatBlock;
   score?: StatBlock;
   scoreLabel?: string;
-  throughputRatio?: StatBlock;
-  wallclockRatio?: StatBlock;
   costUsd?: StatBlock;
   computedCostUsd?: StatBlock;
   wallClockSeconds?: StatBlock;
-  agentUnreliableCount?: number;
 }
 
 // Fully-typed fixture so this test breaks loudly if RunSummary's shape drifts
@@ -71,13 +68,6 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
       cost_usd: opts.costUsd ?? stat(0.1234, 0, 3),
       computed_cost_usd: opts.computedCostUsd ?? stat(0, 0, 0),
       exit_reasons: { success: 3 },
-    },
-    performance: {
-      agent_hashes_per_second: stat(100, 0, 3),
-      reference_hashes_per_second: stat(50, 0, 3),
-      throughput_ratio: opts.throughputRatio ?? stat(2.08, 0, 3),
-      wallclock_ratio: opts.wallclockRatio ?? stat(1.5, 0, 3),
-      agent_unreliable_count: opts.agentUnreliableCount ?? 0,
     },
   };
 }
@@ -174,20 +164,20 @@ test("loadSummaries skips malformed JSON without throwing", async () => {
 // (e) renderMarkdown: one row per entry, grouped by task; empty report message.
 test("renderMarkdown renders one table row per entry, grouped and sorted", () => {
   const a = entryFor(makeSummary({ model: "m1" }));
-  const b = entryFor(makeSummary({ harness: "zeta", model: "m2", repeats: 2, throughputRatio: stat(0.5, 0, 2) }));
+  const b = entryFor(makeSummary({ harness: "zeta", model: "m2", repeats: 2 }));
   const c = entryFor(makeSummary({ suite: "coingen", task: "cn1", model: "m3" }));
 
   const report = buildReport([b, c, a]); // deliberately unsorted input
   assert.equal(report.schema, "metabench/report/v1");
   assert.equal(report.entries.length, 3);
-  assert.equal(report.charts.cost_vs_correctness.length, 3);
+  assert.equal(report.charts.cost_vs_completion.length, 3);
   assert.equal(report.charts.cost_vs_score.length, 0);
 
   const md = renderMarkdown(report);
   assert.ok(md.includes(`Generated: ${report.generated_at}`));
   assert.ok(md.includes("3 summaries across 2 task(s)."));
   assert.ok(md.includes("## Chart data"));
-  assert.ok(md.includes("### Cost vs correctness"));
+  assert.ok(md.includes("### Cost vs completion"));
   assert.ok(md.includes("### Cost vs score"));
   assert.ok(md.includes("## coingen/cn1"));
   assert.ok(md.includes("## mining/randomx"));
@@ -218,15 +208,14 @@ test("renderMarkdown with no entries renders the no-summaries message", () => {
 test("fmt via renderMarkdown: stddev 0 renders the bare mean with no ±", () => {
   const summary = makeSummary({
     model: "m1",
-    passRate: stat(0.95, 0, 3),
-    throughputRatio: stat(2.08, 0, 3),
-    wallclockRatio: stat(1.5, 0, 3),
+    completion: stat(95, 0, 3),
+    score: stat(77.5, 0, 3),
     costUsd: stat(0.1234, 0, 3),
     wallClockSeconds: stat(12.34, 0, 3),
   });
   const md = renderMarkdown(buildReport([entryFor(summary)]));
   assert.ok(
-    md.includes("| echo · m1 | 3 | 0.950 | 2.080 | 1.500 | 0.1234 | 12.3 |"),
+    md.includes("| echo · m1 | 3 | 95.0 | 77.500 | 0.1234 | 12.3 |"),
     `expected bare-mean row in:\n${md}`,
   );
   assert.ok(!md.includes("±"), "stddev 0 must not render ±");
@@ -235,15 +224,14 @@ test("fmt via renderMarkdown: stddev 0 renders the bare mean with no ±", () => 
 test("fmt via renderMarkdown: nonzero stddev renders mean ± stddev; n=0 renders —; n=1 renders bare mean", () => {
   const summary = makeSummary({
     model: "m1",
-    passRate: { mean: 0, median: 0, stddev: 0, mad: 0, cv: 0, min: 0, max: 0, n: 0 }, // n=0 → em dash
-    throughputRatio: { mean: 2.08, median: 2.08, stddev: 0.5, mad: 0, cv: 0, min: 1.5, max: 2.6, n: 3 }, // ± rendered
-    wallclockRatio: { mean: 1.5, median: 1.5, stddev: 0.7, mad: 0, cv: 0, min: 1.5, max: 1.5, n: 1 }, // n=1 → bare mean
+    completion: { mean: 0, median: 0, stddev: 0, mad: 0, cv: 0, min: 0, max: 0, n: 0 }, // n=0 → em dash
+    score: { mean: 2.08, median: 2.08, stddev: 0.5, mad: 0, cv: 0, min: 1.5, max: 2.6, n: 3 }, // ± rendered
     costUsd: stat(0.1234, 0, 3),
     wallClockSeconds: stat(12.34, 0, 3),
   });
   const md = renderMarkdown(buildReport([entryFor(summary)]));
   assert.ok(
-    md.includes("| echo · m1 | 3 | — | 2.080 ± 0.500 | 1.500 | 0.1234 | 12.3 |"),
+    md.includes("| echo · m1 | 3 | — | 2.080 ± 0.500 | 0.1234 | 12.3 |"),
     `expected n=0/±/n=1 row in:\n${md}`,
   );
 });
@@ -261,23 +249,22 @@ test("buildReport exposes chart points for completion and explicit scores", () =
   });
   const report = buildReport([entryFor(summary, "/tmp/summary.json")]);
 
-  assert.deepEqual(report.charts.cost_vs_correctness, [
+  assert.deepEqual(report.charts.cost_vs_completion, [
     {
       suite: "kingdomslashers",
       task: "pathways",
       harness: "echo",
       model: "m1",
       cost_usd: 0.25,
-      correctness: 82,
       completion: 82,
       score: 77.5,
       score_label: "geometry",
       source: "/tmp/summary.json",
     },
   ]);
-  assert.deepEqual(report.charts.cost_vs_score, report.charts.cost_vs_correctness);
+  assert.deepEqual(report.charts.cost_vs_score, report.charts.cost_vs_completion);
 
   const md = renderMarkdown(report);
-  assert.ok(md.includes("| kingdomslashers/pathways | echo · m1 | 0.2500 | 82.0 | 82.0 |"));
+  assert.ok(md.includes("| kingdomslashers/pathways | echo · m1 | 0.2500 | 82.0 |"));
   assert.ok(md.includes("| kingdomslashers/pathways | echo · m1 | 0.2500 | 77.500 | geometry |"));
 });

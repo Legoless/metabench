@@ -18,8 +18,6 @@ function makeTrack(overrides: Record<string, unknown> = {}): Record<string, unkn
     workspace_template: "workspace",
     agent_must_produce: ["build.sh"],
     test_command: "scripts/test.sh",
-    perf_command: "scripts/perf.sh",
-    reference: { perf_command: "scripts/reference-perf.sh" },
     ...overrides,
   };
 }

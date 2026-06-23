@@ -23,7 +23,6 @@ function roleFor(p: string, isDir: boolean): string | undefined {
     return {
       workspace: "agent input",
       tests: "judge",
-      perf: "perf",
       reference: "held-back answer",
       home: "runtime home",
       ".claude": "resources",

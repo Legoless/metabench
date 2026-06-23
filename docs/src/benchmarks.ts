@@ -37,7 +37,6 @@ interface Track {
   respond_command?: string;
   judge_command?: string;
   test_command?: string;
-  perf_command?: string;
   reference?: unknown;
 }
 interface Manifest {
@@ -110,7 +109,6 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
       t.respond_command && "respond",
       t.judge_command && "judge",
       t.test_command && "test",
-      t.perf_command && "perf",
     ]
       .filter(Boolean)
       .join(" → ");
@@ -172,14 +170,14 @@ export const BENCH_CARDS: BenchCard[] = [
     key: "mining/randomx",
     name: "mining/randomx",
     featured: true,
-    desc: "RandomX — Monero's CPU proof-of-work. The agent implements the full VM (256 MiB Argon2d cache, AES generators, eight 256-instruction programs, IEEE-754 float ops) and is checked byte-for-byte against the canonical test vectors; throughput is timed against a reference.",
+    desc: "RandomX — Monero's CPU proof-of-work. The agent implements the full VM (256 MiB Argon2d cache, AES generators, eight 256-instruction programs, IEEE-754 float ops) and is checked byte-for-byte against canonical oracle outputs.",
     tags: [{ label: "swift", kind: "lang" }, { label: "parity vs MiningKit · tevador C++" }],
   },
   {
     key: "mining/randomx-open",
     name: "mining/randomx-open",
-    desc: "The same RandomX algorithm, open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). A real claude-opus run scored 10/10 at 0.97× the C++ reference.",
-    tags: [{ label: "polyglot", kind: "lang" }, { label: "10/10 · 0.97×" }],
+    desc: "The same RandomX algorithm, open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). Completion comes from byte-for-byte oracle grading.",
+    tags: [{ label: "polyglot", kind: "lang" }, { label: "completion · oracle graded" }],
   },
   {
     key: "examples",
@@ -194,7 +192,7 @@ export const BENCH_CARDS: BenchCard[] = [
   {
     key: "coingen",
     name: "coingen/cn0 · coingen/cn1",
-    desc: "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against the canonical Monero CryptoNight (cn/0 + cn/1); throughput is timed against that soft-AES C++ reference.",
+    desc: "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against the canonical Monero CryptoNight oracle (cn/0 + cn/1).",
     tags: [{ label: "swift", kind: "lang" }, { label: "parity vs Monero cn/0 · cn/1" }],
   },
   {
@@ -217,13 +215,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     title: M(randomxManifest).title,
     chips: [["lang", "swift"], ["", "docker · isolated"], ["", "sample"]],
     summary:
-      "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against the canonical tevador test vectors. Throughput is timed against the C++ reference. Floating-point divergence anywhere in the VM produces a wrong digest, so there is no partial credit.",
+      "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against canonical oracle outputs. Floating-point divergence anywhere in the VM produces a wrong digest, so completion drops instead of receiving partial credit.",
     run: "# 1 · build Metabench once\nnpm install\nnpm run build\n\n# 2 · free smoke test — echo harness copies a known-good solution, no model\n./bin/metabench run --harness echo --benchmark mining/randomx\n\n# 3 · score a real agent (claude-code harness)\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
     facts: [
       ...factsFromManifest(randomxManifest, randomxDockerfile),
       ["reference", "MiningKit Swift · rx/0 light — Swift-vs-Swift baseline"],
-      ["correctness", "byte-for-byte vs _shared/parity-fixtures.json"],
-      ["last real run", "10/10 correct · claude-opus-4-8 · perf re-baselining vs MiningKit"],
+      ["completion", "byte-for-byte vs oracle outputs"],
+      ["last real run", "100% completion · claude-opus-4-8"],
     ],
     vectors: randomxVectors(),
     filesKey: "mining/randomx",
@@ -233,9 +231,9 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
   "mining/randomx-open": {
     slug: "mining / randomx-open",
     title: M(randomxOpenManifest).title,
-    chips: [["lang", "polyglot"], ["", "docker · isolated"], ["", "10/10 · 0.97×"]],
+    chips: [["lang", "polyglot"], ["", "docker · isolated"], ["", "oracle graded"]],
     summary:
-      "The same RandomX algorithm as the Swift sample, but an open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). Same byte-for-byte parity check, same isolated respond → judge model. A real claude-opus run scored 10/10 at 0.97× the C++ reference.",
+      "The same RandomX algorithm as the Swift sample, but an open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). Same byte-for-byte parity check, same isolated respond → judge model, and the report records completion plus cost.",
     run: "npm install && npm run build\n./bin/metabench run --harness echo --benchmark mining/randomx-open",
     facts: factsFromManifest(randomxOpenManifest, randomxOpenDockerfile),
     filesKey: "mining/randomx-open",
@@ -259,7 +257,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     title: "CryptoNight v0 / v1 — Swift",
     chips: [["lang", "swift"], ["", "docker · isolated"], ["", "parity vs Monero"]],
     summary:
-      "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against the canonical Monero CryptoNight (cn/0 + cn/1); throughput is timed against a soft-AES C++ reference. The files below are the cn/1 variant.",
+      "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against the canonical Monero CryptoNight oracle (cn/0 + cn/1). The files below are the cn/1 variant.",
     run: "npm install && npm run build\n./bin/metabench run --harness echo --benchmark coingen/cn1",
     facts: factsFromManifest(cnManifest, cnDockerfile),
     filesKey: "coingen/cn1",
@@ -278,7 +276,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       ["input fixtures", "5 map PNGs · levels.json metadata"],
       ["grading fixtures", "reference/pathways/expected-paths.json · solution/paths.json"],
       ["human path points", "73 · 71/71 · 51/58 · 40/58 · 43/44"],
-      ["correctness", "sampled polyline distance vs human-approved paths"],
+      ["completion", "sampled polyline distance vs human-approved paths"],
       ["scoring", "100 points per level · 500 total"],
     ],
     filesKey: "kingdomslashers/pathways",
