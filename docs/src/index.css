@@ -59,27 +59,6 @@
 
   .mono{font-family:var(--mono)}
 
-  /* ---------------- header ---------------- */
-  header{
-    position:sticky;top:0;z-index:100;
-    backdrop-filter:blur(14px);
-    background:linear-gradient(180deg,rgba(10,11,13,.92),rgba(10,11,13,.55));
-    border-bottom:1px solid var(--line);
-  }
-  .bar{display:flex;align-items:center;justify-content:space-between;height:62px}
-  .brand{display:flex;align-items:baseline;gap:.55rem;font-family:var(--mono);font-weight:600;letter-spacing:-.01em}
-  .brand .dot{width:9px;height:9px;border-radius:50%;background:var(--signal);box-shadow:0 0 12px var(--signal);align-self:center;animation:pulse 2.4s ease-in-out infinite}
-  .brand b{font-weight:600;font-size:1.02rem}
-  .brand span{color:var(--mute);font-size:.74rem;font-weight:400}
-  .nav{display:flex;gap:26px;font-family:var(--mono);font-size:.78rem;color:var(--bone-dim)}
-  .nav a{position:relative;transition:color .2s}
-  .nav a:hover{color:var(--signal)}
-  .nav a::after{content:"";position:absolute;left:0;bottom:-6px;height:1px;width:0;background:var(--signal);transition:width .25s}
-  .nav a:hover::after{width:100%}
-  @media(max-width:680px){.nav{display:none}}
-
-  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
-
   /* ---------------- hero ---------------- */
   .hero{position:relative;padding:clamp(70px,13vh,150px) 0 90px;overflow:hidden}
   .hero-grid{
@@ -319,6 +298,8 @@
   .hintro{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:22px 24px;margin:-24px 0 28px}
   .hintro p{color:var(--bone-dim);font-weight:300;font-size:1rem;max-width:82ch}
   .hintro code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.08em .38em;border-radius:3px;white-space:nowrap}
+  .hquick{display:grid;gap:8px;margin:18px 0 16px;max-width:86ch}
+  .hquick code{display:block;background:var(--ink);border:1px solid var(--line);padding:10px 12px;color:var(--bone);white-space:normal;word-break:break-word}
   .harness-list{gap:14px}
   .harness-card{grid-template-columns:minmax(0,1fr) minmax(220px,auto)}
   .harness-card .bname{color:var(--signal)}

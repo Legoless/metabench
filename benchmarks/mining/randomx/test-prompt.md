@@ -224,5 +224,4 @@ These wrappers now execute **inside a Linux container** (`swift:6.1-jammy`): `sw
 ## Verifying the harness end-to-end
 
 1. `./bin/metabench.js validate mining/randomx` → `[OK]` (workspace, scripts, fixtures, reference all present).
-2. `./bin/metabench.js run --harness echo --benchmark mining/randomx --repeat 1` copies the **echo stub** (`reference/swift/solution/…`, a self-contained double-SHA256 that is *not* RandomX) into the workspace and runs the full pipeline. Expect a well-formed result with `passed: 0, failed: 10` (the stub is intentionally wrong) and a non-zero `hashes_per_second` — this proves the build → test → perf → report loop works without paying for an agent.
-3. A real `--harness claude-code` run is the actual benchmark; a correct solver yields `passed == total`.
+2. `./bin/metabench.js run --harness claude-code --benchmark mining/randomx --repeat 1` runs the actual benchmark through a real harness. A correct solver yields `passed == total`; an incorrect solver still writes a well-formed result with explicit failures.

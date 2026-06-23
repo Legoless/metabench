@@ -1,18 +1,3 @@
-<header>
-  <div class="wrap bar">
-    <a class="brand" href="#top"><span class="dot"></span><b>Metabench</b><span>v0.1.0</span></a>
-    <nav class="nav">
-      <a href="#principle">principle</a>
-      <a href="#pipeline">pipeline</a>
-      <a href="#axes">axes</a>
-      <a href="#output">output</a>
-      <a href="#adapters">adapters</a>
-      <a href="#harnesses">harnesses</a>
-      <a href="#benchmarks">benchmarks</a>
-    </nav>
-  </div>
-</header>
-
 <a id="top"></a>
 <section class="hero">
   <div class="hero-grid"></div>
@@ -130,17 +115,17 @@
         <div class="formula">completion <span class="op">=</span> 0-100%</div>
         <p>Every benchmark reports a completion percentage. Fixture-based tasks can still keep pass rate and failure details as grading evidence.</p>
       </div>
-      <div class="axis reveal" style="--c:var(--score)">
-        <span class="ax-no">axis 02</span>
-        <h3>Score</h3>
-        <div class="formula">score <span class="op">=</span> deterministic benchmark metric</div>
-        <p>Score is emitted only by benchmarks that define a meaningful deterministic scalar. Parity-only benchmarks can omit it and still report completion.</p>
-      </div>
       <div class="axis reveal" style="--c:var(--cost)">
-        <span class="ax-no">axis 03</span>
+        <span class="ax-no">axis 02</span>
         <h3>Cost</h3>
         <div class="formula">cost_usd <span class="op">=</span> tokens × price table</div>
         <p>Cost is captured from adapter usage and computed independently where pricing is available. It is separate from score, so cheap does not imply correct.</p>
+      </div>
+      <div class="axis reveal" style="--c:var(--score)">
+        <span class="ax-no">axis 03</span>
+        <h3>Score</h3>
+        <div class="formula">score <span class="op">=</span> deterministic benchmark metric</div>
+        <p>Score is emitted only by benchmarks that define a meaningful deterministic scalar. Parity-only benchmarks can omit it and still report completion.</p>
       </div>
     </div>
   </div>
@@ -180,20 +165,16 @@
     </div>
     <div class="adapters">
       <div class="adapter reveal">
-        <div class="an">echo</div>
-        <p>Copies a known-good (or intentionally stubbed) solution into the workspace. Zero cost, no model — it exists to exercise the build → judge contract without paying for an agent.</p>
-      </div>
-      <div class="adapter reveal">
         <div class="an">claude-code</div>
-        <p>Invokes <code class="mono" style="color:var(--signal)">claude -p --output-format stream-json</code>, then parses the NDJSON stream for tokens, dollars, model ID, transcript, and the completion contract. The real thing.</p>
+        <p>Run Claude Code as a benchmark harness. Metabench gives it the task, captures the files it produces, and compares the result against the same benchmark used for every other harness.</p>
       </div>
       <div class="adapter reveal">
         <div class="an">codex</div>
-        <p>Runs <code class="mono" style="color:var(--signal)">codex exec</code> in an isolated harness home, records the model output and usage, then lets the benchmark judge the files it produced.</p>
+        <p>Run Codex as a benchmark harness. Use it to test your normal Codex setup on repeatable cases and see completion, optional score, and cost beside the other agents.</p>
       </div>
       <div class="adapter reveal">
         <div class="an">opencode</div>
-        <p>Runs <code class="mono" style="color:var(--signal)">opencode run</code> with a pinned provider/model config, so the same personal benchmark can compare OpenAI, Anthropic, OpenRouter, and other model routes.</p>
+        <p>Run opencode as a benchmark harness. It is useful for comparing provider and model routes while keeping the benchmark, output format, and report consistent.</p>
       </div>
     </div>
   </div>

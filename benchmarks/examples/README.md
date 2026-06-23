@@ -24,10 +24,10 @@ independent of the solution language, so each image also carries `python3`.
 ## Run
 
 ```sh
-# echo copies the reference solution -> expect 10/10 and ratio ~1.0x
-./bin/metabench.js run --harness echo --benchmark examples/sha256-python
+# run one language template with a real agent harness
+./bin/metabench.js run --harness codex --benchmark examples/sha256-python
 
-# a real agent run
+# compare another harness on a sibling template
 ./bin/metabench.js run --harness claude-code --benchmark examples/sha256-node --model sonnet
 ```
 
@@ -37,8 +37,8 @@ independent of the solution language, so each image also carries `python3`.
 - `benchmark.json` — manifest with a `docker` block (`enabled: true`).
 - `prompt.md` — the task handed to the agent.
 - `workspace/<track>/build.sh` — stub the agent replaces (must emit an executable `solve`).
-- `reference/<track>/solution/build.sh` — self-contained reference; both the perf
-  baseline and `echo`'s known-good copy.
+- `reference/<track>/solution/build.sh` — self-contained reference for the perf
+  baseline.
 - `tests/respond.sh` — isolated step: builds the agent's `solve` and runs it over
   the inputs-only fixtures (`$METABENCH_INPUTS`), writing raw outputs.
 - `tests/judge.sh` — trusted step: compares those outputs against `expected_hex`.

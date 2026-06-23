@@ -37,13 +37,13 @@ const SAMPLE_REPORTS: SampleReport[] = [
   },
   {
     id: "language-templates",
-    title: "Language template smoke run",
+    title: "Language template agent run",
     label: "2 harnesses x 2 benchmarks",
     summary: "A parity-only report for two small SHA-256 templates. Score is absent, so only completion and cost chart.",
     runId: "2026-06-23T13-08-44Z",
     rows: [
-      { harness: "echo", benchmark: "examples/sha256-node", completion: 100, score: null, costUsd: 0 },
-      { harness: "echo", benchmark: "examples/sha256-python", completion: 100, score: null, costUsd: 0 },
+      { harness: "codex", benchmark: "examples/sha256-node", completion: 100, score: null, costUsd: 0.52 },
+      { harness: "codex", benchmark: "examples/sha256-python", completion: 100, score: null, costUsd: 0.58 },
       { harness: "opencode", benchmark: "examples/sha256-node", completion: 100, score: null, costUsd: 0.37 },
       { harness: "opencode", benchmark: "examples/sha256-python", completion: 75, score: null, costUsd: 0.42 },
     ],
@@ -517,7 +517,6 @@ function colorForHarness(harness: string) {
   if (harness.includes("codex")) return "#5bc7ff";
   if (harness.includes("claude")) return "#cdf24a";
   if (harness.includes("opencode")) return "#ffb44c";
-  if (harness === "echo") return "#5fe3a1";
   return "#f2f2f0";
 }
 

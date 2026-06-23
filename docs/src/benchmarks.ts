@@ -216,7 +216,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "swift"], ["", "docker · isolated"], ["", "sample"]],
     summary:
       "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against canonical oracle outputs. Floating-point divergence anywhere in the VM produces a wrong digest, so completion drops instead of receiving partial credit.",
-    run: "# 1 · build Metabench once\nnpm install\nnpm run build\n\n# 2 · free smoke test — echo harness copies a known-good solution, no model\n./bin/metabench run --harness echo --benchmark mining/randomx\n\n# 3 · score a real agent (claude-code harness)\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
+    run: "# 1 · build Metabench once\nnpm install\nnpm run build\n\n# 2 · score a real agent\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
     facts: [
       ...factsFromManifest(randomxManifest, randomxDockerfile),
       ["reference", "MiningKit Swift · rx/0 light — Swift-vs-Swift baseline"],
@@ -234,7 +234,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "polyglot"], ["", "docker · isolated"], ["", "oracle graded"]],
     summary:
       "The same RandomX algorithm as the Swift sample, but an open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). Same byte-for-byte parity check, same isolated respond → judge model, and the report records completion plus cost.",
-    run: "npm install && npm run build\n./bin/metabench run --harness echo --benchmark mining/randomx-open",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark mining/randomx-open",
     facts: factsFromManifest(randomxOpenManifest, randomxOpenDockerfile),
     filesKey: "mining/randomx-open",
     files: filesFor("mining/randomx-open"),
@@ -246,7 +246,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "node"], ["lang", "ruby"], ["lang", "python"]],
     summary:
       "A minimal iterated SHA-256 kernel, one task per pinned image — the copy-paste templates for bringing a new language toolchain in via Docker. The agent's build.sh just emits an executable solve (a shebang wrapper for interpreted languages), the same build.sh → solve contract the Swift and C++ benchmarks use. The files below are the node variant.",
-    run: "npm install && npm run build\n# one task per language image — swap the slug:\n./bin/metabench run --harness echo --benchmark examples/sha256-node\n./bin/metabench run --harness echo --benchmark examples/sha256-ruby\n./bin/metabench run --harness echo --benchmark examples/sha256-python",
+    run: "npm install && npm run build\n# one task per language image — swap the slug:\n./bin/metabench run --harness codex --benchmark examples/sha256-node\n./bin/metabench run --harness opencode --benchmark examples/sha256-ruby\n./bin/metabench run --harness codex --benchmark examples/sha256-python",
     facts: [["images", exampleImages], ...factsFromManifest(sha256Manifest, sha256NodeDockerfile)],
     filesKey: "examples/sha256-node",
     files: filesFor("examples/sha256-node"),
@@ -258,7 +258,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "swift"], ["", "docker · isolated"], ["", "parity vs Monero"]],
     summary:
       "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against the canonical Monero CryptoNight oracle (cn/0 + cn/1). The files below are the cn/1 variant.",
-    run: "npm install && npm run build\n./bin/metabench run --harness echo --benchmark coingen/cn1",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark coingen/cn1",
     facts: factsFromManifest(cnManifest, cnDockerfile),
     filesKey: "coingen/cn1",
     files: filesFor("coingen/cn1"),
@@ -288,7 +288,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     title: M(helloManifest).title,
     chips: [["host", "host-only"]],
     summary: "The trivial host-path smoke test — write a file, verify it. Proves the pipeline end to end without Docker.",
-    run: "npm install && npm run build\n./bin/metabench run --harness echo --benchmark diagnostics/hello --no-docker",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark diagnostics/hello --no-docker",
     facts: factsFromManifest(helloManifest),
     filesKey: "diagnostics/hello",
     files: filesFor("diagnostics/hello"),

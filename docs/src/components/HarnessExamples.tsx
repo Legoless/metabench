@@ -11,9 +11,9 @@ export function HarnessExamples() {
       <div className="wrap">
         <div className="sec-head">
           <div>
-            <span className="kicker">user-defined harness profiles</span>
+            <span className="kicker">local harness profiles</span>
             <h2 style={{ marginTop: 14 }}>
-              The <em>harness configs</em>
+              Create your own harness from your <em>local setup</em>
             </h2>
           </div>
           <div className="sec-no">05</div>
@@ -21,9 +21,18 @@ export function HarnessExamples() {
 
         <div className="hintro reveal">
           <p>
-            A harness config is a directory bundle under <code>~/.metabench/harnesses/&lt;name&gt;</code> or{" "}
-            <code>$METABENCH_HOME/harnesses/&lt;name&gt;</code>: <code>harness.json</code> plus the config,
-            instruction, skill, plugin, or home files it references.
+            If Codex, Claude Code, or opencode already works on your machine, Metabench can copy the portable
+            settings into a named harness profile. That profile becomes another <code>--harness</code> value, so your
+            everyday agent setup can run against the same benchmark matrix.
+          </p>
+          <div className="hquick" aria-label="local harness creation commands">
+            <code>./bin/metabench.js harness --create codex-local --from-local ~/.codex</code>
+            <code>./bin/metabench.js harness --create --from-local</code>
+          </div>
+          <p>
+            Profiles live under <code>~/.metabench/harnesses/&lt;name&gt;</code> or{" "}
+            <code>$METABENCH_HOME/harnesses/&lt;name&gt;</code>. The auto-detect form creates profiles for local{" "}
+            <code>.claude</code>, <code>.codex</code>, and opencode configs it finds.
           </p>
         </div>
 

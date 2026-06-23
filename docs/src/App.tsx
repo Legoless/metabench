@@ -5,9 +5,9 @@ import { HarnessExamples } from "./components/HarnessExamples";
 import { SampleReports } from "./components/SampleReports";
 import { useRevealAndCount } from "./hooks/useRevealAndCount";
 
-// The header → adapters sections and the footer are the original hand-tuned
-// design, injected verbatim so there is zero visual drift. Harness examples and
-// benchmarks are React because they are the live, data-driven sections.
+// The hero → adapters sections and the footer are the original hand-tuned
+// design, injected verbatim. Harness examples and benchmarks are React because
+// they are the live, data-driven sections.
 export default function App() {
   useRevealAndCount();
   return (

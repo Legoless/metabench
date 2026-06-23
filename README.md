@@ -23,10 +23,10 @@ npm run build
 ./bin/metabench.js list
 ./bin/metabench.js validate
 ./bin/metabench.js validate coingen/cn1
-./bin/metabench.js run --harness echo --benchmark diagnostics/hello
+./bin/metabench.js run --harness codex --benchmark diagnostics/hello --no-docker
 ./bin/metabench.js run --harness claude-code --benchmark coingen/cn1 \
   --model sonnet --repeat 3
-./bin/metabench.js run --all --harness echo \
+./bin/metabench.js run --all --harness codex \
   --repeat 1 --report-dir results/report
 ./bin/metabench.js report results/
 ./bin/metabench.js harness --create codex-local --type codex --from-local ~/.codex
