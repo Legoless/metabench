@@ -6,6 +6,8 @@ export interface BrowserFile {
   path: string;
   content: string | null;
   held?: boolean;
+  mediaType?: string;
+  previewUrl?: string;
 }
 
 interface Row {
@@ -63,7 +65,7 @@ function buildRows(files: BrowserFile[]): Row[] {
       name: segs[segs.length - 1],
       depth: segs.length - 1,
       path: f.path,
-      viewable: f.content != null,
+      viewable: canPreview(f),
       held: f.held,
       role: roleFor(f.path, false),
     });
@@ -71,7 +73,16 @@ function buildRows(files: BrowserFile[]): Row[] {
   return rows;
 }
 
+function isImage(f: BrowserFile): boolean {
+  return f.mediaType?.startsWith("image/") === true && Boolean(f.previewUrl);
+}
+
+function canPreview(f: BrowserFile): boolean {
+  return f.content != null || isImage(f);
+}
+
 function langOf(p: string): string {
+  if (/\.(png|jpe?g|webp|gif)$/i.test(p)) return "image";
   if (p.endsWith(".md")) return "markdown";
   if (p.endsWith(".json") || p.endsWith(".resolved")) return "json";
   if (p.endsWith(".sh")) return "shell";
@@ -88,6 +99,7 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
     files.find((f) => f.path === "harness.json")?.path ??
     files.find((f) => f.path === "benchmark.json")?.path ??
     files.find((f) => f.content != null)?.path ??
+    files.find((f) => isImage(f))?.path ??
     files[0]?.path;
   const [selected, setSelected] = useState<string | undefined>(defaultPath);
 
@@ -157,11 +169,17 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
                 </button>
               )}
             </div>
-            {current.content == null ? (
+            {isImage(current) ? (
+              <div className="fimage">
+                <img src={current.previewUrl} alt={current.path} />
+              </div>
+            ) : current.content == null ? (
               <div className="fnote">
                 {current.held
                   ? "🔒 held-back answer — the reference is never given to the agent. Listed here for structure only."
-                  : "binary or large file — not shown."}
+                  : current.mediaType?.startsWith("image/")
+                    ? "image file is too large to inline."
+                    : "binary or large file — not shown."}
               </div>
             ) : current.path.endsWith(".md") ? (
               <div className="md fmd">

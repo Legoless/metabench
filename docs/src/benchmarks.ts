@@ -55,6 +55,8 @@ export interface BenchFile {
   path: string;
   content: string | null;
   held?: boolean;
+  mediaType?: string;
+  previewUrl?: string;
 }
 export interface Vector {
   key: string;

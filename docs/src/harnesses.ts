@@ -9,6 +9,8 @@ interface HarnessFile {
   path: string;
   content: string | null;
   held?: boolean;
+  mediaType?: string;
+  previewUrl?: string;
 }
 
 export interface HarnessExample {
