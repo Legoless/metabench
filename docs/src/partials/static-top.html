@@ -76,94 +76,56 @@
 
       <!-- PHASE 1 -->
       <div class="flowphase">
-        <div class="phaselabel"><span class="pno">P1</span><span class="pname">Setup</span><span class="pwhen">once per run</span></div>
-        <div class="node"><span class="n">1</span><div>
-          <h4>Generate run ID + result dir <span class="tag-pill">framework</span></h4>
-          <p>Stamps the run <code>20260531·c692dc</code> and creates <code>results/&lt;id&gt;/&lt;suite&gt;/&lt;task&gt;/</code>.</p>
-        </div></div>
-        <div class="conn"></div>
-        <div class="node"><span class="n">2</span><div>
-          <h4>Build Docker image <span class="tag-pill">framework</span></h4>
-          <p>Per-task Linux image, built once &amp; memoized. <code>--no-docker</code> runs on the host.</p>
-        </div></div>
-        <div class="conn"></div>
-        <div class="node"><span class="n">3</span><div>
-          <h4>Measure reference baseline <span class="tag-pill measured">measured</span></h4>
-          <p>Run (or cache-read) the reference impl's throughput — the H/s every repeat is rated against.</p>
-          <span class="art">perf-reference.json</span>
+        <div class="phaselabel"><span class="pno">P1</span><span class="pname">Matrix</span><span class="pwhen">once per command</span></div>
+        <div class="node"><span class="n">×</span><div>
+          <h4>Expand configured harnesses × benchmarks <span class="tag-pill">framework</span></h4>
+          <p><code>--all</code> turns omitted harnesses and benchmarks into the full configured matrix, then allocates a shared report directory.</p>
         </div></div>
       </div>
 
       <div class="conn"></div>
 
-      <!-- PHASE 2 — the repeat loop -->
+      <!-- PHASE 2 — the matrix loop -->
       <div class="flowphase">
-        <div class="phaselabel"><span class="pno">P2</span><span class="pname">Execute &amp; measure</span><span class="pwhen">per repeat</span></div>
+        <div class="phaselabel"><span class="pno">P2</span><span class="pname">Execute</span><span class="pwhen">per harness × benchmark</span></div>
         <div class="loop">
-          <span class="looptag">repeat ×N</span>
+          <span class="looptag">each configured pair</span>
 
-          <div class="node"><span class="n">4</span><div>
-            <h4>Provision throwaway workspace <span class="tag-pill">framework</span></h4>
-            <p>Copy the scaffold into a fresh tempdir; snapshot a sha256 of every file.</p>
+          <div class="node"><span class="n">1</span><div>
+            <h4>Build the Docker image <span class="tag-pill">framework</span></h4>
+            <p>Every benchmark defaults to its <code>Dockerfile</code>. Only <code>--no-docker</code> or <code>docker.enabled=false</code> opts out.</p>
           </div></div>
           <div class="conn"></div>
 
-          <div class="node node--agent"><span class="agent-tab">model</span><span class="n">5</span><div>
-            <h4>Run the harness adapter <span class="agent-pill">agent writes here</span></h4>
-            <p>The <em>only</em> stage a model touches. Returns cost, tokens &amp; a completion contract — never a score.</p>
+          <div class="node"><span class="n">2</span><div>
+            <h4>Create harness container + install harness <span class="tag-pill">framework</span></h4>
+            <p>The harness home is built from the run spec, including CLI, plugins, skills, MCP, and auth env. Host config is not copied in.</p>
+          </div></div>
+          <div class="conn"></div>
+
+          <div class="node node--agent"><span class="agent-tab">model</span><span class="n">3</span><div>
+            <h4>Run harness inside Docker <span class="agent-pill">agent writes here</span></h4>
+            <p>The model sees the workspace boundary, writes the generated output, and reports wall-clock, tokens, and cost.</p>
+            <span class="art">workspace-diff.json · completion.json</span>
+          </div></div>
+          <div class="conn"></div>
+
+          <div class="node"><span class="n">4</span><div>
+            <h4>Create output container + install generated output <span class="tag-pill measured">measured</span></h4>
+            <p>A fresh benchmark container receives the generated workspace. The reference and answer key stay outside the agent path.</p>
+          </div></div>
+          <div class="conn"></div>
+
+          <div class="node"><span class="n">5</span><div>
+            <h4>Install benchmark code into that container <span class="tag-pill measured">measured</span></h4>
+            <p>The benchmark's build, respond, judge, oracle, and perf scripts are mounted under the shell contract with network disabled.</p>
           </div></div>
           <div class="conn"></div>
 
           <div class="node"><span class="n">6</span><div>
-            <h4>Diff the workspace <span class="tag-pill measured">measured</span></h4>
-            <p>Re-snapshot vs. step 4: exactly what was added / modified / removed.</p>
-            <span class="art">workspace-diff.json</span>
-          </div></div>
-          <div class="conn"></div>
-
-          <div class="node"><span class="n">7</span><div>
-            <h4>Validate completion contract <span class="tag-pill measured">measured</span></h4>
-            <p>Every file the agent <em>claims</em> must exist <em>and</em> appear in the diff.</p>
-            <span class="art">completion.json</span>
-          </div></div>
-          <div class="conn"></div>
-
-          <!-- decision gate -->
-          <div class="node node--gate"><span class="n">8</span><div>
-            <h4>Gate <span class="qmark">— contract valid &amp; files present?</span></h4>
-            <p>The one branch point. Decides whether correctness is even measured.</p>
-          </div></div>
-
-          <div class="fork">
-            <span class="lab lab-no">no</span><span class="lab lab-yes">yes</span>
-            <i class="l"></i><i class="r"></i>
-          </div>
-
-          <div class="branch">
-            <div class="node node--skip"><span class="n">8a</span><div>
-              <h4>Skip the test</h4>
-              <p>Contract invalid or files missing → recorded as <code>0 / total</code>, run marked <code>agent_error</code>.</p>
-            </div></div>
-            <div class="node"><span class="n">8b</span><div>
-              <h4>Run test_command <span class="tag-pill measured">measured</span></h4>
-              <p>Contract OK → execute the parity fixtures.</p>
-              <span class="art">test-result.json</span>
-            </div></div>
-          </div>
-
-          <div class="merge"><span class="ar"></span></div>
-
-          <div class="node"><span class="n">9</span><div>
-            <h4>Run the perf harness <span class="tag-pill measured">measured</span></h4>
-            <p>Measures the agent's throughput. <b style="color:var(--bone);font-weight:500">Runs regardless of the gate</b> — even at 0 / total.</p>
-            <span class="art">perf-result.json</span>
-          </div></div>
-          <div class="conn"></div>
-
-          <div class="node"><span class="n">10</span><div>
-            <h4>Compute ratios + write result.json <span class="tag-pill measured">measured</span></h4>
-            <p>Fold the three axes + cost into one record, then delete the tempdir.</p>
-            <span class="art">result.json</span>
+            <h4>Run benchmark + report results <span class="tag-pill measured">measured</span></h4>
+            <p>Every row gets <code>completion</code> from 0-100%. Benchmarks may add a deterministic <code>score</code> for score-bearing charts.</p>
+            <span class="art">test-result.json · result.json · summary.json</span>
           </div></div>
         </div>
       </div>
@@ -172,11 +134,11 @@
 
       <!-- PHASE 3 -->
       <div class="flowphase">
-        <div class="phaselabel"><span class="pno">P3</span><span class="pname">Aggregate</span><span class="pwhen">after all repeats</span></div>
-        <div class="node"><span class="n">11</span><div>
-          <h4>Reduce repeats → summary.json <span class="tag-pill">framework</span></h4>
-          <p>Every metric collapsed to <code>{ mean, stddev, min, max, n }</code> — the top-level report.</p>
-          <span class="art">summary.json</span>
+        <div class="phaselabel"><span class="pno">P3</span><span class="pname">Report</span><span class="pwhen">after the matrix</span></div>
+        <div class="node"><span class="n">R</span><div>
+          <h4>Chart cost vs correctness and score <span class="tag-pill">framework</span></h4>
+          <p>The aggregate report keeps cost-vs-correctness points for every summary and cost-vs-score points only where a score exists.</p>
+          <span class="art">report.json · report.md</span>
         </div></div>
       </div>
 
@@ -188,7 +150,7 @@
   <div class="wrap">
     <div class="sec-head">
       <div>
-        <span class="kicker">three independent axes</span>
+        <span class="kicker">run outcomes and tradeoffs</span>
         <h2 style="margin-top:14px">What each run <em>measures</em></h2>
       </div>
       <div class="sec-no">02</div>
@@ -196,9 +158,9 @@
     <div class="axes">
       <div class="axis reveal" style="--c:var(--correct)">
         <span class="ax-no">axis 01</span>
-        <h3>Correctness</h3>
-        <div class="formula">pass_rate <span class="op">=</span> passed <span class="op">/</span> total</div>
-        <p>The fraction of parity fixtures whose output matches the expected hashes exactly. A wrong byte fails the fixture — no partial credit.</p>
+        <h3>Completion</h3>
+        <div class="formula">completion <span class="op">=</span> 0-100%</div>
+        <p>Every benchmark reports a completion percentage. Fixture-based tasks also keep pass rate and failure details for correctness audits.</p>
       </div>
       <div class="axis reveal" style="--c:var(--perf)">
         <span class="ax-no">axis 02</span>
@@ -208,9 +170,9 @@
       </div>
       <div class="axis reveal" style="--c:var(--cost)">
         <span class="ax-no">axis 03</span>
-        <h3>Cost</h3>
-        <div class="formula">wall · tokens · usd · exit</div>
-        <p>Captured straight from the adapter: wall-clock seconds, tokens in/out/cache, dollars, and why the run ended. Independent of whether it passed.</p>
+        <h3>Cost &amp; score</h3>
+        <div class="formula">usd <span class="op">×</span> completion · usd <span class="op">×</span> score</div>
+        <p>Cost is captured from the adapter, then charted against completion/correctness. Score charts are emitted only by deterministic score-bearing benchmarks.</p>
       </div>
     </div>
   </div>
@@ -227,13 +189,18 @@
     </div>
     <div class="split">
       <div class="tree reveal">
+<span class="c"># results/report/</span>
+<span class="root">.</span>
+<span class="pipe">├─</span> <span class="f">report.json</span>         <span class="c">chart data for every summary</span>
+<span class="pipe">└─</span> <span class="f">report.md</span>           <span class="c">matrix report table</span>
+
 <span class="c"># results/&lt;runId&gt;/&lt;suite&gt;/&lt;task&gt;/</span>
 <span class="root">.</span>
 <span class="pipe">├─</span> <span class="f">summary.json</span>          <span class="c">mean ± stddev over repeats</span>
 <span class="pipe">├─</span> <span class="f">perf-reference.json</span>   <span class="c">baseline H/s</span>
 <span class="pipe">└─</span> <span class="root">0/</span>
 <span class="pipe">  ├─</span> <span class="f">result.json</span>        <span class="c">the 3 axes + cost</span>
-<span class="pipe">  ├─</span> <span class="f">test-result.json</span>   <span class="c">fixtures passed/failed</span>
+<span class="pipe">  ├─</span> <span class="f">test-result.json</span>   <span class="c">completion, failures, optional score</span>
 <span class="pipe">  ├─</span> <span class="f">perf-result.json</span>   <span class="c">agent H/s</span>
 <span class="pipe">  ├─</span> <span class="f">workspace-diff.json</span> <span class="c">files touched</span>
 <span class="pipe">  └─</span> <span class="f">completion.json</span>    <span class="c">agent's claim</span>
@@ -274,8 +241,8 @@
   <div class="wrap">
     <div class="panel reveal">
       <span class="lbl">read this before trusting a number</span>
-      <h3>Perf runs even when correctness is <em>zero</em>.</h3>
-      <p>The two axes aren't gated together — see steps 8→9 in the flow. A broken (or stub) solution still posts a throughput ratio, and <b>a fast wrong answer looks spectacular</b> until you notice the 0/10 next to it. Always read <b>pass_rate</b> and <b>throughput_ratio</b> side by side; a perf number is only meaningful once correctness is green.</p>
+      <h3>Score charts are emitted only when a benchmark has a <em>score</em>.</h3>
+      <p>Every row can be plotted by cost against completion/correctness. Deterministic score is optional and benchmark-defined, so rows without a score stay out of the cost-vs-score chart rather than inventing a comparable number.</p>
     </div>
   </div>
 </section>
