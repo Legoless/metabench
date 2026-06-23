@@ -77,6 +77,10 @@ export interface OrchestratorOptions {
   rebenchReference: boolean;
   repeat: number;
   docker: boolean;
+  // Force real harness CLIs into the Docker launch path when the selected
+  // benchmark has Docker enabled. Trusted adapters such as echo do not run an
+  // agent CLI and are left on the host path.
+  harnessSandbox?: boolean;
 }
 
 export interface RepeatedResult {
@@ -145,16 +149,20 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // airtight egress-gateway container and therefore REQUIRES docker — fail loud
   // rather than silently downgrade to the unsandboxed host path (which would make
   // execution.network.enforced a lie).
-  const netPolicy = resolveNetworkPolicy(manifest, track);
+  const baseNetPolicy = resolveNetworkPolicy(manifest, track);
+  const netPolicy = {
+    ...baseNetPolicy,
+    sandbox: baseNetPolicy.sandbox || (opts.harnessSandbox === true && dockerEnabled && !adapter.trusted),
+  };
   // The agent runs in a container when egress is restricted (mode != open) OR
   // sandbox is set (filesystem isolation only). Either way requires docker —
   // fail loud rather than silently run unsandboxed on the host.
-  const containerize = netPolicy.mode !== "open" || netPolicy.sandbox;
+  const containerize = !adapter.trusted && (netPolicy.mode !== "open" || netPolicy.sandbox);
   if (containerize && !dockerEnabled) {
     const why = netPolicy.mode !== "open" ? `agent network mode "${netPolicy.mode}"` : "network.sandbox";
     throw new Error(
       `[metabench] benchmark requests ${why}, which runs the agent in a container and requires docker, ` +
-        `but docker is disabled (--no-docker, no docker config, or docker.enabled=false). Re-run with ` +
+        `but docker is disabled (--no-docker or docker.enabled=false). Re-run with ` +
         `docker enabled, or set network.mode "open" with sandbox false.`,
     );
   }
@@ -530,6 +538,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     const fixturesPassed = testJson.passed ?? 0;
     const fixturesFailed = testJson.failed ?? 0;
     const passRate = fixturesTotal > 0 ? fixturesPassed / fixturesTotal : 0;
+    const completion = deriveCompletion(testJson, passRate);
 
     // Agent-phase network provenance (read the proxy audit log for the DENY count).
     const proxyDenied = ctx.gateway
@@ -597,6 +606,9 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         fixtures_passed: fixturesPassed,
         fixtures_failed: fixturesFailed,
         pass_rate: passRate,
+        completion,
+        ...(typeof testJson.score === "number" ? { score: testJson.score } : {}),
+        ...(testJson.score_label ? { score_label: testJson.score_label } : {}),
         missing_required_files: missingOnDisk,
         failures: testJson.failures ?? [],
       },
@@ -890,6 +902,7 @@ function infraErrorResult(params: {
       fixtures_passed: 0,
       fixtures_failed: 0,
       pass_rate: 0,
+      completion: 0,
       missing_required_files: [],
       failures: [],
     },
@@ -1284,6 +1297,11 @@ function zeroPerf(): AggregatedPerf {
   return { hashes_per_second: 0, wall_clock_seconds: 0, threads: 1, duration_seconds: 0, cv: 0, unreliable: false };
 }
 
+function deriveCompletion(testJson: TestResultJson, passRate: number): number {
+  const value = typeof testJson.completion === "number" ? testJson.completion : passRate * 100;
+  return Math.max(0, Math.min(100, value));
+}
+
 async function writeSkippedTest(outPath: string, reason: string): Promise<TestResultJson> {
   const testJson: TestResultJson = {
     passed: 0,
@@ -1291,6 +1309,7 @@ async function writeSkippedTest(outPath: string, reason: string): Promise<TestRe
     total: 0,
     failures: [],
     duration_seconds: 0,
+    completion: 0,
     skipped_reason: reason,
   };
   await writeFile(outPath, JSON.stringify(testJson, null, 2) + "\n", "utf8");

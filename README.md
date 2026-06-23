@@ -24,6 +24,8 @@ npm run build
 ./bin/metabench.js run --harness echo --benchmark diagnostics/hello
 ./bin/metabench.js run --harness claude-code --benchmark coingen/cn1 \
     --model sonnet --repeat 3                     # Real Claude Code run
+./bin/metabench.js run --all --harness echo \
+    --repeat 1 --report-dir results/report        # Matrix run + chart data
 ./bin/metabench.js harness --create codex-local --type codex --from-local ~/.codex
 ./bin/metabench.js run --harness codex-local --benchmark coingen/cn1
 ./bin/metabench.js report results/                # Aggregate + markdown table
@@ -110,7 +112,8 @@ See AGENTS.md for the full knobs.
 
 By default, each benchmark's correctness test and perf (both the agent's and
 the reference's) run inside a per-benchmark Linux container built from
-`benchmarks/<suite>/<task>/Dockerfile`. Use **any** base image: `swift:6.1-jammy`
+`benchmarks/<suite>/<task>/Dockerfile`; omitting the `docker` block still uses
+that default Dockerfile. Use **any** base image: `swift:6.1-jammy`
 + git for Swift (swift-crypto fetched at build time), or `node:22-slim` /
 `ruby:3.3-slim` / `python:3.12-slim` (see `benchmarks/examples/`). The `docker`
 block may live on the manifest or per-track (`track.docker ?? manifest.docker`),
@@ -152,7 +155,7 @@ mount); `$METABENCH_WORKSPACE` is set whenever `/workspace` is mounted.
 | reference perf | reference | `/workspace` (reference dir) rw, `/benchmark` ro, `/_shared` ro, `/out` rw | none | `METABENCH_WORKSPACE`, `METABENCH_MININGKIT_PATH`¹ | perf JSON |
 | legacy test | agent | `/workspace` rw, `/benchmark` ro (reference **visible**), `/_shared` ro, `/out` rw | on | `METABENCH_WORKSPACE`, `METABENCH_COMPLETION` | test JSON |
 
-Test JSON: `{passed, failed, total, failures: [{name, expected?, actual?, message?}], duration_seconds}`.
+Test JSON: `{passed, failed, total, failures: [{name, expected?, actual?, message?}], duration_seconds, completion?, score?, score_label?}`.
 Perf JSON: `{hashes_per_second, wall_clock_seconds, threads, duration_seconds, samples?}`.
 
 ¹ Forwarded (and mounted read-only at `/miningkit`) only when set on the host.
@@ -276,8 +279,9 @@ Drop a folder under `benchmarks/<suite>/<task>/` containing:
   workspace, `_shared/` fixtures, and (for mining) MiningKit are bind-mounted at
   run time (not copied). Add an optional `"docker"` block to `benchmark.json`
   (`enabled`, `dockerfile`, `image?`, `build_args`, `run_args`, `mounts`) — on
-  the manifest or per-track. Omit the block or set `enabled: false` to keep the
-  benchmark host-only. Swift solutions must build on Linux — guard Apple-only
+  the manifest or per-track. Omit the block to use `Dockerfile` with Docker
+  enabled; set `enabled: false` to keep the benchmark host-only. Swift solutions
+  must build on Linux — guard Apple-only
   imports with `#if canImport(...)`.
 
 **Recommended: grade against the reference (`reference.oracle_command`).**

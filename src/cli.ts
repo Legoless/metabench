@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
 import {
   createUserHarnessProfile,
@@ -13,7 +13,8 @@ import {
 import { discoverBenchmarks, findBenchmarksRoot, resolveBenchmark } from "./benchmarks/discovery.js";
 import { refreshFixtures } from "./benchmarks/refresh-fixtures.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
-import { buildReport, loadSummaries, renderMarkdown, writeReport } from "./results/report.js";
+import { buildReport, loadSummaries, renderMarkdown, writeReport, type ReportEntry } from "./results/report.js";
+import type { RunSummary } from "./results/aggregate.js";
 import { runBenchmark } from "./runner/orchestrator.js";
 import { loadDotenv } from "./util/dotenv.js";
 
@@ -22,6 +23,44 @@ const VERSION = "0.1.0";
 function collectOption(value: string, previous: string[]): string[] {
   previous.push(value);
   return previous;
+}
+
+function optionValues(value: unknown): string[] {
+  if (Array.isArray(value)) return value.map(String).filter(Boolean);
+  if (typeof value === "string" && value.length > 0) return [value];
+  return [];
+}
+
+function entryForSummary(summary: RunSummary, source: string): ReportEntry {
+  return {
+    suite: summary.benchmark.suite,
+    task: summary.benchmark.task,
+    harness: summary.harness.name,
+    model: summary.harness.model ?? "<unknown>",
+    summary,
+    source,
+  };
+}
+
+function logSummary(summary: RunSummary): void {
+  const c = summary.correctness;
+  const p = summary.performance;
+  const rc = summary.run_cost;
+  const score = c.score.n > 0 ? ` score=${c.score.mean.toFixed(3)}` : "";
+  console.error(
+    `  completion:  ${c.completion.mean.toFixed(1)}% correctness=${c.pass_rate.mean.toFixed(3)}${score} ` +
+      `(all-passed ${c.all_passed_count}/${summary.repeats})`,
+  );
+  console.error(
+    `  perf:        agent=${p.agent_hashes_per_second.mean.toFixed(1)}±${p.agent_hashes_per_second.stddev.toFixed(1)} H/s ` +
+      `reference=${p.reference_hashes_per_second.mean.toFixed(1)} H/s ` +
+      `ratio=${p.throughput_ratio.mean.toFixed(3)}±${p.throughput_ratio.stddev.toFixed(3)}`,
+  );
+  console.error(
+    `  cost:        $${rc.cost_usd.mean.toFixed(4)}±${rc.cost_usd.stddev.toFixed(4)} ` +
+      `${Math.round(rc.tokens_in.mean)} in / ${Math.round(rc.tokens_out.mean)} out ` +
+      `${rc.wall_clock_seconds.mean.toFixed(1)}±${rc.wall_clock_seconds.stddev.toFixed(1)}s`,
+  );
 }
 
 export async function main(argv: string[] = process.argv): Promise<void> {
@@ -43,13 +82,15 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   program
     .command("run")
-    .description("Run a benchmark against a harness")
-    .requiredOption("--harness <name>", "Harness adapter name")
-    .requiredOption("--benchmark <slug>", 'Benchmark slug as "suite/task"')
+    .description("Run benchmarks against harnesses")
+    .option("--harness <name>", "Harness adapter name (repeatable; --all defaults to every adapter)", collectOption, [])
+    .option("--benchmark <slug>", 'Benchmark slug as "suite/task" (repeatable; --all defaults to every benchmark)', collectOption, [])
+    .option("--all", "Run every selected harness against every selected benchmark")
     .option("--track <id>", "Track id (default: first enabled track)")
     .option("--model <model>", "Model alias to pass to the adapter")
     .option("--repeat <n>", "Number of agent runs to execute (default 3)", (v) => parseInt(v, 10), 3)
     .option("--results-dir <path>", "Results output directory", "results")
+    .option("--report-dir <path>", "Output directory for the matrix report (default: <results-dir>/report)")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .option("--rebench-reference", "Force re-measurement of reference perf (ignore cache)")
     .option("--no-docker", "Run test/perf on the host instead of in per-benchmark Docker containers")
@@ -57,43 +98,91 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const benchmarksRoot = opts.benchmarksDir
         ? resolve(opts.benchmarksDir)
         : await findBenchmarksRoot(process.cwd());
-      const loaded = await resolveBenchmark(benchmarksRoot, opts.benchmark);
-      const adapter = getAdapter(opts.harness, { model: opts.model });
       const resultsRoot = resolve(opts.resultsDir);
       const repeat = Math.max(1, opts.repeat ?? 3);
+      const harnesses = optionValues(opts.harness);
+      const benchmarkSlugs = optionValues(opts.benchmark);
+      const matrixMode = opts.all === true || harnesses.length > 1 || benchmarkSlugs.length > 1;
+
+      if (!matrixMode) {
+        if (harnesses.length !== 1 || benchmarkSlugs.length !== 1) {
+          console.error('[metabench] run requires --harness and --benchmark, or pass --all for matrix mode');
+          process.exitCode = 1;
+          return;
+        }
+        const loaded = await resolveBenchmark(benchmarksRoot, benchmarkSlugs[0]!);
+        const adapter = getAdapter(harnesses[0]!, { model: opts.model });
+
+        console.error(
+          `[metabench] harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=${opts.docker !== false}`,
+        );
+        const { summary, resultDir } = await runBenchmark({
+          loaded,
+          adapter,
+          trackId: opts.track,
+          resultsRoot,
+          metabenchVersion: VERSION,
+          rebenchReference: opts.rebenchReference === true,
+          repeat,
+          docker: opts.docker !== false,
+        });
+
+        console.error(`[metabench] summary written to ${resultDir}/summary.json`);
+        logSummary(summary);
+        console.log(JSON.stringify(summary, null, 2));
+        return;
+      }
+
+      const selectedHarnesses = harnesses.length > 0 ? harnesses : listAdapters();
+      const selectedBenchmarks =
+        benchmarkSlugs.length > 0
+          ? benchmarkSlugs
+          : (await discoverBenchmarks(benchmarksRoot)).map((b) => `${b.suite}/${b.task}`);
+      const entries: ReportEntry[] = [];
+      const failures: { harness: string; benchmark: string; error: string }[] = [];
 
       console.error(
-        `[metabench] harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=${opts.docker !== false}`,
+        `[metabench] matrix: ${selectedHarnesses.length} harness(es) × ${selectedBenchmarks.length} benchmark(s), repeat=${repeat}`,
       );
-      const { summary, resultDir } = await runBenchmark({
-        loaded,
-        adapter,
-        trackId: opts.track,
-        resultsRoot,
-        metabenchVersion: VERSION,
-        rebenchReference: opts.rebenchReference === true,
-        repeat,
-        docker: opts.docker !== false,
-      });
+      for (const benchmark of selectedBenchmarks) {
+        const loaded = await resolveBenchmark(benchmarksRoot, benchmark);
+        for (const harness of selectedHarnesses) {
+          const adapter = getAdapter(harness, { model: opts.model });
+          console.error(
+            `[metabench] matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} docker=${opts.docker !== false}`,
+          );
+          try {
+            const { summary, resultDir } = await runBenchmark({
+              loaded,
+              adapter,
+              trackId: opts.track,
+              resultsRoot,
+              metabenchVersion: VERSION,
+              rebenchReference: opts.rebenchReference === true,
+              repeat,
+              docker: opts.docker !== false,
+              harnessSandbox: true,
+            });
+            entries.push(entryForSummary(summary, `${resultDir}/summary.json`));
+            logSummary(summary);
+          } catch (err) {
+            const error = err instanceof Error ? err.message : String(err);
+            failures.push({ harness, benchmark, error });
+            console.error(`[metabench] matrix run failed: harness=${harness} benchmark=${benchmark}: ${error}`);
+          }
+        }
+      }
 
-      console.error(`[metabench] summary written to ${resultDir}/summary.json`);
-      const c = summary.correctness;
-      const p = summary.performance;
-      const rc = summary.run_cost;
-      console.error(
-        `  correctness: ${c.pass_rate.mean.toFixed(3)} (all-passed ${c.all_passed_count}/${summary.repeats})`,
-      );
-      console.error(
-        `  perf:        agent=${p.agent_hashes_per_second.mean.toFixed(1)}±${p.agent_hashes_per_second.stddev.toFixed(1)} H/s ` +
-          `reference=${p.reference_hashes_per_second.mean.toFixed(1)} H/s ` +
-          `ratio=${p.throughput_ratio.mean.toFixed(3)}±${p.throughput_ratio.stddev.toFixed(3)}`,
-      );
-      console.error(
-        `  cost:        $${rc.cost_usd.mean.toFixed(4)}±${rc.cost_usd.stddev.toFixed(4)} ` +
-          `${Math.round(rc.tokens_in.mean)} in / ${Math.round(rc.tokens_out.mean)} out ` +
-          `${rc.wall_clock_seconds.mean.toFixed(1)}±${rc.wall_clock_seconds.stddev.toFixed(1)}s`,
-      );
-      console.log(JSON.stringify(summary, null, 2));
+      const report = buildReport(entries);
+      const markdown = renderMarkdown(report);
+      const outDir = resolve(opts.reportDir ?? join(resultsRoot, "report"));
+      await writeReport(outDir, report, markdown);
+      console.error(`[metabench] matrix report written to ${outDir}/report.json and ${outDir}/report.md`);
+      if (failures.length > 0) {
+        console.error(`[metabench] matrix completed with ${failures.length} failed combination(s)`);
+        process.exitCode = 1;
+      }
+      console.log(markdown);
     });
 
   program

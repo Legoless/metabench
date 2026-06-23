@@ -168,6 +168,13 @@ export type DockerMount = z.infer<typeof DockerMountSchema>;
 export type NetworkPolicy = z.infer<typeof NetworkPolicySchema>;
 export type NetworkMode = NetworkPolicy["mode"];
 
+export const DEFAULT_DOCKER_CONFIG: DockerConfig = {
+  enabled: true,
+  dockerfile: "Dockerfile",
+  run_args: [],
+  mounts: [],
+};
+
 // Resolved policy with all defaults filled — what the orchestrator and adapters
 // consume (the raw NetworkPolicy fields are optional at the field site so a track
 // can fall back to the manifest level, mirroring resolveDockerConfig).
@@ -226,8 +233,9 @@ export function findTrack(manifest: BenchmarkManifest, trackId?: string): Track 
 export function resolveDockerConfig(
   manifest: BenchmarkManifest,
   track: Track,
-): DockerConfig | undefined {
-  return track.docker ?? manifest.docker;
+): DockerConfig {
+  const cfg = track.docker ?? manifest.docker;
+  return cfg ?? { ...DEFAULT_DOCKER_CONFIG, run_args: [], mounts: [] };
 }
 
 // Resolve the agent-phase network policy: track wins over manifest (mirrors

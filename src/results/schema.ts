@@ -13,6 +13,12 @@ export const TestResultSchema = z.object({
   total: z.number().int().nonnegative(),
   failures: z.array(TestFailureSchema).default([]),
   duration_seconds: z.number().nonnegative().default(0),
+  // Optional simplified scoring contract. `completion` is normalized to
+  // 0..100; `score` is a benchmark-defined deterministic number, reported only
+  // by benchmarks where a scalar score is meaningful.
+  completion: z.number().finite().min(0).max(100).optional(),
+  score: z.number().finite().optional(),
+  score_label: z.string().min(1).optional(),
   // Set by the orchestrator (not benchmark scripts) when grading was skipped:
   // invalid completion contract, missing required files, tamper-check failure,
   // or an agent-stage (respond/test) contract violation.
@@ -169,6 +175,13 @@ export interface RunResult {
     fixtures_passed: number;
     fixtures_failed: number;
     pass_rate: number;
+    // Normalized user-facing completion percentage, 0..100. Derived from the
+    // test JSON's explicit `completion` when present, otherwise pass_rate * 100.
+    completion: number;
+    // Optional deterministic score emitted by the benchmark judge. Absent for
+    // pure pass/fail parity benchmarks that only expose completion.
+    score?: number;
+    score_label?: string;
     missing_required_files: string[];
     failures: TestFailureJson[];
   };

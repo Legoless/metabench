@@ -34,6 +34,9 @@ export interface RunSummary {
   scored_repeats: number;
   correctness: {
     pass_rate: StatBlock;
+    completion: StatBlock;
+    score: StatBlock;
+    score_label?: string;
     fixtures_passed: StatBlock;
     all_passed_count: number;
   };
@@ -93,6 +96,13 @@ export function summarize(runs: RunResult[]): RunSummary {
     scored_repeats: scored.length,
     correctness: {
       pass_rate: stats(scored.map((r) => r.correctness.pass_rate)),
+      completion: stats(scored.map((r) => r.correctness.completion)),
+      score: stats(
+        scored
+          .map((r) => r.correctness.score)
+          .filter((v): v is number => typeof v === "number"),
+      ),
+      ...(firstScoreLabel(scored) ? { score_label: firstScoreLabel(scored) } : {}),
       fixtures_passed: stats(scored.map((r) => r.correctness.fixtures_passed)),
       all_passed_count: scored.filter((r) => r.correctness.pass_rate === 1).length,
     },
@@ -116,6 +126,10 @@ export function summarize(runs: RunResult[]): RunSummary {
       agent_unreliable_count: scored.filter((r) => r.performance.agent.unreliable === true).length,
     },
   };
+}
+
+function firstScoreLabel(runs: RunResult[]): string | undefined {
+  return runs.find((r) => r.correctness.score_label)?.correctness.score_label;
 }
 
 function median(values: number[]): number {

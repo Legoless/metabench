@@ -51,17 +51,18 @@ its stat blocks; see `scored_repeats`), and the CLI exits 1 only when every
 repeat infra-failed. Reference perf runs once **before** the repeats, so its
 failure aborts the run with no `summary.json`.
 
-- Test JSON: `{passed, failed, total, failures: [{name, expected, actual}], duration_seconds}`
+- Test JSON: `{passed, failed, total, failures: [{name, expected, actual}], duration_seconds, completion?, score?, score_label?}`
 - Perf JSON: `{hashes_per_second, wall_clock_seconds, threads, duration_seconds, samples?: number[]}`
 
 By default these scripts run **inside a per-benchmark Docker container** built
 from the benchmark's `Dockerfile` — use **any** base image (`swift:6.1-jammy`
 for Swift, `node:22-slim`, `ruby:3.3-slim`, `python:3.12-slim`, …). The image is
 chosen by a `docker` block on the manifest **or per-track**
-(`track.docker ?? manifest.docker`), so one benchmark can run different tracks on
-different toolchains. The workspace is mounted at `/workspace`, the benchmark dir
-at `/benchmark`, the suite `_shared/` at `/_shared`, and `$METABENCH_OUT` under
-`/out`. The contract itself is unchanged. Per-stage timeouts default in
+(`track.docker ?? manifest.docker ?? default Dockerfile`), so one benchmark can
+run different tracks on different toolchains. The workspace is mounted at
+`/workspace`, the benchmark dir at `/benchmark`, the suite `_shared/` at
+`/_shared`, and `$METABENCH_OUT` under `/out`. The contract itself is unchanged.
+Per-stage timeouts default in
 `src/runner/stage.ts` (`STAGE_TIMEOUTS_MS`); a track can override any via the
 optional `timeouts_seconds` manifest field. Timed-out containers are reaped
 (`docker rm -f` on the run's unique `--name`). Results carry provenance:
@@ -253,7 +254,7 @@ How the airtight path works (`src/runner/docker-network.ts`,
   (never baked), and `HTTP(S)_PROXY`/`NODE_USE_ENV_PROXY=1` point at the proxy. The
   same streaming launch (`launchHarness`) keeps each adapter's usage parsing +
   budget kills unchanged; only the process boundary moves from host to `docker run`.
-- A restricted mode REQUIRES docker — `--no-docker` (or no docker config) with a
+- A restricted mode REQUIRES docker — `--no-docker` or `docker.enabled=false` with a
   restricted `network` **errors before the loop** rather than silently downgrading
   to the unsandboxed host path (which would make `enforced` a lie). For codex the
   proxy host follows the auth mode (`OPENAI_API_KEY`→`api.openai.com` vs

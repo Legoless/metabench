@@ -293,8 +293,13 @@ test("resolveDockerConfig prefers track.docker over manifest.docker", async () =
   );
 });
 
-test("resolveDockerConfig returns undefined when neither level defines docker", async () => {
+test("resolveDockerConfig defaults docker on when neither level defines docker", async () => {
   const manifestPath = await writeBenchmark(JSON.stringify(makeManifest()));
   const { manifest } = await loadManifest(manifestPath);
-  assert.equal(resolveDockerConfig(manifest, findTrack(manifest)), undefined);
+  assert.deepEqual(resolveDockerConfig(manifest, findTrack(manifest)), {
+    enabled: true,
+    dockerfile: "Dockerfile",
+    run_args: [],
+    mounts: [],
+  });
 });

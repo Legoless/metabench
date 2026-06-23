@@ -11,10 +11,27 @@ export interface ReportEntry {
   source: string;
 }
 
+export interface ReportChartPoint {
+  suite: string;
+  task: string;
+  harness: string;
+  model: string;
+  cost_usd: number;
+  correctness: number;
+  completion: number;
+  score?: number;
+  score_label?: string;
+  source: string;
+}
+
 export interface Report {
   schema: "metabench/report/v1";
   generated_at: string;
   entries: ReportEntry[];
+  charts: {
+    cost_vs_correctness: ReportChartPoint[];
+    cost_vs_score: ReportChartPoint[];
+  };
 }
 
 export async function loadSummaries(roots: string[]): Promise<ReportEntry[]> {
@@ -72,10 +89,15 @@ async function pushSummary(path: string, out: ReportEntry[]): Promise<void> {
 }
 
 export function buildReport(entries: ReportEntry[]): Report {
+  const points = entries.map(chartPoint);
   return {
     schema: "metabench/report/v1",
     generated_at: new Date().toISOString(),
     entries,
+    charts: {
+      cost_vs_correctness: points,
+      cost_vs_score: points.filter((p) => typeof p.score === "number"),
+    },
   };
 }
 
@@ -94,6 +116,7 @@ export function renderMarkdown(report: Report): string {
 
   let md = `# metabench report\n\nGenerated: ${report.generated_at}\n\n`;
   md += `${report.entries.length} summaries across ${tasks.size} task(s).\n\n`;
+  md += renderChartTables(report);
 
   for (const [task, list] of [...tasks.entries()].sort()) {
     md += `## ${task}\n\n`;
@@ -111,13 +134,58 @@ export function renderMarkdown(report: Report): string {
       const w = s.performance.wallclock_ratio;
       // Prefer the independently-computed cost (comparable across harnesses);
       // fall back to the harness-reported figure when no model was priced.
-      const cost = s.run_cost.computed_cost_usd.n > 0 ? s.run_cost.computed_cost_usd : s.run_cost.cost_usd;
+      const cost = preferredCost(s);
       const wall = s.run_cost.wall_clock_seconds;
       md += `| ${e.harness} · ${e.model} | ${s.repeats} | ${fmt(c)} | ${fmt(t)} | ${fmt(w)} | ${fmt(cost, 4)} | ${fmt(wall, 1)} |\n`;
     }
     md += "\n";
   }
   return md;
+}
+
+function renderChartTables(report: Report): string {
+  let md = "## Chart data\n\n";
+  md += "### Cost vs correctness\n\n";
+  md += "| Task | Harness · Model | Cost ($) | Correctness (%) | Completion (%) |\n";
+  md += "|---|---|---:|---:|---:|\n";
+  for (const p of report.charts.cost_vs_correctness) {
+    md += `| ${p.suite}/${p.task} | ${p.harness} · ${p.model} | ${p.cost_usd.toFixed(4)} | ${p.correctness.toFixed(1)} | ${p.completion.toFixed(1)} |\n`;
+  }
+  md += "\n### Cost vs score\n\n";
+  if (report.charts.cost_vs_score.length === 0) {
+    md += "No score-bearing summaries found.\n\n";
+    return md;
+  }
+  md += "| Task | Harness · Model | Cost ($) | Score | Label |\n";
+  md += "|---|---|---:|---:|---|\n";
+  for (const p of report.charts.cost_vs_score) {
+    md += `| ${p.suite}/${p.task} | ${p.harness} · ${p.model} | ${p.cost_usd.toFixed(4)} | ${p.score!.toFixed(3)} | ${p.score_label ?? "score"} |\n`;
+  }
+  md += "\n";
+  return md;
+}
+
+function chartPoint(e: ReportEntry): ReportChartPoint {
+  const s = e.summary;
+  const score = s.correctness.score.n > 0 ? s.correctness.score.mean : undefined;
+  return {
+    suite: e.suite,
+    task: e.task,
+    harness: e.harness,
+    model: e.model,
+    cost_usd: preferredCost(s).mean,
+    correctness: s.correctness.pass_rate.mean * 100,
+    completion: s.correctness.completion.mean,
+    ...(typeof score === "number" ? { score } : {}),
+    ...(s.correctness.score.n > 0 ? { score_label: s.correctness.score_label ?? "score" } : {}),
+    source: e.source,
+  };
+}
+
+function preferredCost(summary: RunSummary): StatBlock {
+  return summary.run_cost.computed_cost_usd.n > 0
+    ? summary.run_cost.computed_cost_usd
+    : summary.run_cost.cost_usd;
 }
 
 // Flag dimensions that differ across the rows for a task: such rows are NOT
@@ -162,4 +230,3 @@ export async function writeReport(outDir: string, report: Report, markdown: stri
   await writeFile(join(outDir, "report.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
   await writeFile(join(outDir, "report.md"), markdown, "utf8");
 }
-

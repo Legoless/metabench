@@ -249,3 +249,46 @@ test(
     assert.match(perfError, /perf stage failed|exit code 7/);
   },
 );
+
+test(
+  "e2e: matrix run writes chart-ready report data",
+  { timeout: 60_000 },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "metabench-e2e-matrix-"));
+    const resultsDir = join(root, "results");
+    const reportDir = join(root, "report");
+    const res = await runCli([
+      "run",
+      "--all",
+      "--harness", "echo",
+      "--benchmark", "diagnostics/hello",
+      "--repeat", "1",
+      "--results-dir", resultsDir,
+      "--report-dir", reportDir,
+    ]);
+    assert.equal(
+      res.exitCode,
+      0,
+      `matrix run must exit 0 for the selected echo/hello combination.\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`,
+    );
+
+    const report = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
+      schema: string;
+      charts: {
+        cost_vs_correctness: { suite: string; task: string; correctness: number; completion: number }[];
+        cost_vs_score: unknown[];
+      };
+    };
+    assert.equal(report.schema, "metabench/report/v1");
+    assert.equal(report.charts.cost_vs_correctness.length, 1);
+    assert.equal(report.charts.cost_vs_correctness[0]!.suite, "diagnostics");
+    assert.equal(report.charts.cost_vs_correctness[0]!.task, "hello");
+    assert.equal(report.charts.cost_vs_correctness[0]!.correctness, 100);
+    assert.equal(report.charts.cost_vs_correctness[0]!.completion, 100);
+    assert.deepEqual(report.charts.cost_vs_score, []);
+
+    const md = await readFile(join(reportDir, "report.md"), "utf8");
+    assert.ok(md.includes("## Chart data"));
+    assert.ok(md.includes("### Cost vs correctness"));
+  },
+);

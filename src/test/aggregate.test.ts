@@ -16,6 +16,9 @@ interface RunOverrides {
   reference_hps?: number;
   throughput_ratio?: number;
   wallclock_ratio?: number;
+  completion?: number;
+  score?: number;
+  score_label?: string;
   docker_enabled?: boolean;
   isolated?: boolean;
 }
@@ -71,6 +74,9 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       fixtures_passed: fixturesPassed,
       fixtures_failed: FIXTURES_TOTAL - fixturesPassed,
       pass_rate: overrides.pass_rate ?? fixturesPassed / FIXTURES_TOTAL,
+      completion: overrides.completion ?? (overrides.pass_rate ?? fixturesPassed / FIXTURES_TOTAL) * 100,
+      ...(typeof overrides.score === "number" ? { score: overrides.score } : {}),
+      ...(overrides.score_label ? { score_label: overrides.score_label } : {}),
       missing_required_files: [],
       failures: [],
     },
@@ -210,6 +216,19 @@ test("all_passed_count counts only runs with pass_rate exactly 1", () => {
     makeRun({ repeat_index: 3, pass_rate: 1 }),
   ];
   assert.equal(summarize(runs).correctness.all_passed_count, 2);
+});
+
+test("completion and deterministic scores are summarized separately", () => {
+  const summary = summarize([
+    makeRun({ repeat_index: 0, pass_rate: 0.8, completion: 80, score: 72, score_label: "geometry" }),
+    makeRun({ repeat_index: 1, pass_rate: 0.9, completion: 90, score: 84, score_label: "geometry" }),
+    makeRun({ repeat_index: 2, pass_rate: 1, completion: 100 }),
+  ]);
+  assert.equal(summary.correctness.completion.mean, 90);
+  assert.equal(summary.correctness.completion.n, 3);
+  assert.equal(summary.correctness.score.mean, 78);
+  assert.equal(summary.correctness.score.n, 2, "only score-bearing repeats contribute to score stats");
+  assert.equal(summary.correctness.score_label, "geometry");
 });
 
 test("summary.execution is copied from the head run", () => {

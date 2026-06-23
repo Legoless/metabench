@@ -198,10 +198,14 @@ def main() -> int:
     passed = round(sum(level_scores) * 100)
     passed = max(0, min(total, passed))
     failed = total - passed
+    score = (sum(level_scores) / len(level_scores)) * 100 if level_scores else 0.0
     result = {
         "passed": passed,
         "failed": failed,
         "total": total,
+        "completion": (passed / total) * 100 if total else 0.0,
+        "score": max(0.0, min(100.0, score)),
+        "score_label": "path geometry",
         "failures": failures,
         "duration_seconds": time.monotonic() - start,
     }

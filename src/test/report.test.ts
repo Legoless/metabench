@@ -27,6 +27,9 @@ interface SummaryOpts {
   model?: string;
   repeats?: number;
   passRate?: StatBlock;
+  completion?: StatBlock;
+  score?: StatBlock;
+  scoreLabel?: string;
   throughputRatio?: StatBlock;
   wallclockRatio?: StatBlock;
   costUsd?: StatBlock;
@@ -55,6 +58,9 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
     scored_repeats: opts.repeats ?? 3,
     correctness: {
       pass_rate: opts.passRate ?? stat(1, 0, 3),
+      completion: opts.completion ?? stat(100, 0, 3),
+      score: opts.score ?? stat(0, 0, 0),
+      ...(opts.scoreLabel ? { score_label: opts.scoreLabel } : {}),
       fixtures_passed: stat(10, 0, 3),
       all_passed_count: 3,
     },
@@ -174,23 +180,30 @@ test("renderMarkdown renders one table row per entry, grouped and sorted", () =>
   const report = buildReport([b, c, a]); // deliberately unsorted input
   assert.equal(report.schema, "metabench/report/v1");
   assert.equal(report.entries.length, 3);
+  assert.equal(report.charts.cost_vs_correctness.length, 3);
+  assert.equal(report.charts.cost_vs_score.length, 0);
 
   const md = renderMarkdown(report);
   assert.ok(md.includes(`Generated: ${report.generated_at}`));
   assert.ok(md.includes("3 summaries across 2 task(s)."));
+  assert.ok(md.includes("## Chart data"));
+  assert.ok(md.includes("### Cost vs correctness"));
+  assert.ok(md.includes("### Cost vs score"));
   assert.ok(md.includes("## coingen/cn1"));
   assert.ok(md.includes("## mining/randomx"));
   assert.ok(md.indexOf("## coingen/cn1") < md.indexOf("## mining/randomx"), "task sections must be sorted");
 
   // Exactly one data row per entry (exclude header and separator rows).
-  const dataRows = md
+  const taskTables = md.slice(md.indexOf("## coingen/cn1"));
+  const dataRows = taskTables
     .split("\n")
     .filter((l) => l.startsWith("|") && !l.startsWith("|---") && !l.includes("Harness · Model"));
   assert.equal(dataRows.length, 3, `expected 3 data rows, got:\n${md}`);
 
   // Rows within a task are sorted by harness/model.
-  const echoIdx = md.indexOf("| echo · m1 |");
-  const zetaIdx = md.indexOf("| zeta · m2 |");
+  const miningSection = md.slice(md.indexOf("## mining/randomx"));
+  const echoIdx = miningSection.indexOf("| echo · m1 |");
+  const zetaIdx = miningSection.indexOf("| zeta · m2 |");
   assert.notEqual(echoIdx, -1, "echo · m1 row must be present");
   assert.notEqual(zetaIdx, -1, "zeta · m2 row must be present");
   assert.ok(echoIdx < zetaIdx, "rows must be sorted by harness/model");
@@ -233,4 +246,38 @@ test("fmt via renderMarkdown: nonzero stddev renders mean ± stddev; n=0 renders
     md.includes("| echo · m1 | 3 | — | 2.080 ± 0.500 | 1.500 | 0.1234 | 12.3 |"),
     `expected n=0/±/n=1 row in:\n${md}`,
   );
+});
+
+test("buildReport exposes chart points for completion and explicit scores", () => {
+  const summary = makeSummary({
+    suite: "kingdomslashers",
+    task: "pathways",
+    model: "m1",
+    passRate: stat(0.82, 0, 2),
+    completion: stat(82, 0, 2),
+    score: stat(77.5, 0, 2),
+    scoreLabel: "geometry",
+    costUsd: stat(0.25, 0, 2),
+  });
+  const report = buildReport([entryFor(summary, "/tmp/summary.json")]);
+
+  assert.deepEqual(report.charts.cost_vs_correctness, [
+    {
+      suite: "kingdomslashers",
+      task: "pathways",
+      harness: "echo",
+      model: "m1",
+      cost_usd: 0.25,
+      correctness: 82,
+      completion: 82,
+      score: 77.5,
+      score_label: "geometry",
+      source: "/tmp/summary.json",
+    },
+  ]);
+  assert.deepEqual(report.charts.cost_vs_score, report.charts.cost_vs_correctness);
+
+  const md = renderMarkdown(report);
+  assert.ok(md.includes("| kingdomslashers/pathways | echo · m1 | 0.2500 | 82.0 | 82.0 |"));
+  assert.ok(md.includes("| kingdomslashers/pathways | echo · m1 | 0.2500 | 77.500 | geometry |"));
 });
