@@ -275,7 +275,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark kingdomslashers/pathways\n./bin/metabench run --harness claude-code --benchmark kingdomslashers/pathways",
     facts: [
       ...factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
-      ["real run · codex", "42% completion · score 42 · 138.1s · 230.6k in / 3.7k out"],
+      ["real run · codex", "42% completion · score 42 · 138.1s · 29.4k in + 201.2k cached / 3.7k out"],
       ["real run · claude-code", "70.6% completion · score 71 · 1029.0s · 3.2k in / 59.4k out · $3.477"],
       ["input fixtures", "5 map PNGs · levels.json metadata"],
       ["grading fixtures", "judge/expected-paths.json"],

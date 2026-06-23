@@ -11,6 +11,8 @@ type ReportRow = {
   wallClockSeconds?: number;
   tokensIn?: number;
   tokensOut?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
   model?: string;
 };
 
@@ -40,8 +42,9 @@ const SAMPLE_REPORTS: SampleReport[] = [
         score: 42,
         costUsd: 0,
         wallClockSeconds: 138.147470875,
-        tokensIn: 230626,
+        tokensIn: 29410,
         tokensOut: 3677,
+        cacheReadTokens: 201216,
         model: "codex-cli 0.142.0",
       },
       {
@@ -422,6 +425,8 @@ function toReportJson(report: SampleReport) {
       wall_clock_seconds: row.wallClockSeconds,
       tokens_in: row.tokensIn,
       tokens_out: row.tokensOut,
+      cache_read_tokens: row.cacheReadTokens,
+      cache_creation_tokens: row.cacheCreationTokens,
       model: row.model,
     })),
     charts: {
@@ -560,6 +565,8 @@ function runCost(row: ReportRow) {
     ...(row.wallClockSeconds === undefined ? {} : { wall_clock_seconds: row.wallClockSeconds }),
     ...(row.tokensIn === undefined ? {} : { tokens_in: row.tokensIn }),
     ...(row.tokensOut === undefined ? {} : { tokens_out: row.tokensOut }),
+    ...(row.cacheReadTokens === undefined ? {} : { cache_read_tokens: row.cacheReadTokens }),
+    ...(row.cacheCreationTokens === undefined ? {} : { cache_creation_tokens: row.cacheCreationTokens }),
   };
 }
 

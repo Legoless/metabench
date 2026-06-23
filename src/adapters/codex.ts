@@ -64,6 +64,25 @@ interface CodexUsage {
   reasoning_output_tokens?: number;
 }
 
+export function normalizeCodexUsage(u: CodexUsage): {
+  tokensIn?: number;
+  tokensOut?: number;
+  cacheReadTokens?: number;
+  reasoningTokens?: number;
+  totalInputTokens?: number;
+} {
+  const totalInputTokens = typeof u.input_tokens === "number" ? u.input_tokens : undefined;
+  const cacheReadTokens = typeof u.cached_input_tokens === "number" ? u.cached_input_tokens : undefined;
+  return {
+    ...(totalInputTokens === undefined
+      ? {}
+      : { tokensIn: Math.max(0, totalInputTokens - (cacheReadTokens ?? 0)), totalInputTokens }),
+    ...(typeof u.output_tokens === "number" ? { tokensOut: u.output_tokens } : {}),
+    ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
+    ...(typeof u.reasoning_output_tokens === "number" ? { reasoningTokens: u.reasoning_output_tokens } : {}),
+  };
+}
+
 export class CodexAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
@@ -263,6 +282,7 @@ export class CodexAdapter implements HarnessAdapter {
     let tokensOut = 0;
     let cacheReadTokens = 0;
     let reasoningTokens = 0;
+    let totalInputTokens = 0;
     let modelId: string | undefined = model;
     let isError = false;
     let timedOut = false;
@@ -352,17 +372,16 @@ export class CodexAdapter implements HarnessAdapter {
       }
 
       if (event.type === "turn.completed" && isRecord(event.usage)) {
-        const u = event.usage as CodexUsage;
+        const usage = normalizeCodexUsage(event.usage as CodexUsage);
         // codex aggregates a whole `exec` (incl. internal tool/model steps) into
-        // ONE turn.completed carrying the turn's cumulative totals — verified: a
-        // multi-shell-command run emitted a single event whose input_tokens
-        // already covered every step. So take it as the totals (last wins if more
-        // than one ever fires), the way the claude adapter takes the final
-        // result.usage. cached_input/reasoning are subsets of input/output.
-        if (typeof u.input_tokens === "number") tokensIn = u.input_tokens;
-        if (typeof u.output_tokens === "number") tokensOut = u.output_tokens;
-        if (typeof u.cached_input_tokens === "number") cacheReadTokens = u.cached_input_tokens;
-        if (typeof u.reasoning_output_tokens === "number") reasoningTokens = u.reasoning_output_tokens;
+        // one turn.completed carrying cumulative totals. Its input_tokens is the
+        // total input including cached reads, while Metabench reports/bills
+        // tokens_in as non-cached input and cache_read_tokens separately.
+        if (typeof usage.tokensIn === "number") tokensIn = usage.tokensIn;
+        if (typeof usage.tokensOut === "number") tokensOut = usage.tokensOut;
+        if (typeof usage.cacheReadTokens === "number") cacheReadTokens = usage.cacheReadTokens;
+        if (typeof usage.reasoningTokens === "number") reasoningTokens = usage.reasoningTokens;
+        if (typeof usage.totalInputTokens === "number") totalInputTokens = usage.totalInputTokens;
         enforceBudget();
       }
 
@@ -435,6 +454,9 @@ export class CodexAdapter implements HarnessAdapter {
       ? parseCompletionFromText(finalMessageText)
       : { errors: ["agent produced no final message"] };
 
+    const extra: Record<string, unknown> = { reasoning_output_tokens: reasoningTokens };
+    if (totalInputTokens > 0) extra.codex_total_input_tokens = totalInputTokens;
+
     const result: AdapterRunResult = {
       exitReason,
       tokensIn,
@@ -445,7 +467,7 @@ export class CodexAdapter implements HarnessAdapter {
       costUsd: 0,
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
-      extra: { reasoning_output_tokens: reasoningTokens },
+      extra,
     };
     if (modelUnrecognized) result.extra = { ...result.extra, model_unrecognized: true };
     if (modelId) result.modelId = modelId;
