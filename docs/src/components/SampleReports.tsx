@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { FileBrowser, type BrowserFile } from "./FileBrowser";
 
 type ReportRow = {
   harness: string;
@@ -17,6 +18,8 @@ type SampleReport = {
   runId: string;
   rows: ReportRow[];
 };
+
+type ReportView = "charts" | "files" | "json";
 
 const SAMPLE_REPORTS: SampleReport[] = [
   {
@@ -121,15 +124,18 @@ function ReportCard({ report, onOpen }: { report: SampleReport; onOpen: () => vo
         </span>
       </div>
       <button className="report-open" type="button" onClick={onOpen}>
-        Open report.json
+        Open report
       </button>
     </article>
   );
 }
 
 function ReportModal({ report, onClose }: { report: SampleReport | null; onClose: () => void }) {
+  const [view, setView] = useState<ReportView>("charts");
+
   useEffect(() => {
     if (!report) return;
+    setView("charts");
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -143,6 +149,7 @@ function ReportModal({ report, onClose }: { report: SampleReport | null; onClose
   }, [report, onClose]);
 
   const reportJson = report ? toReportJson(report) : null;
+  const files = report && reportJson ? buildOutputFiles(report, reportJson) : [];
 
   return (
     <div
@@ -168,23 +175,168 @@ function ReportModal({ report, onClose }: { report: SampleReport | null; onClose
         <div className="bmodal-body">
           {report && reportJson && (
             <>
-              <div className="report-title modal-report-title">
-                <span className="rt-k">report preview</span>
-                <span className="rt-v">{report.label}</span>
+              <div className="report-tabs" role="tablist" aria-label="report views">
+                {(["charts", "files", "json"] as const).map((key) => (
+                  <button
+                    key={key}
+                    className={view === key ? "active" : ""}
+                    type="button"
+                    role="tab"
+                    aria-selected={view === key}
+                    onClick={() => setView(key)}
+                  >
+                    {key === "files" ? "Output files" : key}
+                  </button>
+                ))}
               </div>
-              <ReportTable rows={report.rows} />
 
-              <div className="report-json-block">
-                <div className="rjb-head">
-                  <span>report.json</span>
-                  <small>single inspectable artifact</small>
+              {view === "charts" && (
+                <>
+                  <ReportCharts reportJson={reportJson} />
+                  <div className="report-title modal-report-title">
+                    <span className="rt-k">report table</span>
+                    <span className="rt-v">{report.label}</span>
+                  </div>
+                  <ReportTable rows={report.rows} />
+                </>
+              )}
+
+              {view === "files" && <FileBrowser files={files} />}
+
+              {view === "json" && (
+                <div className="report-json-block">
+                  <div className="rjb-head">
+                    <span>report.json</span>
+                    <small>single inspectable artifact</small>
+                  </div>
+                  <pre>{JSON.stringify(reportJson, null, 2)}</pre>
                 </div>
-                <pre>{JSON.stringify(reportJson, null, 2)}</pre>
-              </div>
+              )}
             </>
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+function ReportCharts({ reportJson }: { reportJson: ReturnType<typeof toReportJson> }) {
+  const completionPoints = reportJson.charts.cost_vs_completion.map((point) => ({
+    key: `${point.harness}-${point.benchmark}-completion`,
+    label: `${point.harness} · ${point.benchmark}`,
+    color: colorForHarness(point.harness),
+    x: point.x,
+    y: point.y,
+  }));
+  const scorePoints = reportJson.charts.cost_vs_score.map((point) => ({
+    key: `${point.harness}-${point.benchmark}-score`,
+    label: `${point.harness} · ${point.benchmark}`,
+    color: colorForHarness(point.harness),
+    x: point.x,
+    y: point.y,
+  }));
+  const scoreMax = scorePoints.length > 0 ? Math.max(...scorePoints.map((point) => point.y)) * 1.15 : 1;
+
+  return (
+    <div className="report-chart-grid">
+      <ScatterChart
+        title="Cost vs completion"
+        xLabel="cost_usd"
+        yLabel="completion %"
+        points={completionPoints}
+        yMax={100}
+      />
+      <ScatterChart
+        title="Cost vs score"
+        xLabel="cost_usd"
+        yLabel="score"
+        points={scorePoints}
+        yMax={scoreMax}
+        emptyLabel="No score-bearing rows in this report."
+      />
+    </div>
+  );
+}
+
+type ScatterPoint = {
+  key: string;
+  label: string;
+  color: string;
+  x: number;
+  y: number;
+};
+
+function ScatterChart({
+  title,
+  xLabel,
+  yLabel,
+  points,
+  yMax,
+  emptyLabel,
+}: {
+  title: string;
+  xLabel: string;
+  yLabel: string;
+  points: ScatterPoint[];
+  yMax: number;
+  emptyLabel?: string;
+}) {
+  const maxX = Math.max(1, ...points.map((point) => point.x));
+  const xMax = maxX * 1.12;
+  const left = 58;
+  const top = 24;
+  const width = 372;
+  const height = 188;
+  const x = (value: number) => left + (value / xMax) * width;
+  const y = (value: number) => top + (1 - value / yMax) * height;
+
+  return (
+    <div className="chart-card">
+      <h4>{title}</h4>
+      {points.length === 0 ? (
+        <div className="chart-empty">{emptyLabel}</div>
+      ) : (
+        <>
+          <svg className="scatter-chart" viewBox="0 0 500 275" role="img" aria-label={title}>
+            <line x1={left} y1={top} x2={left} y2={top + height} className="axis-line" />
+            <line x1={left} y1={top + height} x2={left + width} y2={top + height} className="axis-line" />
+            {[0, 0.5, 1].map((tick) => (
+              <g key={tick}>
+                <line x1={left} y1={top + height * tick} x2={left + width} y2={top + height * tick} className="grid-line" />
+              </g>
+            ))}
+            <text x={left} y={top + height + 34} className="chart-axis-label">
+              {xLabel}
+            </text>
+            <text x={left} y={top - 8} className="chart-axis-label">
+              {yLabel}
+            </text>
+            <text x={left - 10} y={top + height + 4} className="chart-tick">
+              0
+            </text>
+            <text x={left + width - 30} y={top + height + 22} className="chart-tick">
+              {formatCost(xMax)}
+            </text>
+            <text x={left - 44} y={top + 5} className="chart-tick">
+              {Math.round(yMax)}
+            </text>
+            {points.map((point) => (
+              <g key={point.key}>
+                <circle cx={x(point.x)} cy={y(point.y)} r="6" fill={point.color} />
+                <circle cx={x(point.x)} cy={y(point.y)} r="11" fill={point.color} opacity="0.12" />
+              </g>
+            ))}
+          </svg>
+          <div className="chart-legend">
+            {points.map((point) => (
+              <span key={point.key}>
+                <i style={{ background: point.color }} />
+                {point.label}
+              </span>
+            ))}
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -241,15 +393,132 @@ function toReportJson(report: SampleReport) {
         y: row.completion,
       })),
       cost_vs_score: report.rows
-        .filter((row) => row.score !== null)
-        .map((row) => ({
-          harness: row.harness,
-          benchmark: row.benchmark,
-          x: row.costUsd,
-          y: row.score,
-        })),
+        .flatMap((row) =>
+          row.score === null
+            ? []
+            : [
+                {
+                  harness: row.harness,
+                  benchmark: row.benchmark,
+                  x: row.costUsd,
+                  y: row.score,
+                },
+              ],
+        ),
     },
   };
+}
+
+function buildOutputFiles(report: SampleReport, reportJson: ReturnType<typeof toReportJson>): BrowserFile[] {
+  const files: BrowserFile[] = [
+    {
+      path: "results/report/report.json",
+      content: JSON.stringify(reportJson, null, 2),
+    },
+    {
+      path: "results/report/report.md",
+      content: reportMarkdown(report),
+    },
+  ];
+
+  for (const row of report.rows) {
+    const base = `results/${report.runId}/${row.benchmark}/${row.harness}`;
+    files.push(
+      {
+        path: `${base}/summary.json`,
+        content: JSON.stringify(
+          {
+            harness: row.harness,
+            benchmark: row.benchmark,
+            repeats: 1,
+            completion: { mean: row.completion, stddev: 0 },
+            score: row.score === null ? null : { mean: row.score, stddev: 0 },
+            run_cost: { cost_usd: row.costUsd },
+          },
+          null,
+          2,
+        ),
+      },
+      {
+        path: `${base}/0/result.json`,
+        content: JSON.stringify(
+          {
+            harness: row.harness,
+            benchmark: row.benchmark,
+            completion: row.completion,
+            score: row.score,
+            run_cost: { cost_usd: row.costUsd },
+            artifacts: ["test-result.json", "workspace-diff.json", "completion.json"],
+          },
+          null,
+          2,
+        ),
+      },
+      {
+        path: `${base}/0/test-result.json`,
+        content: JSON.stringify(
+          {
+            completion: row.completion,
+            score: row.score,
+            passed: row.completion === 100 ? 1 : 0,
+            failed: row.completion === 100 ? 0 : 1,
+            total: 1,
+            failures: row.completion === 100 ? [] : [{ name: "sample", expected: "complete", actual: "partial" }],
+          },
+          null,
+          2,
+        ),
+      },
+      {
+        path: `${base}/0/workspace-diff.json`,
+        content: JSON.stringify(
+          {
+            files_changed: ["Sources/Solve.swift"],
+            added: [],
+            modified: ["Sources/Solve.swift"],
+            deleted: [],
+          },
+          null,
+          2,
+        ),
+      },
+      {
+        path: `${base}/0/completion.json`,
+        content: JSON.stringify(
+          {
+            claimed_complete: row.completion === 100,
+            note: row.completion === 100 ? "Generated output passed the benchmark." : "Generated output was measurable but incomplete.",
+          },
+          null,
+          2,
+        ),
+      },
+    );
+  }
+
+  return files;
+}
+
+function reportMarkdown(report: SampleReport) {
+  const lines = [
+    `# ${report.title}`,
+    "",
+    "| harness | benchmark | completion | score | cost |",
+    "| --- | --- | ---: | ---: | ---: |",
+    ...report.rows.map(
+      (row) =>
+        `| ${row.harness} | ${row.benchmark} | ${row.completion}% | ${row.score === null ? "-" : row.score.toFixed(1)} | ${formatCost(row.costUsd)} |`,
+    ),
+  ];
+  return lines.join("\n");
+}
+
+function colorForHarness(harness: string) {
+  if (harness.includes("codex")) return "#5bc7ff";
+  if (harness.includes("claude")) return "#cdf24a";
+  if (harness.includes("opencode")) return "#ffb44c";
+  if (harness === "echo") return "#5fe3a1";
+  return "#f2f2f0";
 }
 
 function unique(values: string[]) {
