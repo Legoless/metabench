@@ -275,18 +275,19 @@
   .axis p{color:var(--bone-dim);font-weight:300;font-size:.95rem}
 
   /* ---------------- artifacts + comparison ---------------- */
-  .split{display:grid;grid-template-columns:.95fr 1.05fr;gap:30px;align-items:start}
-  @media(max-width:900px){.split{grid-template-columns:1fr}}
+  .split{display:flex;flex-direction:column;gap:22px;align-items:stretch}
   .tree{
     font-family:var(--mono);font-size:.84rem;line-height:1.95;
     background:var(--ink-2);border:1px solid var(--line);border-radius:4px;padding:24px 26px;color:var(--bone-dim);
+    overflow-x:auto;white-space:pre;
   }
   .tree .root{color:var(--bone)}
   .tree .f{color:var(--signal)}
   .tree .c{color:var(--mute)}
   .tree .pipe{color:var(--line-2)}
 
-  .compare{display:flex;flex-direction:column;gap:16px}
+  .compare{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:900px){.compare{grid-template-columns:1fr}}
   .card-run{border:1px solid var(--line);border-radius:4px;padding:22px 24px;background:var(--ink-2);position:relative}
   .card-run.good{border-left:3px solid var(--correct)}
   .card-run.stub{border-left:3px solid var(--danger)}
