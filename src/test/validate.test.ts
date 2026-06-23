@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateBenchmark } from "../benchmarks/validate.js";
 
-const PROMPT = "# Demo task\n\nWrite the solution. metabench/completion/v1\n";
+const PROMPT = "# Demo task\n\nWrite the solution.\n";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "bin", "metabench.js");
 
@@ -104,6 +104,17 @@ test("basic validation does not allocate a deep audit", async () => {
 
   assert.equal(result.ok, true);
   assert.equal(result.audit, undefined);
+});
+
+test("validation accepts authored prompts without completion-contract boilerplate", async () => {
+  const manifestPath = await writeBenchmark();
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("metabench/completion/v1")),
+    false,
+  );
 });
 
 test("deep validation records split correctness and oracle evidence", async () => {

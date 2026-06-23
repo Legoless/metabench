@@ -40,25 +40,3 @@ in the hot path. You may restructure the internals freely.
 
 Your output must match the fixture baseline on every graded input. Anything less
 than 100% parity is a failure.
-
-## Completion contract (required)
-
-When you are done, your **final assistant message** must end with a fenced `json`
-block matching this exact schema. Metabench parses this block to know which file
-to grade — narrative claims are ignored.
-
-```json
-{
-  "schema": "metabench/completion/v1",
-  "implementations": [
-    {
-      "language": "swift",
-      "file": "Code/Extensions/Core/Pluralize.swift",
-      "symbol": "Pluralize.apply"
-    }
-  ]
-}
-```
-
-The declared `file` must exist in the workspace and must have been modified by you.
-A missing or invalid contract marks the run as `agent_error` and skips grading.

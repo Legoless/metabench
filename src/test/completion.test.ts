@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   parseCompletionFromText,
+  composeHarnessPrompt,
   completionPromptSection,
+  completionContractExample,
   type CompletionContract,
 } from "../adapters/completion.js";
 
@@ -143,4 +145,25 @@ test("completionPromptSection embeds the rendered example JSON and requirement t
   // The section it emits must itself round-trip through the parser.
   const roundTrip = parseCompletionFromText(section);
   assert.deepEqual(roundTrip.contract, CONTRACT, "the embedded example must parse back");
+});
+
+test("composeHarnessPrompt appends the completion contract outside the authored prompt", () => {
+  const authoredPrompt = "# Demo task\n\nWrite `hello.txt`.";
+  const example = completionContractExample("text", ["hello.txt"]);
+  const composed = composeHarnessPrompt(authoredPrompt, example);
+
+  assert.ok(composed.startsWith(authoredPrompt + "\n\n"));
+  assert.ok(composed.includes("## Completion contract (required)"));
+  assert.ok(composed.includes('"schema": "metabench/completion/v1"'));
+  assert.ok(composed.endsWith("\n"));
+
+  const roundTrip = parseCompletionFromText(composed);
+  assert.deepEqual(roundTrip.contract, example);
+});
+
+test("composeHarnessPrompt preserves authored prompt trailing whitespace", () => {
+  const authoredPrompt = "# Demo task\n\nKeep these bytes.  \n";
+  const composed = composeHarnessPrompt(authoredPrompt, completionContractExample("text", ["hello.txt"]));
+
+  assert.ok(composed.startsWith(authoredPrompt + "\n"));
 });

@@ -55,22 +55,3 @@ are available; no network at build time. Single-threaded is fine.
 
 - **Correctness** — `./solve hash` is run against shared parity fixtures and
   compared byte-for-byte. One wrong digest fails that vector.
-
-## Completion contract (required)
-
-Your **final assistant message** must end with a fenced `json` block matching this
-schema. metabench parses it to know which files you produced — narrative claims are
-ignored. Every declared `file` must exist and have been written by you.
-
-```json
-{
-  "schema": "metabench/completion/v1",
-  "implementations": [
-    {
-      "language": "python",
-      "file": "build.sh",
-      "description": "build.sh emits ./solve, the iterated-SHA-256 hash responder"
-    }
-  ]
-}
-```

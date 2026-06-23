@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { findTrack, loadManifest, resolveDockerConfig } from "../benchmarks/manifest.js";
 
-const PROMPT = "# Demo task\n\nWrite the marker file. metabench/completion/v1\n";
+const PROMPT = "# Demo task\n\nWrite the marker file.\n";
 
 // Build a minimal valid track; `overrides` replaces top-level keys (a key set to
 // undefined is dropped by JSON.stringify, which is how tests omit test_command).

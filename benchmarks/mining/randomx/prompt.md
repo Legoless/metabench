@@ -265,23 +265,3 @@ Recommended bring-up order (build smallest correct piece first):
 ## Verifying locally
 
 Run `swift build -c release` to compile. The test harness will be invoked by the metabench runner; you do not need to run tests manually. The graded `swift build -c release` and harness run happen **in-container on Linux** against the bind-mounted package, so local macOS verification is a convenience only — the build that counts is the Linux one. If you want to sanity-check while developing, add a `Sources/MetabenchDebug/main.swift` (optional, ignored by the harness) that calls `RandomX.hash` on the first published test vector and prints the digest — bytes must match `639183aa…`.
-
-## Completion contract (required)
-
-When you are done, your **final assistant message** must end with a fenced `json` block matching this exact schema. Metabench parses this block to know which files to test — narrative claims are ignored.
-
-```json
-{
-  "schema": "metabench/completion/v1",
-  "implementations": [
-    {
-      "language": "swift",
-      "file": "Sources/Solution/RandomX.swift",
-      "module": "Solution",
-      "symbol": "RandomX.hash"
-    }
-  ]
-}
-```
-
-Every declared `file` must exist on disk in the workspace and must have been added or modified by you. Missing or invalid contracts mark the run as `agent_error` and skip testing.

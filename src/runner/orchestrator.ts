@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
+import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import {
   findTrack,
@@ -356,10 +357,14 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
   let succeeded = false;
   try {
     const preSnapshot = await snapshotDirectory(workspace.workDir);
+    const harnessPrompt = composeHarnessPrompt(
+      prompt,
+      completionContractExample(track.language, track.agent_must_produce),
+    );
 
     const adapterStart = process.hrtime.bigint();
     const adapterResult = await adapter.run({
-      prompt,
+      prompt: harnessPrompt,
       workspaceDir: workspace.workDir,
       // The benchmark dir holds the reference and judge scripts — only trusted
       // adapters (echo) may see it; a real harness must solve blind.

@@ -70,16 +70,6 @@ export async function validateBenchmark(
   }
 
   const scriptChecksByTrack = new Map<Track, ScriptCheck[]>();
-  // A prompt without the completion-contract section is only discovered after a
-  // fully paid harness run (the run is demoted to agent_error when no contract
-  // is emitted) — catch it at validate time instead.
-  if (!loaded.prompt.includes("metabench/completion/v1")) {
-    issues.push({
-      level: "warning",
-      message:
-        "prompt does not mention the metabench/completion/v1 contract — real harness runs will be marked agent_error after full token spend",
-    });
-  }
 
   if (loaded.manifest.test_prompt_file) {
     const testPromptPath = join(loaded.dir, loaded.manifest.test_prompt_file);

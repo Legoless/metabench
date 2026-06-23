@@ -87,8 +87,8 @@ export function parseCompletionFromText(text: string): CompletionParse {
 }
 
 /**
- * Render the contract requirement section that benchmark prompts append.
- * Centralized so every prompt phrases it the same way.
+ * Render the contract requirement section appended to harness prompts.
+ * Keep benchmark prompt.md files task-only; the runner composes this at runtime.
  */
 export function completionPromptSection(example: CompletionContract): string {
   const json = JSON.stringify(example, null, 2);
@@ -108,4 +108,17 @@ export function completionPromptSection(example: CompletionContract): string {
     "marked `agent_error` and skip testing.",
     "",
   ].join("\n");
+}
+
+export function completionContractExample(language: string, files: string[]): CompletionContract {
+  return {
+    schema: "metabench/completion/v1",
+    implementations: files.map((file) => ({ language, file })),
+  };
+}
+
+export function composeHarnessPrompt(prompt: string, example: CompletionContract): string {
+  const contract = completionPromptSection(example).trimEnd();
+  const separator = prompt.length === 0 ? "" : prompt.endsWith("\n") ? "\n" : "\n\n";
+  return `${prompt}${separator}${contract}\n`;
 }
