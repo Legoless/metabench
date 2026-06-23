@@ -40,8 +40,8 @@ const WorkspaceRepoSchema = z.object({
 });
 
 // OPTIONAL per-benchmark agent-phase network policy. Controls what the HARNESS
-// (the agent CLI) may reach while it solves — distinct from the grading stages,
-// which enforce their own `--network=none` isolation independently.
+// (the agent CLI) may reach while it solves — distinct from Dockerized grading
+// stages, which enforce their own isolation independently.
 //   "open"       (default) — current behavior: the agent runs as a host
 //                            subprocess with full, unrestricted network.
 //   "model-apis"           — the agent runs INSIDE a container whose only egress
@@ -53,8 +53,8 @@ const WorkspaceRepoSchema = z.object({
 //                            for offline / local-model harnesses only.
 // `allow` adds extra hosts (exact or "*.example.com"); `deny` subtracts (wins).
 // `sandbox` is an ORTHOGONAL axis: run the agent CLI inside a container with only
-// /workspace mounted (it cannot read /benchmark's reference or the fixtures),
-// independent of egress. A restricted `mode` implies the container already; set
+// /workspace mounted (it cannot read /benchmark's judge fixtures), independent of
+// egress. A restricted `mode` implies the container already; set
 // `sandbox: true` with mode "open" to get filesystem isolation while keeping full
 // internet. Both require docker.
 const NetworkPolicySchema = z.object({
@@ -111,12 +111,11 @@ const TrackSchema = z
     workspace_template: z.string().min(1).optional(),
     workspace_repo: WorkspaceRepoSchema.optional(),
     agent_must_produce: z.array(z.string().min(1)).min(1),
-    // Correctness is defined EITHER by a single `test_command` (legacy: runs the
-    // agent's code and judges it in one step — only safe when the answers are
-    // absent), OR by the isolated pair `respond_command` (runs the agent's code
-    // in a sandbox with no reference and no expected outputs, emitting raw
-    // outputs) + `judge_command` (compares those outputs to the fixtures in a
-    // trusted step the agent's code never touches).
+    // Correctness is usually defined by a single `test_command` pointing at
+    // judge/run.sh, which grades the generated workspace and writes the metabench
+    // test JSON. The older isolated pair remains supported: `respond_command`
+    // runs the agent's code in a sandbox and emits raw outputs; `judge_command`
+    // compares those outputs to trusted fixtures.
     test_command: z.string().min(1).optional(),
     respond_command: z.string().min(1).optional(),
     judge_command: z.string().min(1).optional(),

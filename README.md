@@ -34,8 +34,8 @@ npm run build
 
 ## Adapters
 
-- `echo` — copies a known-good reference solution into the workspace; useful for
-  testing the framework without paying for a real agent run.
+- `echo` — trusted smoke adapter for framework tests; it can synthesize simple
+  diagnostic outputs from judge fixtures without paying for a real agent run.
 - `claude-code` — invokes Claude Code and captures token/cost/transcript data.
 - `codex` — invokes `codex exec` from an isolated `CODEX_HOME`.
 - `opencode` — invokes `opencode run` from an isolated config/data home.
@@ -65,11 +65,10 @@ benchmark's `Dockerfile`; only `--no-docker` or `"docker": {"enabled": false}`
 opts out. Use any base image required by the benchmark (`swift:6.1-jammy`,
 `node:22-slim`, `ruby:3.3-slim`, `python:3.12-slim`, etc.).
 
-The runner mounts:
+For Dockerized grading, the runner mounts:
 
 - workspace at `/workspace`
 - benchmark dir at `/benchmark`
-- suite `_shared/` fixtures at `/_shared` where trusted stages need them
 - writable output dir at `/out`
 
 `$METABENCH_OUT` is the in-container path each script must write. Exit code 0
@@ -78,14 +77,22 @@ code.
 
 ## Stage Contracts
 
-New benchmarks should use the isolated split:
+New benchmarks should use a single judge script:
+
+```json
+"test_command": "judge/run.sh {{workspace}}"
+```
+
+`judge/run.sh` receives the generated workspace path as its first argument, reads
+any fixture files from `judge/`, runs the harness output, and writes test JSON to
+`$METABENCH_OUT`.
 
 | Stage | Image | Mounts | Network | Output |
 |---|---|---|---|---|
-| `respond` | agent | `/workspace` rw, `/benchmark` ro with reference masked, `/inputs` ro, `/out` rw | none | raw benchmark outputs |
-| `judge` | agent | `/benchmark` ro, `/_shared` ro, `/out` rw, no workspace | none | test JSON |
-| `oracle` | reference | reference workspace rw, `/benchmark` ro, `/inputs` ro, `/out` rw | none | truth JSON |
-| legacy `test` | agent | `/workspace` rw, `/benchmark` ro, `/_shared` ro, `/out` rw | on | test JSON |
+| `test` (`judge/run.sh`) | agent output | `/workspace` rw, `/benchmark` ro, `/out` rw | benchmark policy | test JSON |
+| legacy `respond` | agent | `/workspace` rw, `/benchmark` ro with reference masked, `/inputs` ro, `/out` rw | none | raw benchmark outputs |
+| legacy `judge` | agent | `/benchmark` ro, `/out` rw, no workspace | none | test JSON |
+| legacy `oracle` | reference | reference workspace rw, `/benchmark` ro, `/inputs` ro, `/out` rw | none | truth JSON |
 
 Test JSON:
 
@@ -96,14 +103,15 @@ Test JSON:
   "total": 1,
   "failures": [],
   "duration_seconds": 0.12,
-  "completion": 100,
-  "score": 77.5,
+  "completion": 100.0,
+  "score": 78,
   "score_label": "geometry"
 }
 ```
 
 `completion` is optional in the script output; when absent, the runner derives it
-from `passed / total * 100`. `score` and `score_label` are optional and should be
+from `passed / total * 100`. Current benchmarks emit `completion` as a float and
+`score` as an integer. `score` and `score_label` are optional and should be
 emitted only when the benchmark has a meaningful deterministic scalar.
 
 If `respond` or legacy `test` exits non-zero or times out, the repeat is scored
@@ -160,20 +168,12 @@ completion, optional score, the agent's completion claim, and artifacts.
 Drop a folder under `benchmarks/<suite>/<task>/` containing:
 
 - `benchmark.json` — manifest declaring tracks, required agent outputs,
-  `respond_command` + `judge_command` (or legacy `test_command`), budgets, Docker
-  config, and optional `reference.oracle_command`.
+  `test_command: "judge/run.sh {{workspace}}"`, budgets, and Docker config.
 - `prompt.md` — task prompt handed to the solver agent.
-- `test-prompt.md` — optional harness-author guidance.
 - `workspace/<track>/` or `workspace_repo` — starting workspace.
-- `reference/<track>/` — trusted reference/oracle files when needed.
-- `tests/respond.sh` — runs the agent output over expected-free inputs.
-- `tests/judge.sh` — grades responses and writes test JSON.
+- `judge/run.sh` — grades the generated workspace and writes test JSON.
+- `judge/` fixtures — any files needed by `judge/run.sh`.
 - `Dockerfile` — per-benchmark image used for grading.
-
-Recommended grading uses `reference.oracle_command`: the orchestrator generates
-seeded, per-run-random inputs, the trusted reference writes `truth.json`, and the
-judge compares the agent outputs against that truth. This prevents hardcoded
-fixtures and memorized canonical vectors.
 
 Run `./bin/metabench.js validate <suite>/<task>` to sanity-check.
 

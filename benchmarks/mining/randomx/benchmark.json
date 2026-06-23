@@ -4,7 +4,6 @@
   "task": "randomx",
   "title": "Implement RandomX hashing in Swift",
   "prompt_file": "prompt.md",
-  "test_prompt_file": "test-prompt.md",
   "budgets": {
     "wall_clock_seconds": 7200,
     "tokens_in": 600000,
@@ -16,23 +15,20 @@
       "id": "swift",
       "language": "swift",
       "workspace_template": "workspace/swift",
-      "agent_must_produce": ["Sources/Solution/RandomX.swift"],
-      "respond_command": "tests/respond.sh {{workspace}}",
-      "judge_command": "tests/judge.sh",
-      "perf_command": "perf/run-perf.sh {{workspace}}",
-      "reference": {
-        "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
-        "perf_cache_ttl_seconds": 86400,
-        "oracle_command": "tests/oracle.sh {{reference_workspace}}"
-      }
+      "agent_must_produce": [
+        "Sources/Solution/RandomX.swift"
+      ],
+      "test_command": "judge/run.sh {{workspace}}"
     }
   ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
     "target": "agent",
-    "reference_target": "reference",
-    "run_args": ["--cpus=1", "--memory=4g"],
+    "run_args": [
+      "--cpus=1",
+      "--memory=4g"
+    ],
     "mounts": []
   }
 }

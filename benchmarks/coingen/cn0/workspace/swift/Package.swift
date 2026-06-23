@@ -5,7 +5,6 @@ import PackageDescription
 //
 // The agent's task is to implement Sources/Solution/CryptoNightV0.swift.
 // Sources/MetabenchHarness is the frozen parity-test driver — do not modify.
-// Sources/MetabenchPerf is the frozen perf driver — do not modify.
 let package = Package(
     name: "MetabenchCN0",
     platforms: [
@@ -14,7 +13,6 @@ let package = Package(
     products: [
         .library(name: "Solution", targets: ["Solution"]),
         .executable(name: "MetabenchHarness", targets: ["MetabenchHarness"]),
-        .executable(name: "MetabenchPerf", targets: ["MetabenchPerf"]),
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-crypto.git", from: "3.0.0"),
@@ -28,10 +26,6 @@ let package = Package(
         ),
         .executableTarget(
             name: "MetabenchHarness",
-            dependencies: ["Solution"]
-        ),
-        .executableTarget(
-            name: "MetabenchPerf",
             dependencies: ["Solution"]
         ),
     ]

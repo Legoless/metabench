@@ -325,7 +325,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   program
     .command("validate")
-    .description("Sanity-check a benchmark manifest, workspace, reference, and scripts")
+    .description("Sanity-check a benchmark manifest, workspace, judge, and scripts")
     .argument("[slug]", 'Benchmark "suite/task" (default: validate all)')
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .option("--deep", "Run task-quality audit checks in addition to basic validation")

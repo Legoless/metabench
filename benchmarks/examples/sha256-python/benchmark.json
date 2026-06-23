@@ -2,7 +2,7 @@
   "schema": "metabench/benchmark/v1",
   "suite": "examples",
   "task": "sha256-python",
-  "title": "Iterated SHA-256 — Python (example)",
+  "title": "Iterated SHA-256 \u2014 Python (example)",
   "prompt_file": "prompt.md",
   "budgets": {
     "wall_clock_seconds": 1800,
@@ -15,20 +15,19 @@
       "id": "python",
       "language": "python",
       "workspace_template": "workspace/python",
-      "agent_must_produce": ["build.sh"],
-      "respond_command": "tests/respond.sh {{workspace}}",
-      "judge_command": "tests/judge.sh",
-      "perf_command": "perf/run-perf.sh {{workspace}}",
-      "reference": {
-        "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
-        "perf_cache_ttl_seconds": 86400
-      }
+      "agent_must_produce": [
+        "build.sh"
+      ],
+      "test_command": "judge/run.sh {{workspace}}"
     }
   ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
-    "run_args": ["--cpus=1", "--memory=2g"],
+    "run_args": [
+      "--cpus=1",
+      "--memory=2g"
+    ],
     "mounts": []
   }
 }

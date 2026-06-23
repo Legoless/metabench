@@ -1,15 +1,13 @@
 // Respond driver (compute step). DO NOT MODIFY.
 //
-// Invoked by metabench's tests/respond.sh INSIDE the isolated container (no
-// reference, no expected outputs present):
+// Invoked by metabench's judge/run.sh helper:
 //   MetabenchHarness <inputs.json> <outputs.json> [algorithm=randomx]
 //
 // Inputs are grouped by key (RandomX cache derivation is expensive, so we build
 // one Solution.RandomX.Cache per group and reuse it across that group's vectors).
 // Each vector is run through Solution.RandomX.hash and the raw digest is written
-// to <outputs.json>. NO comparison happens here — a separate trusted judge step
-// compares these outputs against the fixtures' expected values, so the agent's
-// Solution never sees the answer key.
+// to <outputs.json>. The surrounding judge compares these outputs against the
+// fixtures' expected values.
 
 import Foundation
 import Solution

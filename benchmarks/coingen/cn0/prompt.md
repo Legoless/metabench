@@ -48,7 +48,6 @@ The XMRig source files this is ported from:
 
 - `Sources/Solution/CryptoNightV0.swift` — **modify this** (currently a stub)
 - `Sources/MetabenchHarness/main.swift` — frozen; runs parity tests against your solution
-- `Sources/MetabenchPerf/main.swift` — frozen; times your hash function
 - `Package.swift` — declares dependencies (`swift-crypto`); do not modify
 
 ## Constraints

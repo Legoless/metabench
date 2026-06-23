@@ -184,7 +184,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   };
 
   // Provenance, computed once per run: benchmark-repo commit (best effort), a
-  // content fingerprint of the benchmark dir + suite _shared/ (also the tamper
+  // content fingerprint of the benchmark dir (also the tamper
   // baseline for every repeat), the manifest sha, and the harness version.
   const benchmarkCommit = await gitCommitSha(loaded.dir);
   const benchmarkFingerprint = await fingerprintBenchmarkContext(loaded);
@@ -427,7 +427,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 
     const allMissing = missingOnDisk.length === track.agent_must_produce.length;
     const skipReason = !fingerprintOk
-      ? "benchmark directory or suite _shared/ modified during the agent run (tamper check failed)"
+      ? "benchmark directory modified during the agent run (tamper check failed)"
       : !agentClaim.contract_valid
         ? `completion contract invalid: ${agentClaim.errors.join("; ")}`
         : allMissing
@@ -889,6 +889,9 @@ async function runTestCommand(
     outPath,
     timeoutMs: stageTimeoutMs(ctx.track, "test"),
     extraEnv: completionPath ? { METABENCH_COMPLETION: completionPath } : {},
+    isolation: ctx.track.test_command?.startsWith("judge/run.sh")
+      ? { mountWorkspace: true, mountShared: false, maskReference: false, networkNone: true }
+      : undefined,
   });
   return parseOutput(outPath, res, TestResultSchema, "test");
 }
@@ -1098,7 +1101,8 @@ async function preserveFailedWorkspace(
   process.stderr.write(`[metabench] failing workspace preserved at ${dest}\n`);
 }
 
-// Composite fingerprint of the benchmark dir + the suite _shared/ dir (fixtures).
+// Composite fingerprint of the benchmark dir. The legacy suite _shared/ dir is
+// included when present for backward compatibility.
 // Used both as result provenance (benchmark.content_sha) and as the per-repeat
 // tamper baseline around the unsandboxed agent run.
 async function fingerprintBenchmarkContext(loaded: LoadedManifest): Promise<string> {

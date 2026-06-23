@@ -1,14 +1,12 @@
 // Respond driver (compute step). DO NOT MODIFY.
 //
-// Invoked by tests/respond.sh INSIDE the isolated container (no reference, no
-// expected hashes present):
+// Invoked by metabench's judge/run.sh helper:
 //   MetabenchHarness <inputs.json> <outputs.json> [algorithmId=cn/1]
 //
 // Reads the inputs-only fixtures (expectedHash stripped), runs each matching case
 // through Solution.CryptoNightV1.hash, and writes the raw outputs to
-// <outputs.json>. NO comparison happens here — a separate trusted judge step
-// compares these outputs against the committed expected hashes, so the agent's
-// Solution never sees the answer key.
+// <outputs.json>. The surrounding judge compares these outputs against the
+// committed expected hashes.
 
 import Foundation
 import Solution

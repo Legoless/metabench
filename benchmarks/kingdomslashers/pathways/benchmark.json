@@ -29,26 +29,22 @@
       "id": "pathways",
       "language": "json",
       "workspace_template": "workspace/pathways",
-      "agent_must_produce": ["paths.json"],
-      "respond_command": "tests/respond.sh {{workspace}}",
-      "judge_command": "tests/judge.sh",
-      "perf_command": "perf/run-perf.sh {{workspace}}",
-      "reference": {
-        "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
-        "perf_cache_ttl_seconds": 86400
-      },
+      "agent_must_produce": [
+        "paths.json"
+      ],
       "timeouts_seconds": {
-        "respond": 60,
-        "judge": 60,
-        "perf": 30,
-        "reference_perf": 30
-      }
+        "test": 60
+      },
+      "test_command": "judge/run.sh {{workspace}}"
     }
   ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
-    "run_args": ["--cpus=1", "--memory=1g"],
+    "run_args": [
+      "--cpus=1",
+      "--memory=1g"
+    ],
     "mounts": []
   }
 }

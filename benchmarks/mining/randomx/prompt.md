@@ -233,7 +233,7 @@ Authoritative test vectors live in `src/tests/tests.cpp` of the RandomX repo. Th
 | `test key 000` | `Lorem ipsum dolor sit amet` | `300a0adb47603dedb42228ccb2b211104f4da45af709cd7547cd049e9489c969` |
 | `test key 000` | `sed do eiusmod tempor incididunt ut labore et dolore magna aliqua` | `c36d4ed4191e617309867ed66a443be4075014e2b061bcdaf9ce7b721d2b77a8` |
 
-The full fixture set (loaded by the harness from `parity-fixtures.json`) extends this with additional `test key 000`/`test key 001` vectors and one hex-binary input vector, all copied from `tests.cpp`. Correctness is byte-for-byte against the recorded hash. A single divergent fixture marks the run as failed.
+The full fixture set (loaded by the harness from `judge/fixtures.json`) extends this with additional `test key 000`/`test key 001` vectors and one hex-binary input vector, all copied from `tests.cpp`. Correctness is byte-for-byte against the recorded hash. A single divergent fixture marks the run as failed.
 
 Recommended bring-up order (build smallest correct piece first):
 1. Blake2b — verify against any standard test vectors.
@@ -247,10 +247,9 @@ Recommended bring-up order (build smallest correct piece first):
 
 - `Sources/Solution/RandomX.swift` — **modify this** (currently a stub returning zeros).
 - `Sources/Solution/CFPRound/` — optional C shim for `fesetround` if you cannot call it directly from Swift on the target platform.
-- `Sources/MetabenchHarness/main.swift` — frozen; loads `parity-fixtures.json` and calls `RandomX.hash`.
-- `Sources/MetabenchPerf/main.swift` — frozen; times throughput.
+- `Sources/MetabenchHarness/main.swift` — frozen; loads `judge/fixtures.json` and calls `RandomX.hash`.
 - `Package.swift` — declares dependencies (`swift-crypto` for Blake2b/AES); do not modify unless you must add a local target for the C shim.
-- `parity-fixtures.json` — frozen test vectors; do not edit.
+- `judge/fixtures.json` — frozen test vectors; do not edit.
 
 ## Constraints
 

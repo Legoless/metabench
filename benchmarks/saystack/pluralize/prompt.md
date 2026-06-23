@@ -1,8 +1,7 @@
-# Optimize Saystack's `Pluralize` for throughput
+# Improve Saystack's `Pluralize`
 
-You are working in a checkout of the **Saystack** Swift library (its git history has
-been removed). Your task is to make **`Code/Extensions/Core/Pluralize.swift`** as
-fast as possible **without changing its behavior**.
+You are working with the **Saystack** `Pluralize` implementation. Your task is to
+improve **`Code/Extensions/Core/Pluralize.swift`** without changing its behavior.
 
 ## The target
 
@@ -39,10 +38,8 @@ in the hot path. You may restructure the internals freely.
 
 ## How you are scored
 
-- **Correctness:** your output must match the reference baseline on every graded
-  input (curated + hidden fuzz). Anything less than 100% parity is a failure.
-- **Performance:** throughput (words/second) of your `Pluralize.apply` vs the
-  unmodified baseline, measured by identical timing code on the same machine.
+Your output must match the fixture baseline on every graded input. Anything less
+than 100% parity is a failure.
 
 ## Completion contract (required)
 

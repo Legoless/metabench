@@ -80,9 +80,9 @@ export interface RunResult {
     task: string;
     track: string;
     manifest_sha: string;
-    // Composite fingerprint of the whole benchmark dir + suite _shared/ —
+    // Composite fingerprint of the whole benchmark dir —
     // unlike manifest_sha it changes when the Dockerfile, scripts, workspace
-    // template, reference, or fixtures change. When the workspace is sourced from
+    // template, judge scripts, or fixtures change. When the workspace is sourced from
     // a git repo (workspace_repo), the resolved commit is folded in too, so a
     // moving upstream HEAD changes content_sha (see execution.workspace_repo).
     content_sha: string;
@@ -103,7 +103,7 @@ export interface RunResult {
     // respond/judge split active AND docker on; the isolation guarantee is docker-only.
     isolated: boolean;
     // The agent CLI ran inside a container (filesystem isolation — only /workspace
-    // mounted, so it could not read the reference/fixtures). True for any
+    // mounted, so it could not read benchmark fixtures). True for any
     // restricted network mode and for sandbox-only runs; false on the host path.
     harness_sandboxed?: boolean;
     // Agent-phase network policy as ENFORCED (not merely declared). enforcement
@@ -121,7 +121,7 @@ export interface RunResult {
       image_ref?: string;
       image_id?: string;
     };
-    // false when the benchmark dir or _shared changed during the agent run
+    // false when the benchmark dir changed during the agent run
     // (tamper check); absent when the check never ran (infra-error repeats).
     benchmark_fingerprint_ok?: boolean;
     image_ref?: string;

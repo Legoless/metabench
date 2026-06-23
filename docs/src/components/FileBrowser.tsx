@@ -24,8 +24,9 @@ function roleFor(p: string, isDir: boolean): string | undefined {
   if (isDir) {
     return {
       workspace: "agent input",
-      tests: "judge",
-      reference: "held-back answer",
+      judge: "judge",
+      tests: "legacy judge",
+      reference: "legacy answer",
       home: "runtime home",
       ".claude": "resources",
       agents: "agents",
@@ -43,7 +44,6 @@ function roleFor(p: string, isDir: boolean): string | undefined {
     "settings.json": "claude settings",
     "SKILL.md": "skill",
     "prompt.md": "task",
-    "test-prompt.md": "test task",
     Dockerfile: "image",
   }[p];
 }

@@ -5,8 +5,7 @@ import path from "node:path";
 
 // ── live benchmark file tree ───────────────────────────────────────────────
 // A virtual module that reads the real benchmark folders from disk and exposes
-// each one's file list (+ content for the text/setup files). The agent's
-// reference/ answer is listed for structure but never read. Re-reads on change,
+// each one's file list (+ content for the text/setup files). Re-reads on change,
 // so the file browser on the page stays in sync with the repo.
 const IGNORE = new Set([
   ".build", ".swiftpm", "node_modules", "target", "__pycache__", ".venv", ".bundle", ".git", "dist", ".DS_Store",
@@ -81,7 +80,7 @@ function walk(dir: string, taskDir: string, acc: BenchFile[], assets: AssetImpor
       continue;
     }
     const rel = path.relative(taskDir, full).split(path.sep).join("/");
-    const held = rel.startsWith("reference/") && !exposeReferenceFixtures; // default: never expose the answer
+    const held = rel.startsWith("reference/") && !exposeReferenceFixtures; // legacy safety
     let content: string | null = null;
     let mediaType: string | undefined;
     let previewUrl: string | undefined;

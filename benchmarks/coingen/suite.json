@@ -2,13 +2,10 @@
   "schema": "metabench/suite/v1",
   "suite": "coingen",
   "title": "CoinGen mining algorithm implementations",
-  "description": "Implement mining algorithms from the CoinGen project. Each task asks the agent to produce a Swift implementation of one algorithm; correctness is verified against CoinGen's parity fixtures and performance is compared against CoinGen's own MiningKit Swift implementation.",
+  "description": "Implement mining algorithms from the CoinGen project. Each task asks the agent to produce a Swift implementation of one algorithm; correctness is verified against CoinGen's parity fixtures.",
   "vendored_from": {
     "repo": "CoinGen",
     "commit": "HEAD",
     "copied_at": "2026-05-28"
-  },
-  "shared": {
-    "parity_fixtures": "_shared/parity-fixtures.json"
   }
 }

@@ -2,8 +2,8 @@
 
 This is a **minimal example benchmark** that demonstrates metabench's per-benchmark
 Docker toolchain. The task is intentionally tiny; the point is the pipeline (build
-in a pinned Node.js image → parity test → throughput vs. a reference). You may use
-the Node.js standard library (`crypto`).
+in a pinned Node.js image → fixture-backed parity judge). You may use the Node.js
+standard library (`crypto`).
 
 ## The kernel
 
@@ -40,7 +40,7 @@ You work in a fresh workspace directory. You must produce:
    write to **stdout** one line: the 64-lowercase-hex iterated digest. Keep reading
    until EOF, then exit 0. Only digest lines on stdout; logging goes to stderr.
 
-   **Deliver each line promptly.** The perf driver feeds one input at a time and
+   **Deliver each line promptly.** The judge helper feeds one input at a time and
    waits for each reply before sending the next, so a fully buffered stdout would
    deadlock. `readline` over stdin plus `process.stdout.write(line + "\n")` per
    reply is sufficient (Node flushes pipe writes on the event loop).
@@ -56,10 +56,6 @@ available; no network at build time. Single-threaded is fine.
 
 - **Correctness** — `./solve hash` is run against shared parity fixtures and
   compared byte-for-byte. One wrong digest fails that vector.
-- **Performance** — a frozen driver times your responder's replies/sec against a
-  reference Node implementation in the same image. The meaningful number is the
-  **ratio** (≈ 1.0× is expected here); absolute H/s is IPC-bound, not a real hash
-  rate.
 
 ## Completion contract (required)
 

@@ -2,8 +2,8 @@
 
 This is a **minimal example benchmark** that demonstrates metabench's per-benchmark
 Docker toolchain. The task is intentionally tiny; the point is the pipeline (build
-in a pinned Ruby image → parity test → throughput vs. a reference). You may use the
-Ruby standard library (`digest`).
+in a pinned Ruby image → fixture-backed parity judge). You may use the Ruby
+standard library (`digest`).
 
 ## The kernel
 
@@ -41,8 +41,8 @@ You work in a fresh workspace directory. You must produce:
    until EOF, then exit 0. Only digest lines on stdout; logging goes to stderr.
 
    **Flush stdout after every line** — set `STDOUT.sync = true` (or `STDOUT.flush`
-   per line). The perf driver feeds one input at a time and waits for each reply, so
-   a buffered stdout would deadlock.
+   per line). The judge helper feeds one input at a time and waits for each reply,
+   so a buffered stdout would deadlock.
 
 `key_hex` / `input_hex` are lowercase hex, no `0x` (e.g. `"abc"` → `616263`).
 
@@ -55,10 +55,6 @@ available; no network at build time. Single-threaded is fine.
 
 - **Correctness** — `./solve hash` is run against shared parity fixtures and
   compared byte-for-byte. One wrong digest fails that vector.
-- **Performance** — a frozen driver times your responder's replies/sec against a
-  reference Ruby implementation in the same image. The meaningful number is the
-  **ratio** (≈ 1.0× is expected here); absolute H/s is IPC-bound, not a real hash
-  rate.
 
 ## Completion contract (required)
 

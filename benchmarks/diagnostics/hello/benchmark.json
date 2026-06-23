@@ -15,14 +15,13 @@
       "id": "text",
       "language": "text",
       "workspace_template": "workspace/text",
-      "agent_must_produce": ["hello.txt"],
-      "test_command": "tests/run-tests.sh {{workspace}}",
-      "perf_command": "perf/run-perf.sh {{workspace}}",
-      "reference": {
-        "perf_command": "perf/run-perf.sh {{reference_workspace}}",
-        "perf_cache_ttl_seconds": 86400
-      }
+      "agent_must_produce": [
+        "hello.txt"
+      ],
+      "test_command": "judge/run.sh {{workspace}}"
     }
   ],
-  "docker": { "enabled": false }
+  "docker": {
+    "enabled": false
+  }
 }

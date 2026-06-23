@@ -68,7 +68,7 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
               )}
 
               {detail.vectors && detail.vectors.length > 0 && (
-                <Section label="parity test vectors · parity-fixtures.json">
+                <Section label="parity test vectors · judge/fixtures.json">
                   <Vectors vectors={detail.vectors} />
                 </Section>
               )}

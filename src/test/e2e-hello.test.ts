@@ -110,7 +110,7 @@ test(
     assert.equal(
       summary.correctness.all_passed_count,
       1,
-      "the echo-copied reference solution must pass the hello fixture",
+      "the echo-synthesized diagnostic output must pass the hello fixture",
     );
     assert.deepEqual(
       summary.run_cost.exit_reasons,
@@ -130,7 +130,7 @@ test(
   { timeout: 60_000 },
   async () => {
     // Copy the benchmark into a temp benchmarks root and sabotage its test
-    // stage: the script exits 7 without writing $METABENCH_OUT. That is an
+    // stage command: the script exits 7 without writing $METABENCH_OUT. That is an
     // agent-stage contract violation, scored zero — never an infra error.
     const benchRoot = await mkdtemp(join(tmpdir(), "metabench-e2e-hello-bench-"));
     const srcBench = join(repoRoot, "benchmarks", "diagnostics", "hello");
@@ -138,7 +138,7 @@ test(
     await mkdir(dirname(dstBench), { recursive: true });
     await cp(srcBench, dstBench, { recursive: true });
 
-    const failingScript = join(dstBench, "tests", "run-tests.sh");
+    const failingScript = join(dstBench, "judge", "run.sh");
     await writeFile(failingScript, "#!/usr/bin/env bash\nexit 7\n", "utf8");
     await chmod(failingScript, 0o755);
 
@@ -216,7 +216,7 @@ test(
       schema: string;
       charts: {
         cost_vs_completion: { suite: string; task: string; completion: number }[];
-        cost_vs_score: unknown[];
+        cost_vs_score: { suite: string; task: string; score: number }[];
       };
     };
     assert.equal(report.schema, "metabench/report/v1");
@@ -224,7 +224,10 @@ test(
     assert.equal(report.charts.cost_vs_completion[0]!.suite, "diagnostics");
     assert.equal(report.charts.cost_vs_completion[0]!.task, "hello");
     assert.equal(report.charts.cost_vs_completion[0]!.completion, 100);
-    assert.deepEqual(report.charts.cost_vs_score, []);
+    assert.equal(report.charts.cost_vs_score.length, 1);
+    assert.equal(report.charts.cost_vs_score[0]!.suite, "diagnostics");
+    assert.equal(report.charts.cost_vs_score[0]!.task, "hello");
+    assert.equal(report.charts.cost_vs_score[0]!.score, 100);
 
     const md = await readFile(join(reportDir, "report.md"), "utf8");
     assert.ok(md.includes("## Chart data"));

@@ -228,6 +228,13 @@ function auditTrack(loaded: LoadedManifest, track: Track, scriptChecks: ScriptCh
       track: track.id,
       message: "correctness uses isolated respond_command plus trusted judge_command",
     });
+  } else if (isJudgeRunCommand(track.test_command)) {
+    findings.push({
+      level: "pass",
+      code: "correctness.single_stage_judge",
+      track: track.id,
+      message: "correctness uses judge/run.sh over the generated workspace",
+    });
   } else if (track.test_command) {
     findings.push({
       level: "warning",
@@ -251,6 +258,13 @@ function auditTrack(loaded: LoadedManifest, track: Track, scriptChecks: ScriptCh
       code: "oracle.command_present",
       track: track.id,
       message: "reference oracle command is present for seeded or reference-backed grading",
+    });
+  } else if (isJudgeRunCommand(track.test_command)) {
+    findings.push({
+      level: "pass",
+      code: "fixtures.judge_local",
+      track: track.id,
+      message: "judge fixtures are local to judge/ and consumed by judge/run.sh",
     });
   } else {
     findings.push({
@@ -310,6 +324,10 @@ function auditTrack(loaded: LoadedManifest, track: Track, scriptChecks: ScriptCh
   }
 
   return findings;
+}
+
+function isJudgeRunCommand(cmd?: string): boolean {
+  return /^judge\/run\.sh(?:\s|$)/.test(cmd ?? "");
 }
 
 async function auditPromptAndGuidance(loaded: LoadedManifest): Promise<AuditFinding[]> {
