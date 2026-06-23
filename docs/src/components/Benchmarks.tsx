@@ -47,7 +47,6 @@ export function Benchmarks() {
                     {t.label}
                   </span>
                 ))}
-                <span className="bopen">open ↗</span>
               </div>
             </div>
           ))}

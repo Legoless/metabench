@@ -33,7 +33,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     name: "omx-codex",
     desc:
       "A Codex harness profile as a real bundle: harness.json plus a .claude resource pack with config and AGENTS.md instructions.",
-    tags: [{ label: "codex", kind: "lang" }, { label: "resources · .claude · AGENTS.md" }],
+    tags: [{ label: "codex", kind: "lang" }, { label: "GPT 5.5 - HIGH" }],
     slug: "harness bundle / omx-codex",
     title: "OMX Codex bundle with portable config files",
     chips: [["lang", "codex"], ["", "CODEX_HOME"], ["", "global instructions"]],
@@ -57,7 +57,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     name: "omc-claude-code",
     desc:
       "A Claude Code harness profile as a bundle: harness.json plus a .claude resource pack with settings and custom CLAUDE.md.",
-    tags: [{ label: "claude-code", kind: "lang" }, { label: "resources · .claude · settings.json" }],
+    tags: [{ label: "claude-code", kind: "lang" }, { label: "CLAUDE OPUS 4.8 - DEFAULT" }],
     slug: "harness bundle / omc-claude-code",
     title: "OMC Claude Code bundle with local instructions",
     chips: [["lang", "claude-code"], ["", "CLAUDE_CONFIG_DIR"], ["", "local instructions"]],

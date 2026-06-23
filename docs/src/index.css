@@ -298,7 +298,7 @@
   .hintro{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:22px 24px;margin:-24px 0 28px}
   .hintro p{color:var(--bone-dim);font-weight:300;font-size:1rem;max-width:82ch}
   .hintro code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.08em .38em;border-radius:3px;white-space:nowrap}
-  .hquick{display:grid;gap:8px;margin:18px 0 16px;max-width:86ch}
+  .hquick{display:grid;gap:8px;margin:18px 0 0;max-width:86ch}
   .hquick code{display:block;background:var(--ink);border:1px solid var(--line);padding:10px 12px;color:var(--bone);white-space:normal;word-break:break-word}
   .harness-list{gap:14px}
   .harness-card{grid-template-columns:minmax(0,1fr) minmax(220px,auto)}
@@ -324,9 +324,6 @@
   /* bench cards are clickable → detail modal */
   .bench{cursor:pointer}
   .bench:focus-visible{outline:2px solid var(--signal);outline-offset:3px}
-  .bopen{font-family:var(--mono);font-size:.6rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);border:1px solid var(--line-2);border-radius:2px;padding:.32em .6em;white-space:nowrap;transition:.2s}
-  .bench:hover .bopen,.bench:focus-visible .bopen{color:var(--signal);border-color:rgba(205,242,74,.4);background:rgba(205,242,74,.06)}
-
   /* ---- benchmark detail modal ---- */
   .bmodal-back{position:fixed;inset:0;z-index:10000;background:rgba(4,5,6,.74);backdrop-filter:blur(7px);display:flex;align-items:flex-start;justify-content:center;padding:4vh 18px;opacity:0;pointer-events:none;transition:opacity .25s}
   .bmodal-back.open{opacity:1;pointer-events:auto}
