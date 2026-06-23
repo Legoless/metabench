@@ -74,70 +74,38 @@
 
     <div class="flow">
 
-      <!-- PHASE 1 -->
       <div class="flowphase">
-        <div class="phaselabel"><span class="pno">P1</span><span class="pname">Matrix</span><span class="pwhen">once per command</span></div>
-        <div class="node"><span class="n">×</span><div>
-          <h4>Expand configured harnesses × benchmarks <span class="tag-pill">framework</span></h4>
-          <p><code>--all</code> turns omitted harnesses and benchmarks into the full configured matrix, then allocates a shared report directory.</p>
+        <div class="phaselabel"><span class="pno">RUN</span><span class="pname">Benchmark execution</span><span class="pwhen">per harness × benchmark</span></div>
+
+        <div class="node"><span class="n">1</span><div>
+          <h4>Build the shared Docker image <span class="tag-pill">same env</span></h4>
+          <p>The benchmark <code>Dockerfile</code> defines the runtime used by both containers. Docker is the default; only <code>--no-docker</code> or <code>docker.enabled=false</code> opts out.</p>
         </div></div>
-      </div>
+        <div class="conn"></div>
 
-      <div class="conn"></div>
+        <div class="node node--agent"><span class="container-tab">container A</span><span class="n">2</span><div>
+          <h4>Install and run the harness <span class="agent-pill">harness installed</span></h4>
+          <p>Metabench starts a container from the shared image, installs the harness CLI, plugins, skills, MCP, and auth env, then lets the model write the generated output.</p>
+          <span class="art">workspace-diff.json · completion.json · cost</span>
+        </div></div>
+        <div class="conn"></div>
 
-      <!-- PHASE 2 — the matrix loop -->
-      <div class="flowphase">
-        <div class="phaselabel"><span class="pno">P2</span><span class="pname">Execute</span><span class="pwhen">per harness × benchmark</span></div>
-        <div class="loop">
-          <span class="looptag">each configured pair</span>
+        <div class="node node--bench"><span class="container-tab">container B</span><span class="n">3</span><div>
+          <h4>Copy harness output into a clean container</h4>
+          <p>A fresh container uses the same image/env but receives only the generated workspace plus benchmark build, respond, judge, and optional oracle logic.</p>
+        </div></div>
+        <div class="conn"></div>
 
-          <div class="node"><span class="n">1</span><div>
-            <h4>Build the Docker image <span class="tag-pill">framework</span></h4>
-            <p>Every benchmark defaults to its <code>Dockerfile</code>. Only <code>--no-docker</code> or <code>docker.enabled=false</code> opts out.</p>
-          </div></div>
-          <div class="conn"></div>
+        <div class="node"><span class="n">4</span><div>
+          <h4>Execute output and measure correctness <span class="tag-pill measured">measured</span></h4>
+          <p>The benchmark runs the generated output, measures <code>completion</code> from 0-100%, and emits a deterministic <code>score</code> when it defines one.</p>
+          <span class="art">test-result.json · result.json · summary.json</span>
+        </div></div>
+        <div class="conn"></div>
 
-          <div class="node"><span class="n">2</span><div>
-            <h4>Create harness container + install harness <span class="tag-pill">framework</span></h4>
-            <p>The harness home is built from the run spec, including CLI, plugins, skills, MCP, and auth env. Host config is not copied in.</p>
-          </div></div>
-          <div class="conn"></div>
-
-          <div class="node node--agent"><span class="agent-tab">model</span><span class="n">3</span><div>
-            <h4>Run harness inside Docker <span class="agent-pill">agent writes here</span></h4>
-            <p>The model sees the workspace boundary, writes the generated output, and reports wall-clock, tokens, and cost.</p>
-            <span class="art">workspace-diff.json · completion.json</span>
-          </div></div>
-          <div class="conn"></div>
-
-          <div class="node"><span class="n">4</span><div>
-            <h4>Create output container + install generated output <span class="tag-pill measured">measured</span></h4>
-            <p>A fresh benchmark container receives the generated workspace. The reference and answer key stay outside the agent path.</p>
-          </div></div>
-          <div class="conn"></div>
-
-          <div class="node"><span class="n">5</span><div>
-            <h4>Install benchmark code into that container <span class="tag-pill measured">measured</span></h4>
-            <p>The benchmark's build, respond, judge, and optional oracle scripts are mounted under the shell contract with network disabled.</p>
-          </div></div>
-          <div class="conn"></div>
-
-          <div class="node"><span class="n">6</span><div>
-            <h4>Run benchmark + report results <span class="tag-pill measured">measured</span></h4>
-            <p>Every row gets <code>completion</code> from 0-100%. Benchmarks may add a deterministic <code>score</code> for score-bearing charts.</p>
-            <span class="art">test-result.json · result.json · summary.json</span>
-          </div></div>
-        </div>
-      </div>
-
-      <div class="conn"></div>
-
-      <!-- PHASE 3 -->
-      <div class="flowphase">
-        <div class="phaselabel"><span class="pno">P3</span><span class="pname">Report</span><span class="pwhen">after the matrix</span></div>
-        <div class="node"><span class="n">R</span><div>
+        <div class="node"><span class="n">5</span><div>
           <h4>Chart cost vs completion and score <span class="tag-pill">framework</span></h4>
-          <p>The aggregate report keeps cost-vs-completion points for every summary and cost-vs-score points only where a score exists.</p>
+          <p>The aggregate report keeps cost-vs-completion points for every run and cost-vs-score points only where a score exists.</p>
           <span class="art">report.json · report.md</span>
         </div></div>
       </div>
