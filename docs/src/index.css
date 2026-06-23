@@ -311,7 +311,17 @@
   .adapter .an{font-family:var(--mono);font-size:1.02rem;color:var(--signal);margin-bottom:10px}
   .adapter p{color:var(--bone-dim);font-weight:300;font-size:.96rem}
 
-  /* benchmarks */
+  /* harness examples + benchmarks */
+  .harnesses{background:linear-gradient(180deg,rgba(23,27,31,.34),rgba(10,11,13,0))}
+  .hintro{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:22px 24px;margin:-24px 0 28px}
+  .hintro p{color:var(--bone-dim);font-weight:300;font-size:1rem;max-width:82ch}
+  .hintro code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.08em .38em;border-radius:3px;white-space:nowrap}
+  .harness-list{gap:14px}
+  .harness-card{grid-template-columns:minmax(0,1fr) minmax(220px,auto)}
+  .harness-card .bname{color:var(--signal)}
+  .harness-card:hover{border-color:rgba(205,242,74,.34);background:linear-gradient(100deg,rgba(205,242,74,.06),rgba(16,19,22,.5) 72%)}
+  @media(max-width:760px){.harness-card{grid-template-columns:1fr}.hintro code{white-space:normal;word-break:break-word}}
+
   .benchlist{display:flex;flex-direction:column;gap:12px}
   .bench{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px 20px;align-items:center;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:18px 22px;transition:transform .22s,border-color .22s}
   .bench:hover{border-color:var(--line-2);transform:translateX(3px)}

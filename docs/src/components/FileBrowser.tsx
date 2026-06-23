@@ -1,7 +1,12 @@
 import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import type { BenchFile } from "../benchmarks";
+
+export interface BrowserFile {
+  path: string;
+  content: string | null;
+  held?: boolean;
+}
 
 interface Row {
   type: "dir" | "file";
@@ -15,17 +20,34 @@ interface Row {
 
 function roleFor(p: string, isDir: boolean): string | undefined {
   if (isDir) {
-    return { workspace: "agent input", tests: "judge", perf: "perf", reference: "held-back answer" }[p];
+    return {
+      workspace: "agent input",
+      tests: "judge",
+      perf: "perf",
+      reference: "held-back answer",
+      home: "runtime home",
+      ".claude": "resources",
+      agents: "agents",
+      commands: "commands",
+      prompts: "prompts",
+      skills: "skills",
+    }[p];
   }
   return {
+    "harness.json": "profile",
     "benchmark.json": "manifest",
+    "AGENTS.md": "global instructions",
+    "CLAUDE.md": "claude instructions",
+    "config.toml": "codex config",
+    "settings.json": "claude settings",
+    "SKILL.md": "skill",
     "prompt.md": "task",
     "test-prompt.md": "test task",
     Dockerfile: "image",
   }[p];
 }
 
-function buildRows(files: BenchFile[]): Row[] {
+function buildRows(files: BrowserFile[]): Row[] {
   const rows: Row[] = [];
   const seen = new Set<string>();
   for (const f of files) {
@@ -61,9 +83,10 @@ function langOf(p: string): string {
   return "text";
 }
 
-export function FileBrowser({ files }: { files: BenchFile[] }) {
+export function FileBrowser({ files }: { files: BrowserFile[] }) {
   const rows = useMemo(() => buildRows(files), [files]);
   const defaultPath =
+    files.find((f) => f.path === "harness.json")?.path ??
     files.find((f) => f.path === "benchmark.json")?.path ??
     files.find((f) => f.content != null)?.path ??
     files[0]?.path;
@@ -76,7 +99,7 @@ export function FileBrowser({ files }: { files: BenchFile[] }) {
 
   return (
     <div className="fbrowser">
-      <div className="ftree" role="tree" aria-label="benchmark files">
+      <div className="ftree" role="tree" aria-label="file browser">
         {rows.map((r) =>
           r.type === "dir" ? (
             <div key={"d:" + r.path} className="frow dir" style={{ paddingLeft: 6 + r.depth * 14 }}>

@@ -61,6 +61,16 @@ export interface UserHarnessManifest {
     claudeMd?: string;
     agentsMd?: string;
   };
+  resources?: {
+    // Resource-backed profile layout. This lets a harness bundle keep its
+    // runtime home and instruction files under one directory such as ".claude".
+    homeDir?: string;
+    instructions?: {
+      claudeMd?: string;
+      agentsMd?: string;
+    };
+    files?: string[];
+  };
   claude?: {
     plugins?: ClaudeCodePluginSpec;
     extraArgs?: string[];
@@ -153,6 +163,10 @@ export function resolveProfilePath(profileDir: string, path: string): string {
   return isAbsolute(expanded) ? expanded : join(profileDir, expanded);
 }
 
+export function userHarnessHomeDir(manifest: UserHarnessManifest): string | undefined {
+  return manifest.homeDir ?? manifest.resources?.homeDir;
+}
+
 export function resolveClaudePluginSpec(
   spec: ClaudeCodePluginSpec | undefined,
   profileDir: string,
@@ -189,8 +203,9 @@ export function loadProfileInstructions(profile: LoadedUserHarness): string | un
     const text = readFileSync(resolveProfilePath(profile.profileDir, path), "utf8").trim();
     if (text) parts.push(`## ${label}\n${text}`);
   };
-  add("CLAUDE.md", profile.manifest.instructions?.claudeMd);
-  add("AGENTS.md", profile.manifest.instructions?.agentsMd);
+  const instructions = profile.manifest.instructions ?? profile.manifest.resources?.instructions;
+  add("CLAUDE.md", instructions?.claudeMd);
+  add("AGENTS.md", instructions?.agentsMd);
   return parts.length ? `# Harness Profile Instructions\n\n${parts.join("\n\n")}` : undefined;
 }
 

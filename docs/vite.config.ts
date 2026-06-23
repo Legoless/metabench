@@ -68,6 +68,21 @@ function buildTree(benchDir: string): Record<string, BenchFile[]> {
   return out;
 }
 
+function buildHarnessBundleTree(sampleDir: string): Record<string, BenchFile[]> {
+  const out: Record<string, BenchFile[]> = {};
+  if (!fs.existsSync(sampleDir)) return out;
+  for (const bundle of fs.readdirSync(sampleDir, { withFileTypes: true })) {
+    if (!bundle.isDirectory() || IGNORE.has(bundle.name)) continue;
+    const bundleDir = path.join(sampleDir, bundle.name);
+    if (!fs.existsSync(path.join(bundleDir, "harness.json"))) continue;
+    const acc: BenchFile[] = [];
+    walk(bundleDir, bundleDir, acc);
+    acc.sort((a, b) => a.path.localeCompare(b.path));
+    out[bundle.name] = acc;
+  }
+  return out;
+}
+
 function benchmarkFilesPlugin(): Plugin {
   const VID = "virtual:benchmark-files";
   const RID = "\0" + VID;
@@ -96,14 +111,42 @@ function benchmarkFilesPlugin(): Plugin {
   };
 }
 
+function harnessBundleFilesPlugin(): Plugin {
+  const VID = "virtual:harness-bundle-files";
+  const RID = "\0" + VID;
+  const sampleDir = path.resolve(import.meta.dirname, "examples", "harnesses");
+  return {
+    name: "metabench-harness-bundle-files",
+    resolveId(id) {
+      if (id === VID) return RID;
+    },
+    load(id) {
+      if (id === RID) return `export default ${JSON.stringify(buildHarnessBundleTree(sampleDir))}`;
+    },
+    configureServer(server) {
+      server.watcher.add(sampleDir);
+      const onChange = (file: string) => {
+        if (!file.startsWith(sampleDir)) return;
+        if (/(^|\/)(\.git|node_modules|dist)(\/|$)/.test(file)) return;
+        const mod = server.moduleGraph.getModuleById(RID);
+        if (mod) server.moduleGraph.invalidateModule(mod);
+        server.ws.send({ type: "full-reload" });
+      };
+      server.watcher.on("add", onChange);
+      server.watcher.on("unlink", onChange);
+      server.watcher.on("change", onChange);
+    },
+  };
+}
+
 // ── config ─────────────────────────────────────────────────────────────────
 // The landing app lives in docs/ but reads the *real* benchmark files in
 // ../benchmarks, so the page is always sourced from them — and `vite dev`
 // hot-reloads whenever any of those files change.
 export default defineConfig({
   base: "./",
-  plugins: [react(), benchmarkFilesPlugin()],
+  plugins: [react(), benchmarkFilesPlugin(), harnessBundleFilesPlugin()],
   server: {
-    fs: { allow: [".."] }, // allow importing ../benchmarks/**
+    fs: { allow: [".."] }, // allow importing ../benchmarks/** and docs/examples/**
   },
 });

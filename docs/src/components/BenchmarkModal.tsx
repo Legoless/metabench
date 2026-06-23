@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useEffect } from "react";
 import { BENCH_DETAIL, type BenchDetail, type Vector } from "../benchmarks";
+import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
 
 export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; onClose: () => void }) {
@@ -89,28 +90,6 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
   );
 }
 
-function Section({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="msec">
-      <div className="mlbl">{label}</div>
-      {children}
-    </div>
-  );
-}
-
-function Facts({ facts }: { facts: [string, string][] }) {
-  return (
-    <div className="facts">
-      {facts.map(([k, v], i) => (
-        <Fragment key={i}>
-          <div className="fk">{k}</div>
-          <div className="fv">{v}</div>
-        </Fragment>
-      ))}
-    </div>
-  );
-}
-
 function Vectors({ vectors }: { vectors: Vector[] }) {
   return (
     <table className="vtab">
@@ -131,33 +110,5 @@ function Vectors({ vectors }: { vectors: Vector[] }) {
         ))}
       </tbody>
     </table>
-  );
-}
-
-function CodeBlock({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  const lines = text.split("\n");
-  return (
-    <div className="cblock">
-      <button
-        className="copy"
-        type="button"
-        onClick={() => {
-          navigator.clipboard?.writeText(text).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1200);
-          });
-        }}
-      >
-        {copied ? "copied" : "copy"}
-      </button>
-      <pre>
-        {lines.map((l, i) => (
-          <span key={i} className={l.trimStart().startsWith("#") ? "cm" : undefined}>
-            {l + (i < lines.length - 1 ? "\n" : "")}
-          </span>
-        ))}
-      </pre>
-    </div>
   );
 }

@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run build)",
+      "Bash(npm test)",
+      "Bash(./bin/metabench.js *)"
+    ],
+    "deny": [
+      "Read(../benchmarks/**/reference/**)"
+    ]
+  },
+  "env": {
+    "METABENCH_PROFILE": "omc-claude-code"
+  }
+}

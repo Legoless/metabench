@@ -1,0 +1,19 @@
+{
+  "schema": "metabench/harness/v1",
+  "name": "omc-claude-code",
+  "type": "claude-code",
+  "model": "claude-opus-4-8",
+  "resources": {
+    "homeDir": ".claude",
+    "instructions": {
+      "claudeMd": ".claude/CLAUDE.md"
+    },
+    "files": [
+      ".claude/CLAUDE.md",
+      ".claude/settings.json"
+    ]
+  },
+  "claude": {
+    "extraArgs": ["--dangerously-skip-permissions"]
+  }
+}

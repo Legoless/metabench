@@ -1,0 +1,24 @@
+{
+  "schema": "metabench/harness/v1",
+  "name": "omx-codex",
+  "type": "codex",
+  "model": "gpt-5.5",
+  "resources": {
+    "homeDir": ".claude",
+    "instructions": {
+      "agentsMd": ".claude/AGENTS.md"
+    },
+    "files": [
+      ".claude/AGENTS.md",
+      ".claude/config.toml"
+    ]
+  },
+  "codex": {
+    "extensions": {
+      "config": {
+        "model_reasoning_effort": "high"
+      }
+    },
+    "extraArgs": ["--skip-git-repo-check"]
+  }
+}

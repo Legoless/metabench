@@ -341,6 +341,53 @@ test("user harness profile: instruction-only profiles do not create a runtime ho
   }
 });
 
+test("user harness profile: resources field can define home and instruction files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-resources-"));
+  const metabenchHome = join(root, "home");
+  const profileDir = join(metabenchHome, "harnesses", "codex-resources");
+  const resourceDir = join(profileDir, ".claude");
+  const priorHome = process.env.METABENCH_HOME;
+  await mkdir(resourceDir, { recursive: true });
+  await writeFile(join(resourceDir, "AGENTS.md"), "Use resource agents.\n", "utf8");
+  await writeFile(join(resourceDir, "auth.json"), "{}\n", "utf8");
+  await writeFile(
+    join(profileDir, "harness.json"),
+    JSON.stringify(
+      {
+        schema: "metabench/harness/v1",
+        name: "codex-resources",
+        type: "codex",
+        resources: {
+          homeDir: ".claude",
+          instructions: {
+            agentsMd: ".claude/AGENTS.md",
+          },
+          files: [".claude/AGENTS.md", ".claude/auth.json"],
+        },
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+
+  try {
+    process.env.METABENCH_HOME = metabenchHome;
+    const loaded = loadUserHarnessSync("codex-resources");
+    assert.equal(loaded?.manifest.resources?.homeDir, ".claude");
+    const adapter = getAdapter("codex-resources") as unknown as {
+      opts: { homeTemplateDir?: string; instructions?: string };
+    };
+    assert.equal(adapter.opts.homeTemplateDir, resourceDir);
+    assert.match(adapter.opts.instructions ?? "", /Use resource agents/);
+    assert.ok(defaultAllowFor("codex-resources", {}).includes("chatgpt.com"));
+  } finally {
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("user harness profile: relative local marketplaces are copied into the profile", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-marketplaces-"));
   const priorCwd = process.cwd();

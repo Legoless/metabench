@@ -15,6 +15,7 @@ import {
   resolveCodexExtensionSpec,
   resolveOpencodeSpec,
   resolveProfilePath,
+  userHarnessHomeDir,
   type LoadedUserHarness,
 } from "./user-harness.js";
 
@@ -173,7 +174,8 @@ export function listAdapters(): string[] {
 function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions): HarnessAdapter {
   const { manifest, profileDir } = profile;
   const model = opts.model ?? manifest.model;
-  const homeDir = manifest.homeDir ? resolveProfilePath(profileDir, manifest.homeDir) : undefined;
+  const manifestHomeDir = userHarnessHomeDir(manifest);
+  const homeDir = manifestHomeDir ? resolveProfilePath(profileDir, manifestHomeDir) : undefined;
   const instructions = loadProfileInstructions(profile);
   if (manifest.type === "claude-code") {
     const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };

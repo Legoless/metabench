@@ -39,9 +39,11 @@ npm run build
 
 User-defined harness profiles live under `~/.metabench/harnesses/<name>/` (or
 `$METABENCH_HOME/harnesses/<name>/`). Each profile has a `harness.json` manifest
-and can carry a copied harness home under `home/`, default model, skills,
-plugins, marketplaces, config, and instruction files. Profiles are used exactly
-like built-ins:
+and can carry resource files such as a `.claude/` config pack, a copied harness
+home under `home/`, default model, skills, plugins, marketplaces, config, and
+instruction files. `harness.json` can point at a resource pack with
+`resources.homeDir` plus `resources.instructions`, or use the older top-level
+`homeDir` and `instructions` fields. Profiles are used exactly like built-ins:
 
 ```
 ./bin/metabench.js harness --create codex-local --type codex --from-local ~/.codex \
