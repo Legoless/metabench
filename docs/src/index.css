@@ -163,9 +163,18 @@
   /* principle band */
   .principle{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--ink-2)}
   .principle .wrap{padding-top:78px;padding-bottom:78px}
-  .principle p{font-family:var(--serif);font-size:clamp(1.7rem,3.8vw,3rem);line-height:1.18;letter-spacing:-.01em;max-width:24ch;color:var(--bone)}
+  .principle p{font-family:var(--serif);font-size:clamp(1.9rem,4.2vw,3.35rem);line-height:1.14;letter-spacing:-.01em;max-width:24ch;color:var(--bone)}
   .principle p em{font-style:italic;color:var(--signal)}
-  .principle .tag{margin-top:26px;color:var(--bone-dim);max-width:62ch;font-weight:300;font-size:1.05rem}
+  .principle .tag{
+    margin-top:32px;
+    color:rgba(236,235,230,.78);
+    max-width:68ch;
+    font-family:var(--sans);
+    font-weight:400;
+    font-size:clamp(1.12rem,1.45vw,1.32rem);
+    line-height:1.66;
+    letter-spacing:0;
+  }
 
   /* ================= FLOWCHART ================= */
   .flow{max-width:580px;margin:0 auto;position:relative}
