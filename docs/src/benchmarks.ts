@@ -272,10 +272,11 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "json"], ["", "vision · path tracing"], ["", "docker · isolated"]],
     summary:
       "A visual path-tracing benchmark built from KingdomSlashers levels. The agent sees five 1536x1024 background images plus level metadata, writes paths.json with route polylines, and the judge compares those paths to human-approved fixtures using sampled geometric distance and path-count similarity.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark kingdomslashers/pathways\nMETABENCH_OPENCODE_MODEL=openrouter/anthropic/claude-opus-4.8 \\\n  ./bin/metabench run --harness opencode --benchmark kingdomslashers/pathways",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark kingdomslashers/pathways\n./bin/metabench run --harness claude-code --benchmark kingdomslashers/pathways",
     facts: [
       ...factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
       ["real run · codex", "42% completion · score 42 · 138.1s · 230.6k in / 3.7k out"],
+      ["real run · claude-code", "70.6% completion · score 71 · 1029.0s · 3.2k in / 59.4k out · $3.477"],
       ["input fixtures", "5 map PNGs · levels.json metadata"],
       ["grading fixtures", "judge/expected-paths.json"],
       ["human path points", "73 · 71/71 · 51/58 · 40/58 · 43/44"],

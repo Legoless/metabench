@@ -6,6 +6,9 @@
 // unit-tested without docker.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { exec } from "../util/exec.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
@@ -32,8 +35,9 @@ export interface LaunchSpec {
   // at the container path, …). Merged over process.env on the host path; passed
   // via -e on the container path.
   env: Record<string, string>;
-  // Auth/provider env forwarded via -e in container mode (never logged). On the
-  // host path the child inherits process.env so this is unused there.
+  // Auth/provider env forwarded via a temporary docker --env-file in container
+  // mode, so secret values do not appear in docker client argv. On the host path
+  // the child inherits process.env so this is unused there.
   secretEnv?: Record<string, string>;
   workspaceDir: string;
   network: LaunchNetwork;
@@ -90,13 +94,38 @@ function currentDockerUser(): string | undefined {
   return `${uid}:${gid}`;
 }
 
+export function formatDockerEnvFile(env: Record<string, string>): string {
+  const lines: string[] = [];
+  for (const [k, v] of Object.entries(env)) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) throw new Error(`invalid docker env key: ${k}`);
+    if (v.includes("\n") || v.includes("\r")) throw new Error(`docker env value for ${k} must be single-line`);
+    lines.push(`${k}=${v}`);
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+function writeSecretEnvFile(env: Record<string, string>): { path: string; cleanup: () => void } | undefined {
+  if (Object.keys(env).length === 0) return undefined;
+  const dir = mkdtempSync(join(tmpdir(), "metabench-harness-env-"));
+  const path = join(dir, "env");
+  writeFileSync(path, formatDockerEnvFile(env), { encoding: "utf8", mode: 0o600 });
+  chmodSync(path, 0o600);
+  return {
+    path,
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
 // Pure: the full `docker run` argv for the restricted path. Deterministic given a
 // container name, so it is asserted in tests without docker present.
-export function buildDockerRunArgs(spec: LaunchSpec, name: string): string[] {
+export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile?: string): string[] {
   if (spec.network.mode !== "container") {
     throw new Error("buildDockerRunArgs requires a container network");
   }
   if (!spec.image) throw new Error("containerized launch requires a harness image");
+  if (Object.keys(spec.secretEnv ?? {}).length > 0 && !secretEnvFile) {
+    throw new Error("containerized launch with secretEnv requires a docker env-file path");
+  }
   const net = spec.network;
   const args = ["run", "-i", "--rm", "--name", name];
   const user = currentDockerUser();
@@ -120,7 +149,7 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string): string[] {
   for (const m of spec.configMounts ?? []) args.push("-v", `${m.hostDir}:${m.containerDir}`);
   args.push("-w", "/workspace");
   for (const [k, v] of Object.entries(spec.env)) args.push("-e", `${k}=${v}`);
-  for (const [k, v] of Object.entries(spec.secretEnv ?? {})) args.push("-e", `${k}=${v}`);
+  if (secretEnvFile) args.push("--env-file", secretEnvFile);
   args.push(spec.image.ref, spec.bin, ...spec.args);
   return args;
 }
@@ -148,7 +177,21 @@ export function collectAuthEnv(harness: string, env: NodeJS.ProcessEnv): Record<
   return out;
 }
 
-function wrapChild(child: ChildProcess, onKill?: (signal: NodeJS.Signals) => void): LaunchHandle {
+function wrapChild(
+  child: ChildProcess,
+  onKill?: (signal: NodeJS.Signals) => void,
+  onDone?: () => void,
+): LaunchHandle {
+  if (onDone) {
+    let done = false;
+    const cleanup = () => {
+      if (done) return;
+      done = true;
+      onDone();
+    };
+    child.once("close", cleanup);
+    child.once("error", cleanup);
+  }
   return {
     stdin: child.stdin!,
     stdout: child.stdout!,
@@ -183,14 +226,15 @@ export function launchHarness(spec: LaunchSpec): LaunchHandle {
     return wrapChild(child);
   }
   const name = spec.containerName ?? `metabench-harness-${randomBytes(6).toString("hex")}`;
-  const argv = buildDockerRunArgs(spec, name);
+  const secretFile = writeSecretEnvFile(spec.secretEnv ?? {});
+  const argv = buildDockerRunArgs(spec, name, secretFile?.path);
   const child = spawn("docker", argv, {
     cwd: spec.workspaceDir,
     stdio: ["pipe", "pipe", "pipe"],
   });
   const handle = wrapChild(child, () => {
     void exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 }).catch(() => {});
-  });
+  }, secretFile?.cleanup);
   handle.containerImage = spec.image;
   return handle;
 }

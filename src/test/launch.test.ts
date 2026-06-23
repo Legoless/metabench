@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildDockerRunArgs,
   collectAuthEnv,
+  formatDockerEnvFile,
   mergeHostEnv,
   toLaunchNetwork,
   type LaunchSpec,
@@ -30,7 +31,7 @@ function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
 }
 
 test("buildDockerRunArgs emits the airtight docker run flags", () => {
-  const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed");
+  const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed", "/tmp/metabench-secrets.env");
 
   assert.deepEqual(argv.slice(0, 5), ["run", "-i", "--rm", "--name", "metabench-harness-fixed"]);
   assert.equal(flagValues(argv, "--network")[0], "metabench-net-abc");
@@ -45,7 +46,9 @@ test("buildDockerRunArgs emits the airtight docker run flags", () => {
   assert.ok(eVals.includes("NODE_USE_ENV_PROXY=1"));
   assert.ok(eVals.includes("NO_PROXY="), "NO_PROXY must be emptied so nothing bypasses the gateway");
   assert.ok(eVals.includes("CLAUDE_CONFIG_DIR=/harness-config"));
-  assert.ok(eVals.includes("ANTHROPIC_API_KEY=sk-test"), "auth must be forwarded via -e");
+  assert.ok(!eVals.some((v) => v.startsWith("ANTHROPIC_API_KEY=")), "auth must not be forwarded via argv -e");
+  assert.equal(flagValues(argv, "--env-file")[0], "/tmp/metabench-secrets.env");
+  assert.ok(!argv.some((v) => v.includes("sk-test")), "secret value must not appear in docker argv");
   if (typeof process.getuid === "function" && process.getuid() !== 0) {
     assert.ok(eVals.includes("HOME=/tmp"), "non-root containers need a writable HOME");
   }
@@ -66,13 +69,18 @@ test("buildDockerRunArgs adds --dns when the network requests it", () => {
       network: { mode: "container", dockerNetwork: "n", proxyUrl: "http://egress:8888", dns: "0.0.0.0" },
     }),
     "fixed",
+    "/tmp/metabench-secrets.env",
   );
   assert.equal(flagValues(argv, "--dns")[0], "0.0.0.0");
 });
 
 test("buildDockerRunArgs sandbox-only (no gateway) uses the default network and no proxy", () => {
   // mode container with no dockerNetwork/proxyUrl: filesystem isolation, full internet.
-  const argv = buildDockerRunArgs(restrictedSpec({ network: { mode: "container" } }), "fixed");
+  const argv = buildDockerRunArgs(
+    restrictedSpec({ network: { mode: "container" } }),
+    "fixed",
+    "/tmp/metabench-secrets.env",
+  );
   assert.ok(!argv.includes("--network"), "no --network => default bridge (internet)");
   const eVals = flagValues(argv, "-e");
   assert.ok(!eVals.some((v) => v.startsWith("HTTPS_PROXY=")), "no proxy env without a gateway");
@@ -84,7 +92,18 @@ test("buildDockerRunArgs refuses an open network or a missing image", () => {
   assert.throws(() => buildDockerRunArgs(restrictedSpec({ network: { mode: "open" } }), "n"), /container/);
   const noImage = restrictedSpec();
   delete (noImage as { image?: unknown }).image;
-  assert.throws(() => buildDockerRunArgs(noImage, "n"), /image/);
+  assert.throws(() => buildDockerRunArgs(noImage, "n", "/tmp/metabench-secrets.env"), /image/);
+  assert.throws(() => buildDockerRunArgs(restrictedSpec(), "n"), /env-file/);
+});
+
+test("formatDockerEnvFile writes single-line docker env-file content", () => {
+  assert.equal(formatDockerEnvFile({ ANTHROPIC_API_KEY: "sk-test", OPENAI_BASE_URL: "https://example.test" }), [
+    "ANTHROPIC_API_KEY=sk-test",
+    "OPENAI_BASE_URL=https://example.test",
+    "",
+  ].join("\n"));
+  assert.throws(() => formatDockerEnvFile({ "BAD-KEY": "x" }), /invalid docker env key/);
+  assert.throws(() => formatDockerEnvFile({ OK: "line\nbreak" }), /single-line/);
 });
 
 test("toLaunchNetwork maps the orchestrator field (or its absence) to a LaunchNetwork", () => {

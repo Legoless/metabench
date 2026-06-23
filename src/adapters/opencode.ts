@@ -238,7 +238,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     // Always use the isolated config/data dirs (built in describe() for every run)
     // with the spec's config/skills/plugins — never the host ~/.config/opencode. In
     // containerize mode the home is mounted into the container and the XDG/config
-    // env points at the mounted path; provider auth is forwarded via -e.
+    // env points at the mounted path; provider auth is forwarded via the launcher's docker env-file.
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
     const configMounts: ConfigMount[] = [];
     let secretEnv: Record<string, string> | undefined;

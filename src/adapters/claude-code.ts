@@ -275,7 +275,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // Point claude at the isolated config dir holding the installed plugins
     // (user-scope installs load automatically); absent for the bare host adapter.
     // In containerize mode the config dir is mounted into the agent container and
-    // auth is forwarded via -e (the container has no host login).
+    // auth is forwarded via the launcher's docker env-file (the container has no host login).
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
     const configMounts: ConfigMount[] = [];
     let secretEnv: Record<string, string> | undefined;

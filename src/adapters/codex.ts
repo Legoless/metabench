@@ -272,7 +272,7 @@ export class CodexAdapter implements HarnessAdapter {
     // Always use the isolated home (built in describe() for every run) with the
     // spec's plugins/skills/mcp + seeded auth — never the host ~/.codex. In
     // containerize mode the home is mounted into the container and auth forwarded
-    // via -e (alongside the mounted auth.json).
+    // via the launcher's docker env-file (alongside the mounted auth.json).
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
     const configMounts: ConfigMount[] = [];
     let secretEnv: Record<string, string> | undefined;
