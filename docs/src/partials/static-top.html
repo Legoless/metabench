@@ -131,25 +131,12 @@
   </div>
 </section>
 
-<section id="output">
-  <div class="wrap">
-    <div class="sec-head">
-      <div>
-        <span class="kicker">what a run writes</span>
-        <h2 style="margin-top:14px">Output &amp; a <em>worked</em> example</h2>
-      </div>
-      <div class="sec-no">03</div>
-    </div>
-    <div id="sample-report-root"></div>
-  </div>
-</section>
-
 <section class="gotcha">
   <div class="wrap">
     <div class="panel reveal">
-      <span class="lbl">read this before trusting a number</span>
-      <h3>Score charts are emitted only when a benchmark has a <em>score</em>.</h3>
-      <p>Every row can be plotted by cost against completion. Deterministic score is optional and benchmark-defined, so rows without a score stay out of the cost-vs-score chart rather than inventing a comparable number.</p>
+      <span class="lbl">choose the grading shape</span>
+      <h3>Your benchmark can be <em>completion-only</em> or score-bearing.</h3>
+      <p>For simple cases, write a judge that reports completion from 0-100%, including plain pass/fail. When you need more detail, add a deterministic score: tests passed vs failed, a domain-specific metric, or any scoring function that can run inside the benchmark's Docker container.</p>
     </div>
   </div>
 </section>
