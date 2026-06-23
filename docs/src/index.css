@@ -220,8 +220,9 @@
   #sample-report-root{display:block}
   .sample-report-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
   @media(max-width:980px){.sample-report-grid{grid-template-columns:1fr}}
-  .sample-report-card{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:20px 20px 18px;display:flex;flex-direction:column;gap:14px;min-width:0}
+  .sample-report-card{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:20px 20px 18px;display:flex;flex-direction:column;gap:14px;min-width:0;cursor:pointer}
   .sample-report-card:hover{border-color:rgba(205,242,74,.34);background:linear-gradient(100deg,rgba(205,242,74,.055),rgba(16,19,22,.5) 72%)}
+  .sample-report-card:focus-visible{outline:2px solid var(--signal);outline-offset:3px}
   .sample-report-card .src-head{display:flex;align-items:center;justify-content:space-between;gap:12px;font-family:var(--mono);font-size:.6rem;letter-spacing:.13em;text-transform:uppercase;color:var(--mute)}
   .sample-report-card h3{font-family:var(--mono);font-size:1rem;font-weight:500;color:var(--bone);letter-spacing:0}
   .sample-report-card p{color:var(--bone-dim);font-size:.9rem;line-height:1.55;font-weight:300}
@@ -230,8 +231,6 @@
   .src-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:auto}
   .src-stats span{border:1px solid var(--line);border-radius:4px;padding:10px 9px;font-family:var(--mono);font-size:.58rem;letter-spacing:.08em;text-transform:uppercase;color:var(--mute);min-width:0}
   .src-stats b{display:block;font-size:.9rem;letter-spacing:0;text-transform:none;color:var(--bone);margin-bottom:4px;white-space:nowrap}
-  .report-open{align-self:flex-start;font-family:var(--mono);font-size:.66rem;letter-spacing:.12em;text-transform:uppercase;color:#0a0b0d;background:var(--signal);border:1px solid var(--signal);border-radius:3px;padding:.7em .9em;cursor:pointer;font-weight:600;transition:.2s}
-  .report-open:hover{filter:brightness(1.08)}
   .report-title{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--line)}
   .report-title .rt-k{font-family:var(--mono);font-size:.66rem;letter-spacing:.16em;text-transform:uppercase;color:var(--signal)}
   .report-title .rt-v{font-family:var(--mono);font-size:.76rem;color:var(--bone-dim)}

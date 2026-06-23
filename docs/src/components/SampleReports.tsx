@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { FileBrowser, type BrowserFile } from "./FileBrowser";
 
@@ -115,8 +115,22 @@ function ReportCard({ report, onOpen }: { report: SampleReport; onOpen: () => vo
   const scoredRows = report.rows.filter((row) => row.score !== null).length;
   const bestCompletion = Math.max(...report.rows.map((row) => row.completion));
 
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      onOpen();
+    }
+  };
+
   return (
-    <article className="sample-report-card">
+    <article
+      className="sample-report-card"
+      role="button"
+      tabIndex={0}
+      aria-label={`Open ${report.title}`}
+      onClick={onOpen}
+      onKeyDown={onKeyDown}
+    >
       <div className="src-head">
         <span>{report.label}</span>
         <span>{report.rows.length} rows</span>
@@ -145,9 +159,6 @@ function ReportCard({ report, onOpen }: { report: SampleReport; onOpen: () => vo
           total cost
         </span>
       </div>
-      <button className="report-open" type="button" onClick={onOpen}>
-        Open report
-      </button>
     </article>
   );
 }
