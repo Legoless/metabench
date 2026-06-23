@@ -275,6 +275,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark kingdomslashers/pathways\nMETABENCH_OPENCODE_MODEL=openrouter/anthropic/claude-opus-4.8 \\\n  ./bin/metabench run --harness opencode --benchmark kingdomslashers/pathways",
     facts: [
       ...factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
+      ["real run · codex", "42% completion · score 42 · 138.1s · 230.6k in / 3.7k out"],
       ["input fixtures", "5 map PNGs · levels.json metadata"],
       ["grading fixtures", "judge/expected-paths.json"],
       ["human path points", "73 · 71/71 · 51/58 · 40/58 · 43/44"],
