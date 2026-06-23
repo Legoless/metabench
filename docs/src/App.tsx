@@ -2,6 +2,7 @@ import staticTop from "./partials/static-top.html?raw";
 import footerHtml from "./partials/footer.html?raw";
 import { Benchmarks } from "./components/Benchmarks";
 import { HarnessExamples } from "./components/HarnessExamples";
+import { SampleReports } from "./components/SampleReports";
 import { useRevealAndCount } from "./hooks/useRevealAndCount";
 
 // The header → adapters sections and the footer are the original hand-tuned
@@ -12,6 +13,7 @@ export default function App() {
   return (
     <>
       <div dangerouslySetInnerHTML={{ __html: staticTop }} />
+      <SampleReports />
       <HarnessExamples />
       <Benchmarks />
       <div dangerouslySetInnerHTML={{ __html: footerHtml }} />

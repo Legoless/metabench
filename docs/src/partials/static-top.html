@@ -155,49 +155,7 @@
       </div>
       <div class="sec-no">03</div>
     </div>
-    <div class="split">
-      <div class="compare">
-        <div class="card-run good reveal">
-          <div class="crh">
-            <span class="who">claude-opus-4-8 · fb05c4</span>
-            <span class="badge b-good">real agent run</span>
-          </div>
-          <div class="stat3">
-            <div class="s"><div class="sl">completion</div><div class="sv ok">100%</div></div>
-            <div class="s"><div class="sl">score</div><div class="sv neutral">77.5</div></div>
-            <div class="s"><div class="sl">cost</div><div class="sv neutral">$14.30</div></div>
-          </div>
-          <p class="note">A genuine benchmark run — reaches full completion and reports a deterministic score from the judge. Cost is tracked beside it, not folded into it.</p>
-        </div>
-
-        <div class="card-run stub reveal">
-          <div class="crh">
-            <span class="who">echo · reference-copy · c692dc</span>
-            <span class="badge b-stub">pipeline smoke-test</span>
-          </div>
-          <div class="stat3">
-            <div class="s"><div class="sl">completion</div><div class="sv warn">0%</div></div>
-            <div class="s"><div class="sl">score</div><div class="sv warn">—</div></div>
-            <div class="s"><div class="sl">cost</div><div class="sv neutral">$0.00</div></div>
-          </div>
-          <p class="note">A deliberate stub can be cheap and still fail. Rows without a benchmark-defined score stay out of the score chart instead of inventing one.</p>
-        </div>
-      </div>
-
-      <div class="tree reveal"><span class="c"># results/report/</span>
-<span class="root">.</span>
-<span class="pipe">├─</span> <span class="f">report.json</span>         <span class="c">chart data for every summary</span>
-<span class="pipe">└─</span> <span class="f">report.md</span>           <span class="c">matrix report table</span>
-
-<span class="c"># results/&lt;runId&gt;/&lt;suite&gt;/&lt;task&gt;/</span>
-<span class="root">.</span>
-<span class="pipe">├─</span> <span class="f">summary.json</span>          <span class="c">mean ± stddev over repeats</span>
-<span class="pipe">└─</span> <span class="root">0/</span>
-<span class="pipe">  ├─</span> <span class="f">result.json</span>        <span class="c">completion, score, cost</span>
-<span class="pipe">  ├─</span> <span class="f">test-result.json</span>   <span class="c">completion, failures, optional score</span>
-<span class="pipe">  ├─</span> <span class="f">workspace-diff.json</span> <span class="c">files touched</span>
-<span class="pipe">  └─</span> <span class="f">completion.json</span>    <span class="c">agent's claim</span></div>
-    </div>
+    <div id="sample-report-root"></div>
   </div>
 </section>
 
