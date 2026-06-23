@@ -8,6 +8,10 @@ type ReportRow = {
   completion: number;
   score: number | null;
   costUsd: number;
+  wallClockSeconds?: number;
+  tokensIn?: number;
+  tokensOut?: number;
+  model?: string;
 };
 
 type SampleReport = {
@@ -23,16 +27,34 @@ type ReportView = "charts" | "files" | "json";
 
 const SAMPLE_REPORTS: SampleReport[] = [
   {
-    id: "core-matrix",
-    title: "Core agent matrix",
-    label: "2 harnesses x 2 benchmarks",
-    summary: "A mixed report where one benchmark has only completion and the other also emits a deterministic score.",
-    runId: "2026-06-23T12-40-18Z",
+    id: "pathways-real",
+    title: "Real pathways comparison",
+    label: "2 harnesses x 1 benchmark",
+    summary: "Fresh KingdomSlashers pathways run: Codex was faster but lower-scoring; Claude Code reached 70.6% completion and score 71.",
+    runId: "20260623-pathways-real",
     rows: [
-      { harness: "codex", benchmark: "coingen/cn1", completion: 100, score: null, costUsd: 1.24 },
-      { harness: "codex", benchmark: "kingdomslashers/pathways", completion: 82, score: 412.8, costUsd: 1.91 },
-      { harness: "claude-code", benchmark: "coingen/cn1", completion: 100, score: null, costUsd: 2.68 },
-      { harness: "claude-code", benchmark: "kingdomslashers/pathways", completion: 61, score: 301.4, costUsd: 4.73 },
+      {
+        harness: "codex",
+        benchmark: "kingdomslashers/pathways",
+        completion: 42,
+        score: 42,
+        costUsd: 0,
+        wallClockSeconds: 138.147470875,
+        tokensIn: 230626,
+        tokensOut: 3677,
+        model: "codex-cli 0.142.0",
+      },
+      {
+        harness: "claude-code",
+        benchmark: "kingdomslashers/pathways",
+        completion: 70.6,
+        score: 71,
+        costUsd: 3.4771480000000006,
+        wallClockSeconds: 1028.992776333,
+        tokensIn: 3224,
+        tokensOut: 59414,
+        model: "claude-opus-4-8",
+      },
     ],
   },
   {
@@ -352,6 +374,7 @@ function ReportTable({ rows }: { rows: ReportRow[] }) {
             <th>completion</th>
             <th>score</th>
             <th>cost</th>
+            <th>wall</th>
           </tr>
         </thead>
         <tbody>
@@ -364,6 +387,7 @@ function ReportTable({ rows }: { rows: ReportRow[] }) {
               </td>
               <td>{row.score === null ? <span className="mute">-</span> : row.score.toFixed(1)}</td>
               <td>{formatCost(row.costUsd)}</td>
+              <td>{row.wallClockSeconds === undefined ? <span className="mute">-</span> : formatSeconds(row.wallClockSeconds)}</td>
             </tr>
           ))}
         </tbody>
@@ -384,6 +408,10 @@ function toReportJson(report: SampleReport) {
       completion: row.completion,
       score: row.score,
       cost_usd: row.costUsd,
+      wall_clock_seconds: row.wallClockSeconds,
+      tokens_in: row.tokensIn,
+      tokens_out: row.tokensOut,
+      model: row.model,
     })),
     charts: {
       cost_vs_completion: report.rows.map((row) => ({
@@ -433,7 +461,7 @@ function buildOutputFiles(report: SampleReport, reportJson: ReturnType<typeof to
             repeats: 1,
             completion: { mean: row.completion, stddev: 0 },
             score: row.score === null ? null : { mean: row.score, stddev: 0 },
-            run_cost: { cost_usd: row.costUsd },
+            run_cost: runCost(row),
           },
           null,
           2,
@@ -447,7 +475,7 @@ function buildOutputFiles(report: SampleReport, reportJson: ReturnType<typeof to
             benchmark: row.benchmark,
             completion: row.completion,
             score: row.score,
-            run_cost: { cost_usd: row.costUsd },
+            run_cost: runCost(row),
             artifacts: ["test-result.json", "workspace-diff.json", "completion.json"],
           },
           null,
@@ -503,14 +531,25 @@ function reportMarkdown(report: SampleReport) {
   const lines = [
     `# ${report.title}`,
     "",
-    "| harness | benchmark | completion | score | cost |",
-    "| --- | --- | ---: | ---: | ---: |",
+    "| harness | benchmark | completion | score | cost | wall |",
+    "| --- | --- | ---: | ---: | ---: | ---: |",
     ...report.rows.map(
       (row) =>
-        `| ${row.harness} | ${row.benchmark} | ${row.completion}% | ${row.score === null ? "-" : row.score.toFixed(1)} | ${formatCost(row.costUsd)} |`,
+        `| ${row.harness} | ${row.benchmark} | ${row.completion}% | ${row.score === null ? "-" : row.score.toFixed(1)} | ${formatCost(row.costUsd)} | ${
+          row.wallClockSeconds === undefined ? "-" : formatSeconds(row.wallClockSeconds)
+        } |`,
     ),
   ];
   return lines.join("\n");
+}
+
+function runCost(row: ReportRow) {
+  return {
+    cost_usd: row.costUsd,
+    ...(row.wallClockSeconds === undefined ? {} : { wall_clock_seconds: row.wallClockSeconds }),
+    ...(row.tokensIn === undefined ? {} : { tokens_in: row.tokensIn }),
+    ...(row.tokensOut === undefined ? {} : { tokens_out: row.tokensOut }),
+  };
 }
 
 function colorForHarness(harness: string) {
@@ -530,4 +569,8 @@ function sum(values: number[]) {
 
 function formatCost(value: number) {
   return "$" + value.toFixed(2);
+}
+
+function formatSeconds(value: number) {
+  return `${value.toFixed(1)}s`;
 }

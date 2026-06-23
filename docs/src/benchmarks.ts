@@ -281,7 +281,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       ["grading fixtures", "judge/expected-paths.json"],
       ["human path points", "73 · 71/71 · 51/58 · 40/58 · 43/44"],
       ["completion", "sampled polyline distance vs human-approved paths"],
-      ["scoring", "100 points per level · 500 total"],
+      ["scoring", "integer path-geometry score · 0-100"],
     ],
     filesKey: "kingdomslashers/pathways",
     files: filesFor("kingdomslashers/pathways"),
