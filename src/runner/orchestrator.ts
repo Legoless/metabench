@@ -13,6 +13,7 @@ import {
   type ResolvedNetworkPolicy,
   type Track,
 } from "../benchmarks/manifest.js";
+import { writePromptSnapshot } from "../benchmarks/prompt.js";
 import { summarize, type RunSummary } from "../results/aggregate.js";
 import {
   TestResultSchema,
@@ -275,6 +276,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           JSON.stringify({ error: message }, null, 2) + "\n",
           "utf8",
         );
+        await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact).catch(
+          () => undefined,
+        );
         const result = infraErrorResult({
           ctx,
           adapterName: adapter.name,
@@ -357,6 +361,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
   let succeeded = false;
   try {
     const preSnapshot = await snapshotDirectory(workspace.workDir);
+    await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact);
     const harnessPrompt = composeHarnessPrompt(
       prompt,
       completionContractExample(track.language, track.agent_must_produce),
@@ -502,7 +507,12 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         task: manifest.task,
         track: track.id,
         manifest_sha: opts.manifestSha,
-        content_sha: contentSha(opts.benchmarkFingerprint, opts.materializedRepo),
+        content_sha: contentSha(
+          opts.benchmarkFingerprint,
+          opts.materializedRepo,
+          promptDigestForContentSha(loaded),
+        ),
+        prompt_source: loaded.promptArtifact.source,
       },
       harness: {
         name: adapter.name,
@@ -536,6 +546,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         test_raw: "test-result.json",
         ...(adapterResult.rawTranscriptPath ? { transcript: adapterResult.rawTranscriptPath } : {}),
         ...(completionPath ? { completion: "completion.json" } : {}),
+        prompt_snapshot: "prompt-snapshot.json",
       },
     };
 
@@ -555,18 +566,37 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
   }
 }
 
-// benchmark.content_sha must change whenever the agent's starting workspace
-// changes. For a static workspace_template the fingerprint of the benchmark dir
-// covers it, but a workspace_repo base lives in an external checkout outside that
-// dir — so fold the resolved commit in. (The tamper baseline stays the pure dir
-// fingerprint; the repo is external and not part of the benchmark dir integrity
-// check.)
-function contentSha(benchmarkFingerprint: string, repo: MaterializedRepo | undefined): string {
-  if (!repo) return benchmarkFingerprint;
+// benchmark.content_sha must change whenever the benchmark files, resolved prompt,
+// or agent starting workspace changes. For a static workspace_template the
+// fingerprint of the benchmark dir covers the files, but a workspace_repo base
+// lives in an external checkout outside that dir and prompt_source can be fetched
+// from outside the dir, so fold both durable identifiers in.
+export function contentSha(
+  benchmarkFingerprint: string,
+  repo: MaterializedRepo | undefined,
+  externalPromptDigest?: string,
+): string {
+  if (!repo && !externalPromptDigest) return benchmarkFingerprint;
+  if (!externalPromptDigest && repo) {
+    return createHash("sha256")
+      .update(`${benchmarkFingerprint}|${repo.resolvedCommit}`)
+      .digest("hex")
+      .slice(0, 16);
+  }
   return createHash("sha256")
-    .update(`${benchmarkFingerprint}|${repo.resolvedCommit}`)
+    .update(`${benchmarkFingerprint}|${repo?.resolvedCommit ?? ""}|${externalPromptDigest ?? ""}`)
     .digest("hex")
     .slice(0, 16);
+}
+
+export function promptDigestForContentSha(
+  loaded: Pick<LoadedManifest, "promptArtifact">,
+): string | undefined {
+  const source = loaded.promptArtifact.source;
+  if (source.type === "github_issue" && !source.snapshot_file) {
+    return loaded.promptArtifact.digest;
+  }
+  return undefined;
 }
 
 // The honest agent-phase network provenance. "open" records the unsandboxed host
@@ -700,7 +730,12 @@ function infraErrorResult(params: {
       task: ctx.loaded.manifest.task,
       track: ctx.track.id,
       manifest_sha: params.manifestSha,
-      content_sha: contentSha(params.benchmarkFingerprint, params.materializedRepo),
+      content_sha: contentSha(
+        params.benchmarkFingerprint,
+        params.materializedRepo,
+        promptDigestForContentSha(ctx.loaded),
+      ),
+      prompt_source: ctx.loaded.promptArtifact.source,
     },
     harness: {
       name: params.adapterName,
@@ -741,7 +776,7 @@ function infraErrorResult(params: {
       missing_required_files: [],
       failures: [],
     },
-    artifacts: { test_raw: "test-result.json" },
+    artifacts: { test_raw: "test-result.json", prompt_snapshot: "prompt-snapshot.json" },
     error: params.error.slice(0, 4000),
   };
 }

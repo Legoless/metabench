@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { PromptSourceMetadata } from "../benchmarks/prompt.js";
 
 export const TestFailureSchema = z.object({
   name: z.string(),
@@ -86,6 +87,9 @@ export interface RunResult {
     // a git repo (workspace_repo), the resolved commit is folded in too, so a
     // moving upstream HEAD changes content_sha (see execution.workspace_repo).
     content_sha: string;
+    // Prompt provenance without the prompt body. Includes the prompt digest so
+    // issue-backed prompts and local prompt files are distinguishable in reports.
+    prompt_source?: PromptSourceMetadata;
   };
   harness: {
     name: string;
@@ -180,6 +184,7 @@ export interface RunResult {
     transcript?: string;
     test_raw: string;
     completion?: string;
+    prompt_snapshot?: string;
   };
   // Present only on degenerate results recorded when a repeat failed with an
   // infra error (exit_reason "infra_error"); holds the error message.

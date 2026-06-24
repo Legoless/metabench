@@ -6,6 +6,12 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateBenchmark } from "../benchmarks/validate.js";
+import {
+  parseGithubIssueUrl,
+  renderGithubIssuePrompt,
+  sha256Text,
+  type GithubIssuePayload,
+} from "../benchmarks/prompt.js";
 
 const PROMPT = "# Demo task\n\nWrite the solution.\n";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -19,7 +25,13 @@ interface CliResult {
 
 async function writeBenchmark(
   trackOverrides: Record<string, unknown> = {},
-  extras: { prompt?: string; testPrompt?: string; guidance?: string } = {},
+  extras: {
+    prompt?: string;
+    promptSource?: Record<string, unknown>;
+    promptSnapshot?: { file: string; issue: GithubIssuePayload };
+    testPrompt?: string;
+    guidance?: string;
+  } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-validate-"));
   return writeBenchmarkAt(dir, trackOverrides, extras);
@@ -28,7 +40,13 @@ async function writeBenchmark(
 async function writeBenchmarkAt(
   dir: string,
   trackOverrides: Record<string, unknown> = {},
-  extras: { prompt?: string; testPrompt?: string; guidance?: string } = {},
+  extras: {
+    prompt?: string;
+    promptSource?: Record<string, unknown>;
+    promptSnapshot?: { file: string; issue: GithubIssuePayload };
+    testPrompt?: string;
+    guidance?: string;
+  } = {},
 ): Promise<string> {
   await mkdir(join(dir, "workspace"), { recursive: true });
   await mkdir(join(dir, "reference", "js"), { recursive: true });
@@ -64,16 +82,63 @@ async function writeBenchmarkAt(
     suite: "examples",
     task: "demo",
     title: "Demo benchmark",
-    prompt_file: "prompt.md",
+    ...(extras.promptSource ? { prompt_source: extras.promptSource } : { prompt_file: "prompt.md" }),
     test_prompt_file: extras.testPrompt ? "test-prompt.md" : undefined,
     tracks: [track],
   };
 
   await writeFile(join(dir, "benchmark.json"), JSON.stringify(manifest), "utf8");
-  await writeFile(join(dir, "prompt.md"), extras.prompt ?? PROMPT, "utf8");
+  if (!extras.promptSource) await writeFile(join(dir, "prompt.md"), extras.prompt ?? PROMPT, "utf8");
+  if (extras.promptSnapshot) {
+    await writeFile(
+      join(dir, extras.promptSnapshot.file),
+      JSON.stringify(makeIssueSnapshot(extras.promptSource?.url as string, extras.promptSnapshot.issue)),
+      "utf8",
+    );
+  }
   if (extras.testPrompt) await writeFile(join(dir, "test-prompt.md"), extras.testPrompt, "utf8");
   if (extras.guidance) await writeFile(join(dir, "AGENTS.md"), extras.guidance, "utf8");
   return join(dir, "benchmark.json");
+}
+
+function makeIssuePayload(overrides: Partial<GithubIssuePayload> = {}): GithubIssuePayload {
+  return {
+    number: 11,
+    title: "Fix docs",
+    state: "open",
+    user: { login: "octocat" },
+    labels: [],
+    created_at: "2024-02-03T04:05:06Z",
+    updated_at: "2024-02-04T05:06:07Z",
+    body: "Please update the docs.",
+    ...overrides,
+  };
+}
+
+function makeIssueSnapshot(url: string, issue: GithubIssuePayload): Record<string, unknown> {
+  const locator = parseGithubIssueUrl(url);
+  const rendered = renderGithubIssuePrompt(locator, issue);
+  const digest = sha256Text(rendered);
+  return {
+    schema: "metabench/prompt-snapshot/v1",
+    source: {
+      type: "github_issue",
+      url: locator.url,
+      api_url: locator.apiUrl,
+      owner: locator.owner,
+      repo: locator.repo,
+      number: locator.number,
+      title: issue.title,
+      state: issue.state,
+      author: issue.user.login,
+      labels: issue.labels.map((label) => (typeof label === "string" ? label : label.name)),
+      created_at: issue.created_at,
+      updated_at: issue.updated_at,
+      digest,
+    },
+    rendered_prompt: rendered,
+    digest,
+  };
 }
 
 function runCli(args: string[]): Promise<CliResult> {
@@ -227,6 +292,35 @@ test("deep validation warns on static answer-leak markers in prompt guidance", a
         f.code === "prompt.possible_answer_leak" &&
         f.level === "warning" &&
         f.path === "AGENTS.md",
+    ),
+  );
+});
+
+test("deep validation audits issue-backed prompt text with source label", async () => {
+  const url = "https://github.com/acme/widgets/issues/11";
+  const manifestPath = await writeBenchmark(
+    {},
+    {
+      promptSource: {
+        type: "github_issue",
+        url,
+        snapshot_file: "issue-snapshot.json",
+      },
+      promptSnapshot: {
+        file: "issue-snapshot.json",
+        issue: makeIssuePayload({ body: "Do not mention expected_hex in the task." }),
+      },
+    },
+  );
+  const result = await validateBenchmark(manifestPath, { deep: true });
+
+  assert.equal(result.ok, true);
+  assert.ok(
+    result.audit?.findings.some(
+      (f) =>
+        f.code === "prompt.possible_answer_leak" &&
+        f.level === "warning" &&
+        f.path === `prompt_source.github_issue ${url}`,
     ),
   );
 });

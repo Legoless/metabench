@@ -1,0 +1,32 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "github",
+  "task": "eddiebotui-readme-typo",
+  "title": "EddieBotUI README typo from GitHub issue",
+  "prompt_source": {
+    "type": "github_issue",
+    "url": "https://github.com/EddieHubCommunity/EddieBotUI/issues/18",
+    "snapshot_file": "issue-snapshot.json"
+  },
+  "budgets": {
+    "wall_clock_seconds": 600
+  },
+  "tracks": [
+    {
+      "id": "text",
+      "language": "markdown",
+      "workspace_repo": {
+        "source": "https://github.com/EddieHubCommunity/EddieBotUI.git",
+        "ref": "5e89e9a9955f1408766785903f20905044387b0a"
+      },
+      "agent_must_produce": [
+        "README.md"
+      ],
+      "test_command": "judge/run.sh {{workspace}}"
+    }
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  }
+}

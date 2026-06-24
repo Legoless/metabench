@@ -1,6 +1,7 @@
 import { access, constants, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { findTrack, loadManifest, resolveNetworkPolicy, type LoadedManifest, type Track } from "./manifest.js";
+import type { GitHubIssueFetcher } from "./prompt.js";
 import { isRemoteUrl } from "../runner/repo.js";
 
 export interface ValidationIssue {
@@ -10,6 +11,8 @@ export interface ValidationIssue {
 
 export interface ValidationOptions {
   deep?: boolean;
+  fetchIssue?: GitHubIssueFetcher;
+  env?: NodeJS.ProcessEnv;
 }
 
 export interface AuditFinding {
@@ -57,7 +60,10 @@ export async function validateBenchmark(
   const issues: ValidationIssue[] = [];
   let loaded;
   try {
-    loaded = await loadManifest(manifestPath);
+    loaded = await loadManifest(manifestPath, {
+      ...(options.fetchIssue ? { fetchIssue: options.fetchIssue } : {}),
+      ...(options.env ? { env: options.env } : {}),
+    });
   } catch (err) {
     const message = `manifest load failed: ${(err as Error).message}`;
     issues.push({ level: "error", message });
@@ -321,34 +327,37 @@ function isJudgeRunCommand(cmd?: string): boolean {
 }
 
 async function auditPromptAndGuidance(loaded: LoadedManifest): Promise<AuditFinding[]> {
-  const files: Array<{ abs: string; content: string }> = [
-    { abs: loaded.promptPath, content: loaded.prompt },
+  const files: Array<{ label: string; content: string }> = [
+    { label: loaded.promptArtifact.label, content: loaded.promptArtifact.text },
   ];
   if (loaded.manifest.test_prompt_file) {
     const abs = join(loaded.dir, loaded.manifest.test_prompt_file);
-    if (await isFile(abs)) files.push({ abs, content: await readFile(abs, "utf8") });
+    if (await isFile(abs)) {
+      files.push({ label: relative(loaded.dir, abs) || abs, content: await readFile(abs, "utf8") });
+    }
   }
   for (const abs of explicitGuidanceFiles(loaded.dir)) {
-    if (await isFile(abs)) files.push({ abs, content: await readFile(abs, "utf8") });
+    if (await isFile(abs)) {
+      files.push({ label: relative(loaded.dir, abs) || abs, content: await readFile(abs, "utf8") });
+    }
   }
 
   const findings: AuditFinding[] = [];
   for (const file of files) {
-    const rel = relative(loaded.dir, file.abs) || file.abs;
     const hits = leakPatternHits(file.content);
     if (hits.length === 0) {
       findings.push({
         level: "pass",
         code: "prompt.no_static_leak_markers",
-        path: rel,
-        message: `no static answer-leak markers found in ${rel}`,
+        path: file.label,
+        message: `no static answer-leak markers found in ${file.label}`,
       });
     } else {
       findings.push({
         level: "warning",
         code: "prompt.possible_answer_leak",
-        path: rel,
-        message: `possible answer-leak marker(s) in ${rel}: ${hits.join(", ")}`,
+        path: file.label,
+        message: `possible answer-leak marker(s) in ${file.label}: ${hits.join(", ")}`,
       });
     }
   }

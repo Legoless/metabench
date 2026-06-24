@@ -1,6 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
+import {
+  loadPrompt,
+  type GitHubIssueFetcher,
+  type LoadedPrompt,
+} from "./prompt.js";
 
 const ReferenceSchema = z.object({
   // Legacy measurement fields are accepted for old manifests but ignored by the
@@ -62,6 +67,12 @@ const NetworkPolicySchema = z.object({
   allow: z.array(z.string().min(1)).default([]),
   deny: z.array(z.string().min(1)).default([]),
   sandbox: z.boolean().default(false),
+});
+
+const PromptSourceSchema = z.object({
+  type: z.literal("github_issue"),
+  url: z.string().url(),
+  snapshot_file: z.string().min(1).optional(),
 });
 
 const DockerMountSchema = z.object({
@@ -147,22 +158,28 @@ const BudgetsSchema = z.object({
   cost_usd: z.number().positive().optional(),
 });
 
-export const BenchmarkManifestSchema = z.object({
-  schema: z.literal("metabench/benchmark/v1"),
-  suite: z.string().min(1),
-  task: z.string().min(1),
-  title: z.string().min(1),
-  prompt_file: z.string().min(1),
-  test_prompt_file: z.string().min(1).optional(),
-  budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
-  tracks: z.array(TrackSchema).min(1),
-  docker: DockerConfigSchema.optional(),
-  network: NetworkPolicySchema.optional(),
-});
+export const BenchmarkManifestSchema = z
+  .object({
+    schema: z.literal("metabench/benchmark/v1"),
+    suite: z.string().min(1),
+    task: z.string().min(1),
+    title: z.string().min(1),
+    prompt_file: z.string().min(1).optional(),
+    prompt_source: PromptSourceSchema.optional(),
+    test_prompt_file: z.string().min(1).optional(),
+    budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
+    tracks: z.array(TrackSchema).min(1),
+    docker: DockerConfigSchema.optional(),
+    network: NetworkPolicySchema.optional(),
+  })
+  .refine((m) => !!m.prompt_file !== !!m.prompt_source, {
+    message: "manifest must define exactly one of prompt_file or prompt_source",
+  });
 
 export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
 export type Track = z.infer<typeof TrackSchema>;
 export type WorkspaceRepo = z.infer<typeof WorkspaceRepoSchema>;
+export type PromptSource = z.infer<typeof PromptSourceSchema>;
 export type DockerConfig = z.infer<typeof DockerConfigSchema>;
 export type DockerMount = z.infer<typeof DockerMountSchema>;
 export type NetworkPolicy = z.infer<typeof NetworkPolicySchema>;
@@ -189,11 +206,20 @@ export interface LoadedManifest {
   manifest: BenchmarkManifest;
   dir: string;
   manifestPath: string;
-  promptPath: string;
+  promptPath?: string;
   prompt: string;
+  promptArtifact: LoadedPrompt;
 }
 
-export async function loadManifest(manifestPath: string): Promise<LoadedManifest> {
+export interface LoadManifestOptions {
+  fetchIssue?: GitHubIssueFetcher;
+  env?: NodeJS.ProcessEnv;
+}
+
+export async function loadManifest(
+  manifestPath: string,
+  options: LoadManifestOptions = {},
+): Promise<LoadedManifest> {
   const absPath = resolve(manifestPath);
   const raw = await readFile(absPath, "utf8");
   let parsed: unknown;
@@ -211,9 +237,22 @@ export async function loadManifest(manifestPath: string): Promise<LoadedManifest
   }
   const manifest = result.data;
   const dir = dirname(absPath);
-  const promptPath = join(dir, manifest.prompt_file);
-  const prompt = await readFile(promptPath, "utf8");
-  return { manifest, dir, manifestPath: absPath, promptPath, prompt };
+  const promptArtifact = await loadPrompt({
+    dir,
+    ...(manifest.prompt_file ? { promptFile: manifest.prompt_file } : {}),
+    ...(manifest.prompt_source ? { promptSource: manifest.prompt_source } : {}),
+    ...(options.fetchIssue ? { fetchIssue: options.fetchIssue } : {}),
+    ...(options.env ? { env: options.env } : {}),
+  });
+  const promptPath = manifest.prompt_file ? join(dir, manifest.prompt_file) : undefined;
+  return {
+    manifest,
+    dir,
+    manifestPath: absPath,
+    ...(promptPath ? { promptPath } : {}),
+    prompt: promptArtifact.text,
+    promptArtifact,
+  };
 }
 
 export function findTrack(manifest: BenchmarkManifest, trackId?: string): Track {

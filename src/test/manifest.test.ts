@@ -4,6 +4,12 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { findTrack, loadManifest, resolveDockerConfig } from "../benchmarks/manifest.js";
+import {
+  parseGithubIssueUrl,
+  renderGithubIssuePrompt,
+  sha256Text,
+  type GithubIssuePayload,
+} from "../benchmarks/prompt.js";
 
 const PROMPT = "# Demo task\n\nWrite the marker file.\n";
 
@@ -32,6 +38,54 @@ function makeManifest(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
+function makeIssuePayload(overrides: Partial<GithubIssuePayload> = {}): GithubIssuePayload {
+  return {
+    number: 7,
+    title: "Fix README typo",
+    state: "open",
+    user: { login: "octocat" },
+    labels: [{ name: "good first issue" }],
+    created_at: "2024-01-02T03:04:05Z",
+    updated_at: "2024-01-03T04:05:06Z",
+    body: "Please fix the spelling in README.md.",
+    ...overrides,
+  };
+}
+
+async function writeIssueSnapshot(
+  dir: string,
+  url: string,
+  payload: GithubIssuePayload = makeIssuePayload(),
+  overrides: Record<string, unknown> = {},
+): Promise<string> {
+  const locator = parseGithubIssueUrl(url);
+  const rendered = renderGithubIssuePrompt(locator, payload);
+  const digest = sha256Text(rendered);
+  const snapshot = {
+    schema: "metabench/prompt-snapshot/v1",
+    source: {
+      type: "github_issue",
+      url: locator.url,
+      api_url: locator.apiUrl,
+      owner: locator.owner,
+      repo: locator.repo,
+      number: locator.number,
+      title: payload.title,
+      state: payload.state,
+      author: payload.user.login,
+      labels: payload.labels.map((label) => (typeof label === "string" ? label : label.name)),
+      created_at: payload.created_at,
+      updated_at: payload.updated_at,
+      digest,
+    },
+    rendered_prompt: rendered,
+    digest,
+    ...overrides,
+  };
+  await writeFile(join(dir, "issue-snapshot.json"), JSON.stringify(snapshot), "utf8");
+  return "issue-snapshot.json";
+}
+
 // Write benchmark.json (raw string, so invalid JSON is testable) plus prompt.md
 // into a fresh tempdir; returns the manifest path loadManifest expects.
 async function writeBenchmark(
@@ -53,6 +107,12 @@ test("minimal manifest with test_command loads and applies defaults", async () =
   assert.equal(loaded.dir, dirname(manifestPath));
   assert.equal(loaded.promptPath, join(loaded.dir, "prompt.md"));
   assert.equal(loaded.prompt, PROMPT);
+  assert.equal(loaded.promptArtifact.digest, sha256Text(PROMPT));
+  assert.deepEqual(loaded.promptArtifact.source, {
+    type: "file",
+    path: "prompt.md",
+    digest: sha256Text(PROMPT),
+  });
 
   // Defaults: budgets.wall_clock_seconds 1800, docker absent is fine.
   assert.equal(loaded.manifest.budgets.wall_clock_seconds, 1800);
@@ -62,6 +122,192 @@ test("minimal manifest with test_command loads and applies defaults", async () =
   assert.equal(track.enabled, true, "track.enabled must default to true");
   assert.equal(track.test_command, "scripts/test.sh");
   assert.deepEqual(track.reference, {}, "reference defaults to an empty object");
+});
+
+test("prompt_source github_issue loads from snapshot without fetching", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_file: undefined,
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+          snapshot_file: "issue-snapshot.json",
+        },
+      }),
+    ),
+    { withPrompt: false },
+  );
+  const dir = dirname(manifestPath);
+  await writeIssueSnapshot(dir, "https://github.com/acme/widgets/issues/7");
+
+  const loaded = await loadManifest(manifestPath, {
+    fetchIssue: async () => {
+      throw new Error("snapshot should not fetch");
+    },
+  });
+
+  assert.equal(loaded.promptPath, undefined);
+  assert.match(loaded.prompt, /^# GitHub Issue Task/);
+  assert.match(loaded.prompt, /- Repository: acme\/widgets/);
+  assert.match(loaded.prompt, /Please fix the spelling in README\.md\./);
+  assert.equal(loaded.promptArtifact.source.type, "github_issue");
+  if (loaded.promptArtifact.source.type === "github_issue") {
+    assert.equal(loaded.promptArtifact.source.snapshot_file, "issue-snapshot.json");
+    assert.equal(loaded.promptArtifact.source.owner, "acme");
+    assert.equal(loaded.promptArtifact.source.number, 7);
+  }
+});
+
+test("prompt_source github_issue can load from an injected live fetcher", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_file: undefined,
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+        },
+      }),
+    ),
+    { withPrompt: false },
+  );
+
+  const loaded = await loadManifest(manifestPath, {
+    fetchIssue: async (locator) => {
+      assert.equal(locator.apiUrl, "https://api.github.com/repos/acme/widgets/issues/7");
+      return makeIssuePayload({ labels: [] });
+    },
+  });
+
+  assert.match(loaded.prompt, /- Labels: \(none\)/);
+  assert.equal(loaded.promptArtifact.digest, sha256Text(loaded.prompt));
+  assert.equal(loaded.promptArtifact.source.type, "github_issue");
+});
+
+test("manifest rejects both prompt_file and prompt_source", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+        },
+      }),
+    ),
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /manifest must define exactly one of prompt_file or prompt_source/,
+  );
+});
+
+test("manifest rejects neither prompt_file nor prompt_source", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ prompt_file: undefined })),
+    { withPrompt: false },
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /manifest must define exactly one of prompt_file or prompt_source/,
+  );
+});
+
+test("prompt_source rejects unsupported GitHub URL shapes", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_file: undefined,
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/pull/7",
+        },
+      }),
+    ),
+    { withPrompt: false },
+  );
+  await assert.rejects(() => loadManifest(manifestPath), /Unsupported GitHub issue URL/);
+});
+
+test("prompt_source reports live fetch failures clearly", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_file: undefined,
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+        },
+      }),
+    ),
+    { withPrompt: false },
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath, { fetchIssue: async () => { throw new Error("rate limited"); } }),
+    /Failed to fetch GitHub issue prompt https:\/\/github\.com\/acme\/widgets\/issues\/7: rate limited/,
+  );
+});
+
+test("prompt_source rejects GitHub pull request payloads", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_file: undefined,
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+        },
+      }),
+    ),
+    { withPrompt: false },
+  );
+  await assert.rejects(
+    () =>
+      loadManifest(manifestPath, {
+        fetchIssue: async () => makeIssuePayload({ pull_request: { url: "https://api.github.com/pr" } }),
+      }),
+    /points to a pull request/,
+  );
+});
+
+test("prompt_source rejects snapshot digest mismatch", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_file: undefined,
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+          snapshot_file: "issue-snapshot.json",
+        },
+      }),
+    ),
+    { withPrompt: false },
+  );
+  const dir = dirname(manifestPath);
+  await writeIssueSnapshot(dir, "https://github.com/acme/widgets/issues/7", makeIssuePayload(), {
+    digest: "0".repeat(64),
+  });
+  await assert.rejects(() => loadManifest(manifestPath), /prompt snapshot digest mismatch/);
+});
+
+test("prompt_source rejects snapshot source binding mismatch", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        prompt_file: undefined,
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+          snapshot_file: "issue-snapshot.json",
+        },
+      }),
+    ),
+    { withPrompt: false },
+  );
+  const dir = dirname(manifestPath);
+  await writeIssueSnapshot(dir, "https://github.com/acme/widgets/issues/8", makeIssuePayload({ number: 8 }));
+  await assert.rejects(() => loadManifest(manifestPath), /prompt snapshot source\.url mismatch/);
 });
 
 test("track with respond_command + judge_command and no test_command loads", async () => {

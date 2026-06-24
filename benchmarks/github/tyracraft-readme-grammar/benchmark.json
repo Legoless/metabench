@@ -1,0 +1,32 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "github",
+  "task": "tyracraft-readme-grammar",
+  "title": "TyraCraft README grammar from GitHub issue",
+  "prompt_source": {
+    "type": "github_issue",
+    "url": "https://github.com/Wellinator/tyracraft/issues/13",
+    "snapshot_file": "issue-snapshot.json"
+  },
+  "budgets": {
+    "wall_clock_seconds": 600
+  },
+  "tracks": [
+    {
+      "id": "text",
+      "language": "markdown",
+      "workspace_repo": {
+        "source": "https://github.com/Wellinator/tyracraft.git",
+        "ref": "04cc36fc9304f92dde55199a86e4b1a6bdab9bc9"
+      },
+      "agent_must_produce": [
+        "README.md"
+      ],
+      "test_command": "judge/run.sh {{workspace}}"
+    }
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  }
+}

@@ -39,9 +39,10 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 ## 2. Files in a benchmark dir (what each does)
 
 - `benchmark.json` — the manifest (see §3).
-- `prompt.md` — the task the agent solves. Must specify the exact CLI/contract the
-  agent's `solve` implements, and require the **completion contract** JSON block
-  (copy the "Completion contract" section from an existing `prompt.md`).
+- `prompt.md` or `prompt_source` — the task the agent solves. Local prompts should
+  specify the exact CLI/contract the agent's `solve` implements. Do **not** copy
+  runtime completion-contract boilerplate into authored prompts; metabench appends
+  it at run time.
 - `Dockerfile` — any base image; installs the toolchain + `python3` (runs the
   shared drivers). `RUN mkdir -p /workspace /benchmark /_shared /out`.
 - `workspace/<track>/build.sh` — the agent's **starting** workspace (a STUB that
@@ -59,7 +60,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 {
   "schema": "metabench/benchmark/v1",
   "suite": "<suite>", "task": "<task>", "title": "...",
-  "prompt_file": "prompt.md",
+  "prompt_file": "prompt.md",                    // OR prompt_source (§7)
   "budgets": { "wall_clock_seconds": 1800, "tokens_in": 200000, "tokens_out": 60000, "cost_usd": 5.0 },
   "tracks": [{
     "id": "<track>", "language": "node",
@@ -116,7 +117,18 @@ copied scripts' structure; just change the build/compare specifics.
   memorized vectors could cheat. Requires `respond_command` + `judge_command`.
   `track.algorithm` tags fuzz cases for multi-algorithm suites (e.g. coingen).
 
-## 7. Workspace source (optional)
+## 7. Prompt and workspace sources (optional)
+
+Prompt source:
+- `prompt_file`: a committed Markdown prompt in the benchmark dir.
+- `prompt_source`: currently supports GitHub issues:
+  `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",
+  "snapshot_file": "issue-snapshot.json" }`.
+  With `snapshot_file`, validation/runs use the committed rendered issue prompt
+  without network. Without it, metabench fetches the issue through the GitHub API
+  at manifest load and records the rendered prompt digest in results.
+
+Workspace source:
 
 - `workspace_template`: a static starting dir (the common case).
 - `workspace_repo`: clone a git repo, checkout `ref`, **erase history** (`strip`
