@@ -1,6 +1,7 @@
 import staticTop from "./partials/static-top.html?raw";
 import footerHtml from "./partials/footer.html?raw";
 import { Benchmarks } from "./components/Benchmarks";
+import { CreateBenchmarkModal } from "./components/CreateBenchmarkModal";
 import { HarnessExamples } from "./components/HarnessExamples";
 import { OutputSection } from "./components/OutputSection";
 import { SampleReports } from "./components/SampleReports";
@@ -14,6 +15,7 @@ export default function App() {
   return (
     <>
       <div dangerouslySetInnerHTML={{ __html: staticTop }} />
+      <CreateBenchmarkModal />
       <HarnessExamples />
       <Benchmarks />
       <OutputSection />

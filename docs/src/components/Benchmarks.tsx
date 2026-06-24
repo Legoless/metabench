@@ -18,6 +18,18 @@ export function Benchmarks() {
           <div className="sec-no">06</div>
         </div>
 
+        <div className="cb-cta">
+          <button className="cb-cta-btn" type="button" data-cb-open>
+            <span className="cb-cta-ico">＋</span>
+            <span>
+              <span className="cb-cta-title">Create a custom benchmark</span>
+              <span className="cb-cta-sub">scaffold a new task with the create-benchmark skill</span>
+            </span>
+          </button>
+        </div>
+
+        <div className="benchlist-label">examples · shipped in this repo</div>
+
         <div className="benchlist">
           {BENCH_CARDS.map((card) => (
             <div
