@@ -4,9 +4,6 @@
   "task": "hello",
   "title": "Write the word 'hello' to a file",
   "prompt_file": "prompt.md",
-  "docker": {
-    "enabled": false
-  },
   "instructions": [
     {
       "id": "text",

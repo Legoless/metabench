@@ -8,10 +8,6 @@
     "url": "https://github.com/EddieHubCommunity/EddieBotUI/issues/18",
     "snapshot_file": "issue-snapshot.json"
   },
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile"
-  },
   "instructions": [
     {
       "id": "text",

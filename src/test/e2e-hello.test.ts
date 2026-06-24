@@ -7,8 +7,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // End-to-end pipeline tests: spawn the real CLI (bin/metabench.js) with the echo
-// harness against diagnostics/hello. That benchmark sets `"docker": {"enabled":
-// false}`, so the whole pipeline runs on the host — no docker needed.
+// harness against diagnostics/hello. These pass --no-docker explicitly so the
+// host execution path is pinned without encoding Docker policy in benchmark JSON.
 //
 // This file compiles to dist/test/e2e-hello.test.js, so the repo root is ../../.
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -97,6 +97,7 @@ test(
       "--benchmark", "diagnostics/hello",
       "--repeat", "1",
       "--results-dir", resultsDir,
+      "--no-docker",
     ]);
     assert.equal(
       res.exitCode,
@@ -120,7 +121,7 @@ test(
     assert.equal(
       summary.execution.docker_enabled,
       false,
-      "diagnostics/hello disables docker in its manifest, so execution.docker_enabled must be false",
+      "--no-docker should record execution.docker_enabled=false",
     );
   },
 );
@@ -150,6 +151,7 @@ test(
       "--repeat", "1",
       "--results-dir", resultsDir,
       "--benchmarks-dir", benchRoot,
+      "--no-docker",
     ]);
     assert.equal(
       res.exitCode,
@@ -205,6 +207,7 @@ test(
       "--repeat", "1",
       "--results-dir", resultsDir,
       "--report-dir", reportDir,
+      "--no-docker",
     ]);
     assert.equal(
       res.exitCode,

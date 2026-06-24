@@ -69,12 +69,11 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
     "reference": {
       "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}"
     }
-  }],
-  "docker": { "enabled": true, "dockerfile": "Dockerfile",
-              "target": "agent", "reference_target": "reference",   // only if multi-stage (§5)
-              "run_args": ["--cpus=1", "--memory=2g"] }
+  }]
 }
 ```
+- Docker is enabled by default and uses `Dockerfile`; add `docker` only for
+  non-default image, target, mount, run-arg, or opt-out behavior.
 - `docker`/`network` may live on the **manifest or per-instruction** (`instruction.x ?? manifest.x`).
 - Optional: `timeouts_seconds` (per-stage overrides), `network`/`sandbox` (§8),
   `workspace_repo` (§7). All optional fields and defaults are in

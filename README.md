@@ -167,8 +167,9 @@ completion, optional score, the agent's completion claim, and artifacts.
 
 Drop a folder under `benchmarks/<suite>/<task>/` containing:
 
-- `benchmark.json` — manifest declaring instructions, expected outputs,
-  `runCommand: "judge/run.sh {{workspace}}"`, and Docker config.
+- `benchmark.json` — manifest declaring instructions, expected outputs, and
+  `runCommand: "judge/run.sh {{workspace}}"`. Docker is enabled by default from
+  metabench; add a `docker` block only for non-default behavior.
 - `prompt.md` or `prompt_source` — task prompt handed to the solver agent.
   `prompt_source` currently supports GitHub issues:
   `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",

@@ -4,16 +4,6 @@
   "task": "randomx",
   "title": "Implement RandomX hashing in Swift",
   "prompt_file": "prompt.md",
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile",
-    "target": "agent",
-    "run_args": [
-      "--cpus=1",
-      "--memory=4g"
-    ],
-    "mounts": []
-  },
   "instructions": [
     {
       "id": "swift",

@@ -20,15 +20,6 @@
     ],
     "sandbox": true
   },
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile",
-    "run_args": [
-      "--cpus=1",
-      "--memory=1g"
-    ],
-    "mounts": []
-  },
   "instructions": [
     {
       "id": "pathways",

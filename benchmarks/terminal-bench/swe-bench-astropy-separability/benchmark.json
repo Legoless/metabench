@@ -7,10 +7,6 @@
   "network": {
     "sandbox": true
   },
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile"
-  },
   "instructions": [
     {
       "id": "python",

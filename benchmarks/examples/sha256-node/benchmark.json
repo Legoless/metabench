@@ -4,15 +4,6 @@
   "task": "sha256-node",
   "title": "Iterated SHA-256 — Node.js (example)",
   "prompt_file": "prompt.md",
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile",
-    "run_args": [
-      "--cpus=1",
-      "--memory=2g"
-    ],
-    "mounts": []
-  },
   "instructions": [
     {
       "id": "node",
