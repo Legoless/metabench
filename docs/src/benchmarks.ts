@@ -29,11 +29,18 @@ import helloManifest from "../../benchmarks/diagnostics/hello/benchmark.json";
 import kingdomSlashersManifest from "../../benchmarks/kingdomslashers/pathways/benchmark.json";
 import kingdomSlashersDockerfile from "../../benchmarks/kingdomslashers/pathways/Dockerfile?raw";
 
+import deepsweAnkoManifest from "../../benchmarks/deepswe/anko-default-function-arguments/benchmark.json";
+import deepsweAnkoDockerfile from "../../benchmarks/deepswe/anko-default-function-arguments/Dockerfile?raw";
+
+import terminalBenchAstropyManifest from "../../benchmarks/terminal-bench/swe-bench-astropy-separability/benchmark.json";
+import terminalBenchAstropyDockerfile from "../../benchmarks/terminal-bench/swe-bench-astropy-separability/Dockerfile?raw";
+
 // ── types ────────────────────────────────────────────────────────────────
 interface Track {
   id: string;
   language?: string;
   agent_must_produce?: string[];
+  workspace_repo?: { source?: string; ref?: string; history?: "strip" | "squash" | "keep" };
   respond_command?: string;
   judge_command?: string;
   test_command?: string;
@@ -44,6 +51,7 @@ interface Manifest {
   task: string;
   title: string;
   budgets?: { wall_clock_seconds?: number; tokens_in?: number; tokens_out?: number; cost_usd?: number };
+  network?: { mode?: "open" | "model-apis" | "none"; sandbox?: boolean };
   tracks?: Track[];
   docker?: { enabled?: boolean; target?: string; reference_target?: string; run_args?: string[] };
 }
@@ -106,6 +114,12 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   if (t?.language) facts.push(["language", t.language]);
   if (image) facts.push(["image", image]);
   if (t?.agent_must_produce?.length) facts.push(["agent produces", t.agent_must_produce.join(" · ")]);
+  if (t?.workspace_repo?.source) {
+    const repo = t.workspace_repo;
+    const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");
+    const ref = repo.ref ? `@${repo.ref.slice(0, 12)}` : "@default HEAD";
+    facts.push(["workspace repo", `${source}${ref} · history=${repo.history ?? "strip"}`]);
+  }
   if (t) {
     const flow = [
       t.respond_command && "respond",
@@ -137,6 +151,10 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   }
   if (t?.respond_command && t?.judge_command) {
     facts.push(["isolation", "respond → judge"]);
+  }
+  if (m.network?.sandbox || m.network?.mode) {
+    const mode = m.network.mode ?? "open";
+    facts.push(["agent sandbox", `${m.network.sandbox ? "filesystem sandbox" : "host filesystem"} · network=${mode}`]);
   }
   if (refTag) facts.push(["upstream", `tevador/RandomX ${refTag} C++`]);
   return facts;
@@ -202,6 +220,18 @@ export const BENCH_CARDS: BenchCard[] = [
     name: "kingdomslashers/pathways",
     desc: "Trace enemy path centerlines from five KingdomSlashers map backgrounds. The judge scores each generated polyline against human-approved routes by geometric closeness and path count.",
     tags: [{ label: "json", kind: "lang" }, { label: "vision · path geometry" }],
+  },
+  {
+    key: "deepswe/anko-default-function-arguments",
+    name: "deepswe/anko-default-function-arguments",
+    desc: "A DeepSWE-derived Anko task: clone a pinned upstream Go repo, strip git history, then add default function-argument support without regenerating parser artifacts.",
+    tags: [{ label: "go", kind: "lang" }, { label: "git workspace · DeepSWE" }],
+  },
+  {
+    key: "terminal-bench/swe-bench-astropy-separability",
+    name: "terminal-bench/swe-bench-astropy-separability",
+    desc: "A Terminal-Bench-derived Astropy debugging task: clone the pinned Astropy repo, strip git history, and fix nested CompoundModel separability.",
+    tags: [{ label: "python", kind: "lang" }, { label: "git workspace · Terminal-Bench" }],
   },
   {
     key: "diagnostics/hello",
@@ -286,6 +316,40 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     filesKey: "kingdomslashers/pathways",
     files: filesFor("kingdomslashers/pathways"),
     source: "benchmarks/kingdomslashers/pathways/",
+  },
+  "deepswe/anko-default-function-arguments": {
+    slug: "deepswe / anko-default-function-arguments",
+    title: M(deepsweAnkoManifest).title,
+    chips: [["lang", "go"], ["", "git workspace"], ["", "DeepSWE-derived"]],
+    summary:
+      "A compact DeepSWE adaptation that starts from a pinned `mattn/anko` Git checkout. Metabench materializes the repo once, removes `.git`, then asks the agent to add default function argument support while the judge checks the solved files and history-stripping contract.",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark deepswe/anko-default-function-arguments\n./bin/metabench run --harness echo --benchmark deepswe/anko-default-function-arguments --repeat 1",
+    facts: [
+      ...factsFromManifest(deepsweAnkoManifest, deepsweAnkoDockerfile),
+      ["upstream task", "datacurve-ai/deep-swe · anko-default-function-arguments"],
+      ["base repo", "github.com/mattn/anko · 9d2d84bb1564"],
+      ["echo validation", "100% completion · history=strip"],
+    ],
+    filesKey: "deepswe/anko-default-function-arguments",
+    files: filesFor("deepswe/anko-default-function-arguments"),
+    source: "benchmarks/deepswe/anko-default-function-arguments/",
+  },
+  "terminal-bench/swe-bench-astropy-separability": {
+    slug: "terminal-bench / swe-bench-astropy-separability",
+    title: M(terminalBenchAstropyManifest).title,
+    chips: [["lang", "python"], ["", "git workspace"], ["", "Terminal-Bench-derived"]],
+    summary:
+      "A Terminal-Bench adaptation of the Astropy nested CompoundModel separability bug. The workspace comes from a pinned `astropy/astropy` checkout with history stripped; the judge verifies the specific matrix-preservation fix and the absence of `.git`.",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark terminal-bench/swe-bench-astropy-separability\n./bin/metabench run --harness echo --benchmark terminal-bench/swe-bench-astropy-separability --repeat 1",
+    facts: [
+      ...factsFromManifest(terminalBenchAstropyManifest, terminalBenchAstropyDockerfile),
+      ["upstream task", "harbor-framework/terminal-bench · swe-bench-astropy-1"],
+      ["base repo", "github.com/astropy/astropy · d16bfe05a744"],
+      ["echo validation", "100% completion · history=strip"],
+    ],
+    filesKey: "terminal-bench/swe-bench-astropy-separability",
+    files: filesFor("terminal-bench/swe-bench-astropy-separability"),
+    source: "benchmarks/terminal-bench/swe-bench-astropy-separability/",
   },
   "diagnostics/hello": {
     slug: "diagnostics / hello",

@@ -1,0 +1,33 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "deepswe",
+  "task": "anko-default-function-arguments",
+  "title": "DeepSWE Anko default function arguments",
+  "prompt_file": "prompt.md",
+  "budgets": {
+    "wall_clock_seconds": 1800
+  },
+  "network": {
+    "sandbox": true
+  },
+  "tracks": [
+    {
+      "id": "go",
+      "language": "go",
+      "workspace_repo": {
+        "source": "https://github.com/mattn/anko.git",
+        "ref": "9d2d84bb1564e9513287998c56ccf16c01c19008"
+      },
+      "agent_must_produce": [
+        "core/core.go",
+        "parser/default_args.go",
+        "parser/lexer.go"
+      ],
+      "test_command": "judge/run.sh {{workspace}}"
+    }
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  }
+}

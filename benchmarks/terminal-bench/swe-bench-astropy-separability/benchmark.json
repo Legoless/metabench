@@ -1,0 +1,31 @@
+{
+  "schema": "metabench/benchmark/v1",
+  "suite": "terminal-bench",
+  "task": "swe-bench-astropy-separability",
+  "title": "Terminal-Bench Astropy separability fix",
+  "prompt_file": "prompt.md",
+  "budgets": {
+    "wall_clock_seconds": 1000
+  },
+  "network": {
+    "sandbox": true
+  },
+  "tracks": [
+    {
+      "id": "python",
+      "language": "python",
+      "workspace_repo": {
+        "source": "https://github.com/astropy/astropy.git",
+        "ref": "d16bfe05a744909de4b27f5875fe0d4ed41ce607"
+      },
+      "agent_must_produce": [
+        "astropy/modeling/separable.py"
+      ],
+      "test_command": "judge/run.sh {{workspace}}"
+    }
+  ],
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  }
+}

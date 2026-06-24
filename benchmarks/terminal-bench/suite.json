@@ -1,0 +1,6 @@
+{
+  "schema": "metabench/suite/v1",
+  "suite": "terminal-bench",
+  "title": "Terminal-Bench-derived benchmarks",
+  "description": "Metabench adaptations of Terminal-Bench tasks that source their starting workspaces from pinned upstream Git repositories with history stripped before the agent runs."
+}
