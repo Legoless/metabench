@@ -80,9 +80,9 @@ const SAMPLE_REPORTS: SampleReport[] = [
     summary: "A plugin/config sweep where both rows for the visual benchmark carry score, while RandomX remains completion-only.",
     runId: "2026-06-23T13-52-09Z",
     rows: [
-      { harness: "claude-code", benchmark: "mining/randomx-open", completion: 42, score: null, costUsd: 3.86 },
+      { harness: "claude-code", benchmark: "mining/randomx", completion: 42, score: null, costUsd: 3.86 },
       { harness: "claude-code", benchmark: "kingdomslashers/pathways", completion: 68, score: 338.1, costUsd: 5.12 },
-      { harness: "claude-code-ruflo", benchmark: "mining/randomx-open", completion: 58, score: null, costUsd: 4.21 },
+      { harness: "claude-code-ruflo", benchmark: "mining/randomx", completion: 58, score: null, costUsd: 4.21 },
       { harness: "claude-code-ruflo", benchmark: "kingdomslashers/pathways", completion: 86, score: 431.6, costUsd: 5.64 },
     ],
   },

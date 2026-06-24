@@ -26,7 +26,6 @@ Copy a working benchmark dir and edit — never start from scratch:
 | Need | Copy from |
 |---|---|
 | Simplest, single-language, fixtures-compare | `benchmarks/examples/sha256-node` (also `-ruby`, `-python`) |
-| **Oracle** (seeded per-run-random inputs; defeats hardcoded lookup tables) | `benchmarks/mining/randomx-open` (self-contained C++ ref, no MiningKit) |
 | Multi-stage Docker with a baked C++ reference | `benchmarks/coingen/cn1` |
 | Source the workspace from a **git repo** (history stripped) | `benchmarks/saystack/pluralize` |
 

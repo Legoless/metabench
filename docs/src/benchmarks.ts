@@ -13,9 +13,6 @@ import randomxManifest from "../../benchmarks/mining/randomx/benchmark.json";
 import randomxDockerfile from "../../benchmarks/mining/randomx/Dockerfile?raw";
 import miningFixtures from "../../benchmarks/mining/randomx/judge/fixtures.json";
 
-import randomxOpenManifest from "../../benchmarks/mining/randomx-open/benchmark.json";
-import randomxOpenDockerfile from "../../benchmarks/mining/randomx-open/Dockerfile?raw";
-
 import sha256Manifest from "../../benchmarks/examples/sha256-node/benchmark.json";
 import sha256NodeDockerfile from "../../benchmarks/examples/sha256-node/Dockerfile?raw";
 import sha256RubyDockerfile from "../../benchmarks/examples/sha256-ruby/Dockerfile?raw";
@@ -194,12 +191,6 @@ export const BENCH_CARDS: BenchCard[] = [
     tags: [{ label: "swift", kind: "lang" }, { label: "parity vs MiningKit · tevador C++" }],
   },
   {
-    key: "mining/randomx-open",
-    name: "mining/randomx-open",
-    desc: "The same RandomX algorithm, open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). Completion comes from byte-for-byte fixture grading.",
-    tags: [{ label: "polyglot", kind: "lang" }, { label: "completion · fixture graded" }],
-  },
-  {
     key: "examples",
     name: "examples/sha256-node · -ruby · -python",
     desc: "A minimal iterated-SHA-256 kernel, one task per pinned image — the copy-paste templates for bringing a new language toolchain via Docker.",
@@ -259,18 +250,6 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     filesKey: "mining/randomx",
     files: filesFor("mining/randomx"),
     source: "benchmarks/mining/randomx/",
-  },
-  "mining/randomx-open": {
-    slug: "mining / randomx-open",
-    title: M(randomxOpenManifest).title,
-    chips: [["lang", "polyglot"], ["", "docker · isolated"], ["", "fixture graded"]],
-    summary:
-      "The same RandomX algorithm as the Swift sample, but an open stack — implement it in any pinned toolchain (C / C++ / Rust / Go / Swift). Same byte-for-byte parity check, same judge/run.sh contract, and the report records completion plus cost.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark mining/randomx-open",
-    facts: factsFromManifest(randomxOpenManifest, randomxOpenDockerfile),
-    filesKey: "mining/randomx-open",
-    files: filesFor("mining/randomx-open"),
-    source: "benchmarks/mining/randomx-open/",
   },
   examples: {
     slug: "examples / sha256-node · -ruby · -python",

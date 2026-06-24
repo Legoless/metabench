@@ -1,6 +1,0 @@
-.build
-.swiftpm
-**/.build
-**/.swiftpm
-**/target
-results
