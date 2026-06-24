@@ -5,7 +5,7 @@ import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "./types.
 
 /**
  * Stub adapter used to validate the benchmark shell contract without paying for
- * a real agent run. Legacy benchmarks can still provide reference/<track>/solution.
+ * a real agent run. Legacy benchmarks can still provide reference/<instruction>/solution.
  * New single-file diagnostics can synthesize output from judge/fixtures.json.
  */
 export class EchoAdapter implements HarnessAdapter {
@@ -23,9 +23,9 @@ export class EchoAdapter implements HarnessAdapter {
     if (!input.benchmarkDir) {
       throw new Error("echo adapter requires benchmarkDir (only provided to trusted adapters)");
     }
-    const solutionDir = join(input.benchmarkDir, "reference", input.track.id, "solution");
+    const solutionDir = join(input.benchmarkDir, "reference", input.instruction.id, "solution");
     if (await isDir(solutionDir)) {
-      for (const rel of input.track.agent_must_produce) {
+      for (const rel of input.instruction.expectedOutputs) {
         const src = join(solutionDir, rel);
         const dst = join(input.workspaceDir, rel);
         await mkdir(dirname(dst), { recursive: true });
@@ -37,12 +37,8 @@ export class EchoAdapter implements HarnessAdapter {
 
     const wallClockSeconds = Number((process.hrtime.bigint() - start) / 1_000_000n) / 1000;
     const completion: CompletionContract = {
-      schema: "metabench/completion/v1",
-      implementations: input.track.agent_must_produce.map((file) => ({
-        language: input.track.language,
-        file,
-      })),
-      notes: "Synthesized by echo adapter from manifest.agent_must_produce.",
+      success: true,
+      outputs: input.instruction.expectedOutputs,
     };
     return {
       exitReason: "success",
@@ -62,9 +58,9 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
   if (!input.benchmarkDir) {
     throw new Error("echo adapter requires benchmarkDir (only provided to trusted adapters)");
   }
-  if (input.track.language !== "text" || input.track.agent_must_produce.length !== 1) {
+  if (input.instruction.language !== "text" || input.instruction.expectedOutputs.length !== 1) {
     throw new Error(
-      "echo adapter requires legacy reference/<track>/solution or a single text output with judge/fixtures.json.expected_hex",
+      "echo adapter requires legacy reference/<instruction>/solution or a single text output with judge/fixtures.json.expected_hex",
     );
   }
   const fixturesPath = join(input.benchmarkDir, "judge", "fixtures.json");
@@ -77,10 +73,10 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
   const expectedHex = (parsed as { expected_hex?: unknown }).expected_hex;
   if (typeof expectedHex !== "string" || !/^(?:[0-9a-fA-F]{2})*$/.test(expectedHex)) {
     throw new Error(
-      "echo adapter requires legacy reference/<track>/solution or judge/fixtures.json.expected_hex",
+      "echo adapter requires legacy reference/<instruction>/solution or judge/fixtures.json.expected_hex",
     );
   }
-  const rel = input.track.agent_must_produce[0]!;
+  const rel = input.instruction.expectedOutputs[0]!;
   const dst = join(input.workspaceDir, rel);
   await mkdir(dirname(dst), { recursive: true });
   await writeFile(dst, Buffer.from(expectedHex, "hex").toString("utf8"), "utf8");

@@ -289,17 +289,25 @@ test("cases schema: curated cases preserved (expected dropped, inputName/inputHe
   assert.equal(cn2.mode, "rx", "non-expected key mode preserved");
 });
 
-test("cases schema: missing/empty algorithms rejects", async () => {
+test("cases schema: missing/empty algorithms derive from curated cases", async () => {
   const { dir, fixturesPath } = await setupCasesFixtures();
-  const out = join(dir, "inputs.json");
-  await assert.rejects(
-    () => generateInputs(fixturesPath, out, "seed-A", RANDOM_PER_GROUP),
-    /requires a non-empty `algorithms` list/,
-    "cases schema with undefined algorithms must reject",
-  );
-  await assert.rejects(
-    () => generateInputs(fixturesPath, out, "seed-A", RANDOM_PER_GROUP, []),
-    /requires a non-empty `algorithms` list/,
-    "cases schema with empty algorithms must reject",
-  );
+  const outUndefined = join(dir, "inputs-undefined.json");
+  const outEmpty = join(dir, "inputs-empty.json");
+
+  await generateInputs(fixturesPath, outUndefined, "seed-A", RANDOM_PER_GROUP);
+  await generateInputs(fixturesPath, outEmpty, "seed-A", RANDOM_PER_GROUP, []);
+
+  for (const out of [outUndefined, outEmpty]) {
+    const parsed = JSON.parse(await readFile(out, "utf8")) as {
+      cases: Array<{ algorithm: string; name: string }>;
+    };
+    const fuzz = parsed.cases.filter((c) => /^fuzz-\d+$/.test(c.name));
+    for (const algo of ["cn/0", "cn/1", "cn/2"]) {
+      assert.equal(
+        fuzz.filter((c) => c.algorithm === algo).length,
+        RANDOM_PER_GROUP,
+        `derived algorithm ${algo} must get exactly ${RANDOM_PER_GROUP} fuzz cases`,
+      );
+    }
+  }
 });

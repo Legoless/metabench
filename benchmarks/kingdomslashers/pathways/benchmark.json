@@ -20,20 +20,6 @@
     ],
     "sandbox": true
   },
-  "tracks": [
-    {
-      "id": "pathways",
-      "language": "json",
-      "workspace_template": "workspace/pathways",
-      "agent_must_produce": [
-        "paths.json"
-      ],
-      "timeouts_seconds": {
-        "test": 60
-      },
-      "test_command": "judge/run.sh {{workspace}}"
-    }
-  ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
@@ -42,5 +28,19 @@
       "--memory=1g"
     ],
     "mounts": []
-  }
+  },
+  "instructions": [
+    {
+      "id": "pathways",
+      "language": "json",
+      "workspace_template": "workspace/pathways",
+      "timeouts_seconds": {
+        "test": 60
+      },
+      "expectedOutputs": [
+        "paths.json"
+      ],
+      "runCommand": "judge/run.sh {{workspace}}"
+    }
+  ]
 }

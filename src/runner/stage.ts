@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ZodType } from "zod";
-import type { DockerMount, Track } from "../benchmarks/manifest.js";
+import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 
-// Per-stage timeouts (ms). A track can override any of these via the optional
+// Per-stage timeouts (ms). An instruction can override any of these via the optional
 // `timeouts_seconds` manifest field; absent keys keep these defaults.
 export const STAGE_TIMEOUTS_MS = {
   test: 30 * 60_000,
@@ -15,8 +15,8 @@ export const STAGE_TIMEOUTS_MS = {
 
 export type StageName = keyof typeof STAGE_TIMEOUTS_MS;
 
-export function stageTimeoutMs(track: Track, stage: StageName): number {
-  const override = track.timeouts_seconds?.[stage];
+export function stageTimeoutMs(instruction: Instruction, stage: StageName): number {
+  const override = instruction.timeouts_seconds?.[stage];
   return override !== undefined ? override * 1000 : STAGE_TIMEOUTS_MS[stage];
 }
 

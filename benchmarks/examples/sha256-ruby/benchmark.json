@@ -4,17 +4,6 @@
   "task": "sha256-ruby",
   "title": "Iterated SHA-256 — Ruby (example)",
   "prompt_file": "prompt.md",
-  "tracks": [
-    {
-      "id": "ruby",
-      "language": "ruby",
-      "workspace_template": "workspace/ruby",
-      "agent_must_produce": [
-        "build.sh"
-      ],
-      "test_command": "judge/run.sh {{workspace}}"
-    }
-  ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
@@ -23,5 +12,16 @@
       "--memory=2g"
     ],
     "mounts": []
-  }
+  },
+  "instructions": [
+    {
+      "id": "ruby",
+      "language": "ruby",
+      "workspace_template": "workspace/ruby",
+      "expectedOutputs": [
+        "build.sh"
+      ],
+      "runCommand": "judge/run.sh {{workspace}}"
+    }
+  ]
 }

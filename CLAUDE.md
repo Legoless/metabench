@@ -94,7 +94,9 @@ cost-vs-score chart data.
 
 ## Isolation
 
-Use `respond_command` + `judge_command` for new benchmarks:
+Use benchmark `runCommand` for single-stage judge benchmarks or
+`respond_command` + `judge_command` when agent code must be separated from
+trusted judging:
 
 - `respond` runs the agent's code with the workspace and expected-free inputs.
   It does not mount `/_shared`, masks `/benchmark/reference`, and uses
@@ -104,8 +106,10 @@ Use `respond_command` + `judge_command` for new benchmarks:
 - `oracle` is optional and trusted. It runs reference code over seeded generated
   inputs to produce `truth.json` for the judge.
 
-Legacy `test_command` is still accepted but runs agent code and grading together;
-use it only for answer-free diagnostics.
+`runCommand` runs after harness output exists. If an instruction omits
+`runCommand`, the harness completion JSON must provide one; harness-provided
+commands are only run in a clean Docker grading stage. If the instruction already
+specifies `runCommand`, the harness must not return `runCommand`.
 
 The harness phase is a separate trust boundary. Trusted adapters such as `echo`
 may receive `benchmarkDir`; real agent adapters solve blind. A tamper check
@@ -114,7 +118,7 @@ mismatch skips grading as an agent error.
 
 ## Workspace Repos
 
-A track can source the starting workspace from `workspace_repo`. The runner
+An instruction can source the starting workspace from `workspace_repo`. The runner
 materializes it once per run, pins the resolved commit, and erases history by
 policy:
 
@@ -127,7 +131,7 @@ grade through `reference.oracle_command`.
 
 ## Agent Network Control
 
-A benchmark can define `network` on the manifest or track:
+A benchmark can define `network` on the manifest or instruction:
 
 - `open` — default host network path.
 - `model-apis` — containerized harness with egress through an allowlisting proxy.

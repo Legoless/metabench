@@ -9,15 +9,8 @@ import {
 } from "../adapters/completion.js";
 
 const CONTRACT: CompletionContract = {
-  schema: "metabench/completion/v1",
-  implementations: [
-    {
-      language: "swift",
-      file: "Sources/Core/Hash.swift",
-      symbol: "hash(_:)",
-    },
-  ],
-  notes: "implemented the hasher",
+  success: true,
+  outputs: ["Sources/Core/Hash.swift"],
 };
 
 function fenced(json: string, lang = "json"): string {
@@ -25,12 +18,7 @@ function fenced(json: string, lang = "json"): string {
 }
 
 test("fenced ```json block parses", () => {
-  const text = [
-    "All done! I implemented the hasher.",
-    "",
-    fenced(JSON.stringify(CONTRACT, null, 2)),
-    "",
-  ].join("\n");
+  const text = ["All done! I implemented the hasher.", "", fenced(JSON.stringify(CONTRACT, null, 2)), ""].join("\n");
 
   const result = parseCompletionFromText(text);
   assert.deepEqual(result.errors, [], "a valid contract must produce no errors");
@@ -56,14 +44,8 @@ test("whole-message bare JSON parses", () => {
 });
 
 test("multiple JSON blocks: LAST valid contract wins", () => {
-  const first: CompletionContract = {
-    schema: "metabench/completion/v1",
-    implementations: [{ language: "swift", file: "First.swift" }],
-  };
-  const last: CompletionContract = {
-    schema: "metabench/completion/v1",
-    implementations: [{ language: "ruby", file: "last.rb" }],
-  };
+  const first: CompletionContract = { success: true, outputs: ["First.swift"] };
+  const last: CompletionContract = { success: true, outputs: ["last.rb"] };
   const text = [
     "Here is an intermediate contract:",
     fenced(JSON.stringify(first, null, 2)),
@@ -75,6 +57,18 @@ test("multiple JSON blocks: LAST valid contract wins", () => {
   assert.deepEqual(result.errors, []);
   assert.deepEqual(result.contract, last, "the last valid contract block must win");
   assert.equal(result.raw, JSON.stringify(last, null, 2));
+});
+
+test("failure contract parses with error and empty outputs", () => {
+  const contract: CompletionContract = {
+    success: false,
+    error: "could not complete",
+    outputs: [],
+  };
+
+  const result = parseCompletionFromText(fenced(JSON.stringify(contract, null, 2)));
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.contract, contract);
 });
 
 test("garbage text: errors include 'no JSON block found'", () => {
@@ -96,15 +90,14 @@ test("valid JSON that is not the contract: 'no JSON block matched'", () => {
     result.errors.some((e) => e.includes("no JSON block matched")),
     `expected a "no JSON block matched" error, got: ${JSON.stringify(result.errors)}`,
   );
-  // It did not claim to be our schema, so no schema-validation error is recorded.
   assert.ok(
     !result.errors.some((e) => e.includes("failed schema validation")),
     "non-contract JSON must not record a schema-validation error",
   );
 });
 
-test("near-miss (right schema tag, empty implementations) records schema-validation error", () => {
-  const nearMiss = { schema: "metabench/completion/v1", implementations: [] };
+test("near-miss (success true with empty outputs) records schema-validation error", () => {
+  const nearMiss = { success: true, outputs: [] };
   const text = fenced(JSON.stringify(nearMiss, null, 2));
 
   const result = parseCompletionFromText(text);
@@ -119,6 +112,14 @@ test("near-miss (right schema tag, empty implementations) records schema-validat
   );
 });
 
+test("failure contract without error records schema-validation error", () => {
+  const nearMiss = { success: false, outputs: [] };
+  const result = parseCompletionFromText(fenced(JSON.stringify(nearMiss, null, 2)));
+
+  assert.equal(result.contract, undefined);
+  assert.ok(result.errors.some((e) => e.includes("completion JSON failed schema validation")));
+});
+
 test("empty string input errors without throwing", () => {
   const result = parseCompletionFromText("");
   assert.equal(result.contract, undefined);
@@ -129,32 +130,37 @@ test("empty string input errors without throwing", () => {
   );
 });
 
-test("completionPromptSection embeds the rendered example JSON and requirement text", () => {
-  const section = completionPromptSection(CONTRACT);
+test("completionPromptSection embeds benchmark-owned run command guidance", () => {
+  const section = completionPromptSection(CONTRACT, "judge/run.sh {{workspace}}");
   const renderedExample = JSON.stringify(CONTRACT, null, 2);
 
-  assert.ok(
-    section.includes("```json\n" + renderedExample + "\n```"),
-    "the example contract must be embedded as a fenced json block",
-  );
+  assert.ok(section.includes("```json\n" + renderedExample + "\n```"));
   assert.ok(section.includes("## Completion contract (required)"));
-  assert.ok(section.includes("final assistant message"));
-  assert.ok(section.includes("Metabench parses this block"));
-  assert.ok(section.includes("`agent_error`"));
+  assert.ok(section.includes("Do not include `runCommand`"));
+  assert.ok(section.includes("judge/run.sh {{workspace}}"));
 
-  // The section it emits must itself round-trip through the parser.
   const roundTrip = parseCompletionFromText(section);
   assert.deepEqual(roundTrip.contract, CONTRACT, "the embedded example must parse back");
 });
 
+test("completionPromptSection asks for runCommand when benchmark omits one", () => {
+  const example = completionContractExample(["hello.txt"], true);
+  const section = completionPromptSection(example);
+
+  assert.ok(section.includes("include `runCommand`"));
+  assert.ok(section.includes('"runCommand": "judge/run.sh {{workspace}}"'));
+  assert.deepEqual(parseCompletionFromText(section).contract, example);
+});
+
 test("composeHarnessPrompt appends the completion contract outside the authored prompt", () => {
   const authoredPrompt = "# Demo task\n\nWrite `hello.txt`.";
-  const example = completionContractExample("text", ["hello.txt"]);
-  const composed = composeHarnessPrompt(authoredPrompt, example);
+  const example = completionContractExample(["hello.txt"], false);
+  const composed = composeHarnessPrompt(authoredPrompt, example, "judge/run.sh {{workspace}}");
 
   assert.ok(composed.startsWith(authoredPrompt + "\n\n"));
   assert.ok(composed.includes("## Completion contract (required)"));
-  assert.ok(composed.includes('"schema": "metabench/completion/v1"'));
+  assert.ok(composed.includes('"success": true'));
+  assert.ok(!composed.includes('"runCommand"'));
   assert.ok(composed.endsWith("\n"));
 
   const roundTrip = parseCompletionFromText(composed);
@@ -163,7 +169,11 @@ test("composeHarnessPrompt appends the completion contract outside the authored 
 
 test("composeHarnessPrompt preserves authored prompt trailing whitespace", () => {
   const authoredPrompt = "# Demo task\n\nKeep these bytes.  \n";
-  const composed = composeHarnessPrompt(authoredPrompt, completionContractExample("text", ["hello.txt"]));
+  const composed = composeHarnessPrompt(
+    authoredPrompt,
+    completionContractExample(["hello.txt"], false),
+    "judge/run.sh {{workspace}}",
+  );
 
   assert.ok(composed.startsWith(authoredPrompt + "\n"));
 });

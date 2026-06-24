@@ -8,7 +8,11 @@
     "url": "https://github.com/EddieHubCommunity/EddieBotUI/issues/18",
     "snapshot_file": "issue-snapshot.json"
   },
-  "tracks": [
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  },
+  "instructions": [
     {
       "id": "text",
       "language": "markdown",
@@ -16,14 +20,10 @@
         "source": "https://github.com/EddieHubCommunity/EddieBotUI.git",
         "ref": "5e89e9a9955f1408766785903f20905044387b0a"
       },
-      "agent_must_produce": [
+      "expectedOutputs": [
         "README.md"
       ],
-      "test_command": "judge/run.sh {{workspace}}"
+      "runCommand": "judge/run.sh {{workspace}}"
     }
-  ],
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile"
-  }
+  ]
 }

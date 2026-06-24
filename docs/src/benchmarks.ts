@@ -33,14 +33,14 @@ import terminalBenchAstropyManifest from "../../benchmarks/terminal-bench/swe-be
 import terminalBenchAstropyDockerfile from "../../benchmarks/terminal-bench/swe-bench-astropy-separability/Dockerfile?raw";
 
 // ── types ────────────────────────────────────────────────────────────────
-interface Track {
+interface Instruction {
   id: string;
   language?: string;
-  agent_must_produce?: string[];
+  expectedOutputs?: string[];
   workspace_repo?: { source?: string; ref?: string; history?: "strip" | "squash" | "keep" };
   respond_command?: string;
   judge_command?: string;
-  test_command?: string;
+  runCommand?: string;
   reference?: unknown;
 }
 interface Manifest {
@@ -49,7 +49,7 @@ interface Manifest {
   title: string;
   budgets?: { wall_clock_seconds?: number; tokens_in?: number; tokens_out?: number; cost_usd?: number };
   network?: { mode?: "open" | "model-apis" | "none"; sandbox?: boolean };
-  tracks?: Track[];
+  instructions?: Instruction[];
   docker?: { enabled?: boolean; target?: string; reference_target?: string; run_args?: string[] };
 }
 interface Fixtures {
@@ -105,12 +105,12 @@ function deriveDockerfile(df?: string) {
 
 function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   const m = M(manifest);
-  const t = m.tracks?.[0];
+  const t = m.instructions?.[0];
   const { image, refTag } = deriveDockerfile(df);
   const facts: [string, string][] = [];
   if (t?.language) facts.push(["language", t.language]);
   if (image) facts.push(["image", image]);
-  if (t?.agent_must_produce?.length) facts.push(["agent produces", t.agent_must_produce.join(" · ")]);
+  if (t?.expectedOutputs?.length) facts.push(["agent produces", t.expectedOutputs.join(" · ")]);
   if (t?.workspace_repo?.source) {
     const repo = t.workspace_repo;
     const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");
@@ -121,11 +121,11 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
     const flow = [
       t.respond_command && "respond",
       t.judge_command && "judge",
-      t.test_command && (t.test_command.startsWith("judge/run.sh") ? "judge/run.sh" : "test"),
+      t.runCommand && (t.runCommand.startsWith("judge/run.sh") ? "judge/run.sh" : "run"),
     ]
       .filter(Boolean)
       .join(" → ");
-    facts.push(["track", `${t.id}${flow ? " — " + flow : ""}`]);
+    facts.push(["instruction", `${t.id}${flow ? " — " + flow : ""}`]);
   }
   if (m.budgets) {
     const b = m.budgets;

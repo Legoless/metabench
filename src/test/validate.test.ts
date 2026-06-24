@@ -24,7 +24,7 @@ interface CliResult {
 }
 
 async function writeBenchmark(
-  trackOverrides: Record<string, unknown> = {},
+  instructionOverrides: Record<string, unknown> = {},
   extras: {
     prompt?: string;
     promptSource?: Record<string, unknown>;
@@ -34,12 +34,12 @@ async function writeBenchmark(
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-validate-"));
-  return writeBenchmarkAt(dir, trackOverrides, extras);
+  return writeBenchmarkAt(dir, instructionOverrides, extras);
 }
 
 async function writeBenchmarkAt(
   dir: string,
-  trackOverrides: Record<string, unknown> = {},
+  instructionOverrides: Record<string, unknown> = {},
   extras: {
     prompt?: string;
     promptSource?: Record<string, unknown>;
@@ -64,17 +64,17 @@ async function writeBenchmarkAt(
     await chmod(path, 0o755);
   }
 
-  const track = {
+  const instruction = {
     id: "js",
     language: "javascript",
     workspace_template: "workspace",
-    agent_must_produce: ["solve.js"],
+    expectedOutputs: ["solve.js"],
     respond_command: "scripts/respond.sh {{workspace}}",
     judge_command: "scripts/judge.sh",
     reference: {
       oracle_command: "scripts/oracle.sh",
     },
-    ...trackOverrides,
+    ...instructionOverrides,
   };
 
   const manifest = {
@@ -84,7 +84,7 @@ async function writeBenchmarkAt(
     title: "Demo benchmark",
     ...(extras.promptSource ? { prompt_source: extras.promptSource } : { prompt_file: "prompt.md" }),
     test_prompt_file: extras.testPrompt ? "test-prompt.md" : undefined,
-    tracks: [track],
+    instructions: [instruction],
   };
 
   await writeFile(join(dir, "benchmark.json"), JSON.stringify(manifest), "utf8");
@@ -177,7 +177,7 @@ test("validation accepts authored prompts without completion-contract boilerplat
 
   assert.equal(result.ok, true);
   assert.equal(
-    result.issues.some((issue) => issue.message.includes("metabench/completion/v1")),
+    result.issues.some((issue) => issue.message.includes("Completion contract (required)")),
     false,
   );
 });
@@ -194,9 +194,9 @@ test("deep validation records split correctness and oracle evidence", async () =
   assert.ok(result.audit?.findings.some((f) => f.code === "noop.required_outputs_declared"));
 });
 
-test("deep validation warns on legacy test_command without failing the benchmark", async () => {
+test("deep validation warns on legacy runCommand without failing the benchmark", async () => {
   const manifestPath = await writeBenchmark({
-    test_command: "scripts/test.sh",
+    runCommand: "scripts/test.sh",
     respond_command: undefined,
     judge_command: undefined,
     reference: {},
@@ -207,7 +207,7 @@ test("deep validation warns on legacy test_command without failing the benchmark
   assert.equal(result.audit?.ok, true);
   assert.ok(
     result.audit?.findings.some(
-      (f) => f.code === "isolation.legacy_test_command" && f.level === "warning",
+      (f) => f.code === "isolation.legacy_runCommand" && f.level === "warning",
     ),
   );
   assert.ok(
@@ -220,7 +220,7 @@ test("deep validation warns on legacy test_command without failing the benchmark
 test("CLI validate --deep --audit-out writes warning-only audit reports without failing", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-"));
   await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
-    test_command: "scripts/test.sh",
+    runCommand: "scripts/test.sh",
     respond_command: undefined,
     judge_command: undefined,
     reference: {},
@@ -237,7 +237,7 @@ test("CLI validate --deep --audit-out writes warning-only audit reports without 
 
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   assert.match(res.stdout, /\[OK\] examples\/demo/);
-  assert.match(res.stdout, /isolation\.legacy_test_command/);
+  assert.match(res.stdout, /isolation\.legacy_runCommand/);
 
   const report = JSON.parse(await readFile(outPath, "utf8")) as {
     schema: string;
@@ -248,7 +248,7 @@ test("CLI validate --deep --audit-out writes warning-only audit reports without 
   assert.equal(report.ok, true);
   assert.equal(report.audits.length, 1);
   assert.equal(report.audits[0]!.schema, "metabench/audit/v1");
-  assert.ok(report.audits[0]!.findings.some((f) => f.code === "isolation.legacy_test_command"));
+  assert.ok(report.audits[0]!.findings.some((f) => f.code === "isolation.legacy_runCommand"));
 });
 
 test("CLI validate --deep --audit-out exits non-zero on concrete validation errors", async () => {

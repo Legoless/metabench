@@ -1,6 +1,6 @@
 import { access, constants, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { findTrack, loadManifest, resolveNetworkPolicy, type LoadedManifest, type Track } from "./manifest.js";
+import { findInstruction, loadManifest, resolveNetworkPolicy, type LoadedManifest, type Instruction } from "./manifest.js";
 import type { GitHubIssueFetcher } from "./prompt.js";
 import { isRemoteUrl } from "../runner/repo.js";
 
@@ -19,7 +19,7 @@ export interface AuditFinding {
   level: "pass" | "warning" | "error";
   code: string;
   message: string;
-  track?: string;
+  instruction?: string;
   path?: string;
 }
 
@@ -75,7 +75,7 @@ export async function validateBenchmark(
     };
   }
 
-  const scriptChecksByTrack = new Map<Track, ScriptCheck[]>();
+  const scriptChecksByInstruction = new Map<Instruction, ScriptCheck[]>();
 
   if (loaded.manifest.test_prompt_file) {
     const testPromptPath = join(loaded.dir, loaded.manifest.test_prompt_file);
@@ -84,31 +84,31 @@ export async function validateBenchmark(
     }
   }
 
-  for (const track of loaded.manifest.tracks) {
-    if (track.enabled === false) continue;
+  for (const instruction of loaded.manifest.instructions) {
+    if (instruction.enabled === false) continue;
 
-    if (track.workspace_template) {
-      const workspace = join(loaded.dir, track.workspace_template);
+    if (instruction.workspace_template) {
+      const workspace = join(loaded.dir, instruction.workspace_template);
       if (!(await isDir(workspace))) {
-        issues.push({ level: "error", message: `track ${track.id}: workspace_template missing: ${workspace}` });
+        issues.push({ level: "error", message: `instruction ${instruction.id}: workspace_template missing: ${workspace}` });
       }
-    } else if (!track.workspace_repo) {
+    } else if (!instruction.workspace_repo) {
       // The schema .refine() already guarantees one is present; defensive only.
-      issues.push({ level: "error", message: `track ${track.id}: must define workspace_template or workspace_repo` });
+      issues.push({ level: "error", message: `instruction ${instruction.id}: must define workspace_template or workspace_repo` });
     }
 
-    if (track.workspace_repo) {
-      const repo = track.workspace_repo;
+    if (instruction.workspace_repo) {
+      const repo = instruction.workspace_repo;
       if (!repo.ref) {
         issues.push({
           level: "warning",
-          message: `track ${track.id}: workspace_repo.ref is unset — runs use the source's default-branch HEAD and are not reproducible; pin a commit or tag`,
+          message: `instruction ${instruction.id}: workspace_repo.ref is unset — runs use the source's default-branch HEAD and are not reproducible; pin a commit or tag`,
         });
       }
       if (repo.history === "keep") {
         issues.push({
           level: "warning",
-          message: `track ${track.id}: workspace_repo.history="keep" exposes full git history to the agent (defeats anti-cheat) — use "strip" or "squash"`,
+          message: `instruction ${instruction.id}: workspace_repo.history="keep" exposes full git history to the agent (defeats anti-cheat) — use "strip" or "squash"`,
         });
       }
       // Best-effort existence check for a local source; remote URLs are skipped.
@@ -117,57 +117,57 @@ export async function validateBenchmark(
         if (!(await isDir(abs)) && !(await isFile(abs))) {
           issues.push({
             level: "warning",
-            message: `track ${track.id}: workspace_repo.source local path not found (may be provisioned externally): ${repo.source}`,
+            message: `instruction ${instruction.id}: workspace_repo.source local path not found (may be provisioned externally): ${repo.source}`,
           });
         }
       }
     }
 
-    if (track.reference.oracle_command) {
-      const referenceDir = join(loaded.dir, "reference", track.id);
+    if (instruction.reference.oracle_command) {
+      const referenceDir = join(loaded.dir, "reference", instruction.id);
       if (!(await isDir(referenceDir))) {
-        issues.push({ level: "warning", message: `track ${track.id}: reference/${track.id}/ missing — oracle command may fail` });
+        issues.push({ level: "warning", message: `instruction ${instruction.id}: reference/${instruction.id}/ missing — oracle command may fail` });
       }
     }
 
-    const scriptChecks = await checkTrackScripts(loaded.dir, track);
-    scriptChecksByTrack.set(track, scriptChecks);
+    const scriptChecks = await checkInstructionScripts(loaded.dir, instruction);
+    scriptChecksByInstruction.set(instruction, scriptChecks);
     for (const check of scriptChecks) {
       if (!check.exists) {
-        issues.push({ level: "error", message: `track ${track.id}: script not found: ${check.rel}` });
+        issues.push({ level: "error", message: `instruction ${instruction.id}: script not found: ${check.rel}` });
         continue;
       }
       if (!check.executable) {
-        issues.push({ level: "warning", message: `track ${track.id}: script not executable: ${check.rel}` });
+        issues.push({ level: "warning", message: `instruction ${instruction.id}: script not executable: ${check.rel}` });
       }
     }
 
-    const dcfg = track.docker ?? loaded.manifest.docker;
+    const dcfg = instruction.docker ?? loaded.manifest.docker;
     if (dcfg && dcfg.enabled !== false) {
       const dockerfileAbs = join(loaded.dir, dcfg.dockerfile);
       if (!(await isFile(dockerfileAbs))) {
-        issues.push({ level: "error", message: `track ${track.id}: docker.dockerfile not found: ${dcfg.dockerfile}` });
+        issues.push({ level: "error", message: `instruction ${instruction.id}: docker.dockerfile not found: ${dcfg.dockerfile}` });
       }
       for (const m of dcfg.mounts) {
         if (!m.container.startsWith("/")) {
-          issues.push({ level: "error", message: `track ${track.id}: docker mount.container must be absolute: ${m.container}` });
+          issues.push({ level: "error", message: `instruction ${instruction.id}: docker mount.container must be absolute: ${m.container}` });
         }
         const hostAbs = m.host.startsWith("/") ? m.host : join(loaded.dir, m.host);
         if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
-          issues.push({ level: "warning", message: `track ${track.id}: docker mount host path missing (may be external): ${m.host}` });
+          issues.push({ level: "warning", message: `instruction ${instruction.id}: docker mount host path missing (may be external): ${m.host}` });
         }
       }
     }
   }
 
   try {
-    findTrack(loaded.manifest);
+    findInstruction(loaded.manifest);
   } catch (err) {
     issues.push({ level: "error", message: (err as Error).message });
   }
 
   const ok = !issues.some((i) => i.level === "error");
-  const audit = options.deep ? await buildAudit(loaded, issues, scriptChecksByTrack) : undefined;
+  const audit = options.deep ? await buildAudit(loaded, issues, scriptChecksByInstruction) : undefined;
   return {
     manifestPath,
     issues,
@@ -188,7 +188,7 @@ export function buildAuditReport(audits: BenchmarkAudit[]): AuditReport {
 async function buildAudit(
   loaded: LoadedManifest,
   issues: ValidationIssue[],
-  scriptChecksByTrack: Map<Track, ScriptCheck[]>,
+  scriptChecksByInstruction: Map<Instruction, ScriptCheck[]>,
 ): Promise<BenchmarkAudit> {
   const findings: AuditFinding[] = issues.map((issue) => ({
     level: issue.level,
@@ -196,9 +196,9 @@ async function buildAudit(
     message: issue.message,
   }));
 
-  for (const track of loaded.manifest.tracks) {
-    if (track.enabled === false) continue;
-    findings.push(...auditTrack(loaded, track, scriptChecksByTrack.get(track) ?? []));
+  for (const instruction of loaded.manifest.instructions) {
+    if (instruction.enabled === false) continue;
+    findings.push(...auditInstruction(loaded, instruction, scriptChecksByInstruction.get(instruction) ?? []));
   }
 
   findings.push(...(await auditPromptAndGuidance(loaded)));
@@ -214,88 +214,88 @@ async function buildAudit(
   };
 }
 
-function auditTrack(loaded: LoadedManifest, track: Track, scriptChecks: ScriptCheck[]): AuditFinding[] {
+function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scriptChecks: ScriptCheck[]): AuditFinding[] {
   const findings: AuditFinding[] = [];
 
-  if (track.respond_command && track.judge_command) {
+  if (instruction.respond_command && instruction.judge_command) {
     findings.push({
       level: "pass",
       code: "isolation.respond_judge_split",
-      track: track.id,
+      instruction: instruction.id,
       message: "correctness uses isolated respond_command plus trusted judge_command",
     });
-  } else if (isJudgeRunCommand(track.test_command)) {
+  } else if (isJudgeRunCommand(instruction.runCommand)) {
     findings.push({
       level: "pass",
       code: "correctness.single_stage_judge",
-      track: track.id,
+      instruction: instruction.id,
       message: "correctness uses judge/run.sh over the generated workspace",
     });
-  } else if (track.test_command) {
+  } else if (instruction.runCommand) {
     findings.push({
       level: "warning",
-      code: "isolation.legacy_test_command",
-      track: track.id,
+      code: "isolation.legacy_runCommand",
+      instruction: instruction.id,
       message:
-        "legacy test_command runs agent code and judgment together; only use it for answer-free diagnostics",
+        "legacy runCommand runs agent code and judgment together; only use it for answer-free diagnostics",
     });
   } else {
     findings.push({
-      level: "error",
-      code: "isolation.missing_correctness_contract",
-      track: track.id,
-      message: "track has neither test_command nor respond_command plus judge_command",
+      level: "warning",
+      code: "runCommand.harness_required",
+      instruction: instruction.id,
+      message: "instruction omits runCommand; harness completion JSON must provide one",
     });
   }
 
-  if (track.reference.oracle_command) {
+  if (instruction.reference.oracle_command) {
     findings.push({
       level: "pass",
       code: "oracle.command_present",
-      track: track.id,
+      instruction: instruction.id,
       message: "reference oracle command is present for seeded or reference-backed grading",
     });
-  } else if (isJudgeRunCommand(track.test_command)) {
+  } else if (isJudgeRunCommand(instruction.runCommand)) {
     findings.push({
       level: "pass",
       code: "fixtures.judge_local",
-      track: track.id,
+      instruction: instruction.id,
       message: "judge fixtures are local to judge/ and consumed by judge/run.sh",
     });
   } else {
     findings.push({
       level: "warning",
       code: "oracle.command_absent",
-      track: track.id,
+      instruction: instruction.id,
       message:
         "no reference oracle command; committed expected outputs remain easier to memorize or hard-code",
     });
   }
 
-  const network = resolveNetworkPolicy(loaded.manifest, track);
+  const network = resolveNetworkPolicy(loaded.manifest, instruction);
   if (network.sandbox || network.mode !== "open") {
     findings.push({
       level: "pass",
       code: "harness.filesystem_sandboxed",
-      track: track.id,
+      instruction: instruction.id,
       message: `agent harness is containerized by network policy (${network.mode})`,
     });
   } else {
     findings.push({
       level: "warning",
       code: "harness.unsandboxed",
-      track: track.id,
+      instruction: instruction.id,
       message:
         "agent harness runs on the host with benchmark files discoverable; set network.sandbox or a restricted network mode for filesystem isolation",
     });
   }
 
-  if (track.agent_must_produce.length > 0) {
+  if (instruction.expectedOutputs.length > 0) {
     findings.push({
       level: "pass",
       code: "noop.required_outputs_declared",
-      track: track.id,
-      message: `agent_must_produce declares ${track.agent_must_produce.length} required output path(s)`,
+      instruction: instruction.id,
+      message: `expectedOutputs declares ${instruction.expectedOutputs.length} required output path(s)`,
     });
   }
 
@@ -304,7 +304,7 @@ function auditTrack(loaded: LoadedManifest, track: Track, scriptChecks: ScriptCh
       findings.push({
         level: "pass",
         code: "script.exists",
-        track: track.id,
+        instruction: instruction.id,
         path: check.rel,
         message: `referenced script exists: ${check.rel}`,
       });
@@ -312,7 +312,7 @@ function auditTrack(loaded: LoadedManifest, track: Track, scriptChecks: ScriptCh
       findings.push({
         level: "error",
         code: "script.missing",
-        track: track.id,
+        instruction: instruction.id,
         path: check.rel,
         message: `referenced script is missing: ${check.rel}`,
       });
@@ -394,9 +394,9 @@ function explicitGuidanceFiles(root: string): string[] {
   return [join(root, "AGENTS.md"), join(root, "CLAUDE.md")];
 }
 
-async function checkTrackScripts(root: string, track: Track): Promise<ScriptCheck[]> {
+async function checkInstructionScripts(root: string, instruction: Instruction): Promise<ScriptCheck[]> {
   const checks: ScriptCheck[] = [];
-  for (const rel of collectTrackScripts(track)) {
+  for (const rel of collectInstructionScripts(instruction)) {
     const abs = join(root, rel);
     const exists = await isFile(abs);
     checks.push({
@@ -408,13 +408,13 @@ async function checkTrackScripts(root: string, track: Track): Promise<ScriptChec
   return checks;
 }
 
-function collectTrackScripts(track: Track): string[] {
+function collectInstructionScripts(instruction: Instruction): string[] {
   const expanded = (cmd: string): string => cmd.replace(/\{\{\w+\}\}/g, "<placeholder>");
   const cmds = [
-    track.test_command,
-    track.respond_command,
-    track.judge_command,
-    track.reference.oracle_command,
+    instruction.runCommand,
+    instruction.respond_command,
+    instruction.judge_command,
+    instruction.reference.oracle_command,
   ]
     .filter((c): c is string => !!c)
     .map(expanded);

@@ -22,7 +22,7 @@ function audit(decision, target) {
   if (!LOG) return;
   try { fs.appendFileSync(LOG, new Date().toISOString() + " " + decision + " " + target + "\n"); } catch (e) { /* best effort */ }
 }
-function track(sock) { live.add(sock); sock.on("close", function () { live.delete(sock); }); }
+function rememberSocket(sock) { live.add(sock); sock.on("close", function () { live.delete(sock); }); }
 function safeEnd(sock, msg) { try { sock.write(msg); } catch (e) {} try { sock.destroy(); } catch (e) {} }
 
 // Absolute-form plain HTTP (GET http://host/path). Rare here (most traffic is
@@ -55,8 +55,8 @@ server.on("connect", function (req, clientSocket, head) {
     clientSocket.pipe(upstream);
   });
   upstream.on("error", function () { safeEnd(clientSocket, "HTTP/1.1 502 Bad Gateway\r\n\r\n"); });
-  track(clientSocket);
-  track(upstream);
+  rememberSocket(clientSocket);
+  rememberSocket(upstream);
 });
 
 server.on("clientError", function (e, sock) { try { sock.end("HTTP/1.1 400 Bad Request\r\n\r\n"); } catch (_) {} });

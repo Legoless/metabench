@@ -33,7 +33,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
     benchmark: {
       suite: "mining",
       task: "randomx",
-      track: "default",
+      instruction: "default",
       manifest_sha: "manifest-sha-1",
       content_sha: "content-sha-1",
     },
@@ -61,8 +61,9 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
     agent_claim: {
       contract_present: true,
       contract_valid: true,
+      success: true,
       errors: [],
-      implementations: [],
+      outputs: [],
       files_unverified: [],
     },
     correctness: {

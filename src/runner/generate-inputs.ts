@@ -19,7 +19,8 @@ import { createHash } from "node:crypto";
 //     inputHex?, expected*?, ...}]}. A flat list across many algorithms. Each
 //     curated case is preserved (expected* dropped); then for EACH requested
 //     algorithm `randomPerGroup` fuzz cases are appended ({algorithm, name:
-//     `fuzz-<i>`, inputHex}). `algorithms` is REQUIRED here.
+//     `fuzz-<i>`, inputHex}). When `algorithms` is omitted, the list is derived
+//     from the curated cases.
 //
 // Returns the vector/case count and the sha256 of the written bytes (recorded
 // host-side in inputs-seed.json for reproducibility; never mounted into respond).
@@ -96,13 +97,13 @@ export async function generateInputs(
 
   if (Array.isArray(data.cases)) {
     // cases schema (coingen) — flat list across many algorithms.
-    if (!algorithms || algorithms.length === 0) {
-      throw new Error(
-        "generateInputs: the cases (coingen) fixtures schema requires a non-empty `algorithms` " +
-          "list to tag fuzz cases (set track.algorithm in the manifest).",
-      );
-    }
     const cases = data.cases as Array<Record<string, unknown>>;
+    const selectedAlgorithms = algorithms && algorithms.length > 0
+      ? algorithms
+      : [...new Set(cases.map((c) => c.algorithm).filter((a): a is string => typeof a === "string"))];
+    if (selectedAlgorithms.length === 0) {
+      throw new Error("generateInputs: cases fixtures must contain at least one algorithm");
+    }
     // Preserve every curated case as a FRESH object, dropping any key matching
     // /expected/i (mirrors deriveInputsFile/stripExpected). Keeps algorithm, name,
     // inputName, inputHex, source, referenceCommit, and any other non-expected key.
@@ -117,7 +118,7 @@ export async function generateInputs(
     // For EACH requested algorithm, append `randomPerGroup` fuzz cases. The cases
     // schema uses camelCase `inputHex` (NOT `input_hex`); the harness/oracle read it.
     const fuzz: Array<Record<string, unknown>> = [];
-    for (const algo of algorithms) {
+    for (const algo of selectedAlgorithms) {
       for (let i = 0; i < randomPerGroup; i++) {
         const len = LENGTHS[nextBytes(1)[0]! % LENGTHS.length]!;
         fuzz.push({ algorithm: algo, name: `fuzz-${i}`, inputHex: nextBytes(len).toString("hex") });

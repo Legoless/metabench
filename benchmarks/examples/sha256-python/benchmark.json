@@ -4,17 +4,6 @@
   "task": "sha256-python",
   "title": "Iterated SHA-256 — Python (example)",
   "prompt_file": "prompt.md",
-  "tracks": [
-    {
-      "id": "python",
-      "language": "python",
-      "workspace_template": "workspace/python",
-      "agent_must_produce": [
-        "build.sh"
-      ],
-      "test_command": "judge/run.sh {{workspace}}"
-    }
-  ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
@@ -23,5 +12,16 @@
       "--memory=2g"
     ],
     "mounts": []
-  }
+  },
+  "instructions": [
+    {
+      "id": "python",
+      "language": "python",
+      "workspace_template": "workspace/python",
+      "expectedOutputs": [
+        "build.sh"
+      ],
+      "runCommand": "judge/run.sh {{workspace}}"
+    }
+  ]
 }

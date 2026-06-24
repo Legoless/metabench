@@ -8,7 +8,11 @@
     "url": "https://github.com/Wellinator/tyracraft/issues/13",
     "snapshot_file": "issue-snapshot.json"
   },
-  "tracks": [
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  },
+  "instructions": [
     {
       "id": "text",
       "language": "markdown",
@@ -16,14 +20,10 @@
         "source": "https://github.com/Wellinator/tyracraft.git",
         "ref": "04cc36fc9304f92dde55199a86e4b1a6bdab9bc9"
       },
-      "agent_must_produce": [
+      "expectedOutputs": [
         "README.md"
       ],
-      "test_command": "judge/run.sh {{workspace}}"
+      "runCommand": "judge/run.sh {{workspace}}"
     }
-  ],
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile"
-  }
+  ]
 }

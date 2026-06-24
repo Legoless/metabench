@@ -4,18 +4,18 @@
   "task": "hello",
   "title": "Write the word 'hello' to a file",
   "prompt_file": "prompt.md",
-  "tracks": [
+  "docker": {
+    "enabled": false
+  },
+  "instructions": [
     {
       "id": "text",
       "language": "text",
       "workspace_template": "workspace/text",
-      "agent_must_produce": [
+      "expectedOutputs": [
         "hello.txt"
       ],
-      "test_command": "judge/run.sh {{workspace}}"
+      "runCommand": "judge/run.sh {{workspace}}"
     }
-  ],
-  "docker": {
-    "enabled": false
-  }
+  ]
 }

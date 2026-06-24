@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { DockerMount, Track } from "../benchmarks/manifest.js";
+import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 import {
   assertStageExit,
@@ -310,17 +310,17 @@ test("parseOutput resolves valid JSON and applies zod defaults", async () => {
 // (8) stageTimeoutMs — defaults and manifest overrides.
 // ---------------------------------------------------------------------------
 
-test("stageTimeoutMs falls back to STAGE_TIMEOUTS_MS when the track has no override", () => {
-  const track = {} as unknown as Track;
-  assert.equal(stageTimeoutMs(track, "respond"), STAGE_TIMEOUTS_MS.respond);
-  assert.equal(stageTimeoutMs(track, "judge"), STAGE_TIMEOUTS_MS.judge);
+test("stageTimeoutMs falls back to STAGE_TIMEOUTS_MS when the instruction has no override", () => {
+  const instruction = {} as unknown as Instruction;
+  assert.equal(stageTimeoutMs(instruction, "respond"), STAGE_TIMEOUTS_MS.respond);
+  assert.equal(stageTimeoutMs(instruction, "judge"), STAGE_TIMEOUTS_MS.judge);
 });
 
-test("stageTimeoutMs converts a per-track timeouts_seconds override to milliseconds", () => {
-  const track = { timeouts_seconds: { judge: 5 } } as unknown as Track;
-  assert.equal(stageTimeoutMs(track, "judge"), 5000);
+test("stageTimeoutMs converts a per-instruction timeouts_seconds override to milliseconds", () => {
+  const instruction = { timeouts_seconds: { judge: 5 } } as unknown as Instruction;
+  assert.equal(stageTimeoutMs(instruction, "judge"), 5000);
   // Other stages keep the framework default.
-  assert.equal(stageTimeoutMs(track, "respond"), STAGE_TIMEOUTS_MS.respond);
+  assert.equal(stageTimeoutMs(instruction, "respond"), STAGE_TIMEOUTS_MS.respond);
 });
 
 // ---------------------------------------------------------------------------

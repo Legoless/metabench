@@ -7,7 +7,11 @@
   "network": {
     "sandbox": true
   },
-  "tracks": [
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  },
+  "instructions": [
     {
       "id": "go",
       "language": "go",
@@ -15,16 +19,12 @@
         "source": "https://github.com/mattn/anko.git",
         "ref": "9d2d84bb1564e9513287998c56ccf16c01c19008"
       },
-      "agent_must_produce": [
+      "expectedOutputs": [
         "core/core.go",
         "parser/default_args.go",
         "parser/lexer.go"
       ],
-      "test_command": "judge/run.sh {{workspace}}"
+      "runCommand": "judge/run.sh {{workspace}}"
     }
-  ],
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile"
-  }
+  ]
 }

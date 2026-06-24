@@ -5,13 +5,13 @@ import { dirname, join, relative } from "node:path";
 import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import {
-  findTrack,
+  findInstruction,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type DockerConfig,
   type LoadedManifest,
   type ResolvedNetworkPolicy,
-  type Track,
+  type Instruction,
 } from "../benchmarks/manifest.js";
 import { writePromptSnapshot } from "../benchmarks/prompt.js";
 import { summarize, type RunSummary } from "../results/aggregate.js";
@@ -59,7 +59,7 @@ import { computeCost, loadPricingTable, priceFor, type PricingTable } from "../r
 export interface OrchestratorOptions {
   loaded: LoadedManifest;
   adapter: HarnessAdapter;
-  trackId?: string;
+  instructionId?: string;
   resultsRoot: string;
   metabenchVersion: string;
   rebenchReference: boolean;
@@ -81,7 +81,7 @@ export interface RepeatedResult {
 // runBenchmark and threaded as a single value instead of positional params.
 interface RunCtx {
   loaded: LoadedManifest;
-  track: Track;
+  instruction: Instruction;
   dockerEnabled: boolean;
   dockerCfg: DockerConfig | undefined;
   image: DockerImageIdentity | undefined;          // agent-stage image
@@ -98,7 +98,7 @@ interface RunCtx {
 export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedResult> {
   const { loaded, adapter } = opts;
   const { manifest } = loaded;
-  const track = findTrack(manifest, opts.trackId);
+  const instruction = findInstruction(manifest, opts.instructionId);
   const runId = generateRunId();
 
   const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.task);
@@ -107,14 +107,14 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // Determine docker state once and build the image up front (memoized in
   // docker.ts), so the same toolchain serves every repeat's grading stages and
   // build time is not charged to any stage timeout.
-  const dockerCfg = resolveDockerConfig(manifest, track);
+  const dockerCfg = resolveDockerConfig(manifest, instruction);
   const dockerEnabled = opts.docker && !!dockerCfg && dockerCfg.enabled !== false;
 
   // Agent-phase network policy. A restricted mode runs the agent inside an
   // airtight egress-gateway container and therefore REQUIRES docker — fail loud
   // rather than silently downgrade to the unsandboxed host path (which would make
   // execution.network.enforced a lie).
-  const baseNetPolicy = resolveNetworkPolicy(manifest, track);
+  const baseNetPolicy = resolveNetworkPolicy(manifest, instruction);
   const netPolicy = {
     ...baseNetPolicy,
     sandbox: baseNetPolicy.sandbox || (opts.harnessSandbox === true && dockerEnabled && !adapter.trusted),
@@ -173,7 +173,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
 
   const ctx: RunCtx = {
     loaded,
-    track,
+    instruction,
     dockerEnabled,
     dockerCfg,
     image,
@@ -221,9 +221,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       );
     }
 
-    if (track.workspace_repo) {
+    if (instruction.workspace_repo) {
       repoCacheDir = join(tmpdir(), `metabench-${runId}-repo-src`);
-      if (track.workspace_repo.history === "keep") {
+      if (instruction.workspace_repo.history === "keep") {
         process.stderr.write(
           "[metabench] WARNING: workspace_repo.history=keep — full git history is exposed to the " +
             "agent, which can mine prior commits for the answer; this defeats the anti-cheat " +
@@ -231,9 +231,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         );
       }
       materializedRepo = await materializeRepo({
-        source: track.workspace_repo.source,
-        ...(track.workspace_repo.ref ? { ref: track.workspace_repo.ref } : {}),
-        history: track.workspace_repo.history,
+        source: instruction.workspace_repo.source,
+        ...(instruction.workspace_repo.ref ? { ref: instruction.workspace_repo.ref } : {}),
+        history: instruction.workspace_repo.history,
         destDir: repoCacheDir,
         benchmarkDir: loaded.dir,
       });
@@ -345,14 +345,14 @@ interface RunOnceOptions {
 
 async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
   const { ctx, adapter, repeatDir } = opts;
-  const { loaded, track } = ctx;
+  const { loaded, instruction } = ctx;
   const { manifest, prompt } = loaded;
 
   const workspace = await provisionWorkspace(
     {
       ...(opts.materializedRepo ? { repoDir: opts.materializedRepo.dir } : {}),
-      ...(track.workspace_template
-        ? { templateDir: join(loaded.dir, track.workspace_template) }
+      ...(instruction.workspace_template
+        ? { templateDir: join(loaded.dir, instruction.workspace_template) }
         : {}),
     },
     `${opts.runId}-${opts.repeatIndex}`,
@@ -364,7 +364,8 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact);
     const harnessPrompt = composeHarnessPrompt(
       prompt,
-      completionContractExample(track.language, track.agent_must_produce),
+      completionContractExample(instruction.expectedOutputs, !instruction.runCommand),
+      instruction.runCommand,
     );
 
     const adapterStart = process.hrtime.bigint();
@@ -375,7 +376,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       // adapters (echo) may see it; a real harness must solve blind.
       ...(adapter.trusted ? { benchmarkDir: loaded.dir } : {}),
       manifest,
-      track,
+      instruction,
       budgets: budgetsFromManifest(manifest),
       ...(ctx.containerize
         ? {
@@ -415,7 +416,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     await writeFile(join(repeatDir, "workspace-diff.json"), JSON.stringify(diff, null, 2), "utf8");
 
     const missingOnDisk: string[] = [];
-    for (const rel of track.agent_must_produce) {
+    for (const rel of instruction.expectedOutputs) {
       try {
         await stat(join(workspace.workDir, rel));
       } catch {
@@ -425,6 +426,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 
     const agentClaim = await evaluateAgentClaim(
       adapterResult,
+      instruction,
       diff,
       workspace.workDir,
       repeatDir,
@@ -435,20 +437,24 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       ? join(repeatDir, "completion.json")
       : undefined;
 
-    const allMissing = missingOnDisk.length === track.agent_must_produce.length;
+    const allMissing = missingOnDisk.length === instruction.expectedOutputs.length;
+    const isolated = !!(instruction.respond_command && instruction.judge_command);
     const skipReason = !fingerprintOk
       ? "benchmark directory modified during the agent run (tamper check failed)"
       : !agentClaim.contract_valid
         ? `completion contract invalid: ${agentClaim.errors.join("; ")}`
+        : !agentClaim.success
+          ? `harness reported failure: ${agentClaim.error ?? "success=false"}`
         : allMissing
-          ? "no agent_must_produce files exist after run"
+          ? "no expectedOutputs files exist after run"
+          : !isolated && !instruction.runCommand && !agentClaim.runCommand
+            ? "completion contract did not provide runCommand"
           : undefined;
 
     // Isolated model: the agent's code runs in a sandbox with no reference and no
     // expected outputs (respond), then a separate trusted step compares against
-    // the fixtures (judge). Legacy model: a single test_command that both runs the
-    // agent's code and judges it — only safe when no answers are present.
-    const isolated = !!(track.respond_command && track.judge_command);
+    // the fixtures (judge). Single-stage model: runCommand executes in a fresh
+    // grading stage after the harness has produced its outputs.
 
     let testJson: TestResultJson;
     if (skipReason) {
@@ -457,7 +463,15 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       testJson = await runRespondJudge(ctx, workspace.workDir, repeatDir, testRawPath);
     } else {
       try {
-        testJson = await runTestCommand(ctx, workspace.workDir, testRawPath, completionPath);
+        const runCommand = instruction.runCommand ?? agentClaim.runCommand!;
+        testJson = await runTestCommand(
+          ctx,
+          workspace.workDir,
+          testRawPath,
+          completionPath,
+          runCommand,
+          !instruction.runCommand,
+        );
       } catch (err) {
         // The legacy test stage executes the agent's code: a contract violation
         // (non-zero exit, timeout) is an agent failure scored zero, not infra.
@@ -505,7 +519,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       benchmark: {
         suite: manifest.suite,
         task: manifest.task,
-        track: track.id,
+        instruction: instruction.id,
         manifest_sha: opts.manifestSha,
         content_sha: contentSha(
           opts.benchmarkFingerprint,
@@ -714,7 +728,7 @@ function infraErrorResult(params: {
   error: string;
 }): RunResult {
   const { ctx } = params;
-  const isolated = !!(ctx.track.respond_command && ctx.track.judge_command);
+  const isolated = !!(ctx.instruction.respond_command && ctx.instruction.judge_command);
   return {
     schema: "metabench/result/v1",
     run_id: params.runId,
@@ -728,7 +742,7 @@ function infraErrorResult(params: {
     benchmark: {
       suite: ctx.loaded.manifest.suite,
       task: ctx.loaded.manifest.task,
-      track: ctx.track.id,
+      instruction: ctx.instruction.id,
       manifest_sha: params.manifestSha,
       content_sha: contentSha(
         params.benchmarkFingerprint,
@@ -763,8 +777,9 @@ function infraErrorResult(params: {
     agent_claim: {
       contract_present: false,
       contract_valid: false,
+      success: false,
       errors: [],
-      implementations: [],
+      outputs: [],
       files_unverified: [],
     },
     correctness: {
@@ -783,6 +798,7 @@ function infraErrorResult(params: {
 
 async function evaluateAgentClaim(
   adapterResult: AdapterRunResult,
+  instruction: Instruction,
   diff: WorkspaceDiff,
   workspaceDir: string,
   repeatDir: string,
@@ -792,42 +808,67 @@ async function evaluateAgentClaim(
     return {
       contract_present: false,
       contract_valid: false,
+      success: false,
       errors: errors.length > 0 ? errors : ["agent did not emit a completion contract"],
-      implementations: [],
+      outputs: [],
       files_unverified: [],
     };
   }
 
   const contract = adapterResult.completion;
-  const claimed = contract.implementations.map((i) => ({
-    language: i.language,
-    file: i.file,
-    ...(i.symbol ? { symbol: i.symbol } : {}),
-    ...(i.module ? { module: i.module } : {}),
-    ...(i.description ? { description: i.description } : {}),
-  }));
+  if (instruction.runCommand && contract.runCommand) {
+    errors.push("runCommand must be omitted because the benchmark instruction already specifies it");
+  }
+  if (!instruction.runCommand && contract.success && !contract.runCommand) {
+    errors.push("runCommand is required because the benchmark instruction does not specify one");
+  }
 
   const writtenSet = new Set([...diff.added, ...diff.modified]);
-  const unverified: string[] = [];
-  for (const impl of contract.implementations) {
-    let onDisk = false;
-    try {
-      onDisk = (await stat(join(workspaceDir, impl.file))).isFile();
-    } catch {
-      onDisk = false;
+  const unverified = new Set<string>();
+  if (contract.success) {
+    const expected = new Set(instruction.expectedOutputs);
+    const declared = new Set(contract.outputs);
+    for (const output of instruction.expectedOutputs) {
+      if (!declared.has(output)) {
+        errors.push(`expected output was not declared in completion outputs: ${output}`);
+      }
     }
-    if (!onDisk) {
-      errors.push(`declared file does not exist: ${impl.file}`);
-      unverified.push(impl.file);
-      continue;
+    for (const output of contract.outputs) {
+      if (!expected.has(output)) {
+        errors.push(`declared output is not listed in instruction.expectedOutputs: ${output}`);
+      }
+      let onDisk = false;
+      try {
+        onDisk = (await stat(join(workspaceDir, output))).isFile();
+      } catch {
+        onDisk = false;
+      }
+      if (!onDisk) {
+        errors.push(`declared output does not exist: ${output}`);
+        unverified.add(output);
+        continue;
+      }
+      if (!writtenSet.has(output)) {
+        errors.push(`declared output was not added or modified by the agent: ${output}`);
+        unverified.add(output);
+      }
     }
-    if (!writtenSet.has(impl.file)) {
-      errors.push(`declared file was not added or modified by the agent: ${impl.file}`);
-      unverified.push(impl.file);
+
+    for (const output of instruction.expectedOutputs) {
+      let onDisk = false;
+      try {
+        onDisk = (await stat(join(workspaceDir, output))).isFile();
+      } catch {
+        onDisk = false;
+      }
+      if (!onDisk) {
+        unverified.add(output);
+      }
     }
   }
 
-  const contractValid = unverified.length === 0 && errors.length === 0;
+  const filesUnverified = [...unverified];
+  const contractValid = filesUnverified.length === 0 && errors.length === 0;
 
   await writeFile(
     join(repeatDir, "completion.json"),
@@ -838,10 +879,12 @@ async function evaluateAgentClaim(
   return {
     contract_present: true,
     contract_valid: contractValid,
+    success: contract.success,
+    ...(contract.error ? { error: contract.error } : {}),
     errors,
-    implementations: claimed,
-    files_unverified: unverified,
-    ...(contract.notes ? { notes: contract.notes } : {}),
+    outputs: contract.outputs,
+    ...(contract.runCommand ? { runCommand: contract.runCommand } : {}),
+    files_unverified: filesUnverified,
   };
 }
 
@@ -920,20 +963,35 @@ async function runTestCommand(
   workspaceDir: string,
   outPath: string,
   completionPath: string | undefined,
+  runCommand: string,
+  commandFromHarness: boolean,
 ): Promise<TestResultJson> {
+  if (commandFromHarness && (!ctx.dockerEnabled || !ctx.image)) {
+    throw new Error("harness-provided runCommand requires a clean Docker grading stage");
+  }
+  const maskReference = commandFromHarness && await pathExists(join(ctx.loaded.dir, "reference"));
   const res = await execStage(ctx, {
     label: "test",
     image: ctx.image,
     hostWorkspaceDir: workspaceDir,
-    command: ctx.track.test_command!, // legacy path is only reached when test_command is defined
+    command: runCommand,
     outPath,
-    timeoutMs: stageTimeoutMs(ctx.track, "test"),
+    timeoutMs: stageTimeoutMs(ctx.instruction, "test"),
     extraEnv: completionPath ? { METABENCH_COMPLETION: completionPath } : {},
-    isolation: ctx.track.test_command?.startsWith("judge/run.sh")
+    isolation: runCommand.startsWith("judge/run.sh") && !commandFromHarness
       ? { mountWorkspace: true, mountShared: false, maskReference: false, networkNone: true }
-      : undefined,
+      : { mountWorkspace: true, mountShared: false, maskReference, networkNone: true },
   });
   return parseOutput(outPath, res, TestResultSchema, "test");
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Respond — isolated: runs the agent's code with NO reference, NO answers.
@@ -953,9 +1011,9 @@ async function runRespondStage(
       label: "respond",
       image: ctx.image,
       hostWorkspaceDir: workspaceDir,
-      command: ctx.track.respond_command!,
+      command: ctx.instruction.respond_command!,
       outPath: outputsPath,
-      timeoutMs: stageTimeoutMs(ctx.track, "respond"),
+      timeoutMs: stageTimeoutMs(ctx.instruction, "respond"),
       isolation: { mountWorkspace: true, mountShared: false, maskReference: true, networkNone: true },
       inputsFile: inputsPath,
     });
@@ -987,9 +1045,9 @@ async function runJudgeStage(
     label: "judge",
     image: ctx.image,
     hostWorkspaceDir: workspaceDir,
-    command: ctx.track.judge_command!,
+    command: ctx.instruction.judge_command!,
     outPath: testOutPath,
-    timeoutMs: stageTimeoutMs(ctx.track, "judge"),
+    timeoutMs: stageTimeoutMs(ctx.instruction, "judge"),
     extraEnv,
     isolation: { mountWorkspace: false, mountShared: true, maskReference: false, networkNone: true },
   });
@@ -997,7 +1055,7 @@ async function runJudgeStage(
 }
 
 // Isolated correctness: respond (agent code, sandboxed) -> judge (trusted compare).
-// Two correctness sources, selected by track.reference.oracle_command:
+// Two correctness sources, selected by instruction.reference.oracle_command:
 //   - fixtures-compare (default): judge compares respond outputs to the committed
 //     expected_hex over an inputs-only view of the canonical fixtures.
 //   - reference-as-oracle (when oracle_command is set): inputs are SEEDED and
@@ -1014,12 +1072,12 @@ async function runRespondJudge(
   repeatDir: string,
   testOutPath: string,
 ): Promise<TestResultJson> {
-  const { loaded, track } = ctx;
+  const { loaded, instruction } = ctx;
   const fixturesPath = join(dirname(loaded.dir), "_shared", "parity-fixtures.json");
   const inputsPath = join(repeatDir, "inputs.json");
   const outputsPath = join(repeatDir, "outputs.json");
 
-  if (track.reference.oracle_command) {
+  if (instruction.reference.oracle_command) {
     // 1. Generate SEEDED, per-run-random inputs (host-side). generateInputs writes
     // an expected-free inputs.json; the agent receives those inputs but never the
     // seed that produced them — the seed record (inputs-seed.json) is written only
@@ -1035,7 +1093,6 @@ async function runRespondJudge(
       inputsPath,
       seed,
       fuzzPerGroup,
-      track.algorithm ? [track.algorithm] : undefined,
     );
     process.stderr.write(
       `[metabench] oracle: seed=${seed} inputs_sha256=${meta.sha256} vectors=${meta.count}\n`,
@@ -1066,10 +1123,10 @@ async function runRespondJudge(
     const oracleExec = await execStage(ctx, {
       label: "oracle",
       image: ctx.referenceImage,
-      hostWorkspaceDir: join(loaded.dir, "reference", track.id),
-      command: track.reference.oracle_command,
+      hostWorkspaceDir: join(loaded.dir, "reference", instruction.id),
+      command: instruction.reference.oracle_command,
       outPath: truthPath,
-      timeoutMs: stageTimeoutMs(track, "oracle"),
+      timeoutMs: stageTimeoutMs(instruction, "oracle"),
       extraEnv: {},
       isolation: { mountWorkspace: true, mountShared: false, maskReference: false, networkNone: true },
       inputsFile: inputsPath,

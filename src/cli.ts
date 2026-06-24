@@ -80,7 +80,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--harness <name>", "Harness adapter name (repeatable; --all defaults to every adapter)", collectOption, [])
     .option("--benchmark <slug>", 'Benchmark slug as "suite/task" (repeatable; --all defaults to every benchmark)', collectOption, [])
     .option("--all", "Run every selected harness against every selected benchmark")
-    .option("--track <id>", "Track id (default: first enabled track)")
+    .option("--instruction <id>", "Instruction id (default: first enabled instruction)")
     .option("--model <model>", "Model alias to pass to the adapter")
     .option("--repeat <n>", "Number of agent runs to execute (default 3)", (v) => parseInt(v, 10), 3)
     .option("--results-dir <path>", "Results output directory", "results")
@@ -113,7 +113,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         const { summary, resultDir } = await runBenchmark({
           loaded,
           adapter,
-          trackId: opts.track,
+          instructionId: opts.instruction,
           resultsRoot,
           metabenchVersion: VERSION,
           rebenchReference: opts.rebenchReference === true,
@@ -149,7 +149,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             const { summary, resultDir } = await runBenchmark({
               loaded,
               adapter,
-              trackId: opts.track,
+              instructionId: opts.instruction,
               resultsRoot,
               metabenchVersion: VERSION,
               rebenchReference: opts.rebenchReference === true,
@@ -357,9 +357,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           audits.push(result.audit);
           for (const finding of result.audit.findings) {
             if (finding.level === "pass" || finding.code.startsWith("baseline.")) continue;
-            const track = finding.track ? ` track=${finding.track}` : "";
+            const instruction = finding.instruction ? ` instruction=${finding.instruction}` : "";
             const path = finding.path ? ` path=${finding.path}` : "";
-            console.log(`  audit ${finding.level}: [${finding.code}]${track}${path} ${finding.message}`);
+            console.log(`  audit ${finding.level}: [${finding.code}]${instruction}${path} ${finding.message}`);
           }
         }
         if (!result.ok) hadError = true;

@@ -107,27 +107,24 @@ const StageTimeoutsSchema = z
   })
   .partial();
 
-const TrackSchema = z
+const InstructionSchema = z
   .object({
     id: z.string().min(1),
     language: z.string().min(1),
-    // OPTIONAL: the algorithm id the harness/oracle grade (e.g. "cn/0"). Used by
-    // generateInputs to tag fuzz cases for the cases (coingen) fixtures schema.
-    // Omitting it leaves randomx and all other benchmarks unaffected.
-    algorithm: z.string().min(1).optional(),
     enabled: z.boolean().default(true),
     // The agent's starting workspace. Define a static template dir, a git repo
     // (workspace_repo) to clone with history erased, or both (repo is the base,
     // template overlays on top). At least one is required — enforced by .refine().
     workspace_template: z.string().min(1).optional(),
     workspace_repo: WorkspaceRepoSchema.optional(),
-    agent_must_produce: z.array(z.string().min(1)).min(1),
-    // Correctness is usually defined by a single `test_command` pointing at
-    // judge/run.sh, which grades the generated workspace and writes the metabench
-    // test JSON. The older isolated pair remains supported: `respond_command`
-    // runs the agent's code in a sandbox and emits raw outputs; `judge_command`
-    // compares those outputs to trusted fixtures.
-    test_command: z.string().min(1).optional(),
+    expectedOutputs: z.array(z.string().min(1)).min(1),
+    // Correctness may be defined by a benchmark-provided `runCommand`, usually
+    // pointing at judge/run.sh. When absent, the harness completion contract must
+    // provide a runCommand and Metabench executes it in a clean Docker stage.
+    // The older isolated pair remains supported: `respond_command` runs the
+    // agent's code in a sandbox and emits raw outputs; `judge_command` compares
+    // those outputs to trusted fixtures.
+    runCommand: z.string().min(1).optional(),
     respond_command: z.string().min(1).optional(),
     judge_command: z.string().min(1).optional(),
     // Legacy perf_command is accepted for old manifests but ignored.
@@ -138,17 +135,14 @@ const TrackSchema = z
     timeouts_seconds: StageTimeoutsSchema.optional(),
   })
   .refine((t) => !!t.workspace_template || !!t.workspace_repo, {
-    message: "track must define workspace_template, workspace_repo, or both",
-  })
-  .refine((t) => !!t.test_command || (!!t.respond_command && !!t.judge_command), {
-    message: "track must define either test_command or both respond_command and judge_command",
+    message: "instruction must define workspace_template, workspace_repo, or both",
   })
   // The reference-as-oracle correctness path (orchestrator's oracle branch) drives
-  // the isolated respond+judge pair, so a track using oracle_command must define
+  // the isolated respond+judge pair, so an instruction using oracle_command must define
   // both — enforce it here rather than via the runtime non-null assertions.
   .refine((t) => !t.reference.oracle_command || (!!t.respond_command && !!t.judge_command), {
     message:
-      "track with reference.oracle_command must define both respond_command and judge_command",
+      "instruction with reference.oracle_command must define both respond_command and judge_command",
   });
 
 const BudgetsSchema = z.object({
@@ -168,7 +162,7 @@ export const BenchmarkManifestSchema = z
     prompt_source: PromptSourceSchema.optional(),
     test_prompt_file: z.string().min(1).optional(),
     budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
-    tracks: z.array(TrackSchema).min(1),
+    instructions: z.array(InstructionSchema).min(1),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
   })
@@ -177,7 +171,7 @@ export const BenchmarkManifestSchema = z
   });
 
 export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
-export type Track = z.infer<typeof TrackSchema>;
+export type Instruction = z.infer<typeof InstructionSchema>;
 export type WorkspaceRepo = z.infer<typeof WorkspaceRepoSchema>;
 export type PromptSource = z.infer<typeof PromptSourceSchema>;
 export type DockerConfig = z.infer<typeof DockerConfigSchema>;
@@ -193,7 +187,7 @@ export const DEFAULT_DOCKER_CONFIG: DockerConfig = {
 };
 
 // Resolved policy with all defaults filled — what the orchestrator and adapters
-// consume (the raw NetworkPolicy fields are optional at the field site so a track
+// consume (the raw NetworkPolicy fields are optional at the field site so an instruction
 // can fall back to the manifest level, mirroring resolveDockerConfig).
 export interface ResolvedNetworkPolicy {
   mode: NetworkMode;
@@ -255,37 +249,37 @@ export async function loadManifest(
   };
 }
 
-export function findTrack(manifest: BenchmarkManifest, trackId?: string): Track {
-  const enabled = manifest.tracks.filter((t) => t.enabled);
+export function findInstruction(manifest: BenchmarkManifest, instructionId?: string): Instruction {
+  const enabled = manifest.instructions.filter((instruction) => instruction.enabled);
   if (enabled.length === 0) {
-    throw new Error(`No enabled tracks in benchmark ${manifest.suite}/${manifest.task}`);
+    throw new Error(`No enabled instructions in benchmark ${manifest.suite}/${manifest.task}`);
   }
-  if (!trackId) return enabled[0]!;
-  const track = enabled.find((t) => t.id === trackId);
-  if (!track) {
-    const ids = enabled.map((t) => t.id).join(", ");
-    throw new Error(`Track "${trackId}" not found. Available: ${ids}`);
+  if (!instructionId) return enabled[0]!;
+  const instruction = enabled.find((i) => i.id === instructionId);
+  if (!instruction) {
+    const ids = enabled.map((i) => i.id).join(", ");
+    throw new Error(`Instruction "${instructionId}" not found. Available: ${ids}`);
   }
-  return track;
+  return instruction;
 }
 
 export function resolveDockerConfig(
   manifest: BenchmarkManifest,
-  track: Track,
+  instruction: Instruction,
 ): DockerConfig {
-  const cfg = track.docker ?? manifest.docker;
+  const cfg = instruction.docker ?? manifest.docker;
   return cfg ?? { ...DEFAULT_DOCKER_CONFIG, run_args: [], mounts: [] };
 }
 
-// Resolve the agent-phase network policy: track wins over manifest (mirrors
+// Resolve the agent-phase network policy: instruction wins over manifest (mirrors
 // resolveDockerConfig), and an absent policy defaults to "open" (backward
 // compatible — every existing manifest with no `network` block keeps the
 // host-spawn, full-network behavior).
 export function resolveNetworkPolicy(
   manifest: BenchmarkManifest,
-  track: Track,
+  instruction: Instruction,
 ): ResolvedNetworkPolicy {
-  const p = track.network ?? manifest.network;
+  const p = instruction.network ?? manifest.network;
   return {
     mode: p?.mode ?? "open",
     allow: p?.allow ?? [],

@@ -1,21 +1,22 @@
 import { z } from "zod";
 
-export const ImplementationSchema = z.object({
-  language: z.string().min(1),
-  file: z.string().min(1),
-  symbol: z.string().optional(),
-  module: z.string().optional(),
-  description: z.string().optional(),
-});
-
-export const CompletionContractSchema = z.object({
-  schema: z.literal("metabench/completion/v1"),
-  implementations: z.array(ImplementationSchema).min(1),
-  notes: z.string().optional(),
-});
+export const CompletionContractSchema = z
+  .object({
+    success: z.boolean(),
+    error: z.string().min(1).optional(),
+    outputs: z.array(z.string().min(1)),
+    runCommand: z.string().min(1).optional(),
+  })
+  .refine((c) => c.success || !!c.error, {
+    message: "error is required when success is false",
+    path: ["error"],
+  })
+  .refine((c) => !c.success || c.outputs.length > 0, {
+    message: "outputs must be non-empty when success is true",
+    path: ["outputs"],
+  });
 
 export type CompletionContract = z.infer<typeof CompletionContractSchema>;
-export type ImplementationClaim = z.infer<typeof ImplementationSchema>;
 
 export interface CompletionParse {
   contract?: CompletionContract;
@@ -24,7 +25,7 @@ export interface CompletionParse {
 }
 
 /**
- * Extract a metabench/completion/v1 contract from an agent's final message text.
+ * Extract a metabench completion contract from an agent's final message text.
  *
  * Tolerant of:
  *   - fenced ```json ... ``` blocks (last one wins)
@@ -74,7 +75,7 @@ export function parseCompletionFromText(text: string): CompletionParse {
     if (
       parsed &&
       typeof parsed === "object" &&
-      (parsed as Record<string, unknown>).schema === "metabench/completion/v1"
+      ("success" in parsed || "outputs" in parsed || "runCommand" in parsed)
     ) {
       errors.push(
         `completion JSON failed schema validation: ${JSON.stringify(result.error.issues)}`,
@@ -82,7 +83,7 @@ export function parseCompletionFromText(text: string): CompletionParse {
     }
   }
 
-  errors.push("no JSON block matched metabench/completion/v1 schema");
+  errors.push("no JSON block matched metabench completion contract");
   return { errors };
 }
 
@@ -90,35 +91,68 @@ export function parseCompletionFromText(text: string): CompletionParse {
  * Render the contract requirement section appended to harness prompts.
  * Keep benchmark prompt.md files task-only; the runner composes this at runtime.
  */
-export function completionPromptSection(example: CompletionContract): string {
+export function completionPromptSection(example: CompletionContract, benchmarkRunCommand?: string): string {
   const json = JSON.stringify(example, null, 2);
-  return [
+  const lines = [
     "## Completion contract (required)",
     "",
     "When you are done, your **final assistant message** must end with a fenced",
-    "`json` block matching this exact schema. Metabench parses this block to know",
-    "which files to test — narrative claims are ignored.",
+    "`json` block matching this exact shape. Metabench parses this block to know",
+    "whether the harness succeeded, which outputs to verify, and which command to",
+    "run when the benchmark did not already specify one. Narrative claims are ignored.",
     "",
     "```json",
     json,
     "```",
     "",
-    "Every declared `file` must exist on disk in the workspace and must have been",
-    "added or modified by you. Missing or invalid contracts cause the run to be",
-    "marked `agent_error` and skip testing.",
+    "Every declared output must exist on disk in the workspace and must have been",
+    "added or modified by you.",
+  ];
+  if (benchmarkRunCommand) {
+    lines.push(
+      "",
+      "Metabench already has this benchmark runCommand:",
+      "",
+      "```sh",
+      benchmarkRunCommand,
+      "```",
+      "",
+      "Do not include `runCommand` in your final JSON; Metabench will run the",
+      "benchmark-provided command in a clean grading stage.",
+    );
+  } else {
+    lines.push(
+      "",
+      "Because this benchmark did not specify a runCommand, include `runCommand`",
+      "in your final JSON. It must be the exact shell command Metabench should run",
+      "in a clean Docker grading stage after your outputs exist.",
+    );
+  }
+  lines.push(
     "",
-  ].join("\n");
+    "Missing or invalid contracts cause the run to be marked `agent_error` and skip testing.",
+    "",
+  );
+  return lines.join("\n");
 }
 
-export function completionContractExample(language: string, files: string[]): CompletionContract {
+export function completionContractExample(
+  expectedOutputs: string[],
+  includeRunCommand: boolean,
+): CompletionContract {
   return {
-    schema: "metabench/completion/v1",
-    implementations: files.map((file) => ({ language, file })),
+    success: true,
+    outputs: expectedOutputs,
+    ...(includeRunCommand ? { runCommand: "judge/run.sh {{workspace}}" } : {}),
   };
 }
 
-export function composeHarnessPrompt(prompt: string, example: CompletionContract): string {
-  const contract = completionPromptSection(example).trimEnd();
+export function composeHarnessPrompt(
+  prompt: string,
+  example: CompletionContract,
+  benchmarkRunCommand?: string,
+): string {
+  const contract = completionPromptSection(example, benchmarkRunCommand).trimEnd();
   const separator = prompt.length === 0 ? "" : prompt.endsWith("\n") ? "\n" : "\n\n";
   return `${prompt}${separator}${contract}\n`;
 }

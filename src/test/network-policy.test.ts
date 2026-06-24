@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { findTrack, loadManifest, resolveNetworkPolicy } from "../benchmarks/manifest.js";
+import { findInstruction, loadManifest, resolveNetworkPolicy } from "../benchmarks/manifest.js";
 import {
   buildAllowlist,
   defaultAllowFor,
@@ -11,13 +11,13 @@ import {
   PACKAGE_REGISTRY_HOSTS,
 } from "../runner/network-allowlist.js";
 
-function makeTrack(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+function makeInstruction(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: "swift",
     language: "swift",
     workspace_template: "workspace",
-    agent_must_produce: ["build.sh"],
-    test_command: "scripts/test.sh",
+    expectedOutputs: ["build.sh"],
+    runCommand: "scripts/test.sh",
     ...overrides,
   };
 }
@@ -28,7 +28,7 @@ function makeManifest(overrides: Record<string, unknown> = {}): Record<string, u
     task: "demo",
     title: "Demo",
     prompt_file: "prompt.md",
-    tracks: [makeTrack()],
+    instructions: [makeInstruction()],
     ...overrides,
   };
 }
@@ -42,36 +42,36 @@ async function load(raw: string) {
 
 test("resolveNetworkPolicy defaults to open when neither level defines network", async () => {
   const { manifest } = await load(JSON.stringify(makeManifest()));
-  const p = resolveNetworkPolicy(manifest, findTrack(manifest));
+  const p = resolveNetworkPolicy(manifest, findInstruction(manifest));
   assert.deepEqual(p, { mode: "open", allow: [], deny: [], sandbox: false });
 });
 
 test("resolveNetworkPolicy carries the sandbox flag", async () => {
   const { manifest } = await load(
-    JSON.stringify(makeManifest({ tracks: [makeTrack({ network: { mode: "open", sandbox: true } })] })),
+    JSON.stringify(makeManifest({ instructions: [makeInstruction({ network: { mode: "open", sandbox: true } })] })),
   );
-  const p = resolveNetworkPolicy(manifest, findTrack(manifest));
+  const p = resolveNetworkPolicy(manifest, findInstruction(manifest));
   assert.equal(p.sandbox, true);
   assert.equal(p.mode, "open");
 });
 
-test("resolveNetworkPolicy prefers track.network over manifest.network", async () => {
+test("resolveNetworkPolicy prefers instruction.network over manifest.network", async () => {
   const { manifest } = await load(
     JSON.stringify(
       makeManifest({
         network: { mode: "model-apis" },
-        tracks: [
-          makeTrack({ id: "restricted", network: { mode: "none" } }),
-          makeTrack({ id: "inherits" }),
+        instructions: [
+          makeInstruction({ id: "restricted", network: { mode: "none" } }),
+          makeInstruction({ id: "inherits" }),
         ],
       }),
     ),
   );
-  assert.equal(resolveNetworkPolicy(manifest, findTrack(manifest, "restricted")).mode, "none");
+  assert.equal(resolveNetworkPolicy(manifest, findInstruction(manifest, "restricted")).mode, "none");
   assert.equal(
-    resolveNetworkPolicy(manifest, findTrack(manifest, "inherits")).mode,
+    resolveNetworkPolicy(manifest, findInstruction(manifest, "inherits")).mode,
     "model-apis",
-    "a track without network falls back to the manifest-level policy",
+    "a instruction without network falls back to the manifest-level policy",
   );
 });
 
@@ -79,11 +79,11 @@ test("resolveNetworkPolicy carries allow/deny lists through", async () => {
   const { manifest } = await load(
     JSON.stringify(
       makeManifest({
-        tracks: [makeTrack({ network: { mode: "model-apis", allow: ["x.test"], deny: ["api.openai.com"] } })],
+        instructions: [makeInstruction({ network: { mode: "model-apis", allow: ["x.test"], deny: ["api.openai.com"] } })],
       }),
     ),
   );
-  const p = resolveNetworkPolicy(manifest, findTrack(manifest));
+  const p = resolveNetworkPolicy(manifest, findInstruction(manifest));
   assert.deepEqual(p.allow, ["x.test"]);
   assert.deepEqual(p.deny, ["api.openai.com"]);
 });

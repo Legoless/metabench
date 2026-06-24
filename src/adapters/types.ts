@@ -1,4 +1,4 @@
-import type { BenchmarkManifest, NetworkMode, Track } from "../benchmarks/manifest.js";
+import type { BenchmarkManifest, Instruction, NetworkMode } from "../benchmarks/manifest.js";
 import type { HarnessPluginProvenance } from "../results/schema.js";
 import type { CompletionContract } from "./completion.js";
 
@@ -50,7 +50,7 @@ export interface AdapterRunInput {
   // answers while it solves.
   benchmarkDir?: string;
   manifest: BenchmarkManifest;
-  track: Track;
+  instruction: Instruction;
   budgets: AdapterBudgets;
   // Restricted-network execution context (absent => host-spawn, full network).
   network?: AdapterNetwork;

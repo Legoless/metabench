@@ -80,7 +80,7 @@ code.
 New benchmarks should use a single judge script:
 
 ```json
-"test_command": "judge/run.sh {{workspace}}"
+"runCommand": "judge/run.sh {{workspace}}"
 ```
 
 `judge/run.sh` receives the generated workspace path as its first argument, reads
@@ -122,7 +122,7 @@ from summary stat blocks.
 ## Agent Network Control
 
 A benchmark can restrict what the agent may reach while it solves, via an
-optional `network` block on the manifest or track:
+optional `network` block on the manifest or instruction:
 
 ```jsonc
 "network": { "mode": "model-apis", "allow": ["internal.host"], "deny": ["claude.ai"] }
@@ -167,8 +167,8 @@ completion, optional score, the agent's completion claim, and artifacts.
 
 Drop a folder under `benchmarks/<suite>/<task>/` containing:
 
-- `benchmark.json` — manifest declaring tracks, required agent outputs,
-  `test_command: "judge/run.sh {{workspace}}"`, budgets, and Docker config.
+- `benchmark.json` — manifest declaring instructions, expected outputs,
+  `runCommand: "judge/run.sh {{workspace}}"`, and Docker config.
 - `prompt.md` or `prompt_source` — task prompt handed to the solver agent.
   `prompt_source` currently supports GitHub issues:
   `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",
@@ -176,7 +176,7 @@ Drop a folder under `benchmarks/<suite>/<task>/` containing:
   validation and runs use the committed snapshot without network; otherwise
   metabench fetches the issue from the GitHub API and records the rendered prompt
   digest in each result.
-- `workspace/<track>/` or `workspace_repo` — starting workspace. `workspace_repo`
+- `workspace/<instruction>/` or `workspace_repo` — starting workspace. `workspace_repo`
   clones a git URL or local repo, optionally checks out `ref`, and strips `.git`
   history by default before copying it into each repeat's workspace.
 - `judge/run.sh` — grades the generated workspace and writes test JSON.

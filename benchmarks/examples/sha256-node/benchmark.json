@@ -4,17 +4,6 @@
   "task": "sha256-node",
   "title": "Iterated SHA-256 — Node.js (example)",
   "prompt_file": "prompt.md",
-  "tracks": [
-    {
-      "id": "node",
-      "language": "javascript",
-      "workspace_template": "workspace/node",
-      "agent_must_produce": [
-        "build.sh"
-      ],
-      "test_command": "judge/run.sh {{workspace}}"
-    }
-  ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
@@ -23,5 +12,16 @@
       "--memory=2g"
     ],
     "mounts": []
-  }
+  },
+  "instructions": [
+    {
+      "id": "node",
+      "language": "javascript",
+      "workspace_template": "workspace/node",
+      "expectedOutputs": [
+        "build.sh"
+      ],
+      "runCommand": "judge/run.sh {{workspace}}"
+    }
+  ]
 }

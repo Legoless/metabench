@@ -7,7 +7,11 @@
   "network": {
     "sandbox": true
   },
-  "tracks": [
+  "docker": {
+    "enabled": true,
+    "dockerfile": "Dockerfile"
+  },
+  "instructions": [
     {
       "id": "python",
       "language": "python",
@@ -15,14 +19,10 @@
         "source": "https://github.com/astropy/astropy.git",
         "ref": "d16bfe05a744909de4b27f5875fe0d4ed41ce607"
       },
-      "agent_must_produce": [
+      "expectedOutputs": [
         "astropy/modeling/separable.py"
       ],
-      "test_command": "judge/run.sh {{workspace}}"
+      "runCommand": "judge/run.sh {{workspace}}"
     }
-  ],
-  "docker": {
-    "enabled": true,
-    "dockerfile": "Dockerfile"
-  }
+  ]
 }

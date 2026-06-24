@@ -4,18 +4,6 @@
   "task": "cn0",
   "title": "Implement CryptoNight v0 hashing in Swift",
   "prompt_file": "prompt.md",
-  "tracks": [
-    {
-      "id": "swift",
-      "language": "swift",
-      "algorithm": "cn/0",
-      "workspace_template": "workspace/swift",
-      "agent_must_produce": [
-        "Sources/Solution/CryptoNightV0.swift"
-      ],
-      "test_command": "judge/run.sh {{workspace}}"
-    }
-  ],
   "docker": {
     "enabled": true,
     "dockerfile": "Dockerfile",
@@ -25,5 +13,16 @@
       "--memory=4g"
     ],
     "mounts": []
-  }
+  },
+  "instructions": [
+    {
+      "id": "swift",
+      "language": "swift",
+      "workspace_template": "workspace/swift",
+      "expectedOutputs": [
+        "Sources/Solution/CryptoNightV0.swift"
+      ],
+      "runCommand": "judge/run.sh {{workspace}}"
+    }
+  ]
 }

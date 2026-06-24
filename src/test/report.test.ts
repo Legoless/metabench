@@ -44,7 +44,7 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
     benchmark: {
       suite: opts.suite ?? "mining",
       task: opts.task ?? "randomx",
-      track: "swift",
+      instruction: "swift",
       manifest_sha: "0".repeat(64),
       content_sha: "1".repeat(64),
     },

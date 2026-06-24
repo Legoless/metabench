@@ -44,9 +44,9 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   it at run time.
 - `Dockerfile` — any base image; installs the toolchain + `python3` (runs the
   shared drivers). `RUN mkdir -p /workspace /benchmark /_shared /out`.
-- `workspace/<track>/build.sh` — the agent's **starting** workspace (a STUB that
+- `workspace/<instruction>/build.sh` — the agent's **starting** workspace (a STUB that
   the agent replaces). It must produce an executable `./solve`.
-- `reference/<track>/solution/build.sh` — a correct, **self-contained** reference
+- `reference/<instruction>/solution/build.sh` — a correct, **self-contained** reference
   (perf baseline + the `echo` adapter's known-good copy).
 - `tests/respond.sh` + `tests/judge.sh` (+ `tests/oracle.sh` for oracle mode).
 - `perf/run-perf.sh` + `perf/run-reference-perf.sh` (+ a frozen `perf.py` driver).
@@ -60,17 +60,14 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   "schema": "metabench/benchmark/v1",
   "suite": "<suite>", "task": "<task>", "title": "...",
   "prompt_file": "prompt.md",                    // OR prompt_source (§7)
-  "budgets": { "wall_clock_seconds": 1800, "tokens_in": 200000, "tokens_out": 60000, "cost_usd": 5.0 },
-  "tracks": [{
-    "id": "<track>", "language": "node",
-    "workspace_template": "workspace/<track>",      // or workspace_repo (see §7)
-    "agent_must_produce": ["solve" /* or the source file(s) */],
-    "respond_command": "tests/respond.sh {{workspace}}",
-    "judge_command": "tests/judge.sh",
+  "instructions": [{
+    "id": "<instruction>", "language": "node",
+    "workspace_template": "workspace/<instruction>", // or workspace_repo (see §7)
+    "expectedOutputs": ["solve" /* or the source file(s) */],
+    "runCommand": "tests/judge.sh {{workspace}}",
     "perf_command": "perf/run-perf.sh {{workspace}}",
     "reference": {
-      "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}",
-      "oracle_command": "tests/oracle.sh"            // OMIT for fixtures-compare (§6)
+      "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}"
     }
   }],
   "docker": { "enabled": true, "dockerfile": "Dockerfile",
@@ -78,7 +75,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
               "run_args": ["--cpus=1", "--memory=2g"] }
 }
 ```
-- `docker`/`network` may live on the **manifest or per-track** (`track.x ?? manifest.x`).
+- `docker`/`network` may live on the **manifest or per-instruction** (`instruction.x ?? manifest.x`).
 - Optional: `timeouts_seconds` (per-stage overrides), `network`/`sandbox` (§8),
   `workspace_repo` (§7). All optional fields and defaults are in
   `src/benchmarks/manifest.ts` — read it rather than guessing.
@@ -114,7 +111,6 @@ copied scripts' structure; just change the build/compare specifics.
   (curated edge vectors + fuzz), the trusted reference computes `truth.json` over the
   SAME inputs, judge compares by position. Use this when a hardcoded lookup table or
   memorized vectors could cheat. Requires `respond_command` + `judge_command`.
-  `track.algorithm` tags fuzz cases for multi-algorithm suites (e.g. coingen).
 
 ## 7. Prompt and workspace sources (optional)
 

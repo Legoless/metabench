@@ -8,7 +8,6 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const benchmarksDir = join(repoRoot, "benchmarks");
 const bannedPromptMarkers = [
   "Completion contract (required)",
-  "metabench/completion/v1",
 ];
 
 interface PromptText {

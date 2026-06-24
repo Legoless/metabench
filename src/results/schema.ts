@@ -29,21 +29,15 @@ export const TestResultSchema = z.object({
 export type TestResultJson = z.infer<typeof TestResultSchema>;
 export type TestFailureJson = z.infer<typeof TestFailureSchema>;
 
-export interface AgentClaimedImplementation {
-  language: string;
-  file: string;
-  symbol?: string;
-  module?: string;
-  description?: string;
-}
-
 export interface AgentClaim {
   contract_present: boolean;
   contract_valid: boolean;
+  success: boolean;
+  error?: string;
   errors: string[];
-  implementations: AgentClaimedImplementation[];
+  outputs: string[];
+  runCommand?: string;
   files_unverified: string[];
-  notes?: string;
 }
 
 // Provenance of plugins/MCP/skills loaded into a harness (claude-code-ruflo,
@@ -79,7 +73,7 @@ export interface RunResult {
   benchmark: {
     suite: string;
     task: string;
-    track: string;
+    instruction: string;
     manifest_sha: string;
     // Composite fingerprint of the whole benchmark dir —
     // unlike manifest_sha it changes when the Dockerfile, scripts, workspace
@@ -132,7 +126,7 @@ export interface RunResult {
     image_id?: string;
     reference_image_ref?: string;
     reference_image_id?: string;
-    // Present when the workspace was sourced from a git repo (track.workspace_repo):
+    // Present when the workspace was sourced from a git repo (instruction.workspace_repo):
     // the resolved commit the agent actually received and the history-erasure
     // policy applied before it ran. history="keep" flags a weakened anti-cheat run.
     workspace_repo?: {
