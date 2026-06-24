@@ -1063,7 +1063,6 @@ async function runRespondJudge(
     // inputs.json in the reference image. The agent workspace is NEVER mounted
     // here; agent code never executes in the reference image.
     const truthPath = join(repeatDir, "truth.json");
-    const miningkitHost = process.env.METABENCH_MININGKIT_PATH;
     const oracleExec = await execStage(ctx, {
       label: "oracle",
       image: ctx.referenceImage,
@@ -1071,7 +1070,7 @@ async function runRespondJudge(
       command: track.reference.oracle_command,
       outPath: truthPath,
       timeoutMs: stageTimeoutMs(track, "oracle"),
-      extraEnv: miningkitHost ? { METABENCH_MININGKIT_PATH: miningkitHost } : {},
+      extraEnv: {},
       isolation: { mountWorkspace: true, mountShared: false, maskReference: false, networkNone: true },
       inputsFile: inputsPath,
     });

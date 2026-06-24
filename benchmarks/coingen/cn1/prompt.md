@@ -55,7 +55,7 @@ The XMRig source files this is ported from:
 ## Constraints
 
 - Implement from scratch in Swift; you may use `Foundation` and `swift-crypto` (`import Crypto`) for primitives like Keccak/SHA, or write your own.
-- Do not import `MiningKit` — that's the reference implementation you're being compared to.
+- Do not import external reference implementations; the solution must be self-contained.
 - The function must return a 32-byte `[UInt8]`.
 - No I/O, no network, no logging.
 - Tests run on Linux (`swift:6.1-jammy`) inside a container, so the solution must be Linux-portable — guard any `Darwin`/`CommonCrypto`/`simd` import or platform API with `#if canImport(Glibc)` / `#if canImport(Darwin)`. swift-crypto and Foundation are available on Linux.

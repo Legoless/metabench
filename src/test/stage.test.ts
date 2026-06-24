@@ -187,21 +187,7 @@ test("default profile mounts workspace, /_shared, and /benchmark with no mask an
 });
 
 // ---------------------------------------------------------------------------
-// (4) env handling — MiningKit rewrite.
-// ---------------------------------------------------------------------------
-
-test("METABENCH_MININGKIT_PATH is mounted readonly at /miningkit and rewritten", () => {
-  const plan = planStage(
-    makeRequest({ extraEnv: { METABENCH_MININGKIT_PATH: "/host/opt/MiningKit" } }),
-  );
-  const miningkit = findMount(plan, "/miningkit");
-  assert.equal(miningkit.host, "/host/opt/MiningKit");
-  assert.equal(miningkit.readonly, true);
-  assert.equal(plan.env.METABENCH_MININGKIT_PATH, "/miningkit");
-});
-
-// ---------------------------------------------------------------------------
-// (5) run args ordering and extra mounts resolution.
+// (4) run args ordering and extra mounts resolution.
 // ---------------------------------------------------------------------------
 
 test("--network=none is appended after manifest run_args so it wins", () => {

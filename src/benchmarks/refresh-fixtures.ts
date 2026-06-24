@@ -1,5 +1,5 @@
-import { copyFile, mkdir, readFile, writeFile, stat } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { copyFile, mkdir, opendir, readFile, writeFile, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 
 export interface RefreshOptions {
   benchmarksRoot: string;
@@ -17,11 +17,10 @@ export async function refreshFixtures(opts: RefreshOptions): Promise<{ copied: n
   const shared = (suite.shared as { parity_fixtures?: string } | undefined) ?? {};
   const fixturesRel = shared.parity_fixtures ?? "_shared/parity-fixtures.json";
 
-  const sourceFixtures = resolve(
-    opts.coingenPath,
-    "MiningKit/Tests/MiningKitTests/Resources/algorithm-parity-v1.json",
-  );
-  await assertExists(sourceFixtures, `Source fixtures not found at ${sourceFixtures}`);
+  const sourceFixtures = await findFileByName(opts.coingenPath, "algorithm-parity-v1.json");
+  if (!sourceFixtures) {
+    throw new Error(`Source fixtures not found under ${opts.coingenPath}`);
+  }
 
   const targetFixtures = join(suiteDir, fixturesRel);
   await mkdir(dirname(targetFixtures), { recursive: true });
@@ -47,6 +46,20 @@ async function assertExists(path: string, message: string): Promise<void> {
   } catch {
     throw new Error(message);
   }
+}
+
+async function findFileByName(root: string, filename: string): Promise<string | undefined> {
+  const skipDirs = new Set([".build", ".git", ".swiftpm", "DerivedData", "node_modules"]);
+  const dir = await opendir(root);
+  for await (const entry of dir) {
+    const fullPath = join(root, entry.name);
+    if (entry.isFile() && entry.name === filename) return fullPath;
+    if (entry.isDirectory() && !skipDirs.has(entry.name)) {
+      const found = await findFileByName(fullPath, filename);
+      if (found) return found;
+    }
+  }
+  return undefined;
 }
 
 async function readCoingenHead(coingenPath: string): Promise<string | undefined> {

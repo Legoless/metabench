@@ -188,7 +188,7 @@ export const BENCH_CARDS: BenchCard[] = [
     name: "mining/randomx",
     featured: true,
     desc: "RandomX — Monero's CPU proof-of-work. The agent implements the full VM (256 MiB Argon2d cache, AES generators, eight 256-instruction programs, IEEE-754 float ops) and is checked byte-for-byte against canonical fixtures.",
-    tags: [{ label: "swift", kind: "lang" }, { label: "parity vs MiningKit · tevador C++" }],
+    tags: [{ label: "swift", kind: "lang" }, { label: "parity vs canonical fixtures · tevador C++" }],
   },
   {
     key: "examples",
@@ -242,7 +242,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     run: "# 1 · build Metabench once\nnpm install\nnpm run build\n\n# 2 · score a real agent\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
     facts: [
       ...factsFromManifest(randomxManifest, randomxDockerfile),
-      ["baseline", "MiningKit Swift · rx/0 light — Swift-vs-Swift fixture source"],
+      ["baseline", "RandomX light-mode fixtures · externally cross-checked"],
       ["completion", "byte-for-byte vs judge fixtures"],
       ["last real run", "100% completion · claude-opus-4-8"],
     ],

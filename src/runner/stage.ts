@@ -28,7 +28,6 @@ export const CONTAINER_PATHS = {
   shared: "/_shared",
   outDir: "/out",
   inputsDir: "/inputs",
-  miningkit: "/miningkit",
 } as const;
 
 // Isolation profile. Defaults reproduce the permissive legacy behavior
@@ -111,10 +110,7 @@ export function planStage(req: StagePlanRequest): StagePlan {
 
   // Rewrite host-path env values to in-container mount points.
   for (const [k, v] of Object.entries(req.extraEnv)) {
-    if (k === "METABENCH_MININGKIT_PATH") {
-      mounts.push({ host: v, container: CONTAINER_PATHS.miningkit, readonly: true });
-      env[k] = CONTAINER_PATHS.miningkit;
-    } else if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES" || k === "METABENCH_TRUTH") {
+    if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES" || k === "METABENCH_TRUTH") {
       env[k] = join(CONTAINER_PATHS.outDir, basename(v)); // these live in the repeat dir, mounted at /out
     } else {
       env[k] = v;
