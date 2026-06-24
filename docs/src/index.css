@@ -465,3 +465,27 @@
   .cb-preview > summary:hover{color:var(--signal)}
   .cb-preview[open] > summary{border-bottom:1px solid var(--line)}
   .cb-preview .cblock{border:0;border-radius:0;max-height:46vh}
+
+  /* ---- benchmark output example ---- */
+  .ox{display:flex;flex-direction:column;gap:16px}
+  .ox-rows{display:flex;flex-direction:column;gap:10px}
+  .ox-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:14px 18px}
+  @media(max-width:560px){.ox-row{grid-template-columns:1fr}}
+  .ox-harness{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:.84rem;color:var(--bone);min-width:0;flex-wrap:wrap}
+  .ox-dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--bone-dim)}
+  .ox-dot[data-h*="codex"]{background:#5bc7ff}
+  .ox-dot[data-h*="claude"]{background:#cdf24a}
+  .ox-dot[data-h*="opencode"]{background:#ffb44c}
+  .ox-dot[data-h="echo"]{background:var(--mute)}
+  .ox-model{font-size:.7rem;color:var(--mute);margin-left:4px}
+  .ox-stats{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
+  .ox-stat{display:flex;flex-direction:column;gap:2px;align-items:flex-end}
+  .ox-stat .ox-k{font-family:var(--mono);font-size:.56rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+  .ox-stat .ox-v{font-family:var(--mono);font-size:.92rem;color:var(--bone)}
+  .ox-stat.ok .ox-v{color:var(--correct)}
+  .ox-stat.warn .ox-v{color:var(--cost)}
+  .ox-stat.bad .ox-v{color:var(--danger)}
+  .ox-note{margin:0;color:var(--bone-dim);line-height:1.6;font-size:.88rem}
+  .ox-files{border:1px solid var(--line);border-radius:5px;overflow:hidden}
+  .ox-file-label{font-family:var(--mono);font-size:.64rem;letter-spacing:.14em;text-transform:uppercase;color:var(--bone-dim);padding:9px 14px;border-bottom:1px solid var(--line);background:var(--ink-3)}
+  .ox-files .cblock{border:0;border-radius:0;max-height:40vh}

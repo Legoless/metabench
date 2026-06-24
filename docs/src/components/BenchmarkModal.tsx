@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { BENCH_DETAIL, type BenchDetail, type Vector } from "../benchmarks";
+import { BENCH_DETAIL, type BenchDetail, type OutputExample, type Vector } from "../benchmarks";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
 
@@ -61,6 +61,12 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
                 <CodeBlock text={detail.run} />
               </Section>
 
+              {detail.outputExample && (
+                <Section label="output example · what a run produces">
+                  <OutputExampleView ex={detail.outputExample} />
+                </Section>
+              )}
+
               {detail.facts.length > 0 && (
                 <Section label="at a glance · derived from benchmark.json">
                   <Facts facts={detail.facts} />
@@ -110,5 +116,69 @@ function Vectors({ vectors }: { vectors: Vector[] }) {
         ))}
       </tbody>
     </table>
+  );
+}
+
+function OutputExampleView({ ex }: { ex: OutputExample }) {
+  const testJson = JSON.stringify(
+    {
+      passed: ex.testResult.passed,
+      failed: ex.testResult.failed,
+      total: ex.testResult.total,
+      failures: ex.testResult.failures,
+      duration_seconds: 0.12,
+      completion: ex.testResult.completion,
+      ...(ex.testResult.score !== undefined && { score: ex.testResult.score }),
+      ...(ex.testResult.scoreLabel && { score_label: ex.testResult.scoreLabel }),
+    },
+    null,
+    2,
+  );
+
+  return (
+    <div className="ox">
+      <div className="ox-rows">
+        {ex.rows.map((row, i) => (
+          <div key={i} className="ox-row">
+            <div className="ox-harness">
+              <span className="ox-dot" data-h={row.harness} />
+              {row.harness}
+              {row.model && <span className="ox-model">{row.model}</span>}
+            </div>
+            <div className="ox-stats">
+              <span className={"ox-stat " + (row.completion >= 80 ? "ok" : row.completion >= 50 ? "warn" : "bad")}>
+                <span className="ox-k">completion</span>
+                <span className="ox-v">{row.completion}%</span>
+              </span>
+              {row.score !== undefined && row.score !== null && (
+                <span className="ox-stat">
+                  <span className="ox-k">score</span>
+                  <span className="ox-v">{row.score.toFixed(1)}</span>
+                </span>
+              )}
+              {row.costUsd !== undefined && (
+                <span className="ox-stat">
+                  <span className="ox-k">cost</span>
+                  <span className="ox-v">${row.costUsd.toFixed(2)}</span>
+                </span>
+              )}
+              {row.wallClockSeconds !== undefined && (
+                <span className="ox-stat">
+                  <span className="ox-k">wall</span>
+                  <span className="ox-v">{row.wallClockSeconds.toFixed(1)}s</span>
+                </span>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <p className="ox-note">{ex.note}</p>
+
+      <div className="ox-files">
+        <div className="ox-file-label">test-result.json</div>
+        <CodeBlock text={testJson} />
+      </div>
+    </div>
   );
 }
