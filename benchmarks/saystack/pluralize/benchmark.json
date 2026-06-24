@@ -4,12 +4,6 @@
   "task": "pluralize",
   "title": "Improve Saystack's Pluralize behavior-preserving implementation",
   "prompt_file": "prompt.md",
-  "budgets": {
-    "wall_clock_seconds": 3600,
-    "tokens_in": 400000,
-    "tokens_out": 120000,
-    "cost_usd": 15.0
-  },
   "tracks": [
     {
       "id": "swift",

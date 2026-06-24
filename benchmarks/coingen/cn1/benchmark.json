@@ -4,12 +4,6 @@
   "task": "cn1",
   "title": "Implement CryptoNight v1 hashing in Swift",
   "prompt_file": "prompt.md",
-  "budgets": {
-    "wall_clock_seconds": 1800,
-    "tokens_in": 200000,
-    "tokens_out": 60000,
-    "cost_usd": 5.0
-  },
   "tracks": [
     {
       "id": "swift",

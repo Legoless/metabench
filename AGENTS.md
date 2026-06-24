@@ -177,3 +177,5 @@ npm test
 ```
 
 For docs/landing changes, also run the docs package checks/build from `docs/`.
+When showing the landing page, start or reuse the Vite dev server and leave it
+running so the user can hot refresh.

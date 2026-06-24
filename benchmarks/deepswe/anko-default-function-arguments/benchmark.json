@@ -4,9 +4,6 @@
   "task": "anko-default-function-arguments",
   "title": "DeepSWE Anko default function arguments",
   "prompt_file": "prompt.md",
-  "budgets": {
-    "wall_clock_seconds": 1800
-  },
   "network": {
     "sandbox": true
   },

@@ -4,12 +4,6 @@
   "task": "hello",
   "title": "Write the word 'hello' to a file",
   "prompt_file": "prompt.md",
-  "budgets": {
-    "wall_clock_seconds": 120,
-    "tokens_in": 50000,
-    "tokens_out": 5000,
-    "cost_usd": 0.5
-  },
   "tracks": [
     {
       "id": "text",

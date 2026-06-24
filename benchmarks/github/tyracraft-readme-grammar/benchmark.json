@@ -8,9 +8,6 @@
     "url": "https://github.com/Wellinator/tyracraft/issues/13",
     "snapshot_file": "issue-snapshot.json"
   },
-  "budgets": {
-    "wall_clock_seconds": 600
-  },
   "tracks": [
     {
       "id": "text",

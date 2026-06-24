@@ -4,9 +4,6 @@
   "task": "swe-bench-astropy-separability",
   "title": "Terminal-Bench Astropy separability fix",
   "prompt_file": "prompt.md",
-  "budgets": {
-    "wall_clock_seconds": 1000
-  },
   "network": {
     "sandbox": true
   },

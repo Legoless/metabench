@@ -4,12 +4,6 @@
   "task": "randomx-open",
   "title": "Implement RandomX in any language (open stack)",
   "prompt_file": "prompt.md",
-  "budgets": {
-    "wall_clock_seconds": 10800,
-    "tokens_in": 800000,
-    "tokens_out": 300000,
-    "cost_usd": 40.0
-  },
   "tracks": [
     {
       "id": "polyglot",

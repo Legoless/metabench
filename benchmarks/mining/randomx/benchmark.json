@@ -4,12 +4,6 @@
   "task": "randomx",
   "title": "Implement RandomX hashing in Swift",
   "prompt_file": "prompt.md",
-  "budgets": {
-    "wall_clock_seconds": 7200,
-    "tokens_in": 600000,
-    "tokens_out": 200000,
-    "cost_usd": 25.0
-  },
   "tracks": [
     {
       "id": "swift",
