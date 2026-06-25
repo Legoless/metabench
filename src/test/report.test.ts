@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadSummaries, buildReport, renderMarkdown } from "../results/report.js";
+import { loadReportSources, loadSummaries, buildReport, renderViewerHtml, renderMarkdown } from "../results/report.js";
 import type { ReportEntry } from "../results/report.js";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 
@@ -127,6 +127,23 @@ test("loadSummaries walks a directory tree and finds nested summary.json files",
   assert.deepEqual(await loadSummaries([join(root, "does-not-exist")]), []);
 });
 
+test("loadReportSources accepts a direct report.json file", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  const report = buildReport([
+    entryFor(makeSummary({ task: "randomx", model: "m1" })),
+    entryFor(makeSummary({ task: "cn1", harness: "codex", model: "gpt-5" })),
+  ]);
+  const path = join(dir, "report.json");
+  await writeFile(path, JSON.stringify(report, null, 2), "utf8");
+
+  const entries = await loadReportSources([path]);
+  assert.equal(entries.length, 2);
+  assert.deepEqual(entries.map((e) => `${e.harness}/${e.model}/${e.task}`).sort(), [
+    "codex/gpt-5/cn1",
+    "echo/m1/randomx",
+  ]);
+});
+
 // (c) Wrong schema tag.
 test("loadSummaries silently skips summaries with a wrong schema tag", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
@@ -202,6 +219,28 @@ test("renderMarkdown renders one table row per entry, grouped and sorted", () =>
 test("renderMarkdown with no entries renders the no-summaries message", () => {
   const md = renderMarkdown(buildReport([]));
   assert.equal(md, "# metabench report\n\nNo summaries found.\n");
+});
+
+test("renderViewerHtml returns a static viewer that loads report.json client-side", () => {
+  const html = renderViewerHtml();
+
+  assert.ok(html.startsWith("<!doctype html>"), "viewer must start with <!doctype html>");
+  assert.ok(html.includes("--signal:#cdf24a"), "viewer should reuse the landing page visual tokens");
+  assert.ok(html.includes("<script>"), "viewer must contain an inline script");
+  assert.ok(html.includes("fetch("), "viewer script must use fetch to load JSON");
+  assert.ok(html.includes('id="report-body"'), "viewer must have a report-body container");
+  assert.ok(html.includes('id="empty-state"'), "viewer must have an empty-state drop zone");
+  assert.ok(html.includes('type="file"'), "viewer must have a file picker");
+  assert.ok(html.includes('multiple'), "file picker must support multiple files");
+  assert.ok(html.includes('drop-zone'), "viewer must have a drag-drop zone");
+  assert.ok(html.includes("getAll('src')"), "viewer must support ?src= URL params for loading reports");
+  assert.ok(html.includes("loadFromUrl('report.json')"), "viewer must auto-fetch ./report.json");
+  assert.ok(html.includes("loadedReports.push"), "viewer must accumulate loaded reports");
+  assert.ok(html.includes("mergeReports"), "viewer must merge multiple reports");
+  assert.ok(!html.includes("mining/randomx"), "viewer must not contain baked task names");
+  assert.ok(!html.includes("echo . m1"), "viewer must not contain baked harness labels");
+  assert.ok(!html.includes("77.500"), "viewer must not contain baked score values");
+  assert.ok(!html.includes("codex . gpt-5"), "viewer must not contain baked harness/model labels");
 });
 
 // (f) fmt behavior, observed through renderMarkdown.

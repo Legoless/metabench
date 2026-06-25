@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
@@ -13,7 +14,14 @@ import {
 import { discoverBenchmarks, findBenchmarksRoot, resolveBenchmark } from "./benchmarks/discovery.js";
 import { refreshFixtures } from "./benchmarks/refresh-fixtures.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
-import { buildReport, loadSummaries, renderMarkdown, writeReport, type ReportEntry } from "./results/report.js";
+import {
+  buildReport,
+  loadReportSources,
+  renderViewerHtml,
+  renderMarkdown,
+  writeReport,
+  type ReportEntry,
+} from "./results/report.js";
 import type { RunSummary } from "./results/aggregate.js";
 import { runBenchmark } from "./runner/orchestrator.js";
 import { loadDotenv } from "./util/dotenv.js";
@@ -182,16 +190,37 @@ export async function main(argv: string[] = process.argv): Promise<void> {
   program
     .command("report")
     .description("Aggregate per-run summaries into a cross-harness report")
-    .argument("<paths...>", "Paths to scan for summary.json files (e.g., results/)")
-    .option("--out <dir>", "Output directory for report.json + report.md", ".")
+    .argument("<paths...>", "Paths to scan for summary.json files, or direct report.json files")
+    .option("--out <dir>", "Output directory for report.json, report.md, and report.html (the viewer)", ".")
     .action(async (paths, opts) => {
-      const entries = await loadSummaries(paths.map((p: string) => resolve(p)));
+      const entries = await loadReportSources(paths.map((p: string) => resolve(p)));
       const report = buildReport(entries);
       const markdown = renderMarkdown(report);
+      const viewer = renderViewerHtml();
       const outDir = resolve(opts.out);
-      await writeReport(outDir, report, markdown);
-      console.error(`[metabench] wrote ${outDir}/report.json and ${outDir}/report.md`);
+      await writeReport(outDir, report, markdown, { html: viewer });
+      console.error(`[metabench] wrote ${outDir}/report.json, ${outDir}/report.md, ${outDir}/report.html`);
       console.log(markdown);
+    });
+
+  program
+    .command("view-report")
+    .description("Render a static HTML report viewer that loads report.json client-side")
+    .argument("<paths...>", "Paths to summary roots, summary.json files, or report.json files")
+    .option("--out <file>", "Output HTML file", "report.html")
+    .option("--open", "Open the rendered HTML file in the default browser")
+    .action(async (paths, opts) => {
+      const entries = await loadReportSources(paths.map((p: string) => resolve(p)));
+      const report = buildReport(entries);
+      const viewer = renderViewerHtml();
+      const outPath = resolve(opts.out);
+      const outDir = dirname(outPath);
+      await mkdir(outDir, { recursive: true });
+      await writeFile(join(outDir, "report.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
+      await writeFile(outPath, viewer, "utf8");
+      console.error(`[metabench] wrote ${outPath} (loads ${join(outDir, "report.json")} client-side)`);
+      if (opts.open === true) openFile(outPath);
+      console.log(outPath);
     });
 
   program
@@ -408,6 +437,13 @@ function inferHarnessTypeFromLocalArg(value: string | true | undefined): UserHar
   if (base === ".codex" || base === "codex") return "codex";
   if (base === "opencode") return "opencode";
   return undefined;
+}
+
+function openFile(path: string): void {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", path] : [path];
+  const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  child.unref();
 }
 
 // Auto-invoke when this file is the entry point (e.g., under `bun build --compile`).
