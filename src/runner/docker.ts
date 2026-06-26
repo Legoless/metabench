@@ -25,7 +25,7 @@ const builtImages = new Map<string, DockerImageIdentity>();
 export async function ensureDockerAvailable(): Promise<void> {
   const res = await exec("docker", ["version"], { timeoutMs: 30_000 });
   if (res.exitCode !== 0) {
-    throw new Error("Docker is required for this benchmark; pass --no-docker to run on the host.");
+    throw new Error("Docker is required for benchmark execution.");
   }
 }
 

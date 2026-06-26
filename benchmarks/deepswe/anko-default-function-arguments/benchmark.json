@@ -20,7 +20,8 @@
         "parser/default_args.go",
         "parser/lexer.go"
       ],
-      "runCommand": "judge/run.sh {{workspace}}"
+      "respond_command": "python3 judge/respond.py core/core.go parser/default_args.go parser/lexer.go",
+      "judge_command": "judge/run.sh"
     }
   ]
 }

@@ -66,17 +66,15 @@ the run continues. Infra repeats are excluded from summary stat blocks.
 
 ## Docker Execution
 
-Docker is enabled by default. A benchmark uses its `Dockerfile` even when the
-manifest omits a `docker` block. Only `--no-docker` or
-`"docker": {"enabled": false}` opts out. Host execution prints a warning and is
-not sandboxed.
+Docker is required. A benchmark uses its `Dockerfile` even when the manifest
+omits a `docker` block. There is no supported host-execution mode.
 
 The runner mounts the workspace at `/workspace`, the benchmark dir at
 `/benchmark`, the suite `_shared/` at `/_shared` where trusted stages need it,
 and the writable output directory at `/out`.
 
 Per-stage timeouts live in `src/runner/stage.ts` and can be overridden with
-`timeouts_seconds` for active stages: `test`, `respond`, `judge`, and `oracle`.
+`timeouts_seconds` for active stages: `respond`, `judge`, and `oracle`.
 
 ## Pipeline
 
@@ -94,9 +92,8 @@ cost-vs-score chart data.
 
 ## Isolation
 
-Use benchmark `runCommand` for single-stage judge benchmarks or
-`respond_command` + `judge_command` when agent code must be separated from
-trusted judging:
+Use benchmark `respond_command` + `judge_command` for correctness. Agent code
+must always be separated from trusted judging:
 
 - `respond` runs the agent's code with the workspace and expected-free inputs.
   It does not mount `/_shared`, masks `/benchmark/reference`, and uses
@@ -106,10 +103,10 @@ trusted judging:
 - `oracle` is optional and trusted. It runs reference code over seeded generated
   inputs to produce `truth.json` for the judge.
 
-`runCommand` runs after harness output exists. If an instruction omits
-`runCommand`, the harness completion JSON must provide one; harness-provided
-commands are only run in a clean Docker grading stage. If the instruction already
-specifies `runCommand`, the harness must not return `runCommand`.
+Declare `answer_masks` for answer-bearing files outside `judge/fixtures.json`.
+Mask paths must be benchmark-relative; absolute paths and `..` segments are
+rejected, and answer-like judge files without explicit masks fail validation.
+`runCommand` is unsupported. Harness completion JSON must not include it.
 
 The harness phase is a separate trust boundary. Trusted adapters such as `echo`
 may receive `benchmarkDir`; real agent adapters solve blind. A tamper check
@@ -133,13 +130,12 @@ grade through `reference.oracle_command`.
 
 A benchmark can define `network` on the manifest or instruction:
 
-- `open` — default host network path.
+- `open` — unrestricted egress inside the harness container.
 - `model-apis` — containerized harness with egress through an allowlisting proxy.
 - `none` — containerized harness with no egress.
 
-`network.sandbox: true` containerizes the agent with only `/workspace` mounted,
-independent of egress mode. Restricted network modes require Docker and fail
-loudly if Docker is disabled.
+Real harnesses are always containerized with only `/workspace` mounted. The
+`network.sandbox` flag is retained for provenance and trusted/manual paths.
 
 ## Cost And Comparability
 

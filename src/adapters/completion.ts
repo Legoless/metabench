@@ -91,15 +91,14 @@ export function parseCompletionFromText(text: string): CompletionParse {
  * Render the contract requirement section appended to harness prompts.
  * Keep benchmark prompt.md files task-only; the runner composes this at runtime.
  */
-export function completionPromptSection(example: CompletionContract, benchmarkRunCommand?: string): string {
+export function completionPromptSection(example: CompletionContract, _benchmarkRunCommand?: string): string {
   const json = JSON.stringify(example, null, 2);
   const lines = [
     "## Completion contract (required)",
     "",
     "When you are done, your **final assistant message** must end with a fenced",
     "`json` block matching this exact shape. Metabench parses this block to know",
-    "whether the harness succeeded, which outputs to verify, and which command to",
-    "run when the benchmark did not already specify one. Narrative claims are ignored.",
+    "whether the harness succeeded and which outputs to verify. Narrative claims are ignored.",
     "",
     "```json",
     json,
@@ -107,27 +106,10 @@ export function completionPromptSection(example: CompletionContract, benchmarkRu
     "",
     "Every declared output must exist on disk in the workspace and must have been",
     "added or modified by you.",
+    "",
+    "Do not include `runCommand`; benchmarks always use Metabench's isolated",
+    "respond and judge stages.",
   ];
-  if (benchmarkRunCommand) {
-    lines.push(
-      "",
-      "Metabench already has this benchmark runCommand:",
-      "",
-      "```sh",
-      benchmarkRunCommand,
-      "```",
-      "",
-      "Do not include `runCommand` in your final JSON; Metabench will run the",
-      "benchmark-provided command in a clean grading stage.",
-    );
-  } else {
-    lines.push(
-      "",
-      "Because this benchmark did not specify a runCommand, include `runCommand`",
-      "in your final JSON. It must be the exact shell command Metabench should run",
-      "in a clean Docker grading stage after your outputs exist.",
-    );
-  }
   lines.push(
     "",
     "Missing or invalid contracts cause the run to be marked `agent_error` and skip testing.",
@@ -138,21 +120,20 @@ export function completionPromptSection(example: CompletionContract, benchmarkRu
 
 export function completionContractExample(
   expectedOutputs: string[],
-  includeRunCommand: boolean,
+  _includeRunCommand = false,
 ): CompletionContract {
   return {
     success: true,
     outputs: expectedOutputs,
-    ...(includeRunCommand ? { runCommand: "judge/run.sh {{workspace}}" } : {}),
   };
 }
 
 export function composeHarnessPrompt(
   prompt: string,
   example: CompletionContract,
-  benchmarkRunCommand?: string,
+  _benchmarkRunCommand?: string,
 ): string {
-  const contract = completionPromptSection(example, benchmarkRunCommand).trimEnd();
+  const contract = completionPromptSection(example).trimEnd();
   const separator = prompt.length === 0 ? "" : prompt.endsWith("\n") ? "\n" : "\n\n";
   return `${prompt}${separator}${contract}\n`;
 }

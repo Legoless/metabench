@@ -22,6 +22,7 @@ import { TestResultSchema } from "../results/schema.js";
 const BENCHMARK_DIR = "/host/benchmarks/suite/task";
 const WORKSPACE_DIR = "/host/tmp/workspace-abc123";
 const MASK_DIR = "/host/tmp/mask-empty";
+const MASK_FILE = "/host/tmp/mask-empty-file";
 const OUT_PATH = "/host/tmp/repeat-0/test-result.json";
 
 function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanRequest {
@@ -35,6 +36,7 @@ function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanReques
     extraMounts: [],
     extraRunArgs: [],
     maskDir: MASK_DIR,
+    maskFile: MASK_FILE,
     ...overrides,
   };
 }
@@ -87,6 +89,82 @@ test("respond profile masks /benchmark/reference with the empty maskDir, readonl
   const mask = findMount(plan, "/benchmark/reference");
   assert.equal(mask.host, MASK_DIR);
   assert.equal(mask.readonly, true);
+});
+
+test("respond profile can mask benchmark answer files and directories", () => {
+  const plan = planStage(
+    makeRequest({
+      isolation: {
+        ...RESPOND_ISOLATION,
+        benchmarkMasks: [
+          { path: "judge/expected-paths.json", kind: "file" },
+          { path: "judge/reference", kind: "dir" },
+        ],
+      },
+    }),
+  );
+  const expectedFile = findMount(plan, "/benchmark/judge/expected-paths.json");
+  assert.equal(expectedFile.host, MASK_FILE);
+  assert.equal(expectedFile.readonly, true);
+  const expectedDir = findMount(plan, "/benchmark/judge/reference");
+  assert.equal(expectedDir.host, MASK_DIR);
+  assert.equal(expectedDir.readonly, true);
+});
+
+test("respond profile rejects benchmark masks outside /benchmark", () => {
+  for (const path of [
+    "../expected-paths.json",
+    "/tmp/expected-paths.json",
+    "judge/../../workspace/expected-paths.json",
+    "C:/expected-paths.json",
+    "judge\\expected-paths.json",
+  ]) {
+    assert.throws(
+      () => planStage(
+        makeRequest({
+          isolation: {
+            ...RESPOND_ISOLATION,
+            benchmarkMasks: [{ path, kind: "file" }],
+          },
+        }),
+      ),
+      /path must be relative and inside the benchmark|path must not contain '\.\.' segments/,
+    );
+  }
+});
+
+test("respond profile can overlay local fixtures with the generated inputs-only file", () => {
+  const plan = planStage(
+    makeRequest({
+      isolation: {
+        ...RESPOND_ISOLATION,
+        benchmarkOverrides: [{ path: "judge/fixtures.json", host: "/host/tmp/repeat-0/inputs.json" }],
+      },
+    }),
+  );
+  const fixtures = findMount(plan, "/benchmark/judge/fixtures.json");
+  assert.equal(fixtures.host, "/host/tmp/repeat-0/inputs.json");
+  assert.equal(fixtures.readonly, true);
+});
+
+test("respond profile rejects benchmark overrides outside /benchmark", () => {
+  for (const path of [
+    "../fixtures.json",
+    "/tmp/fixtures.json",
+    "judge/../../workspace/fixtures.json",
+  ]) {
+    assert.throws(
+      () => planStage(
+        makeRequest({
+          isolation: {
+            ...RESPOND_ISOLATION,
+            benchmarkOverrides: [{ path, host: "/host/tmp/repeat-0/inputs.json" }],
+          },
+        }),
+      ),
+      /path must be relative and inside the benchmark|path must not contain '\.\.' segments/,
+    );
+  }
 });
 
 test("respond profile adds --network=none", () => {

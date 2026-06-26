@@ -28,7 +28,7 @@ test("hasCodexWork: false for empty, true when any surface is set", () => {
 });
 
 test("codexSetupPlan: ALWAYS prepares the isolated home, even for a bare run", () => {
-  // Regression: a bare codex run on the host path must still build an isolated
+  // Regression: a bare codex run must still build an isolated
   // CODEX_HOME (never fall back to the operator's host ~/.codex).
   assert.deepEqual(codexSetupPlan(undefined), { prepareHome: true, installExtensions: false });
   assert.deepEqual(codexSetupPlan({}), { prepareHome: true, installExtensions: false });

@@ -7,10 +7,11 @@
     "metabench": "./bin/metabench.js"
   },
   "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "tsc",
     "dev": "tsc --watch",
     "start": "node bin/metabench.js",
-    "pretest": "npm run build",
+    "pretest": "npm run clean && npm run build",
     "test": "node --test dist/test/**/*.test.js",
     "test:e2e": "node --test dist/test/e2e-*.test.js",
     "typecheck": "tsc --noEmit",

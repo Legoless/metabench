@@ -31,7 +31,11 @@
       "expectedOutputs": [
         "paths.json"
       ],
-      "runCommand": "judge/run.sh {{workspace}}"
+      "answer_masks": [
+        "judge/expected-paths.json"
+      ],
+      "respond_command": "cp {{workspace}}/paths.json \"$METABENCH_OUT\"",
+      "judge_command": "python3 judge/judge.py judge/expected-paths.json \"$METABENCH_RESPONSES\""
     }
   ]
 }

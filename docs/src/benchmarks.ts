@@ -21,8 +21,6 @@ import sha256PythonDockerfile from "../../benchmarks/examples/sha256-python/Dock
 import cnManifest from "../../benchmarks/coingen/cn1/benchmark.json";
 import cnDockerfile from "../../benchmarks/coingen/cn1/Dockerfile?raw";
 
-import helloManifest from "../../benchmarks/diagnostics/hello/benchmark.json";
-
 import kingdomSlashersManifest from "../../benchmarks/kingdomslashers/pathways/benchmark.json";
 import kingdomSlashersDockerfile from "../../benchmarks/kingdomslashers/pathways/Dockerfile?raw";
 
@@ -37,10 +35,10 @@ interface Instruction {
   id: string;
   language?: string;
   expectedOutputs?: string[];
+  answer_masks?: string[];
   workspace_repo?: { source?: string; ref?: string; history?: "strip" | "squash" | "keep" };
   respond_command?: string;
   judge_command?: string;
-  runCommand?: string;
   reference?: unknown;
 }
 interface Manifest {
@@ -70,7 +68,7 @@ export interface Vector {
 }
 export interface Tag {
   label: string;
-  kind?: "lang" | "host";
+  kind?: "lang";
 }
 export interface BenchCard {
   key: string;
@@ -137,6 +135,7 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   if (t?.language) facts.push(["language", t.language]);
   if (image) facts.push(["image", image]);
   if (t?.expectedOutputs?.length) facts.push(["agent produces", t.expectedOutputs.join(" · ")]);
+  if (t?.answer_masks?.length) facts.push(["answer masks", t.answer_masks.join(" · ")]);
   if (t?.workspace_repo?.source) {
     const repo = t.workspace_repo;
     const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");
@@ -147,7 +146,6 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
     const flow = [
       t.respond_command && "respond",
       t.judge_command && "judge",
-      t.runCommand && (t.runCommand.startsWith("judge/run.sh") ? "judge/run.sh" : "run"),
     ]
       .filter(Boolean)
       .join(" → ");
@@ -162,22 +160,18 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
     if (b.cost_usd) parts.push(`≤ $${b.cost_usd}`);
     if (parts.length) facts.push(["budgets", parts.join(" · ")]);
   }
-  if (m.docker?.enabled) {
-    const d = m.docker;
-    const parts: string[] = [];
-    if (d.target) parts.push(`target=${d.target}`);
-    if (d.reference_target) parts.push(`reference_target=${d.reference_target}`);
-    if (d.run_args?.length) parts.push(d.run_args.join(" "));
-    facts.push(["container", parts.join(" · ") || "docker"]);
-  } else {
-    facts.push(["container", "host-only (--no-docker)"]);
-  }
+  const d = m.docker;
+  const parts: string[] = ["docker required"];
+  if (d?.target) parts.push(`target=${d.target}`);
+  if (d?.reference_target) parts.push(`reference_target=${d.reference_target}`);
+  if (d?.run_args?.length) parts.push(d.run_args.join(" "));
+  facts.push(["container", parts.join(" · ")]);
   if (t?.respond_command && t?.judge_command) {
     facts.push(["isolation", "respond → judge"]);
   }
   if (m.network?.sandbox || m.network?.mode) {
     const mode = m.network.mode ?? "open";
-    facts.push(["agent sandbox", `${m.network.sandbox ? "filesystem sandbox" : "host filesystem"} · network=${mode}`]);
+    facts.push(["agent sandbox", `container filesystem · network=${mode}`]);
   }
   if (refTag) facts.push(["upstream", `tevador/RandomX ${refTag} C++`]);
   return facts;
@@ -249,12 +243,6 @@ export const BENCH_CARDS: BenchCard[] = [
     name: "terminal-bench/swe-bench-astropy-separability",
     desc: "A Terminal-Bench-derived Astropy debugging task: clone the pinned Astropy repo, strip git history, and fix nested CompoundModel separability.",
     tags: [{ label: "python", kind: "lang" }, { label: "git workspace · Terminal-Bench" }],
-  },
-  {
-    key: "diagnostics/hello",
-    name: "diagnostics/hello",
-    desc: "The trivial host-path smoke test — write a file, verify it. Proves the pipeline end-to-end without Docker.",
-    tags: [{ label: "host-only", kind: "host" }],
   },
 ];
 
@@ -402,25 +390,6 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
       note: "echo adapter validates history-stripping and the separability fix contract. A real codex run fixed the nested CompoundModel matrix-preservation bug.",
-    },
-  },
-  "diagnostics/hello": {
-    slug: "diagnostics / hello",
-    title: M(helloManifest).title,
-    chips: [["host", "host-only"]],
-    summary: "The trivial host-path smoke test — write a file, verify it. Proves the pipeline end to end without Docker.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark diagnostics/hello --no-docker",
-    facts: factsFromManifest(helloManifest),
-    filesKey: "diagnostics/hello",
-    files: filesFor("diagnostics/hello"),
-    source: "benchmarks/diagnostics/hello/",
-    outputExample: {
-      rows: [
-        { harness: "echo", completion: 100, score: null, costUsd: 0, wallClockSeconds: 0.12 },
-        { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.03, wallClockSeconds: 2.4, tokensIn: 840, tokensOut: 120 },
-      ],
-      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
-      note: "Host-only smoke test. The judge verifies the agent wrote the expected file. Proves the full pipeline — harness, judge, results — without Docker.",
     },
   },
 };

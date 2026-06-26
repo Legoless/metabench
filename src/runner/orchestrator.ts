@@ -4,8 +4,10 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
+import { findUndeclaredAnswerMaskCandidates, isAnswerMaskDeclared } from "../benchmarks/answer-masks.js";
 import {
   findInstruction,
+  normalizeBenchmarkRelativePath,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type DockerConfig,
@@ -24,7 +26,7 @@ import {
 } from "../results/schema.js";
 import { writeResult } from "../results/writer.js";
 import { generateRunId, hostInfo } from "../util/env.js";
-import { exec, runShell, type ExecResult } from "../util/exec.js";
+import { exec, type ExecResult } from "../util/exec.js";
 import { budgetsFromManifest } from "./budgets.js";
 import {
   buildImage,
@@ -34,7 +36,6 @@ import {
 } from "./docker.js";
 import {
   assertStageExit,
-  expandCommand,
   parseOutput,
   planStage,
   StageError,
@@ -64,11 +65,6 @@ export interface OrchestratorOptions {
   metabenchVersion: string;
   rebenchReference: boolean;
   repeat: number;
-  docker: boolean;
-  // Force real harness CLIs into the Docker launch path when the selected
-  // benchmark has Docker enabled. Trusted adapters such as echo do not run an
-  // agent CLI and are left on the host path.
-  harnessSandbox?: boolean;
 }
 
 export interface RepeatedResult {
@@ -83,9 +79,9 @@ interface RunCtx {
   loaded: LoadedManifest;
   instruction: Instruction;
   dockerEnabled: boolean;
-  dockerCfg: DockerConfig | undefined;
-  image: DockerImageIdentity | undefined;          // agent-stage image
-  referenceImage: DockerImageIdentity | undefined; // trusted reference image
+  dockerCfg: DockerConfig;
+  image: DockerImageIdentity;          // agent-stage image
+  referenceImage: DockerImageIdentity; // trusted reference image
   // Agent-phase network policy + the live egress gateway (present only when the
   // policy is restricted; the gateway runs for the whole repeat loop).
   netPolicy: ResolvedNetworkPolicy;
@@ -108,67 +104,46 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // docker.ts), so the same toolchain serves every repeat's grading stages and
   // build time is not charged to any stage timeout.
   const dockerCfg = resolveDockerConfig(manifest, instruction);
-  const dockerEnabled = opts.docker && !!dockerCfg && dockerCfg.enabled !== false;
+  const dockerEnabled = true;
 
-  // Agent-phase network policy. A restricted mode runs the agent inside an
-  // airtight egress-gateway container and therefore REQUIRES docker — fail loud
-  // rather than silently downgrade to the unsandboxed host path (which would make
-  // execution.network.enforced a lie).
+  // Agent-phase network policy. Real harnesses are containerized even for open
+  // egress; restricted modes add the airtight egress gateway on top.
   const baseNetPolicy = resolveNetworkPolicy(manifest, instruction);
   const netPolicy = {
     ...baseNetPolicy,
-    sandbox: baseNetPolicy.sandbox || (opts.harnessSandbox === true && dockerEnabled && !adapter.trusted),
+    sandbox: baseNetPolicy.sandbox || !adapter.trusted,
   };
-  // The agent runs in a container when egress is restricted (mode != open) OR
-  // sandbox is set (filesystem isolation only). Either way requires docker —
-  // fail loud rather than silently run unsandboxed on the host.
-  const containerize = !adapter.trusted && (netPolicy.mode !== "open" || netPolicy.sandbox);
-  if (containerize && !dockerEnabled) {
-    const why = netPolicy.mode !== "open" ? `agent network mode "${netPolicy.mode}"` : "network.sandbox";
-    throw new Error(
-      `[metabench] benchmark requests ${why}, which runs the agent in a container and requires docker, ` +
-        `but docker is disabled (--no-docker or docker.enabled=false). Re-run with ` +
-        `docker enabled, or set network.mode "open" with sandbox false.`,
-    );
-  }
+  const containerize = !adapter.trusted;
   const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
   // The agent's code runs in `image`; the reference (which may legitimately bake
   // the answer) is built into `referenceImage` — a distinct multi-stage target
   // when the benchmark declares one, otherwise the same image (benchmarks that do
   // not bake a reference).
-  let image: DockerImageIdentity | undefined;
-  let referenceImage: DockerImageIdentity | undefined;
-  if (dockerEnabled) {
-    await ensureDockerAvailable();
-    const stem = `metabench-${manifest.suite}-${manifest.task}`;
-    if (dockerCfg!.target || dockerCfg!.reference_target) {
-      image = await buildImage(
-        loaded.dir,
-        dockerCfg!.dockerfile,
-        sanitizeTag(`${stem}:${dockerCfg!.target ?? "agent"}`),
-        dockerCfg!.build_args,
-        dockerCfg!.target,
-      );
-      referenceImage = dockerCfg!.reference_target
-        ? await buildImage(
-            loaded.dir,
-            dockerCfg!.dockerfile,
-            sanitizeTag(`${stem}:${dockerCfg!.reference_target}`),
-            dockerCfg!.build_args,
-            dockerCfg!.reference_target,
-          )
-        : image;
-    } else {
-      const ref = sanitizeTag(dockerCfg!.image ?? `${stem}:latest`);
-      image = await buildImage(loaded.dir, dockerCfg!.dockerfile, ref, dockerCfg!.build_args);
-      referenceImage = image;
-    }
-  } else {
-    process.stderr.write(
-      "[metabench] WARNING: docker sandbox disabled — stages run on the host with NO isolation " +
-        "(the agent's code can see the reference and fixtures); results are recorded with " +
-        "execution.docker_enabled=false and are not comparable to sandboxed runs\n",
+  await ensureDockerAvailable();
+  const stem = `metabench-${manifest.suite}-${manifest.task}`;
+  let image: DockerImageIdentity;
+  let referenceImage: DockerImageIdentity;
+  if (dockerCfg.target || dockerCfg.reference_target) {
+    image = await buildImage(
+      loaded.dir,
+      dockerCfg.dockerfile,
+      sanitizeTag(`${stem}:${dockerCfg.target ?? "agent"}`),
+      dockerCfg.build_args,
+      dockerCfg.target,
     );
+    referenceImage = dockerCfg.reference_target
+      ? await buildImage(
+          loaded.dir,
+          dockerCfg.dockerfile,
+          sanitizeTag(`${stem}:${dockerCfg.reference_target}`),
+          dockerCfg.build_args,
+          dockerCfg.reference_target,
+        )
+      : image;
+  } else {
+    const ref = sanitizeTag(dockerCfg.image ?? `${stem}:latest`);
+    image = await buildImage(loaded.dir, dockerCfg.dockerfile, ref, dockerCfg.build_args);
+    referenceImage = image;
   }
 
   const ctx: RunCtx = {
@@ -364,8 +339,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact);
     const harnessPrompt = composeHarnessPrompt(
       prompt,
-      completionContractExample(instruction.expectedOutputs, !instruction.runCommand),
-      instruction.runCommand,
+      completionContractExample(instruction.expectedOutputs),
     );
 
     const adapterStart = process.hrtime.bigint();
@@ -406,9 +380,9 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     // is kept alongside for cross-checking but is not the scored number.
     const measuredWallClockSeconds = Number(process.hrtime.bigint() - adapterStart) / 1e9;
 
-    // Tamper check: the agent runs unsandboxed on the host, where the benchmark
-    // dir and the suite fixtures are mutable. If either changed during the run,
-    // the judge scripts and answers can no longer be trusted — skip grading.
+    // Tamper check: trusted adapters can receive benchmarkDir, and adapters still
+    // run inside this process. If benchmark files changed during the run, the
+    // judge scripts and answers can no longer be trusted — skip grading.
     const postFingerprint = await fingerprintBenchmarkContext(loaded);
     const fingerprintOk = postFingerprint === opts.benchmarkFingerprint;
 
@@ -438,7 +412,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       : undefined;
 
     const allMissing = missingOnDisk.length === instruction.expectedOutputs.length;
-    const isolated = !!(instruction.respond_command && instruction.judge_command);
+    const isolated = true;
     const skipReason = !fingerprintOk
       ? "benchmark directory modified during the agent run (tamper check failed)"
       : !agentClaim.contract_valid
@@ -447,37 +421,13 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
           ? `harness reported failure: ${agentClaim.error ?? "success=false"}`
         : allMissing
           ? "no expectedOutputs files exist after run"
-          : !isolated && !instruction.runCommand && !agentClaim.runCommand
-            ? "completion contract did not provide runCommand"
           : undefined;
-
-    // Isolated model: the agent's code runs in a sandbox with no reference and no
-    // expected outputs (respond), then a separate trusted step compares against
-    // the fixtures (judge). Single-stage model: runCommand executes in a fresh
-    // grading stage after the harness has produced its outputs.
 
     let testJson: TestResultJson;
     if (skipReason) {
       testJson = await writeSkippedTest(testRawPath, skipReason);
-    } else if (isolated) {
-      testJson = await runRespondJudge(ctx, workspace.workDir, repeatDir, testRawPath);
     } else {
-      try {
-        const runCommand = instruction.runCommand ?? agentClaim.runCommand!;
-        testJson = await runTestCommand(
-          ctx,
-          workspace.workDir,
-          testRawPath,
-          completionPath,
-          runCommand,
-          !instruction.runCommand,
-        );
-      } catch (err) {
-        // The legacy test stage executes the agent's code: a contract violation
-        // (non-zero exit, timeout) is an agent failure scored zero, not infra.
-        if (!(err instanceof StageError)) throw err;
-        testJson = await writeSkippedTest(testRawPath, `test stage failed: ${err.message}`);
-      }
+      testJson = await runRespondJudge(ctx, workspace.workDir, repeatDir, testRawPath);
     }
 
     const measurementSkip = skipReason ?? testJson.skipped_reason;
@@ -613,16 +563,23 @@ export function promptDigestForContentSha(
   return undefined;
 }
 
-// The honest agent-phase network provenance. "open" records the unsandboxed host
-// path (enforced:false); a restricted mode records the airtight gateway and is
-// enforced whenever the gateway actually ran (it always does for a restricted
-// run — the orchestrator errors out before the loop otherwise).
+// The honest agent-phase network provenance. "open" records either the harness
+// container (real adapters) or host (trusted adapters); restricted modes record
+// the airtight gateway and are enforced whenever the gateway actually ran.
 function networkBlock(
   ctx: RunCtx,
   o: { proxyDenied: number; imageRef?: string; imageId?: string },
 ): RunResult["execution"]["network"] {
   if (ctx.netPolicy.mode === "open") {
-    return { mode: "open", enforcement: "host", enforced: false, allow: [], proxy_denied: 0 };
+    return {
+      mode: "open",
+      enforcement: ctx.containerize ? "container" : "host",
+      enforced: ctx.containerize,
+      allow: [],
+      proxy_denied: 0,
+      ...(o.imageRef ? { image_ref: o.imageRef } : {}),
+      ...(o.imageId ? { image_id: o.imageId } : {}),
+    };
   }
   return {
     mode: ctx.netPolicy.mode,
@@ -644,7 +601,7 @@ function buildExecution(
 ): RunResult["execution"] {
   return {
     docker_enabled: ctx.dockerEnabled,
-    // The sandbox guarantee is docker-only: respond/judge on the host is not isolation.
+    // The benchmark-stage sandbox guarantee is Docker-only.
     isolated: isolated && ctx.dockerEnabled,
     // The agent CLI ran in a container (only /workspace mounted — it could not
     // read the benchmark reference/fixtures). Orthogonal to the network policy.
@@ -816,11 +773,8 @@ async function evaluateAgentClaim(
   }
 
   const contract = adapterResult.completion;
-  if (instruction.runCommand && contract.runCommand) {
-    errors.push("runCommand must be omitted because the benchmark instruction already specifies it");
-  }
-  if (!instruction.runCommand && contract.success && !contract.runCommand) {
-    errors.push("runCommand is required because the benchmark instruction does not specify one");
+  if (contract.runCommand) {
+    errors.push("runCommand is no longer supported; benchmarks use isolated respond_command and judge_command");
   }
 
   const writtenSet = new Set([...diff.added, ...diff.modified]);
@@ -890,7 +844,7 @@ async function evaluateAgentClaim(
 
 interface StageExecOptions {
   label: string;
-  image: DockerImageIdentity | undefined; // agent image or reference image
+  image: DockerImageIdentity;             // agent image or reference image
   hostWorkspaceDir: string;               // provisioned agent workspace OR reference dir
   command: string;                        // manifest command template
   outPath: string;
@@ -900,98 +854,47 @@ interface StageExecOptions {
   inputsFile?: string;                    // host path; exposed as METABENCH_INPUTS
 }
 
-// Empty directory mounted over /benchmark/reference to hide the reference from
+// Empty directory mounted over benchmark answer locations to hide references from
 // containers that run the agent's code. Created on demand, reused (stays empty).
 const MASK_DIR = join(tmpdir(), "metabench-empty-mask");
+const MASK_FILE = join(tmpdir(), "metabench-empty-mask-file");
 
-// Single execution seam shared by every stage. The docker branch is composed by
-// the pure planStage() (unit-tested isolation invariants); the host branch
-// (--no-docker) has no isolation guarantee. Either way the shell contract is
-// enforced here: a stage that times out or exits non-zero throws StageError.
+// Single execution seam shared by every stage. All benchmark stages run in
+// Docker; the pure planStage() keeps mount and network isolation unit-testable.
 async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResult> {
   const isolation = opts.isolation ?? {};
   const extraEnv = opts.extraEnv ?? {};
 
-  let res: ExecResult;
-  if (!ctx.dockerEnabled || !opts.image) {
-    // HOST PATH — no container isolation (use docker for the isolation guarantee).
-    const cmd = expandCommand(opts.command, {
-      workspace: opts.hostWorkspaceDir,
-      reference_workspace: opts.hostWorkspaceDir,
-    });
-    const env: Record<string, string> = {
-      METABENCH_OUT: opts.outPath,
-      METABENCH_WORKSPACE: opts.hostWorkspaceDir,
-      ...(opts.inputsFile ? { METABENCH_INPUTS: opts.inputsFile } : {}),
-      ...extraEnv,
-    };
-    res = await runShell(cmd, { cwd: ctx.loaded.dir, env, timeoutMs: opts.timeoutMs });
-  } else {
-    await mkdir(MASK_DIR, { recursive: true });
-    const plan = planStage({
+  await mkdir(MASK_DIR, { recursive: true });
+  await writeFile(MASK_FILE, "", "utf8");
+  const plan = planStage({
+    benchmarkDir: ctx.loaded.dir,
+    hostWorkspaceDir: opts.hostWorkspaceDir,
+    commandTemplate: opts.command,
+    outPath: opts.outPath,
+    extraEnv,
+    isolation,
+    ...(opts.inputsFile ? { inputsFile: opts.inputsFile } : {}),
+    extraMounts: ctx.dockerCfg.mounts ?? [],
+    extraRunArgs: ctx.dockerCfg.run_args ?? [],
+    maskDir: MASK_DIR,
+    maskFile: MASK_FILE,
+  });
+  const res = await runInContainer(
+    {
       benchmarkDir: ctx.loaded.dir,
-      hostWorkspaceDir: opts.hostWorkspaceDir,
-      commandTemplate: opts.command,
-      outPath: opts.outPath,
-      extraEnv,
-      isolation,
-      ...(opts.inputsFile ? { inputsFile: opts.inputsFile } : {}),
-      extraMounts: ctx.dockerCfg?.mounts ?? [],
-      extraRunArgs: ctx.dockerCfg?.run_args ?? [],
-      maskDir: MASK_DIR,
-    });
-    res = await runInContainer(
-      {
-        benchmarkDir: ctx.loaded.dir,
-        command: plan.command,
-        mounts: plan.mounts,
-        env: plan.env,
-        workdir: plan.workdir,
-        runArgs: plan.runArgs,
-        timeoutMs: opts.timeoutMs,
-      },
-      opts.image,
-    );
-  }
+      command: plan.command,
+      mounts: plan.mounts,
+      env: plan.env,
+      workdir: plan.workdir,
+      runArgs: plan.runArgs,
+      timeoutMs: opts.timeoutMs,
+    },
+    opts.image,
+  );
 
   assertStageExit(opts.label, res);
   return res;
-}
-
-async function runTestCommand(
-  ctx: RunCtx,
-  workspaceDir: string,
-  outPath: string,
-  completionPath: string | undefined,
-  runCommand: string,
-  commandFromHarness: boolean,
-): Promise<TestResultJson> {
-  if (commandFromHarness && (!ctx.dockerEnabled || !ctx.image)) {
-    throw new Error("harness-provided runCommand requires a clean Docker grading stage");
-  }
-  const maskReference = commandFromHarness && await pathExists(join(ctx.loaded.dir, "reference"));
-  const res = await execStage(ctx, {
-    label: "test",
-    image: ctx.image,
-    hostWorkspaceDir: workspaceDir,
-    command: runCommand,
-    outPath,
-    timeoutMs: stageTimeoutMs(ctx.instruction, "test"),
-    extraEnv: completionPath ? { METABENCH_COMPLETION: completionPath } : {},
-    isolation: runCommand.startsWith("judge/run.sh") && !commandFromHarness
-      ? { mountWorkspace: true, mountShared: false, maskReference: false, networkNone: true }
-      : { mountWorkspace: true, mountShared: false, maskReference, networkNone: true },
-  });
-  return parseOutput(outPath, res, TestResultSchema, "test");
-}
-
-async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 // Respond — isolated: runs the agent's code with NO reference, NO answers.
@@ -1004,9 +907,12 @@ async function runRespondStage(
   inputsPath: string,
   outputsPath: string,
   testOutPath: string,
+  answerMasks: StageIsolation["benchmarkMasks"],
+  fixtureOverlayPath: string | undefined,
 ): Promise<TestResultJson | undefined> {
   let res: ExecResult;
   try {
+    const maskReference = await hasBenchmarkReferenceDir(ctx.loaded);
     res = await execStage(ctx, {
       label: "respond",
       image: ctx.image,
@@ -1014,7 +920,16 @@ async function runRespondStage(
       command: ctx.instruction.respond_command!,
       outPath: outputsPath,
       timeoutMs: stageTimeoutMs(ctx.instruction, "respond"),
-      isolation: { mountWorkspace: true, mountShared: false, maskReference: true, networkNone: true },
+      isolation: {
+        mountWorkspace: true,
+        mountShared: false,
+        maskReference,
+        networkNone: true,
+        benchmarkMasks: answerMasks,
+        benchmarkOverrides: fixtureOverlayPath
+          ? [{ path: "judge/fixtures.json", host: fixtureOverlayPath }]
+          : [],
+      },
       inputsFile: inputsPath,
     });
   } catch (err) {
@@ -1073,11 +988,16 @@ async function runRespondJudge(
   testOutPath: string,
 ): Promise<TestResultJson> {
   const { loaded, instruction } = ctx;
-  const fixturesPath = join(dirname(loaded.dir), "_shared", "parity-fixtures.json");
+  const fixturesPath = await resolveFixturesPath(loaded);
   const inputsPath = join(repeatDir, "inputs.json");
   const outputsPath = join(repeatDir, "outputs.json");
 
   if (instruction.reference.oracle_command) {
+    if (!fixturesPath) {
+      throw new Error(
+        "reference oracle requires judge/fixtures.json or suite _shared/parity-fixtures.json as its input source",
+      );
+    }
     // 1. Generate SEEDED, per-run-random inputs (host-side). generateInputs writes
     // an expected-free inputs.json; the agent receives those inputs but never the
     // seed that produced them — the seed record (inputs-seed.json) is written only
@@ -1099,7 +1019,15 @@ async function runRespondJudge(
     );
 
     // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
-    const skipped = await runRespondStage(ctx, workspaceDir, inputsPath, outputsPath, testOutPath);
+    const skipped = await runRespondStage(
+      ctx,
+      workspaceDir,
+      inputsPath,
+      outputsPath,
+      testOutPath,
+      await answerMasksForBenchmark(loaded.dir, instruction),
+      fixturesPath === localFixturesPath(loaded) ? inputsPath : undefined,
+    );
 
     // 3. Record the seed + input digest for reproducibility/audit — only now that
     // respond has finished, so the agent sandbox (repeatDir is its /out mount) never
@@ -1147,15 +1075,81 @@ async function runRespondJudge(
   }
 
   // Default fixtures-compare path.
-  // 1. Derive an inputs-only fixtures view (expected stripped) on the host.
-  await deriveInputsFile(fixturesPath, inputsPath);
+  // 1. Derive an inputs-only fixtures view (expected stripped) on the host when
+  // fixtures exist. Static-output benchmarks may not need inputs at all; they
+  // still receive a harmless empty object so METABENCH_INPUTS is always defined.
+  if (fixturesPath) {
+    await deriveInputsFile(fixturesPath, inputsPath);
+  } else {
+    await writeFile(inputsPath, "{}\n", "utf8");
+  }
 
   // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
-  const skipped = await runRespondStage(ctx, workspaceDir, inputsPath, outputsPath, testOutPath);
+  const skipped = await runRespondStage(
+    ctx,
+    workspaceDir,
+    inputsPath,
+    outputsPath,
+    testOutPath,
+    await answerMasksForBenchmark(loaded.dir, instruction),
+    fixturesPath === localFixturesPath(loaded) ? inputsPath : undefined,
+  );
   if (skipped) return skipped;
 
   // 3. Judge — trusted: compares outputs to the fixtures.
   return runJudgeStage(ctx, workspaceDir, testOutPath, { METABENCH_RESPONSES: outputsPath });
+}
+
+async function resolveFixturesPath(loaded: LoadedManifest): Promise<string | undefined> {
+  const local = localFixturesPath(loaded);
+  try {
+    if ((await stat(local)).isFile()) return local;
+  } catch {
+    // no benchmark-local fixtures
+  }
+  const shared = join(dirname(loaded.dir), "_shared", "parity-fixtures.json");
+  try {
+    if ((await stat(shared)).isFile()) return shared;
+  } catch {
+    // no suite-shared fixtures
+  }
+  return undefined;
+}
+
+function localFixturesPath(loaded: LoadedManifest): string {
+  return join(loaded.dir, "judge", "fixtures.json");
+}
+
+async function hasBenchmarkReferenceDir(loaded: LoadedManifest): Promise<boolean> {
+  try {
+    return (await stat(join(loaded.dir, "reference"))).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function answerMasksForBenchmark(
+  benchmarkDir: string,
+  instruction: Instruction,
+): Promise<NonNullable<StageIsolation["benchmarkMasks"]>> {
+  const masks: NonNullable<StageIsolation["benchmarkMasks"]> = [];
+  const declaredAnswerMasks = new Set<string>();
+  for (const rel of instruction.answer_masks) {
+    const normalizedRel = normalizeBenchmarkRelativePath(rel);
+    declaredAnswerMasks.add(normalizedRel);
+    const s = await stat(join(benchmarkDir, normalizedRel));
+    if (s.isFile()) masks.push({ path: normalizedRel, kind: "file" });
+    if (s.isDirectory()) masks.push({ path: normalizedRel, kind: "dir" });
+  }
+
+  const undeclaredAnswerMasks = (await findUndeclaredAnswerMaskCandidates(benchmarkDir))
+    .filter((candidate) => !isAnswerMaskDeclared(candidate, declaredAnswerMasks));
+  if (undeclaredAnswerMasks.length > 0) {
+    throw new Error(
+      `answer-like judge files must be declared in answer_masks: ${undeclaredAnswerMasks.join(", ")}`,
+    );
+  }
+  return masks;
 }
 
 function deriveCompletion(testJson: TestResultJson, passRate: number): number {
@@ -1200,7 +1194,7 @@ async function preserveFailedWorkspace(
 // Composite fingerprint of the benchmark dir. The legacy suite _shared/ dir is
 // included when present for backward compatibility.
 // Used both as result provenance (benchmark.content_sha) and as the per-repeat
-// tamper baseline around the unsandboxed agent run.
+// tamper baseline around trusted adapters that can see benchmarkDir.
 async function fingerprintBenchmarkContext(loaded: LoadedManifest): Promise<string> {
   const benchSha = await fingerprintDirectory(loaded.dir);
   let sharedSha = "";

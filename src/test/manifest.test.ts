@@ -14,14 +14,15 @@ import {
 const PROMPT = "# Demo task\n\nWrite the marker file.\n";
 
 // Build a minimal valid instruction; `overrides` replaces top-level keys (a key set to
-// undefined is dropped by JSON.stringify, which is how tests omit runCommand).
+// undefined is dropped by JSON.stringify, which is how tests omit optional fields).
 function makeInstruction(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: "swift",
     language: "swift",
     workspace_template: "workspace",
     expectedOutputs: ["build.sh"],
-    runCommand: "scripts/test.sh",
+    respond_command: "scripts/respond.sh",
+    judge_command: "scripts/judge.sh",
     ...overrides,
   };
 }
@@ -99,7 +100,7 @@ async function writeBenchmark(
   return manifestPath;
 }
 
-test("minimal manifest with runCommand loads and applies defaults", async () => {
+test("minimal manifest with respond/judge loads and applies defaults", async () => {
   const manifestPath = await writeBenchmark(JSON.stringify(makeManifest()));
   const loaded = await loadManifest(manifestPath);
 
@@ -120,7 +121,10 @@ test("minimal manifest with runCommand loads and applies defaults", async () => 
 
   const instruction = loaded.manifest.instructions[0]!;
   assert.equal(instruction.enabled, true, "instruction.enabled must default to true");
-  assert.equal(instruction.runCommand, "scripts/test.sh");
+  assert.equal(instruction.respond_command, "scripts/respond.sh");
+  assert.equal(instruction.judge_command, "scripts/judge.sh");
+  assert.equal(instruction.runCommand, undefined);
+  assert.deepEqual(instruction.answer_masks, []);
   assert.deepEqual(instruction.reference, {}, "reference defaults to an empty object");
 });
 
@@ -331,15 +335,81 @@ test("instruction with respond_command + judge_command and no runCommand loads",
   assert.equal(instruction.judge_command, "scripts/judge.sh");
 });
 
-test("instruction can omit runCommand when harness completion will provide it", async () => {
+test("instruction accepts explicit answer masks", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ runCommand: undefined })] })),
+    JSON.stringify(
+      makeManifest({
+        instructions: [
+          makeInstruction({
+            answer_masks: ["judge/expected.json", "judge/reference-output"],
+          }),
+        ],
+      }),
+    ),
   );
   const loaded = await loadManifest(manifestPath);
-  assert.equal(loaded.manifest.instructions[0]!.runCommand, undefined);
+  assert.deepEqual(loaded.manifest.instructions[0]!.answer_masks, [
+    "judge/expected.json",
+    "judge/reference-output",
+  ]);
 });
 
-test("reference.oracle_command without respond/judge pair rejects", async () => {
+test("instruction rejects answer masks that escape the benchmark", async () => {
+  for (const answerMask of [
+    "/tmp/answer.json",
+    "../answer.json",
+    "judge/../../workspace/answer.json",
+    "C:/answer.json",
+    "judge\\expected.json",
+  ]) {
+    const manifestPath = await writeBenchmark(
+      JSON.stringify(
+        makeManifest({
+          instructions: [
+            makeInstruction({
+              answer_masks: [answerMask],
+            }),
+          ],
+        }),
+      ),
+    );
+    await assert.rejects(
+      () => loadManifest(manifestPath),
+      /answer_masks\.0: path must be relative and inside the benchmark/,
+    );
+  }
+});
+
+test("instruction rejects runCommand", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ instructions: [makeInstruction({ runCommand: "scripts/test.sh" })] })),
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /runCommand is no longer supported; use respond_command and judge_command/,
+  );
+});
+
+test("instruction without respond/judge pair rejects", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        instructions: [
+          makeInstruction({
+            respond_command: undefined,
+            judge_command: undefined,
+          }),
+        ],
+      }),
+    ),
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /instruction must define both respond_command and judge_command/,
+  );
+});
+
+test("instruction with oracle_command and respond/judge pair loads", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
@@ -353,10 +423,8 @@ test("reference.oracle_command without respond/judge pair rejects", async () => 
       }),
     ),
   );
-  await assert.rejects(
-    () => loadManifest(manifestPath),
-    /instruction with reference\.oracle_command must define both respond_command and judge_command/,
-  );
+  const loaded = await loadManifest(manifestPath);
+  assert.equal(loaded.manifest.instructions[0]!.reference.oracle_command, "scripts/oracle.sh");
 });
 
 test("timeouts_seconds partial override loads", async () => {
@@ -539,4 +607,12 @@ test("resolveDockerConfig defaults docker on when neither level defines docker",
     run_args: [],
     mounts: [],
   });
+});
+
+test("manifest rejects docker.enabled=false", async () => {
+  const manifestPath = await writeBenchmark(JSON.stringify(makeManifest({ docker: { enabled: false } })));
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /docker\.enabled.*benchmark stages always run in Docker/,
+  );
 });

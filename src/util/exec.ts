@@ -84,8 +84,3 @@ export async function exec(
     });
   });
 }
-
-export function runShell(command: string, opts: ExecOptions = {}): Promise<ExecResult> {
-  const shell = process.env.SHELL ?? "/bin/sh";
-  return exec(shell, ["-c", command], opts);
-}

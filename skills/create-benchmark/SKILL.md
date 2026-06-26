@@ -64,7 +64,9 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
     "id": "<instruction>", "language": "node",
     "workspace_template": "workspace/<instruction>", // or workspace_repo (see §7)
     "expectedOutputs": ["solve" /* or the source file(s) */],
-    "runCommand": "tests/judge.sh {{workspace}}",
+    "answer_masks": ["judge/expected.json" /* omit when judge/fixtures.json is transformed */],
+    "respond_command": "tests/respond.sh {{workspace}}",
+    "judge_command": "tests/judge.sh",
     "perf_command": "perf/run-perf.sh {{workspace}}",
     "reference": {
       "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}"
@@ -72,8 +74,8 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   }]
 }
 ```
-- Docker is enabled by default and uses `Dockerfile`; add `docker` only for
-  non-default image, target, mount, run-arg, or opt-out behavior.
+- Docker is required and uses `Dockerfile`; add `docker` only for non-default
+  image, target, mount, or run-arg behavior.
 - `docker`/`network` may live on the **manifest or per-instruction** (`instruction.x ?? manifest.x`).
 - Optional: `timeouts_seconds` (per-stage overrides), `network`/`sandbox` (§8),
   `workspace_repo` (§7). All optional fields and defaults are in

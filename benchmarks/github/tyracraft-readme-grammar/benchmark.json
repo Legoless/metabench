@@ -19,7 +19,8 @@
       "expectedOutputs": [
         "README.md"
       ],
-      "runCommand": "judge/run.sh {{workspace}}"
+      "respond_command": "python3 judge/respond.py README.md",
+      "judge_command": "judge/run.sh"
     }
   ]
 }

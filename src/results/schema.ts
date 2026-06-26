@@ -94,25 +94,26 @@ export interface RunResult {
     model_unrecognized?: boolean;
     plugins?: HarnessPluginProvenance;
   };
-  // How this run actually executed — consumers must not compare sandboxed and
-  // host-mode scores as if they were equivalent.
+  // How this run actually executed — consumers must not compare runs with
+  // different isolation/network guarantees as if they were equivalent.
   execution: {
     docker_enabled: boolean;
     // respond/judge split active AND docker on; the isolation guarantee is docker-only.
     isolated: boolean;
     // The agent CLI ran inside a container (filesystem isolation — only /workspace
-    // mounted, so it could not read benchmark fixtures). True for any
-    // restricted network mode and for sandbox-only runs; false on the host path.
+    // mounted, so it could not read benchmark fixtures). True for real harnesses;
+    // false only for trusted adapters that do not run agents.
     harness_sandboxed?: boolean;
     // Agent-phase network policy as ENFORCED (not merely declared). enforcement
     // "container-egress-gateway" + enforced:true means the agent ran inside an
     // internal-network container whose only egress was the allowlisting proxy;
-    // "host" + enforced:false is the default unsandboxed host-spawn path. A
-    // restricted mode that could not be enforced errors the run rather than
-    // recording a false enforced:true.
+    // "container" + enforced:true means open egress inside a filesystem-isolated
+    // harness container; "host" applies only to trusted adapters that do not
+    // execute untrusted agent code. A restricted mode that could not be enforced
+    // errors the run rather than recording a false enforced:true.
     network?: {
       mode: "open" | "model-apis" | "none";
-      enforcement: "container-egress-gateway" | "host" | "none";
+      enforcement: "container-egress-gateway" | "container" | "host" | "none";
       enforced: boolean;
       allow: string[];
       proxy_denied: number; // DENY entries in the proxy audit log (run-cumulative)

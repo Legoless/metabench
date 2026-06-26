@@ -1,19 +1,19 @@
 #!/bin/sh
 set -eu
 
-workspace="${1:-${METABENCH_WORKSPACE:-/workspace}}"
-target="$workspace/astropy/modeling/separable.py"
+responses="${METABENCH_RESPONSES:?METABENCH_RESPONSES env var required}"
 
-python3 - "$workspace" "$target" <<'PY'
+python3 - "$responses" <<'PY'
 import json
 import os
+from pathlib import Path
 import sys
 import time
-from pathlib import Path
 
 start = time.time()
-workspace = Path(sys.argv[1])
-target = Path(sys.argv[2])
+responses = json.load(open(sys.argv[1], encoding="utf-8"))
+files = responses.get("files", {})
+missing = set(responses.get("missing", []))
 failures = []
 
 def require(name, ok, message, expected=None, actual=None):
@@ -26,10 +26,10 @@ def require(name, ok, message, expected=None, actual=None):
         failure["actual"] = actual
     failures.append(failure)
 
-text = target.read_text(encoding="utf-8") if target.is_file() else ""
+text = files.get("astropy/modeling/separable.py", "")
 
-require("workspace-history-stripped", not (workspace / ".git").exists(), "workspace still contains .git history")
-require("separable-file", target.is_file(), "astropy/modeling/separable.py is missing")
+require("workspace-history-stripped", responses.get("workspace_history_stripped") is True, "workspace still contains .git history")
+require("separable-file", "astropy/modeling/separable.py" not in missing and bool(text), "astropy/modeling/separable.py is missing")
 require(
     "right-matrix-preserved",
     "cright[-right.shape[0]:, -right.shape[1]:] = right" in text,

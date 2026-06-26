@@ -37,9 +37,9 @@ export function hasOpencodeWork(spec: OpencodeSpec | undefined): boolean {
 // What the one-time opencode setup must do for a given spec. The opencode harness
 // is always hermetic: it builds an isolated config/data home (XDG redirected) so
 // the host ~/.config/opencode + ~/.local/share/opencode (incl. any stored auth)
-// never bleed in — so the home is prepared for EVERY run (bare or augmented, host
-// or containerized; a previous bug skipped this for bare host runs and silently
-// used the operator's host config/auth). Extensions install only when configured.
+// never bleed in — so the home is prepared for EVERY run (bare or augmented; a
+// previous bug skipped this for bare runs and silently used the operator's host
+// config/auth). Extensions install only when configured.
 export function opencodeSetupPlan(spec: OpencodeSpec | undefined): {
   prepareHome: boolean;
   installExtensions: boolean;

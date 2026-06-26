@@ -90,7 +90,7 @@ export class CodexAdapter implements HarnessAdapter {
   private extProvenance: HarnessPluginProvenance | undefined;
   private setupPromise: Promise<void> | undefined;
   // Linux harness image holding the `codex` CLI, built/resolved in describe() for
-  // the containerize (airtight container) path; undefined on the host path.
+  // the containerized harness path; undefined only for trusted/manual host use.
   private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: CodexAdapterOptions = {}) {
@@ -261,9 +261,8 @@ export class CodexAdapter implements HarnessAdapter {
       "--json",
       "--color", "never",
       "--skip-git-repo-check",
-      // In open mode the harness runs unsandboxed on the host; in containerize mode
-      // it runs in the airtight egress-gateway container. Either way the agent
-      // must freely edit the workspace and run build/test without approval.
+      // In container mode the agent sees only /workspace. Restricted network modes
+      // add the egress gateway; open mode keeps default internet egress.
       "--dangerously-bypass-approvals-and-sandbox",
       "-C", workdirArg,
       "--output-last-message", lastMessageArg,

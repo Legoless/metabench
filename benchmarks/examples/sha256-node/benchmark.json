@@ -12,7 +12,8 @@
       "expectedOutputs": [
         "build.sh"
       ],
-      "runCommand": "judge/run.sh {{workspace}}"
+      "respond_command": "cd {{workspace}} && echo \"[build] bash build.sh\" >&2 && bash build.sh >&2 && test -x ./solve && python3 /benchmark/judge/respond.py \"$(pwd)/solve\"",
+      "judge_command": "python3 judge/judge.py judge/fixtures.json \"$METABENCH_RESPONSES\""
     }
   ]
 }

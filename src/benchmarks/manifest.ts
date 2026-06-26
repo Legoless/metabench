@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { z } from "zod";
 import {
   loadPrompt,
@@ -18,6 +18,37 @@ const ReferenceSchema = z.object({
   // expected_hex. Omitting it keeps the fixtures-compare path unchanged.
   oracle_command: z.string().min(1).optional(),
 });
+
+const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
+
+export function normalizeBenchmarkRelativePath(path: string): string {
+  if (path.includes("\0") || path.includes("\\") || WINDOWS_DRIVE_PATH_RE.test(path)) {
+    throw new Error(`path must be relative and inside the benchmark: ${path}`);
+  }
+  if (posix.isAbsolute(path)) {
+    throw new Error(`path must be relative and inside the benchmark: ${path}`);
+  }
+  if (path.split("/").includes("..")) {
+    throw new Error(`path must not contain '..' segments: ${path}`);
+  }
+  const normalized = posix.normalize(path);
+  if (normalized === "." || normalized.startsWith("../")) {
+    throw new Error(`path must be relative and inside the benchmark: ${path}`);
+  }
+  return normalized;
+}
+
+const BenchmarkRelativePathSchema = z.string().min(1).refine(
+  (path) => {
+    try {
+      normalizeBenchmarkRelativePath(path);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  { message: "path must be relative and inside the benchmark; absolute paths and '..' segments are not allowed" },
+);
 
 // OPTIONAL: source the agent's workspace from a git repo instead of (or layered
 // under) a static workspace_template. The runner clones it on the host BEFORE the
@@ -47,8 +78,9 @@ const WorkspaceRepoSchema = z.object({
 // OPTIONAL per-benchmark agent-phase network policy. Controls what the HARNESS
 // (the agent CLI) may reach while it solves — distinct from Dockerized grading
 // stages, which enforce their own isolation independently.
-//   "open"       (default) — current behavior: the agent runs as a host
-//                            subprocess with full, unrestricted network.
+//   "open"       (default) — unrestricted egress. Real harnesses still run in a
+//                            filesystem-isolated container; trusted adapters may
+//                            remain host-side because they do not execute agents.
 //   "model-apis"           — the agent runs INSIDE a container whose only egress
 //                            is an allowlisting proxy (model/auth APIs + package
 //                            registries + any `allow` hosts). Airtight: raw
@@ -57,11 +89,9 @@ const WorkspaceRepoSchema = z.object({
 //                            egress at all). Blocks the model API too, so it is
 //                            for offline / local-model harnesses only.
 // `allow` adds extra hosts (exact or "*.example.com"); `deny` subtracts (wins).
-// `sandbox` is an ORTHOGONAL axis: run the agent CLI inside a container with only
-// /workspace mounted (it cannot read /benchmark's judge fixtures), independent of
-// egress. A restricted `mode` implies the container already; set
-// `sandbox: true` with mode "open" to get filesystem isolation while keeping full
-// internet. Both require docker.
+// `sandbox` is a legacy explicit filesystem-isolation flag. Real harnesses are
+// containerized regardless; the flag remains provenance for old manifests and
+// trusted-adapter/manual use.
 const NetworkPolicySchema = z.object({
   mode: z.enum(["open", "model-apis", "none"]).default("open"),
   allow: z.array(z.string().min(1)).default([]),
@@ -82,7 +112,9 @@ const DockerMountSchema = z.object({
 });
 
 const DockerConfigSchema = z.object({
-  enabled: z.boolean().default(true),
+  enabled: z.boolean().default(true).refine((enabled) => enabled, {
+    message: "docker.enabled=false is no longer supported; benchmark stages always run in Docker",
+  }),
   dockerfile: z.string().min(1).default("Dockerfile"), // relative to the benchmark dir
   image: z.string().min(1).optional(),                 // explicit tag; else derived
   build_args: z.record(z.string()).optional(),
@@ -118,15 +150,19 @@ const InstructionSchema = z
     workspace_template: z.string().min(1).optional(),
     workspace_repo: WorkspaceRepoSchema.optional(),
     expectedOutputs: z.array(z.string().min(1)).min(1),
-    // Correctness may be defined by a benchmark-provided `runCommand`, usually
-    // pointing at judge/run.sh. When absent, the harness completion contract must
-    // provide a runCommand and Metabench executes it in a clean Docker stage.
-    // The older isolated pair remains supported: `respond_command` runs the
+    // Legacy manifests used `runCommand` for a combined stage. It remains in the
+    // schema only so validation errors can point directly at the migration site.
+    // Active benchmarks must use the isolated pair: `respond_command` runs the
     // agent's code in a sandbox and emits raw outputs; `judge_command` compares
     // those outputs to trusted fixtures.
     runCommand: z.string().min(1).optional(),
     respond_command: z.string().min(1).optional(),
     judge_command: z.string().min(1).optional(),
+    // Benchmark-relative files or directories that contain trusted answers and
+    // must be overlaid with an empty mask during respond. Local fixtures get a
+    // generated inputs-only overlay automatically; use this for other answer
+    // files such as expected paths or reference artifacts.
+    answer_masks: z.array(BenchmarkRelativePathSchema).default([]),
     // Legacy perf_command is accepted for old manifests but ignored.
     perf_command: z.string().min(1).optional(),
     reference: ReferenceSchema.default({}),
@@ -137,12 +173,21 @@ const InstructionSchema = z
   .refine((t) => !!t.workspace_template || !!t.workspace_repo, {
     message: "instruction must define workspace_template, workspace_repo, or both",
   })
-  // The reference-as-oracle correctness path (orchestrator's oracle branch) drives
-  // the isolated respond+judge pair, so an instruction using oracle_command must define
-  // both — enforce it here rather than via the runtime non-null assertions.
-  .refine((t) => !t.reference.oracle_command || (!!t.respond_command && !!t.judge_command), {
-    message:
-      "instruction with reference.oracle_command must define both respond_command and judge_command",
+  .superRefine((t, ctx) => {
+    if (t.runCommand) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["runCommand"],
+        message: "runCommand is no longer supported; use respond_command and judge_command",
+      });
+    }
+    if (!t.respond_command || !t.judge_command) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["respond_command"],
+        message: "instruction must define both respond_command and judge_command",
+      });
+    }
   });
 
 const BudgetsSchema = z.object({
@@ -271,10 +316,9 @@ export function resolveDockerConfig(
   return cfg ?? { ...DEFAULT_DOCKER_CONFIG, run_args: [], mounts: [] };
 }
 
-// Resolve the agent-phase network policy: instruction wins over manifest (mirrors
-// resolveDockerConfig), and an absent policy defaults to "open" (backward
-// compatible — every existing manifest with no `network` block keeps the
-// host-spawn, full-network behavior).
+// Resolve the agent-phase network policy: instruction wins over manifest
+// (mirrors resolveDockerConfig). "open" means unrestricted egress, not host
+// execution; non-trusted harnesses are still containerized by the orchestrator.
 export function resolveNetworkPolicy(
   manifest: BenchmarkManifest,
   instruction: Instruction,

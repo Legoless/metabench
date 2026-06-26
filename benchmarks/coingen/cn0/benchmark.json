@@ -12,7 +12,8 @@
       "expectedOutputs": [
         "Sources/Solution/CryptoNightV0.swift"
       ],
-      "runCommand": "judge/run.sh {{workspace}}"
+      "respond_command": "cd {{workspace}} && swift build -c release --product MetabenchHarness >&2 && .build/release/MetabenchHarness \"$METABENCH_INPUTS\" \"$METABENCH_OUT\" cn/0",
+      "judge_command": "python3 judge/judge.py judge/fixtures.json \"$METABENCH_RESPONSES\""
     }
   ]
 }

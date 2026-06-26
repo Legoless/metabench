@@ -111,7 +111,7 @@ test("toLaunchNetwork maps the orchestrator field (or its absence) to a LaunchNe
   assert.deepEqual(
     toLaunchNetwork({ mode: "model-apis", containerize: false, allow: [] }),
     { mode: "open" },
-    "containerize=false -> host path",
+    "containerize=false -> trusted/manual open launch",
   );
   assert.deepEqual(
     toLaunchNetwork({ mode: "open", containerize: true, allow: [] }),

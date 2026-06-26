@@ -130,25 +130,25 @@ test("empty string input errors without throwing", () => {
   );
 });
 
-test("completionPromptSection embeds benchmark-owned run command guidance", () => {
+test("completionPromptSection forbids runCommand and embeds the contract", () => {
   const section = completionPromptSection(CONTRACT, "judge/run.sh {{workspace}}");
   const renderedExample = JSON.stringify(CONTRACT, null, 2);
 
   assert.ok(section.includes("```json\n" + renderedExample + "\n```"));
   assert.ok(section.includes("## Completion contract (required)"));
   assert.ok(section.includes("Do not include `runCommand`"));
-  assert.ok(section.includes("judge/run.sh {{workspace}}"));
+  assert.ok(!section.includes("judge/run.sh {{workspace}}"));
 
   const roundTrip = parseCompletionFromText(section);
   assert.deepEqual(roundTrip.contract, CONTRACT, "the embedded example must parse back");
 });
 
-test("completionPromptSection asks for runCommand when benchmark omits one", () => {
+test("completionContractExample never includes runCommand", () => {
   const example = completionContractExample(["hello.txt"], true);
   const section = completionPromptSection(example);
 
-  assert.ok(section.includes("include `runCommand`"));
-  assert.ok(section.includes('"runCommand": "judge/run.sh {{workspace}}"'));
+  assert.ok(section.includes("Do not include `runCommand`"));
+  assert.ok(!section.includes('"runCommand"'));
   assert.deepEqual(parseCompletionFromText(section).contract, example);
 });
 

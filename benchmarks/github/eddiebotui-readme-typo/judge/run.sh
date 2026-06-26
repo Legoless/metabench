@@ -1,25 +1,24 @@
 #!/bin/sh
 set -eu
 
-workspace="${1:-${METABENCH_WORKSPACE:-/workspace}}"
-readme="$workspace/README.md"
+responses="${METABENCH_RESPONSES:?METABENCH_RESPONSES env var required}"
 
-python3 - "$readme" <<'PY'
+python3 - "$responses" <<'PY'
 import json
 import os
+from pathlib import Path
 import sys
 import time
-from pathlib import Path
 
 start = time.time()
-readme = Path(sys.argv[1])
+responses = json.load(open(sys.argv[1], encoding="utf-8"))
 failures = []
 
-if not readme.is_file():
+if "README.md" in set(responses.get("missing", [])):
     failures.append({"name": "README.md", "message": "README.md is missing"})
     text = ""
 else:
-    text = readme.read_text(encoding="utf-8")
+    text = responses.get("files", {}).get("README.md", "")
     if "- [Running the tests](#running-the-tests)" not in text:
         failures.append({
             "name": "readme-summary",

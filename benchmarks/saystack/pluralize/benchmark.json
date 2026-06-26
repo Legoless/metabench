@@ -12,7 +12,8 @@
       "expectedOutputs": [
         "Code/Extensions/Core/Pluralize.swift"
       ],
-      "runCommand": "judge/run.sh {{workspace}}"
+      "respond_command": "judge/respond.sh {{workspace}}",
+      "judge_command": "python3 judge/judge.py judge/fixtures.json \"$METABENCH_RESPONSES\""
     }
   ]
 }

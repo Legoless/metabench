@@ -1,17 +1,19 @@
 #!/bin/sh
 set -eu
 
-workspace="${1:-${METABENCH_WORKSPACE:-/workspace}}"
+responses="${METABENCH_RESPONSES:?METABENCH_RESPONSES env var required}"
 
-python3 - "$workspace" <<'PY'
+python3 - "$responses" <<'PY'
 import json
 import os
+from pathlib import Path
 import sys
 import time
-from pathlib import Path
 
 start = time.time()
-workspace = Path(sys.argv[1])
+responses = json.load(open(sys.argv[1], encoding="utf-8"))
+files = responses.get("files", {})
+missing = set(responses.get("missing", []))
 failures = []
 
 def require(name, ok, message, expected=None, actual=None):
@@ -24,16 +26,12 @@ def require(name, ok, message, expected=None, actual=None):
         failure["actual"] = actual
     failures.append(failure)
 
-core_path = workspace / "core" / "core.go"
-lexer_path = workspace / "parser" / "lexer.go"
-default_args_path = workspace / "parser" / "default_args.go"
+core = files.get("core/core.go", "")
+lexer = files.get("parser/lexer.go", "")
+default_args = files.get("parser/default_args.go", "")
 
-core = core_path.read_text(encoding="utf-8") if core_path.is_file() else ""
-lexer = lexer_path.read_text(encoding="utf-8") if lexer_path.is_file() else ""
-default_args = default_args_path.read_text(encoding="utf-8") if default_args_path.is_file() else ""
-
-require("workspace-history-stripped", not (workspace / ".git").exists(), "workspace still contains .git history")
-require("default-args-file", default_args_path.is_file(), "parser/default_args.go is missing")
+require("workspace-history-stripped", responses.get("workspace_history_stripped") is True, "workspace still contains .git history")
+require("default-args-file", "parser/default_args.go" not in missing and bool(default_args), "parser/default_args.go is missing")
 require(
     "parse-src-hook",
     "parser.ParseSrc(string(body))" in core and "scanner.Init(string(body))" not in core,

@@ -1,7 +1,11 @@
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import type { ZodType } from "zod";
-import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
+import {
+  normalizeBenchmarkRelativePath,
+  type DockerMount,
+  type Instruction,
+} from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 
 // Per-stage timeouts (ms). An instruction can override any of these via the optional
@@ -38,6 +42,8 @@ export interface StageIsolation {
   mountWorkspace?: boolean; // mount the workspace at /workspace (default true)
   mountShared?: boolean;    // mount the suite _shared/ (incl. fixtures) at /_shared (default true)
   maskReference?: boolean;  // overlay an empty dir at /benchmark/reference (default false)
+  benchmarkMasks?: Array<{ path: string; kind: "file" | "dir" }>;
+  benchmarkOverrides?: Array<{ path: string; host: string }>;
   networkNone?: boolean;    // add --network=none (default false)
 }
 
@@ -52,6 +58,7 @@ export interface StagePlanRequest {
   extraMounts: DockerMount[]; // manifest-declared docker.mounts
   extraRunArgs: string[];     // manifest-declared docker.run_args
   maskDir: string;            // host path of an EMPTY dir overlaid on /benchmark/reference
+  maskFile: string;           // host path of an EMPTY file overlaid on answer files
 }
 
 export interface StagePlan {
@@ -94,6 +101,22 @@ export function planStage(req: StagePlanRequest): StagePlan {
     mounts.push({
       host: req.maskDir,
       container: join(CONTAINER_PATHS.benchmark, "reference"),
+      readonly: true,
+    });
+  }
+  for (const mask of req.isolation.benchmarkMasks ?? []) {
+    const maskPath = normalizeBenchmarkRelativePath(mask.path);
+    mounts.push({
+      host: mask.kind === "file" ? req.maskFile : req.maskDir,
+      container: posix.join(CONTAINER_PATHS.benchmark, maskPath),
+      readonly: true,
+    });
+  }
+  for (const override of req.isolation.benchmarkOverrides ?? []) {
+    const overridePath = normalizeBenchmarkRelativePath(override.path);
+    mounts.push({
+      host: override.host,
+      container: posix.join(CONTAINER_PATHS.benchmark, overridePath),
       readonly: true,
     });
   }

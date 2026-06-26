@@ -31,6 +31,7 @@ async function writeBenchmark(
     promptSnapshot?: { file: string; issue: GithubIssuePayload };
     testPrompt?: string;
     guidance?: string;
+    omitDockerfile?: boolean;
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-validate-"));
@@ -46,6 +47,7 @@ async function writeBenchmarkAt(
     promptSnapshot?: { file: string; issue: GithubIssuePayload };
     testPrompt?: string;
     guidance?: string;
+    omitDockerfile?: boolean;
   } = {},
 ): Promise<string> {
   await mkdir(join(dir, "workspace"), { recursive: true });
@@ -62,6 +64,9 @@ async function writeBenchmarkAt(
     const path = join(dir, "scripts", script);
     await writeFile(path, "#!/bin/sh\nexit 0\n", "utf8");
     await chmod(path, 0o755);
+  }
+  if (!extras.omitDockerfile) {
+    await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\nRUN mkdir -p /workspace /benchmark /out\n", "utf8");
   }
 
   const instruction = {
@@ -182,6 +187,102 @@ test("validation accepts authored prompts without completion-contract boilerplat
   );
 });
 
+test("validation resolves referenced scripts from the workspace template", async () => {
+  const manifestPath = await writeBenchmark({
+    respond_command: "cd {{workspace}} && bash build.sh",
+  });
+  const buildPath = join(dirname(manifestPath), "workspace", "build.sh");
+  await writeFile(buildPath, "#!/bin/sh\nexit 0\n", "utf8");
+  await chmod(buildPath, 0o755);
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("script not found: build.sh")),
+    false,
+  );
+});
+
+test("validation checks the default Dockerfile even without an explicit docker block", async () => {
+  const manifestPath = await writeBenchmark({}, { omitDockerfile: true });
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message.includes("docker.dockerfile not found: Dockerfile")));
+});
+
+test("validation rejects missing answer mask paths", async () => {
+  const manifestPath = await writeBenchmark({
+    answer_masks: ["judge/missing-answer.json"],
+  });
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message.includes("answer_masks path not found: judge/missing-answer.json")));
+});
+
+test("validation rejects answer-like judge files not declared in answer_masks", async () => {
+  const manifestPath = await writeBenchmark();
+  await mkdir(join(dirname(manifestPath), "judge"), { recursive: true });
+  await writeFile(join(dirname(manifestPath), "judge", "expected-answer.json"), '{"expected":"secret"}\n', "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message.includes("answer-like judge files must be declared in answer_masks: judge/expected-answer.json")));
+});
+
+test("validation rejects partially declared answer-like judge files", async () => {
+  const manifestPath = await writeBenchmark({
+    answer_masks: ["judge/expected-answer.json"],
+  });
+  await mkdir(join(dirname(manifestPath), "judge"), { recursive: true });
+  await writeFile(join(dirname(manifestPath), "judge", "expected-answer.json"), '{"expected":"secret"}\n', "utf8");
+  await writeFile(join(dirname(manifestPath), "judge", "expected-extra.json"), '{"expected":"other-secret"}\n', "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message.includes("answer-like judge files must be declared in answer_masks: judge/expected-extra.json")));
+});
+
+test("validation rejects nested answer-like judge files not declared in answer_masks", async () => {
+  const manifestPath = await writeBenchmark({
+    answer_masks: ["judge/expected-answer.json"],
+  });
+  await mkdir(join(dirname(manifestPath), "judge", "data"), { recursive: true });
+  await writeFile(join(dirname(manifestPath), "judge", "expected-answer.json"), '{"expected":"secret"}\n', "utf8");
+  await writeFile(join(dirname(manifestPath), "judge", "data", "expected-extra.json"), '{"expected":"other-secret"}\n', "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message.includes("answer-like judge files must be declared in answer_masks: judge/data/expected-extra.json")));
+});
+
+test("validation accepts a declared answer mask directory for nested answer files", async () => {
+  const manifestPath = await writeBenchmark({
+    answer_masks: ["judge/data"],
+  });
+  await mkdir(join(dirname(manifestPath), "judge", "data"), { recursive: true });
+  await writeFile(join(dirname(manifestPath), "judge", "data", "expected-extra.json"), '{"expected":"other-secret"}\n', "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+});
+
+test("validation rejects answer mask traversal", async () => {
+  const manifestPath = await writeBenchmark({
+    answer_masks: ["judge/../../workspace/answer.json"],
+  });
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message.includes("answer_masks.0: path must be relative and inside the benchmark")));
+});
+
 test("deep validation records split correctness and oracle evidence", async () => {
   const manifestPath = await writeBenchmark();
   const result = await validateBenchmark(manifestPath, { deep: true });
@@ -194,7 +295,7 @@ test("deep validation records split correctness and oracle evidence", async () =
   assert.ok(result.audit?.findings.some((f) => f.code === "noop.required_outputs_declared"));
 });
 
-test("deep validation warns on legacy runCommand without failing the benchmark", async () => {
+test("deep validation rejects legacy runCommand", async () => {
   const manifestPath = await writeBenchmark({
     runCommand: "scripts/test.sh",
     respond_command: undefined,
@@ -203,21 +304,13 @@ test("deep validation warns on legacy runCommand without failing the benchmark",
   });
   const result = await validateBenchmark(manifestPath, { deep: true });
 
-  assert.equal(result.ok, true);
-  assert.equal(result.audit?.ok, true);
-  assert.ok(
-    result.audit?.findings.some(
-      (f) => f.code === "isolation.legacy_runCommand" && f.level === "warning",
-    ),
-  );
-  assert.ok(
-    result.audit?.findings.some(
-      (f) => f.code === "oracle.command_absent" && f.level === "warning",
-    ),
-  );
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message.includes("runCommand is no longer supported")));
+  assert.equal(result.audit?.ok, false);
+  assert.ok(result.audit?.findings.some((f) => f.code === "baseline.manifest_load_failed"));
 });
 
-test("CLI validate --deep --audit-out writes warning-only audit reports without failing", async () => {
+test("CLI validate --deep --audit-out exits non-zero on legacy runCommand", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-"));
   await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
     runCommand: "scripts/test.sh",
@@ -235,9 +328,9 @@ test("CLI validate --deep --audit-out writes warning-only audit reports without 
     "--audit-out", outPath,
   ]);
 
-  assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-  assert.match(res.stdout, /\[OK\] examples\/demo/);
-  assert.match(res.stdout, /isolation\.legacy_runCommand/);
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.match(res.stdout, /\[FAIL\] examples\/demo/);
+  assert.match(res.stdout, /runCommand is no longer supported/);
 
   const report = JSON.parse(await readFile(outPath, "utf8")) as {
     schema: string;
@@ -245,10 +338,10 @@ test("CLI validate --deep --audit-out writes warning-only audit reports without 
     audits: Array<{ schema: string; ok: boolean; findings: Array<{ code: string }> }>;
   };
   assert.equal(report.schema, "metabench/audit-report/v1");
-  assert.equal(report.ok, true);
+  assert.equal(report.ok, false);
   assert.equal(report.audits.length, 1);
   assert.equal(report.audits[0]!.schema, "metabench/audit/v1");
-  assert.ok(report.audits[0]!.findings.some((f) => f.code === "isolation.legacy_runCommand"));
+  assert.ok(report.audits[0]!.findings.some((f) => f.code === "baseline.manifest_load_failed"));
 });
 
 test("CLI validate --deep --audit-out exits non-zero on concrete validation errors", async () => {

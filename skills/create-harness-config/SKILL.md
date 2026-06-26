@@ -100,15 +100,14 @@ via `METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_IMAGE`.
 5. **Verify:**
    ```
    npm run build
-   ./bin/metabench run --harness <name> --benchmark diagnostics/hello --no-docker --repeat 1
+   ./bin/metabench run --harness <name> --benchmark examples/sha256-node --repeat 1
    ```
    Check the run transcript's `system/init` event lists the loaded slash commands/skills,
    and that `result.harness.plugins` records the resolved plugin set + versions + skills.
 
 ## Known limits
 
-- The harness phase runs unsandboxed on the host **unless** the benchmark sets
-  `network`/`sandbox` (which containerizes it) — independent of this config.
-- Plugin/MCP-augmented harnesses inside the restricted container are a follow-up
-  (native MCP deps may be missing from the slim image); the bare augmented harness
-  runs unsandboxed on the host as usual.
+- Real harnesses run in a container with only `/workspace` mounted. Restricted
+  network modes add the allowlisting proxy on top of that filesystem boundary.
+- Plugin/MCP-augmented harnesses inside the container may need additional OS
+  packages in the harness image if native dependencies are required.

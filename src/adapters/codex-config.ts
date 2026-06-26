@@ -63,9 +63,9 @@ export function hasCodexWork(spec: CodexExtensionSpec | undefined): boolean {
 // What the one-time codex setup must do for a given spec. The codex harness is
 // always hermetic: it builds an isolated CODEX_HOME seeded from env auth and
 // NEVER reads the host ~/.codex — so the home is prepared for EVERY run (bare or
-// augmented, host or containerized; a previous bug skipped this for bare host
-// runs and silently fell back to the operator's ~/.codex). Extensions are only
-// *installed* when the spec actually defines work.
+// augmented; a previous bug skipped this for bare runs and silently fell back to
+// the operator's ~/.codex). Extensions are only *installed* when the spec
+// actually defines work.
 export function codexSetupPlan(spec: CodexExtensionSpec | undefined): {
   prepareHome: boolean;
   installExtensions: boolean;

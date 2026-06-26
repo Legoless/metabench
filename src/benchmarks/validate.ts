@@ -1,8 +1,17 @@
 import { access, constants, readFile, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { findInstruction, loadManifest, resolveNetworkPolicy, type LoadedManifest, type Instruction } from "./manifest.js";
+import {
+  findInstruction,
+  loadManifest,
+  normalizeBenchmarkRelativePath,
+  resolveDockerConfig,
+  resolveNetworkPolicy,
+  type LoadedManifest,
+  type Instruction,
+} from "./manifest.js";
 import type { GitHubIssueFetcher } from "./prompt.js";
 import { isRemoteUrl } from "../runner/repo.js";
+import { findUndeclaredAnswerMaskCandidates, isAnswerMaskDeclared } from "./answer-masks.js";
 
 export interface ValidationIssue {
   level: "error" | "warning";
@@ -142,21 +151,54 @@ export async function validateBenchmark(
       }
     }
 
-    const dcfg = instruction.docker ?? loaded.manifest.docker;
-    if (dcfg && dcfg.enabled !== false) {
-      const dockerfileAbs = join(loaded.dir, dcfg.dockerfile);
-      if (!(await isFile(dockerfileAbs))) {
-        issues.push({ level: "error", message: `instruction ${instruction.id}: docker.dockerfile not found: ${dcfg.dockerfile}` });
+    const dcfg = resolveDockerConfig(loaded.manifest, instruction);
+    const dockerfileAbs = join(loaded.dir, dcfg.dockerfile);
+    if (!(await isFile(dockerfileAbs))) {
+      issues.push({ level: "error", message: `instruction ${instruction.id}: docker.dockerfile not found: ${dcfg.dockerfile}` });
+    }
+    for (const m of dcfg.mounts) {
+      if (!m.container.startsWith("/")) {
+        issues.push({ level: "error", message: `instruction ${instruction.id}: docker mount.container must be absolute: ${m.container}` });
       }
-      for (const m of dcfg.mounts) {
-        if (!m.container.startsWith("/")) {
-          issues.push({ level: "error", message: `instruction ${instruction.id}: docker mount.container must be absolute: ${m.container}` });
-        }
-        const hostAbs = m.host.startsWith("/") ? m.host : join(loaded.dir, m.host);
-        if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
-          issues.push({ level: "warning", message: `instruction ${instruction.id}: docker mount host path missing (may be external): ${m.host}` });
-        }
+      const hostAbs = m.host.startsWith("/") ? m.host : join(loaded.dir, m.host);
+      if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
+        issues.push({ level: "warning", message: `instruction ${instruction.id}: docker mount host path missing (may be external): ${m.host}` });
       }
+    }
+    for (const rel of instruction.answer_masks) {
+      let normalizedRel: string;
+      try {
+        normalizedRel = normalizeBenchmarkRelativePath(rel);
+      } catch (err) {
+        issues.push({ level: "error", message: `instruction ${instruction.id}: invalid answer_masks path: ${(err as Error).message}` });
+        continue;
+      }
+      const abs = resolve(loaded.dir, normalizedRel);
+      const relToBenchmark = relative(loaded.dir, abs);
+      if (relToBenchmark.startsWith("..") || isAbsolute(relToBenchmark)) {
+        issues.push({ level: "error", message: `instruction ${instruction.id}: answer_masks path escapes benchmark dir: ${rel}` });
+        continue;
+      }
+      if (!(await isFile(abs)) && !(await isDir(abs))) {
+        issues.push({ level: "error", message: `instruction ${instruction.id}: answer_masks path not found: ${rel}` });
+      }
+    }
+
+    const declaredAnswerMasks = new Set<string>();
+    for (const rel of instruction.answer_masks) {
+      try {
+        declaredAnswerMasks.add(normalizeBenchmarkRelativePath(rel));
+      } catch {
+        // The invalid path was already reported above.
+      }
+    }
+    const undeclaredAnswerMasks = (await findUndeclaredAnswerMaskCandidates(loaded.dir))
+      .filter((candidate) => !isAnswerMaskDeclared(candidate, declaredAnswerMasks));
+    if (undeclaredAnswerMasks.length > 0) {
+      issues.push({
+        level: "error",
+        message: `instruction ${instruction.id}: answer-like judge files must be declared in answer_masks: ${undeclaredAnswerMasks.join(", ")}`,
+      });
     }
   }
 
@@ -224,27 +266,19 @@ function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scri
       instruction: instruction.id,
       message: "correctness uses isolated respond_command plus trusted judge_command",
     });
-  } else if (isJudgeRunCommand(instruction.runCommand)) {
-    findings.push({
-      level: "pass",
-      code: "correctness.single_stage_judge",
-      instruction: instruction.id,
-      message: "correctness uses judge/run.sh over the generated workspace",
-    });
   } else if (instruction.runCommand) {
     findings.push({
-      level: "warning",
-      code: "isolation.legacy_runCommand",
+      level: "error",
+      code: "isolation.runCommand_unsupported",
       instruction: instruction.id,
-      message:
-        "legacy runCommand runs agent code and judgment together; only use it for answer-free diagnostics",
+      message: "runCommand is unsupported; use respond_command plus judge_command",
     });
   } else {
     findings.push({
-      level: "warning",
-      code: "runCommand.harness_required",
+      level: "error",
+      code: "isolation.respond_judge_required",
       instruction: instruction.id,
-      message: "instruction omits runCommand; harness completion JSON must provide one",
+      message: "instruction must define both respond_command and judge_command",
     });
   }
 
@@ -254,13 +288,6 @@ function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scri
       code: "oracle.command_present",
       instruction: instruction.id,
       message: "reference oracle command is present for seeded or reference-backed grading",
-    });
-  } else if (isJudgeRunCommand(instruction.runCommand)) {
-    findings.push({
-      level: "pass",
-      code: "fixtures.judge_local",
-      instruction: instruction.id,
-      message: "judge fixtures are local to judge/ and consumed by judge/run.sh",
     });
   } else {
     findings.push({
@@ -273,22 +300,12 @@ function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scri
   }
 
   const network = resolveNetworkPolicy(loaded.manifest, instruction);
-  if (network.sandbox || network.mode !== "open") {
-    findings.push({
-      level: "pass",
-      code: "harness.filesystem_sandboxed",
-      instruction: instruction.id,
-      message: `agent harness is containerized by network policy (${network.mode})`,
-    });
-  } else {
-    findings.push({
-      level: "warning",
-      code: "harness.unsandboxed",
-      instruction: instruction.id,
-      message:
-        "agent harness runs on the host with benchmark files discoverable; set network.sandbox or a restricted network mode for filesystem isolation",
-    });
-  }
+  findings.push({
+    level: "pass",
+    code: "harness.filesystem_sandboxed",
+    instruction: instruction.id,
+    message: `real harnesses are containerized by runner policy (network=${network.mode})`,
+  });
 
   if (instruction.expectedOutputs.length > 0) {
     findings.push({
@@ -320,10 +337,6 @@ function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scri
   }
 
   return findings;
-}
-
-function isJudgeRunCommand(cmd?: string): boolean {
-  return /^judge\/run\.sh(?:\s|$)/.test(cmd ?? "");
 }
 
 async function auditPromptAndGuidance(loaded: LoadedManifest): Promise<AuditFinding[]> {
@@ -397,7 +410,7 @@ function explicitGuidanceFiles(root: string): string[] {
 async function checkInstructionScripts(root: string, instruction: Instruction): Promise<ScriptCheck[]> {
   const checks: ScriptCheck[] = [];
   for (const rel of collectInstructionScripts(instruction)) {
-    const abs = join(root, rel);
+    const abs = await resolveReferencedScript(root, instruction, rel);
     const exists = await isFile(abs);
     checks.push({
       rel,
@@ -406,6 +419,16 @@ async function checkInstructionScripts(root: string, instruction: Instruction): 
     });
   }
   return checks;
+}
+
+async function resolveReferencedScript(root: string, instruction: Instruction, rel: string): Promise<string> {
+  const benchmarkPath = join(root, rel);
+  if (await isFile(benchmarkPath)) return benchmarkPath;
+  if (instruction.workspace_template) {
+    const workspacePath = join(root, instruction.workspace_template, rel);
+    if (await isFile(workspacePath)) return workspacePath;
+  }
+  return benchmarkPath;
 }
 
 function collectInstructionScripts(instruction: Instruction): string[] {

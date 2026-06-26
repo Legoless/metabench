@@ -68,7 +68,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   // Memoizes the one-time install so describe()/run() can both trigger it safely.
   private setupPromise: Promise<void> | undefined;
   // Linux harness image holding the `claude` CLI, built/resolved in describe()
-  // for the containerize (airtight container) path; undefined on the host path.
+  // for the containerized harness path; undefined only for trusted/manual host use.
   private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: ClaudeCodeAdapterOptions = {}) {
@@ -273,7 +273,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let finalMessageText: string | undefined;
 
     // Point claude at the isolated config dir holding the installed plugins
-    // (user-scope installs load automatically); absent for the bare host adapter.
+    // (user-scope installs load automatically); absent for bare unaugmented runs.
     // In containerize mode the config dir is mounted into the agent container and
     // auth is forwarded via the launcher's docker env-file (the container has no host login).
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };

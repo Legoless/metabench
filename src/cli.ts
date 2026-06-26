@@ -95,7 +95,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--report-dir <path>", "Output directory for the matrix report (default: <results-dir>/report)")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .option("--rebench-reference", "Deprecated no-op: reference scoring has been removed")
-    .option("--no-docker", "Run benchmark stages on the host instead of in per-benchmark Docker containers")
     .action(async (opts) => {
       const benchmarksRoot = opts.benchmarksDir
         ? resolve(opts.benchmarksDir)
@@ -116,7 +115,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         const adapter = getAdapter(harnesses[0]!, { model: opts.model });
 
         console.error(
-          `[metabench] harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=${opts.docker !== false}`,
+          `[metabench] harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=true`,
         );
         const { summary, resultDir } = await runBenchmark({
           loaded,
@@ -126,7 +125,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           metabenchVersion: VERSION,
           rebenchReference: opts.rebenchReference === true,
           repeat,
-          docker: opts.docker !== false,
         });
 
         console.error(`[metabench] summary written to ${resultDir}/summary.json`);
@@ -151,7 +149,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         for (const harness of selectedHarnesses) {
           const adapter = getAdapter(harness, { model: opts.model });
           console.error(
-            `[metabench] matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} docker=${opts.docker !== false}`,
+            `[metabench] matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} docker=true`,
           );
           try {
             const { summary, resultDir } = await runBenchmark({
@@ -162,8 +160,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               metabenchVersion: VERSION,
               rebenchReference: opts.rebenchReference === true,
               repeat,
-              docker: opts.docker !== false,
-              harnessSandbox: true,
             });
             entries.push(entryForSummary(summary, `${resultDir}/summary.json`));
             logSummary(summary);

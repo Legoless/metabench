@@ -1,9 +1,10 @@
-// The launch seam: a harness CLI runs either as a host subprocess (open network,
-// today's behavior) or inside a network-restricted container attached to the
-// egress gateway (restricted network). Both return the SAME streaming handle, so
-// each adapter's incremental stdout parsing + mid-run budget/timeout kills are
-// unchanged — only the process boundary moves. The arg/env builders are pure and
-// unit-tested without docker.
+// The launch seam: real harness CLIs run inside a container. The open subprocess
+// path remains for trusted/manual callers that do not execute untrusted agent
+// code. Container mode may use the default network for open egress or attach to
+// the egress gateway for restricted network modes.
+// Both return the SAME streaming handle, so each adapter's incremental stdout
+// parsing + mid-run budget/timeout kills are unchanged — only the process
+// boundary moves. The arg/env builders are pure and unit-tested without docker.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -32,16 +33,16 @@ export interface LaunchSpec {
   bin: string;
   args: string[];
   // Non-secret env additions (FORCE_COLOR/NO_COLOR, the config-dir var pointing
-  // at the container path, …). Merged over process.env on the host path; passed
-  // via -e on the container path.
+  // at the container path, …). Passed via -e on the container path and merged
+  // over process.env only for trusted/manual open subprocess callers.
   env: Record<string, string>;
   // Auth/provider env forwarded via a temporary docker --env-file in container
-  // mode, so secret values do not appear in docker client argv. On the host path
-  // the child inherits process.env so this is unused there.
+  // mode, so secret values do not appear in docker client argv. Trusted/manual
+  // open subprocess callers inherit process.env, so this is unused there.
   secretEnv?: Record<string, string>;
   workspaceDir: string;
   network: LaunchNetwork;
-  image?: DockerImageIdentity; // required when restricted
+  image?: DockerImageIdentity; // required when containerized
   configMounts?: ConfigMount[];
   containerName?: string; // injected for deterministic tests
 }
@@ -116,7 +117,7 @@ function writeSecretEnvFile(env: Record<string, string>): { path: string; cleanu
   };
 }
 
-// Pure: the full `docker run` argv for the restricted path. Deterministic given a
+// Pure: the full `docker run` argv for the container path. Deterministic given a
 // container name, so it is asserted in tests without docker present.
 export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile?: string): string[] {
   if (spec.network.mode !== "container") {
@@ -213,7 +214,7 @@ function wrapChild(
   };
 }
 
-// Launch the CLI. Host path = today's spawn; restricted path = `docker run -i`
+// Launch the CLI. Host path = direct spawn; container path = `docker run -i`
 // with the same stdio, plus a container-aware kill (SIGTERM to the docker client
 // does not stop the container — reap it like runInContainer does).
 export function launchHarness(spec: LaunchSpec): LaunchHandle {

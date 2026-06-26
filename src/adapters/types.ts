@@ -16,16 +16,15 @@ export interface AdapterBudgets {
   costUsd?: number;
 }
 
-// How the agent CLI's network is governed for this run. Present (with a docker
-// network + proxy) only when the benchmark requested a restricted mode AND the
-// egress gateway is up; absent or mode "open" => the host-spawn, full-network
-// path. The adapter maps this to a LaunchNetwork.
+// How the agent CLI's network is governed for this run. Real harnesses receive
+// containerize:true even for mode "open"; open controls egress, not host
+// execution. The egress gateway fields are present only for restricted modes.
 export interface AdapterNetwork {
   mode: NetworkMode;
-  // Run the agent CLI in a container (filesystem isolation) — true for any
-  // restricted mode AND for sandbox-only (mode "open" + sandbox). The egress
-  // fields below are present only with the gateway (restricted mode); a
-  // sandbox-only container runs on the default network with no proxy.
+  // Run the agent CLI in a container (filesystem isolation). The orchestrator
+  // sets this for every non-trusted harness. The egress fields below are present
+  // only with the gateway (restricted mode); an open-egress container runs on the
+  // default Docker network with no proxy.
   containerize: boolean;
   dockerNetwork?: string; // the --internal network the agent container attaches to
   proxyUrl?: string;      // HTTP(S)_PROXY value (the egress allowlist)
@@ -52,7 +51,8 @@ export interface AdapterRunInput {
   manifest: BenchmarkManifest;
   instruction: Instruction;
   budgets: AdapterBudgets;
-  // Restricted-network execution context (absent => host-spawn, full network).
+  // Harness execution context. Real harnesses receive this; trusted adapters that
+  // do not launch an agent CLI may ignore it.
   network?: AdapterNetwork;
   env: {
     runId: string;

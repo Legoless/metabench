@@ -18,7 +18,8 @@
       "expectedOutputs": [
         "astropy/modeling/separable.py"
       ],
-      "runCommand": "judge/run.sh {{workspace}}"
+      "respond_command": "python3 judge/respond.py astropy/modeling/separable.py",
+      "judge_command": "judge/run.sh"
     }
   ]
 }
