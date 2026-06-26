@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { FileBrowser, type BrowserFile } from "./FileBrowser";
-import { buildReport, renderViewerHtml, type ReportEntry } from "../viewer";
+import { buildReport, openReportViewerHtml, renderViewerHtml, type ReportEntry } from "../viewer";
 
 type ReportRow = {
   harness: string;
@@ -281,12 +281,7 @@ function SampleReportViewer({ report }: { report: SampleReport }) {
         <button
           type="button"
           className="vb-open"
-          onClick={() => {
-            const blob = new Blob([html], { type: "text/html" });
-            const url = URL.createObjectURL(blob);
-            window.open(url, "_blank");
-            setTimeout(() => URL.revokeObjectURL(url), 10000);
-          }}
+          onClick={() => openReportViewerHtml(html)}
         >
           Open in new tab
         </button>

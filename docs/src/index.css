@@ -475,7 +475,11 @@
 
   /* ---- benchmark output example ---- */
   .ox{display:flex;flex-direction:column;gap:16px}
+  .ox-action{border:1px solid var(--line);border-radius:5px;background:var(--ink-2)}
   .ox-rows{display:flex;flex-direction:column;gap:10px}
+  .ox-rows[role="button"]{cursor:pointer;border-radius:5px}
+  .ox-rows[role="button"]:hover .ox-row{border-color:rgba(205,242,74,.34);background:linear-gradient(100deg,rgba(205,242,74,.055),rgba(16,19,22,.5) 72%)}
+  .ox-rows[role="button"]:focus-visible{outline:2px solid var(--signal);outline-offset:3px}
   .ox-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:14px 18px}
   @media(max-width:560px){.ox-row{grid-template-columns:1fr}}
   .ox-harness{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:.84rem;color:var(--bone);min-width:0;flex-wrap:wrap}

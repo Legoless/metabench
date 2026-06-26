@@ -1,5 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { BENCH_DETAIL, type BenchDetail, type OutputExample, type Vector } from "../benchmarks";
+import { buildReport, openReportViewerHtml, renderViewerHtml, type ReportEntry } from "../viewer";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
 
@@ -63,7 +64,7 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
 
               {detail.outputExample && (
                 <Section label="output example · what a run produces">
-                  <OutputExampleView ex={detail.outputExample} />
+                  <OutputExampleView detail={detail} ex={detail.outputExample} />
                 </Section>
               )}
 
@@ -119,7 +120,15 @@ function Vectors({ vectors }: { vectors: Vector[] }) {
   );
 }
 
-function OutputExampleView({ ex }: { ex: OutputExample }) {
+function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExample }) {
+  const viewerHtml = useMemo(() => renderViewerHtml(buildReport(outputExampleToEntries(detail, ex))), [detail, ex]);
+  const openViewer = () => openReportViewerHtml(viewerHtml);
+  const onOpenKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      openViewer();
+    }
+  };
   const testJson = JSON.stringify(
     {
       passed: ex.testResult.passed,
@@ -137,7 +146,21 @@ function OutputExampleView({ ex }: { ex: OutputExample }) {
 
   return (
     <div className="ox">
-      <div className="ox-rows">
+      <div className="viewer-embed-bar ox-action">
+        <button type="button" className="vb-open" onClick={openViewer}>
+          Open in new tab
+        </button>
+        <span className="vb-note">Same viewer as <code>metabench view-report</code></span>
+      </div>
+
+      <div
+        className="ox-rows"
+        role="button"
+        tabIndex={0}
+        aria-label={`Open ${detail.title} report viewer`}
+        onClick={openViewer}
+        onKeyDown={onOpenKeyDown}
+      >
         {ex.rows.map((row, i) => (
           <div key={i} className="ox-row">
             <div className="ox-harness">
@@ -181,4 +204,62 @@ function OutputExampleView({ ex }: { ex: OutputExample }) {
       </div>
     </div>
   );
+}
+
+function outputExampleToEntries(detail: BenchDetail, ex: OutputExample): ReportEntry[] {
+  const [suite, task] = detail.filesKey.includes("/")
+    ? [detail.filesKey.slice(0, detail.filesKey.indexOf("/")), detail.filesKey.slice(detail.filesKey.indexOf("/") + 1)]
+    : [detail.filesKey, ""];
+  const runId = `docs-${detail.filesKey.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}`;
+  return ex.rows.map((row) => ({
+    suite,
+    task,
+    harness: row.harness,
+    model: row.model ?? row.harness,
+    source: `results/${runId}/${detail.filesKey}/${row.harness}/summary.json`,
+    summary: {
+      schema: "metabench/summary/v1",
+      run_id: runId,
+      benchmark: {
+        suite,
+        task,
+        instruction: "default",
+        manifest_sha: "0".repeat(64),
+        content_sha: "1".repeat(64),
+      },
+      harness: {
+        name: row.harness,
+        version: "example",
+        model: row.model,
+      },
+      host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
+      execution: { docker_enabled: true, isolated: true },
+      repeats: 1,
+      scored_repeats: 1,
+      correctness: {
+        pass_rate: stat(row.completion / 100),
+        completion: stat(row.completion),
+        score: row.score === null || row.score === undefined ? stat(0, 0, 0) : stat(row.score),
+        ...(row.score !== null && row.score !== undefined && ex.testResult.scoreLabel ? { score_label: ex.testResult.scoreLabel } : {}),
+        fixtures_passed: stat(Math.round((ex.testResult.total * row.completion) / 100)),
+        all_passed_count: row.completion >= 100 ? 1 : 0,
+      },
+      run_cost: {
+        wall_clock_seconds: optionalStat(row.wallClockSeconds),
+        tokens_in: optionalStat(row.tokensIn),
+        tokens_out: optionalStat(row.tokensOut),
+        cost_usd: optionalStat(row.costUsd),
+        computed_cost_usd: optionalStat(row.costUsd),
+        exit_reasons: { success: 1 },
+      },
+    },
+  }));
+}
+
+function optionalStat(value: number | undefined) {
+  return value === undefined ? stat(0, 0, 0) : stat(value);
+}
+
+function stat(mean: number, stddev = 0, n = 1) {
+  return { mean, median: mean, stddev, mad: 0, cv: mean !== 0 ? stddev / Math.abs(mean) : 0, min: mean, max: mean, n };
 }
