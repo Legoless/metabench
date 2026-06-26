@@ -43,6 +43,24 @@
 
   ::selection{background:var(--signal);color:#0a0b0d}
 
+  *{
+    scrollbar-width:thin;
+    scrollbar-color:rgba(233,238,245,.22) transparent;
+  }
+  *::-webkit-scrollbar{width:10px;height:10px}
+  *::-webkit-scrollbar-track{background:transparent}
+  *::-webkit-scrollbar-thumb{
+    background:linear-gradient(180deg,rgba(233,238,245,.24),rgba(205,242,74,.20));
+    border:3px solid transparent;
+    border-radius:999px;
+    background-clip:padding-box;
+  }
+  *::-webkit-scrollbar-thumb:hover{
+    background:linear-gradient(180deg,rgba(233,238,245,.34),rgba(205,242,74,.34));
+    background-clip:padding-box;
+  }
+  *::-webkit-scrollbar-corner{background:transparent}
+
   a{color:inherit;text-decoration:none}
 
   .wrap{max-width:var(--maxw);margin:0 auto;padding:0 28px}
