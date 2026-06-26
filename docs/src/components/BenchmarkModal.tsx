@@ -1,6 +1,6 @@
-import { useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { BENCH_DETAIL, type BenchDetail, type OutputExample, type Vector } from "../benchmarks";
-import { buildReport, openReportViewerHtml, renderViewerHtml, type ReportEntry } from "../viewer";
+import { buildReport, renderViewerHtml, type ReportEntry } from "../viewer";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
 
@@ -121,9 +121,11 @@ function Vectors({ vectors }: { vectors: Vector[] }) {
 }
 
 function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExample }) {
+  const [viewerOpen, setViewerOpen] = useState(false);
   const viewerHtml = useMemo(() => renderViewerHtml(buildReport(outputExampleToEntries(detail, ex))), [detail, ex]);
-  const openViewer = () => openReportViewerHtml(viewerHtml);
-  const onOpenKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+  const reportRow = useMemo(() => outputExampleReportRow(detail, ex), [detail, ex]);
+  const openViewer = () => setViewerOpen(true);
+  const onOpenKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       openViewer();
@@ -146,54 +148,60 @@ function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExam
 
   return (
     <div className="ox">
-      <div className="viewer-embed-bar ox-action">
-        <button type="button" className="vb-open" onClick={openViewer}>
-          Open in new tab
-        </button>
-        <span className="vb-note">Same viewer as <code>metabench view-report</code></span>
-      </div>
-
-      <div
-        className="ox-rows"
-        role="button"
-        tabIndex={0}
-        aria-label={`Open ${detail.title} report viewer`}
-        onClick={openViewer}
-        onKeyDown={onOpenKeyDown}
-      >
-        {ex.rows.map((row, i) => (
-          <div key={i} className="ox-row">
-            <div className="ox-harness">
-              <span className="ox-dot" data-h={row.harness} />
-              {row.harness}
-              {row.model && <span className="ox-model">{row.model}</span>}
-            </div>
-            <div className="ox-stats">
-              <span className={"ox-stat " + (row.completion >= 80 ? "ok" : row.completion >= 50 ? "warn" : "bad")}>
-                <span className="ox-k">completion</span>
-                <span className="ox-v">{row.completion}%</span>
-              </span>
-              {row.score !== undefined && row.score !== null && (
-                <span className="ox-stat">
-                  <span className="ox-k">score</span>
-                  <span className="ox-v">{row.score.toFixed(1)}</span>
-                </span>
-              )}
-              {row.costUsd !== undefined && (
-                <span className="ox-stat">
-                  <span className="ox-k">cost</span>
-                  <span className="ox-v">${row.costUsd.toFixed(2)}</span>
-                </span>
-              )}
-              {row.wallClockSeconds !== undefined && (
-                <span className="ox-stat">
-                  <span className="ox-k">wall</span>
-                  <span className="ox-v">{row.wallClockSeconds.toFixed(1)}s</span>
-                </span>
-              )}
-            </div>
-          </div>
-        ))}
+      <div className="report-panel ox-report-panel">
+        <div className="report-title">
+          <span className="rt-k">reports</span>
+          <span className="rt-v">1 available</span>
+        </div>
+        <div className="report-table-wrap">
+          <table className="report-table ox-report-table">
+            <thead>
+              <tr>
+                <th>report</th>
+                <th>harnesses</th>
+                <th>completion</th>
+                <th>score rows</th>
+                <th>cost</th>
+                <th>open</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr
+                className="ox-report-row"
+                role="button"
+                tabIndex={0}
+                aria-label={`Open ${detail.title} report viewer`}
+                onClick={openViewer}
+                onKeyDown={onOpenKeyDown}
+              >
+                <td>
+                  <b>{reportRow.title}</b>
+                  <span>{reportRow.slug}</span>
+                </td>
+                <td>{reportRow.harnesses}</td>
+                <td>
+                  <span className={reportRow.bestCompletion >= 80 ? "ok" : reportRow.bestCompletion >= 50 ? "warn" : "bad"}>
+                    {formatPercent(reportRow.bestCompletion)}
+                  </span>
+                </td>
+                <td>{reportRow.scoreRows}</td>
+                <td>{formatCost(reportRow.totalCost)}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="vb-open ox-open"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openViewer();
+                    }}
+                  >
+                    Open
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <p className="ox-note">{ex.note}</p>
@@ -202,8 +210,61 @@ function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExam
         <div className="ox-file-label">test-result.json</div>
         <CodeBlock text={testJson} />
       </div>
+      <ReportViewerPopup title={detail.title} html={viewerHtml} open={viewerOpen} onClose={() => setViewerOpen(false)} />
     </div>
   );
+}
+
+function ReportViewerPopup({ title, html, open, onClose }: { title: string; html: string; open: boolean; onClose: () => void }) {
+  useEffect(() => {
+    if (!open) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onEsc, true);
+    return () => document.removeEventListener("keydown", onEsc, true);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="report-popup-back"
+      role="presentation"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="report-popup" role="dialog" aria-modal="true" aria-labelledby="outputReportViewerTitle">
+        <div className="bmodal-head report-popup-head">
+          <div>
+            <span className="hslug">metabench report viewer</span>
+            <div className="htitle" id="outputReportViewerTitle">
+              {title}
+            </div>
+          </div>
+          <button className="bmodal-x" type="button" aria-label="Close report viewer" onClick={onClose}>
+            x
+          </button>
+        </div>
+        <iframe srcDoc={html} className="report-popup-frame" title={`${title} report viewer`} />
+      </div>
+    </div>
+  );
+}
+
+function outputExampleReportRow(detail: BenchDetail, ex: OutputExample) {
+  return {
+    title: detail.title,
+    slug: `results/report/${detail.filesKey}/report.json`,
+    harnesses: ex.rows.length,
+    bestCompletion: Math.max(...ex.rows.map((row) => row.completion)),
+    scoreRows: ex.rows.filter((row) => row.score !== null && row.score !== undefined).length,
+    totalCost: ex.rows.reduce((total, row) => total + (row.costUsd ?? 0), 0),
+  };
 }
 
 function outputExampleToEntries(detail: BenchDetail, ex: OutputExample): ReportEntry[] {
@@ -262,4 +323,12 @@ function optionalStat(value: number | undefined) {
 
 function stat(mean: number, stddev = 0, n = 1) {
   return { mean, median: mean, stddev, mad: 0, cv: mean !== 0 ? stddev / Math.abs(mean) : 0, min: mean, max: mean, n };
+}
+
+function formatPercent(value: number) {
+  return `${Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1)}%`;
+}
+
+function formatCost(value: number) {
+  return "$" + value.toFixed(2);
 }

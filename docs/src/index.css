@@ -475,27 +475,17 @@
 
   /* ---- benchmark output example ---- */
   .ox{display:flex;flex-direction:column;gap:16px}
-  .ox-action{border:1px solid var(--line);border-radius:5px;background:var(--ink-2)}
-  .ox-rows{display:flex;flex-direction:column;gap:10px}
-  .ox-rows[role="button"]{cursor:pointer;border-radius:5px}
-  .ox-rows[role="button"]:hover .ox-row{border-color:rgba(205,242,74,.34);background:linear-gradient(100deg,rgba(205,242,74,.055),rgba(16,19,22,.5) 72%)}
-  .ox-rows[role="button"]:focus-visible{outline:2px solid var(--signal);outline-offset:3px}
-  .ox-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:center;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:14px 18px}
-  @media(max-width:560px){.ox-row{grid-template-columns:1fr}}
-  .ox-harness{display:flex;align-items:center;gap:9px;font-family:var(--mono);font-size:.84rem;color:var(--bone);min-width:0;flex-wrap:wrap}
-  .ox-dot{width:9px;height:9px;border-radius:50%;flex:none;background:var(--bone-dim)}
-  .ox-dot[data-h*="codex"]{background:#5bc7ff}
-  .ox-dot[data-h*="claude"]{background:#cdf24a}
-  .ox-dot[data-h*="opencode"]{background:#ffb44c}
-  .ox-dot[data-h="echo"]{background:var(--mute)}
-  .ox-model{font-size:.7rem;color:var(--mute);margin-left:4px}
-  .ox-stats{display:flex;gap:18px;flex-wrap:wrap;align-items:center}
-  .ox-stat{display:flex;flex-direction:column;gap:2px;align-items:flex-end}
-  .ox-stat .ox-k{font-family:var(--mono);font-size:.56rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
-  .ox-stat .ox-v{font-family:var(--mono);font-size:.92rem;color:var(--bone)}
-  .ox-stat.ok .ox-v{color:var(--correct)}
-  .ox-stat.warn .ox-v{color:var(--cost)}
-  .ox-stat.bad .ox-v{color:var(--danger)}
+  .ox-report-panel{background:var(--ink-2)}
+  .ox-report-table{min-width:720px}
+  .ox-report-row{cursor:pointer}
+  .ox-report-row:hover td{background:linear-gradient(100deg,rgba(205,242,74,.055),rgba(16,19,22,.5) 72%)}
+  .ox-report-row:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
+  .ox-open{padding:.45em .78em;font-size:.58rem}
+  .report-popup-back{position:fixed;inset:0;z-index:10040;background:rgba(4,5,6,.78);backdrop-filter:blur(8px);display:flex;align-items:center;justify-content:center;padding:22px}
+  .report-popup{width:min(1180px,100%);height:min(860px,90vh);border:1px solid var(--line);border-radius:6px;background:var(--ink);box-shadow:0 26px 80px rgba(0,0,0,.56);display:flex;flex-direction:column;overflow:hidden}
+  .report-popup-head{flex:none}
+  .report-popup-frame{width:100%;flex:1;border:0;background:var(--ink)}
+  @media(max-width:700px){.report-popup-back{padding:10px}.report-popup{height:94vh}}
   .ox-note{margin:0;color:var(--bone-dim);line-height:1.6;font-size:.88rem}
   .ox-files{border:1px solid var(--line);border-radius:5px;overflow:hidden}
   .ox-file-label{font-family:var(--mono);font-size:.64rem;letter-spacing:.14em;text-transform:uppercase;color:var(--bone-dim);padding:9px 14px;border-bottom:1px solid var(--line);background:var(--ink-3)}
