@@ -1,6 +1,7 @@
-import { useEffect, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
 import { FileBrowser, type BrowserFile } from "./FileBrowser";
+import { buildReport, renderViewerHtml, type ReportEntry } from "../viewer";
 
 type ReportRow = {
   harness: string;
@@ -25,7 +26,7 @@ type SampleReport = {
   rows: ReportRow[];
 };
 
-type ReportView = "charts" | "files" | "json";
+type ReportView = "viewer" | "charts" | "files" | "json";
 
 const SAMPLE_REPORTS: SampleReport[] = [
   {
@@ -167,11 +168,11 @@ function ReportCard({ report, onOpen }: { report: SampleReport; onOpen: () => vo
 }
 
 function ReportModal({ report, onClose }: { report: SampleReport | null; onClose: () => void }) {
-  const [view, setView] = useState<ReportView>("charts");
+  const [view, setView] = useState<ReportView>("viewer");
 
   useEffect(() => {
     if (!report) return;
-    setView("charts");
+    setView("viewer");
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
@@ -212,6 +213,15 @@ function ReportModal({ report, onClose }: { report: SampleReport | null; onClose
           {report && reportJson && (
             <>
               <div className="report-tabs" role="tablist" aria-label="report views">
+                <button
+                  className={view === "viewer" ? "active" : ""}
+                  type="button"
+                  role="tab"
+                  aria-selected={view === "viewer"}
+                  onClick={() => setView("viewer")}
+                >
+                  viewer
+                </button>
                 {(["charts", "files", "json"] as const).map((key) => (
                   <button
                     key={key}
@@ -225,6 +235,10 @@ function ReportModal({ report, onClose }: { report: SampleReport | null; onClose
                   </button>
                 ))}
               </div>
+
+              {view === "viewer" && (
+                <SampleReportViewer report={report} />
+              )}
 
               {view === "charts" && (
                 <>
@@ -254,6 +268,87 @@ function ReportModal({ report, onClose }: { report: SampleReport | null; onClose
       </div>
     </div>
   );
+}
+
+function SampleReportViewer({ report }: { report: SampleReport }) {
+  const entries = useMemo(() => reportToEntries(report), [report]);
+  const reportObj = useMemo(() => buildReport(entries), [entries]);
+  const html = useMemo(() => renderViewerHtml(reportObj), [reportObj]);
+
+  return (
+    <div className="viewer-embed">
+      <div className="viewer-embed-bar">
+        <button
+          type="button"
+          className="vb-open"
+          onClick={() => {
+            const blob = new Blob([html], { type: "text/html" });
+            const url = URL.createObjectURL(blob);
+            window.open(url, "_blank");
+            setTimeout(() => URL.revokeObjectURL(url), 10000);
+          }}
+        >
+          Open in new tab
+        </button>
+        <span className="vb-note">Same viewer as <code>metabench view-report</code></span>
+      </div>
+      <iframe srcDoc={html} className="viewer-iframe" title="Report viewer" />
+    </div>
+  );
+}
+
+function reportToEntries(report: SampleReport): ReportEntry[] {
+  return report.rows.map((row) => {
+    const [suite, task] = row.benchmark.includes("/")
+      ? [row.benchmark.slice(0, row.benchmark.indexOf("/")), row.benchmark.slice(row.benchmark.indexOf("/") + 1)]
+      : [row.benchmark, ""];
+    return {
+      suite,
+      task,
+      harness: row.harness,
+      model: row.model ?? row.harness,
+      source: `results/${report.runId}/${row.benchmark}/${row.harness}/summary.json`,
+      summary: {
+        schema: "metabench/summary/v1",
+        run_id: report.runId,
+        benchmark: {
+          suite,
+          task,
+          instruction: "default",
+          manifest_sha: "0".repeat(64),
+          content_sha: "1".repeat(64),
+        },
+        harness: {
+          name: row.harness,
+          version: "1.0.0",
+          model: row.model,
+        },
+        host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
+        execution: { docker_enabled: true, isolated: true },
+        repeats: 1,
+        scored_repeats: 1,
+        correctness: {
+          pass_rate: stat(row.completion / 100),
+          completion: stat(row.completion),
+          score: row.score === null ? stat(0, 0, 0) : stat(row.score),
+          fixtures_passed: stat(1),
+          all_passed_count: row.completion >= 100 ? 1 : 0,
+        },
+        run_cost: {
+          wall_clock_seconds: row.wallClockSeconds !== undefined ? stat(row.wallClockSeconds) : stat(0, 0, 0),
+          tokens_in: row.tokensIn !== undefined ? stat(row.tokensIn) : stat(0, 0, 0),
+          tokens_out: row.tokensOut !== undefined ? stat(row.tokensOut) : stat(0, 0, 0),
+          cost_usd: stat(row.costUsd),
+          computed_cost_usd: stat(row.costUsd),
+          exit_reasons: { success: 1 },
+        },
+      },
+    };
+  });
+}
+
+function stat(mean: number, stddev = 0, n = 1) {
+  return { mean, median: mean, stddev, mad: 0, cv: mean !== 0 ? stddev / Math.abs(mean) : 0, min: mean, max: mean, n };
 }
 
 function ReportCharts({ reportJson }: { reportJson: ReturnType<typeof toReportJson> }) {
