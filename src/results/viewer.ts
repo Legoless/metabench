@@ -188,6 +188,8 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-dot--completion{fill:var(--correct)}
 .chart-dot--score{fill:var(--score)}
 .chart-dot:hover{r:7;opacity:1}
+.chart-label-pill{fill:rgba(16,19,22,.94);stroke:rgba(233,238,245,.22);stroke-width:1}
+.chart-label-text{fill:var(--bone);font-family:var(--mono);font-size:12px;letter-spacing:.04em;pointer-events:none}
 .chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.66rem}
 .chart-caption b{color:var(--bone-dim);font-weight:500}
 .chart-empty{padding:36px 18px;color:var(--mute);font-family:var(--mono);font-size:.72rem;line-height:1.6}
@@ -393,6 +395,15 @@ const VIEWER_SCRIPT = `'use strict';
     return fmtAxis(value)+' '+(point.score_label||'score');
   }
 
+  function chartHarnessLabel(point){
+    var label=point.harness||'harness';
+    return label.length>24?label.slice(0,21)+'...':label;
+  }
+
+  function chartLabelWidth(label){
+    return Math.max(64,label.length*8.2+24);
+  }
+
   function renderScatterChart(points,yKey,title,yLabel,toneClass,emptyLabel,fixedMaxY){
     var valid=[];
     for(var i=0;i<points.length;i++){
@@ -437,14 +448,28 @@ const VIEWER_SCRIPT = `'use strict';
     svg.push('<text class="chart-axis-title" x="',left+plotW/2,'" y="',h-14,'" text-anchor="middle">cost usd</text>');
     svg.push('<text class="chart-axis-title" transform="translate(16 ',top+plotH/2,') rotate(-90)" text-anchor="middle">',esc(yLabel),'</text>');
 
+    var labels=[];
+    var dots=[];
     for(var k=0;k<valid.length;k++){
       var point=valid[k];
       var metric=point[yKey];
       var px=left+(point.cost_usd/xMax)*plotW;
       var py=top+plotH-(metric/yMax)*plotH;
+      var label=chartHarnessLabel(point);
+      var labelW=chartLabelWidth(label);
+      var labelH=24;
+      var plotRight=left+plotW;
+      var lx=px+11;
+      if(lx+labelW>plotRight)lx=px-labelW-9;
+      lx=clamp(lx,left+2,plotRight-labelW-2);
+      var ly=py-labelH-11;
+      if(ly<top+2)ly=py+12;
+      ly=clamp(ly,top+2,top+plotH-labelH-2);
       var tip=point.suite+'/'+point.task+' | '+point.harness+' \\u00b7 '+point.model+' | '+fmtCost(point.cost_usd)+' | '+metricLabel(yKey,metric,point);
-      svg.push('<circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle>');
+      labels.push('<g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="12"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="16" text-anchor="middle">',esc(label),'</text></g>');
+      dots.push('<circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle>');
     }
+    svg.push(labels.join(''),dots.join(''));
     svg.push('</svg>');
 
     return ['<article class="chart-panel">',head,
