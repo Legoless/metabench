@@ -167,6 +167,24 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .src-stats b{display:block;font-size:.9rem;letter-spacing:0;text-transform:none;color:var(--bone);margin-bottom:4px;white-space:nowrap}
 .meter{height:8px;background:var(--ink);border:1px solid var(--line);border-radius:99px;overflow:hidden}
 .meter i{display:block;height:100%;background:var(--signal)}
+.chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}
+.chart-panel{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);overflow:hidden;min-width:0}
+.chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--line)}
+.chart-head h3{font-family:var(--mono);font-size:.95rem;font-weight:500;color:var(--bone);letter-spacing:0;line-height:1.35}
+.chart-head span{font-family:var(--mono);font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);white-space:nowrap}
+.chart-frame{padding:14px 14px 16px}
+.scatter{display:block;width:100%;height:auto;overflow:visible}
+.chart-grid-line{stroke:rgba(233,238,245,.08);stroke-width:1}
+.chart-axis{stroke:rgba(233,238,245,.28);stroke-width:1.1}
+.chart-tick{fill:var(--mute);font-family:var(--mono);font-size:11px}
+.chart-axis-title{fill:var(--bone-dim);font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.chart-dot{stroke:var(--ink);stroke-width:2;opacity:.95}
+.chart-dot--completion{fill:var(--correct)}
+.chart-dot--score{fill:var(--score)}
+.chart-dot:hover{r:7;opacity:1}
+.chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.66rem}
+.chart-caption b{color:var(--bone-dim);font-weight:500}
+.chart-empty{padding:36px 18px;color:var(--mute);font-family:var(--mono);font-size:.72rem;line-height:1.6}
 .report-panel{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);overflow:hidden}
 .report-title{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--line)}
 .report-title .rt-k{font-family:var(--mono);font-size:.66rem;letter-spacing:.16em;text-transform:uppercase;color:var(--signal)}
@@ -202,7 +220,7 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .drop-zone .hint{color:var(--mute);font-size:.72rem;font-family:var(--mono)}
 .drop-zone button{background:var(--signal);color:var(--ink);border:none;padding:12px 28px;border-radius:5px;font-family:var(--mono);font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;font-weight:600;cursor:pointer;transition:opacity .15s}
 .drop-zone button:hover{opacity:.85}
-@media(max-width:920px){.summary-grid{grid-template-columns:1fr}.readout{grid-template-columns:1fr 1fr}.meta{grid-column:1/-1;border-right:0;border-bottom:1px solid var(--line)}}
+@media(max-width:920px){.summary-grid,.chart-grid{grid-template-columns:1fr}.readout{grid-template-columns:1fr 1fr}.meta{grid-column:1/-1;border-right:0;border-bottom:1px solid var(--line)}}
 @media(max-width:620px){.wrap{padding:0 18px}.readout{grid-template-columns:1fr}.gauge{border-right:0;border-bottom:1px solid var(--line)}.src-stats{grid-template-columns:1fr}}
 `;
 }
@@ -219,8 +237,25 @@ const VIEWER_SCRIPT = `'use strict';
       .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
   }
   function statVal(stat){return stat&&stat.n>0?stat.mean:null;}
-  function fmtNum(v,d){d=d||1;return Number.isFinite(v)?v.toFixed(d):'-';}
+  function fmtNum(v,d){if(typeof d!=='number')d=1;return Number.isFinite(v)?v.toFixed(d):'-';}
+  function fmtAxis(v){
+    if(!Number.isFinite(v))return '-';
+    var a=Math.abs(v);
+    if(a>=100)return v.toFixed(0);
+    if(a>=10)return v.toFixed(1);
+    if(a>=1)return v.toFixed(2);
+    return v.toFixed(3);
+  }
+  function fmtCost(v){return '$'+fmtAxis(v);}
   function clamp(v,min,max){return Math.min(max,Math.max(min,v));}
+  function niceMax(v){
+    if(!Number.isFinite(v)||v<=0)return 1;
+    var exp=Math.floor(Math.log(v)/Math.LN10);
+    var base=Math.pow(10,exp);
+    var n=v/base;
+    var step=n<=1?1:n<=2?2:n<=5?5:10;
+    return step*base;
+  }
   function fmt(stat,digits){
     digits=digits||3;
     if(stat.n===0)return '\\u2014';
@@ -341,6 +376,78 @@ const VIEWER_SCRIPT = `'use strict';
     return warnHtml+'<tr><td class="task">'+esc(task)+'</td>'+cells.join('')+'</tr>';
   }
 
+  function chartTicks(max,count){
+    var out=[];
+    for(var i=0;i<=count;i++)out.push(max*(i/count));
+    return out;
+  }
+
+  function metricLabel(key,value,point){
+    if(key==='completion')return fmtNum(value,1)+'% completion';
+    return fmtAxis(value)+' '+(point.score_label||'score');
+  }
+
+  function renderScatterChart(points,yKey,title,yLabel,toneClass,emptyLabel,fixedMaxY){
+    var valid=[];
+    for(var i=0;i<points.length;i++){
+      var p=points[i];
+      var y=p[yKey];
+      if(Number.isFinite(p.cost_usd)&&Number.isFinite(y))valid.push(p);
+    }
+    var head='<div class="chart-head"><h3>'+esc(title)+'</h3><span>'+valid.length+' point(s)</span></div>';
+    if(valid.length===0){
+      return '<article class="chart-panel">'+head+'<div class="chart-empty">'+esc(emptyLabel)+'</div></article>';
+    }
+
+    var maxCost=0;
+    var maxMetric=0;
+    for(var j=0;j<valid.length;j++){
+      maxCost=Math.max(maxCost,valid[j].cost_usd);
+      maxMetric=Math.max(maxMetric,valid[j][yKey]);
+    }
+    var xMax=niceMax(maxCost);
+    var yMax=fixedMaxY?Math.max(fixedMaxY,niceMax(maxMetric)):niceMax(maxMetric);
+    var w=720,h=340,left=64,right=22,top=28,bottom=58;
+    var plotW=w-left-right;
+    var plotH=h-top-bottom;
+    var xTicks=chartTicks(xMax,4);
+    var yTicks=chartTicks(yMax,4);
+    var svg=['<svg class="scatter" viewBox="0 0 ',w,' ',h,'" role="img" aria-label="',esc(title),'">'];
+
+    for(var xt=0;xt<xTicks.length;xt++){
+      var xv=xTicks[xt];
+      var x=left+(xv/xMax)*plotW;
+      svg.push('<line class="chart-grid-line" x1="',x.toFixed(1),'" y1="',top,'" x2="',x.toFixed(1),'" y2="',top+plotH,'"></line>');
+      svg.push('<text class="chart-tick" x="',x.toFixed(1),'" y="',h-bottom+22,'" text-anchor="middle">',esc(fmtCost(xv)),'</text>');
+    }
+    for(var yt=0;yt<yTicks.length;yt++){
+      var yv=yTicks[yt];
+      var y=top+plotH-(yv/yMax)*plotH;
+      svg.push('<line class="chart-grid-line" x1="',left,'" y1="',y.toFixed(1),'" x2="',left+plotW,'" y2="',y.toFixed(1),'"></line>');
+      svg.push('<text class="chart-tick" x="',left-10,'" y="',y.toFixed(1),'" text-anchor="end" dominant-baseline="middle">',esc(fmtAxis(yv)),'</text>');
+    }
+    svg.push('<line class="chart-axis" x1="',left,'" y1="',top+plotH,'" x2="',left+plotW,'" y2="',top+plotH,'"></line>');
+    svg.push('<line class="chart-axis" x1="',left,'" y1="',top,'" x2="',left,'" y2="',top+plotH,'"></line>');
+    svg.push('<text class="chart-axis-title" x="',left+plotW/2,'" y="',h-14,'" text-anchor="middle">cost usd</text>');
+    svg.push('<text class="chart-axis-title" transform="translate(16 ',top+plotH/2,') rotate(-90)" text-anchor="middle">',esc(yLabel),'</text>');
+
+    for(var k=0;k<valid.length;k++){
+      var point=valid[k];
+      var metric=point[yKey];
+      var px=left+(point.cost_usd/xMax)*plotW;
+      var py=top+plotH-(metric/yMax)*plotH;
+      var tip=point.suite+'/'+point.task+' | '+point.harness+' \\u00b7 '+point.model+' | '+fmtCost(point.cost_usd)+' | '+metricLabel(yKey,metric,point);
+      svg.push('<circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle>');
+    }
+    svg.push('</svg>');
+
+    return ['<article class="chart-panel">',head,
+      '<div class="chart-frame">',svg.join(''),
+        '<div class="chart-caption"><span>x axis <b>cost</b></span><span>y axis <b>',esc(yLabel),'</b></span></div>',
+      '</div>',
+    '</article>'].join('');
+  }
+
   function renderChartRow(p,hasScore){
     var tone=p.completion>=100?'ok':p.completion>0?'warn':'bad';
     var scoreCell='';
@@ -410,12 +517,20 @@ const VIEWER_SCRIPT = `'use strict';
         '</div>'+
       '</section>';
 
+      html+='<section>'+
+        '<div class="sec-head"><div><span class="kicker">charts</span><h2>Cost tradeoffs</h2></div><div class="sec-no">03</div></div>'+
+        '<div class="chart-grid">'+
+          renderScatterChart(charts.cost_vs_completion,'completion','Cost vs completion','completion %','chart-dot--completion','No completion rows in this report.',100)+
+          renderScatterChart(charts.cost_vs_score,'score','Cost vs score','score','chart-dot--score','No score-bearing rows in this report.')+
+        '</div>'+
+      '</section>';
+
       var chartRows=[];
       for(var c=0;c<charts.cost_vs_completion.length;c++){
         chartRows.push(renderChartRow(charts.cost_vs_completion[c],hasScore));
       }
       html+='<section>'+
-        '<div class="sec-head"><div><span class="kicker">charts</span><h2>Cost versus completion</h2></div><div class="sec-no">03</div></div>'+
+        '<div class="sec-head"><div><span class="kicker">chart data</span><h2>Cost rows</h2></div><div class="sec-no">04</div></div>'+
         '<div class="report-panel">'+
           '<div class="report-title"><span class="rt-k">chart data</span><span class="rt-v">'+charts.cost_vs_completion.length+' point(s)</span></div>'+
           '<div class="report-table-wrap">'+

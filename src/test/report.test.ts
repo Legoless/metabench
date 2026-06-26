@@ -230,6 +230,10 @@ test("renderViewerHtml returns a static viewer that loads report.json client-sid
   assert.ok(html.includes("fetch("), "viewer script must use fetch to load JSON");
   assert.ok(html.includes('id="report-body"'), "viewer must have a report-body container");
   assert.ok(html.includes('id="empty-state"'), "viewer must have an empty-state drop zone");
+  assert.ok(html.includes("chart-grid"), "viewer must render visual chart panels");
+  assert.ok(html.includes("renderScatterChart"), "viewer script must render SVG scatter charts");
+  assert.ok(html.includes("Cost vs completion"), "viewer must include the cost vs completion chart");
+  assert.ok(html.includes("Cost vs score"), "viewer must include the cost vs score chart");
   assert.ok(html.includes('type="file"'), "viewer must have a file picker");
   assert.ok(html.includes('multiple'), "file picker must support multiple files");
   assert.ok(html.includes('drop-zone'), "viewer must have a drag-drop zone");
