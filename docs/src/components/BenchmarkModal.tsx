@@ -162,7 +162,6 @@ function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExam
                 <th>completion</th>
                 <th>score rows</th>
                 <th>cost</th>
-                <th>open</th>
               </tr>
             </thead>
             <tbody>
@@ -186,18 +185,6 @@ function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExam
                 </td>
                 <td>{reportRow.scoreRows}</td>
                 <td>{formatCost(reportRow.totalCost)}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="vb-open ox-open"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openViewer();
-                    }}
-                  >
-                    Open
-                  </button>
-                </td>
               </tr>
             </tbody>
           </table>
