@@ -153,7 +153,7 @@
   /* ---------------- section frame ---------------- */
   section{position:relative;padding:96px 0;border-top:1px solid var(--line)}
   .sec-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:54px;flex-wrap:wrap}
-  .sec-head h2{font-family:var(--serif);font-weight:400;font-size:clamp(2rem,4.4vw,3.4rem);line-height:1.02;letter-spacing:-.015em;max-width:18ch}
+  .sec-head h2{font-family:var(--serif);font-weight:400;font-size:clamp(2rem,4.4vw,3.4rem);line-height:1.02;letter-spacing:-.015em;max-width:min(100%,26ch)}
   .sec-head h2 em{font-style:italic;color:var(--signal)}
   .sec-no{font-family:var(--serif);font-style:italic;font-size:clamp(2.4rem,5vw,4rem);color:var(--line-2);line-height:.8}
 
@@ -305,9 +305,9 @@
   .gotcha .panel{border:1px solid rgba(255,122,89,.3);border-left:3px solid var(--danger);border-radius:4px;background:linear-gradient(90deg,rgba(255,122,89,.06),transparent 60%);padding:34px 34px}
   .gotcha .panel .lbl{font-family:var(--mono);font-size:.7rem;letter-spacing:.2em;text-transform:uppercase;color:var(--danger);display:flex;align-items:center;gap:.6em}
   .gotcha .panel .lbl::before{content:"⚠";font-size:1.1em}
-  .gotcha .panel h3{font-family:var(--serif);font-weight:400;font-size:clamp(1.6rem,3.2vw,2.4rem);margin:14px 0 12px;letter-spacing:-.01em;max-width:24ch}
+  .gotcha .panel h3{font-family:var(--serif);font-weight:400;font-size:clamp(1.6rem,3.2vw,2.4rem);margin:14px 0 12px;letter-spacing:-.01em;max-width:min(100%,34ch)}
   .gotcha .panel h3 em{font-style:italic;color:var(--danger)}
-  .gotcha .panel p{color:var(--bone-dim);font-weight:300;max-width:70ch;font-size:1.04rem}
+  .gotcha .panel p{color:var(--bone-dim);font-weight:300;max-width:min(100%,86ch);font-size:1.04rem}
   .gotcha .panel p b{color:var(--bone);font-weight:500}
 
   /* adapters */
