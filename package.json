@@ -2,6 +2,7 @@
   "name": "metabench",
   "version": "0.1.0",
   "description": "Benchmark framework for AI agent harnesses and models",
+  "license": "MIT",
   "type": "module",
   "bin": {
     "metabench": "./bin/metabench.js"
