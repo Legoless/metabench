@@ -449,21 +449,21 @@
     -webkit-mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.8) 38%,transparent 100%);
     mask-image:linear-gradient(180deg,#000 0%,rgba(0,0,0,.8) 38%,transparent 100%);
   }
-  .foot{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(170px,220px);align-items:end;gap:clamp(40px,8vw,96px)}
+  .foot{position:relative;display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:end;gap:clamp(40px,8vw,96px)}
   .footer-copy{position:relative;padding-top:22px}
   .footer-copy::before{content:"";position:absolute;top:0;left:0;width:clamp(96px,18vw,240px);height:1px;background:linear-gradient(90deg,var(--signal),transparent)}
   .footer-note{display:block;margin-bottom:18px;font-family:var(--mono);font-size:.72rem;line-height:1;letter-spacing:.08em;color:var(--signal-deep)}
-  .footer-cta{font-family:var(--serif);font-size:clamp(1.7rem,3.2vw,2.5rem);line-height:1.05;letter-spacing:0;color:var(--bone);max-width:640px}
-  .footer-cta span{display:block}
+  .footer-cta{font-family:var(--serif);font-size:clamp(1.65rem,2.55vw,2.2rem);line-height:1.08;letter-spacing:0;color:var(--bone);max-width:820px}
+  .footer-line{display:block}
   .footer-cta em{font-style:italic;color:var(--signal);white-space:nowrap}
-  .footer-finally{font-size:1em;line-height:1.1;color:var(--bone-dim);margin-bottom:.14em}
-  .footer-links{display:flex;align-items:center;gap:18px;flex-wrap:wrap;justify-content:flex-end;align-self:end;padding-bottom:.42rem;font-family:var(--mono);font-size:.74rem;line-height:1.4;color:var(--mute);text-align:right}
+  .footer-finally{color:var(--bone-dim)}
+  .footer-links{display:flex;align-items:center;gap:18px;flex-wrap:nowrap;justify-content:flex-end;align-self:end;padding-bottom:.42rem;font-family:var(--mono);font-size:.74rem;line-height:1.4;color:var(--mute);text-align:right;white-space:nowrap}
   .footer-link{color:var(--bone-dim);border-bottom:1px solid var(--line-2);transition:color .2s,border-color .2s}
   .footer-link:hover{color:var(--signal);border-color:rgba(205,242,74,.46)}
   @media(max-width:720px){
     footer{padding:58px 0 42px}
     .foot{grid-template-columns:1fr;align-items:start;gap:34px}
-    .footer-cta{font-size:clamp(1.65rem,8vw,2.45rem);max-width:100%}
+    .footer-cta{font-size:clamp(1.55rem,7vw,2.2rem);max-width:100%}
     .footer-links{justify-content:flex-start;text-align:left;padding-bottom:0}
   }
 
