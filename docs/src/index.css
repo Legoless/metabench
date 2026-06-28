@@ -444,10 +444,14 @@
   .foot{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;flex-wrap:wrap}
   .foot .big{font-family:var(--serif);font-size:clamp(2.4rem,7vw,5rem);line-height:.9;letter-spacing:-.02em}
   .foot .big em{font-style:italic;color:var(--signal)}
-  .foot .meta{font-family:var(--mono);font-size:.74rem;color:var(--mute);text-align:right;line-height:1.9}
-  .footer-github{display:inline-flex;align-items:center;gap:.5em;color:var(--bone-dim);transition:color .2s}
+  .foot .meta{display:flex;align-items:center;gap:18px;flex-wrap:wrap;justify-content:flex-end;font-family:var(--mono);font-size:.74rem;color:var(--mute);text-align:right;line-height:1.4}
+  .footer-github{color:var(--bone-dim);border-bottom:1px solid var(--line-2);transition:color .2s,border-color .2s}
   .footer-github:hover{color:var(--signal)}
-  .footer-github svg{width:1em;height:1em;flex:none}
+  .footer-note{color:var(--signal-deep);white-space:nowrap}
+  @media(max-width:720px){
+    .foot{align-items:flex-start}
+    .foot .meta{justify-content:flex-start;text-align:left}
+  }
 
   .reveal{opacity:0;transform:translateY(18px);transition:opacity .6s ease,transform .6s ease}
   .reveal.in{opacity:1;transform:none}
