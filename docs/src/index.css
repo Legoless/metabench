@@ -442,7 +442,7 @@
   /* footer */
   footer{padding:60px 0 50px;border-top:1px solid var(--line)}
   .foot{display:flex;justify-content:space-between;align-items:flex-end;gap:30px;flex-wrap:wrap}
-  .foot .big{font-family:var(--serif);font-size:clamp(2.4rem,7vw,5rem);line-height:.9;letter-spacing:-.02em}
+  .foot .big{font-family:var(--serif);font-size:clamp(2.4rem,6vw,4.8rem);line-height:.98;letter-spacing:-.02em;max-width:12ch}
   .foot .big em{font-style:italic;color:var(--signal)}
   .foot .meta{display:flex;align-items:center;gap:18px;flex-wrap:wrap;justify-content:flex-end;font-family:var(--mono);font-size:.74rem;color:var(--mute);text-align:right;line-height:1.4}
   .footer-github{color:var(--bone-dim);border-bottom:1px solid var(--line-2);transition:color .2s,border-color .2s}
