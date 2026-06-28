@@ -21,8 +21,8 @@ export function HarnessExamples() {
 
         <div className="hintro reveal">
           <p>
-            Copy your working Codex, Claude Code, or opencode setup into a named Metabench harness, then run it
-            against the same benchmark matrix as every other agent.
+            Save your Codex, Claude Code, or opencode setup as a Metabench harness. Then run it on your own
+            benchmarks, so you can compare each setup on the same tasks.
           </p>
           <div className="hquick" aria-label="local harness creation commands">
             <code>./bin/metabench.js harness --create --from-local</code>
