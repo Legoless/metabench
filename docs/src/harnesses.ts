@@ -34,13 +34,13 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     key: "omx-codex",
     name: "omx-codex",
     desc:
-      "A Codex harness profile as a real bundle: harness.json plus a .claude resource pack with config and AGENTS.md instructions.",
+      "A Codex harness profile as a real bundle: harness.json plus a .codex home with config, AGENTS.md, and an oh-my-codex skill.",
     tags: [{ label: "codex", kind: "lang" }, { label: "GPT 5.5 - HIGH" }],
     slug: "harness bundle / omx-codex",
-    title: "OMX Codex bundle with portable config files",
-    chips: [["lang", "codex"], ["", "CODEX_HOME"], ["", "global instructions"]],
+    title: "OMX Codex harness with a portable CODEX_HOME",
+    chips: [["lang", "codex"], ["", "CODEX_HOME"], ["", "oh-my-codex"]],
     summary:
-      "Use this shape when a Codex benchmark run needs a named, repeatable profile. The bundle is the unit of configuration: harness.json declares the adapter and points its resources field at the included .claude directory and instruction files that Metabench injects into the harness prompt.",
+      "Use this shape when a Codex benchmark run needs a named, repeatable profile. The bundle is the unit of configuration: harness.json declares the Codex adapter, points resources.homeDir at .codex, and installs the bundled oh-my-codex skill into the isolated CODEX_HOME that Metabench mounts into Docker.",
     commands:
       "# sample bundle root\n~/.metabench/harnesses/omx-codex/\n\n# once the bundle exists under METABENCH_HOME, run it by name\n./bin/metabench.js harness --show omx-codex\n./bin/metabench.js run --harness omx-codex --benchmark examples/sha256-node",
     bundleRoot: "docs/examples/harnesses/omx-codex",
@@ -48,9 +48,10 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     facts: [
       ["profile root", "~/.metabench/harnesses/omx-codex"],
       ["manifest", "harness.json declares type, model, resources, and Codex config"],
-      ["resources", ".claude contains config.toml and AGENTS.md"],
-      ["runtime config", "resources.homeDir points to .claude for the temporary CODEX_HOME"],
-      ["instructions", "resources.instructions loads .claude/AGENTS.md"],
+      ["resources", ".codex contains config.toml, AGENTS.md, and skills/oh-my-codex"],
+      ["runtime config", "resources.homeDir points to .codex for the temporary CODEX_HOME"],
+      ["docker install", "codex.extensions.skills installs oh-my-codex before the container run"],
+      ["instructions", "resources.instructions loads .codex/AGENTS.md"],
     ],
     source: "docs/examples/harnesses/omx-codex · src/adapters/user-harness.ts",
   },

@@ -4,17 +4,23 @@
   "type": "codex",
   "model": "gpt-5.5",
   "resources": {
-    "homeDir": ".claude",
+    "homeDir": ".codex",
     "instructions": {
-      "agentsMd": ".claude/AGENTS.md"
+      "agentsMd": ".codex/AGENTS.md"
     },
     "files": [
-      ".claude/AGENTS.md",
-      ".claude/config.toml"
+      ".codex/AGENTS.md",
+      ".codex/config.toml",
+      ".codex/skills/oh-my-codex/SKILL.md"
     ]
   },
   "codex": {
     "extensions": {
+      "skills": [
+        {
+          "source": ".codex/skills/oh-my-codex"
+        }
+      ],
       "config": {
         "model_reasoning_effort": "high"
       }

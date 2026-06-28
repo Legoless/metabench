@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -381,6 +381,44 @@ test("user harness profile: resources field can define home and instruction file
     assert.equal(adapter.opts.homeTemplateDir, resourceDir);
     assert.match(adapter.opts.instructions ?? "", /Use resource agents/);
     assert.ok(defaultAllowFor("codex-resources", {}).includes("chatgpt.com"));
+  } finally {
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("omx-codex sample harness is a Codex bundle with oh-my-codex installed", async () => {
+  const profileDir = join(process.cwd(), "docs", "examples", "harnesses", "omx-codex");
+  const manifest = JSON.parse(await readFile(join(profileDir, "harness.json"), "utf8"));
+
+  assert.equal(manifest.type, "codex");
+  assert.equal(manifest.resources?.homeDir, ".codex");
+  assert.equal(manifest.resources?.instructions?.agentsMd, ".codex/AGENTS.md");
+  assert.ok(manifest.resources?.files?.includes(".codex/skills/oh-my-codex/SKILL.md"));
+  assert.equal(manifest.codex?.extensions?.skills?.[0]?.source, ".codex/skills/oh-my-codex");
+  assert.match(
+    await readFile(join(profileDir, ".codex", "skills", "oh-my-codex", "SKILL.md"), "utf8"),
+    /name: oh-my-codex/,
+  );
+  await assert.rejects(readFile(join(profileDir, ".claude", "AGENTS.md"), "utf8"), /ENOENT/);
+
+  const root = await mkdtemp(join(tmpdir(), "metabench-omx-codex-sample-"));
+  const priorHome = process.env.METABENCH_HOME;
+  const metabenchHome = join(root, "home");
+  const installedProfileDir = join(metabenchHome, "harnesses", "omx-codex");
+  await mkdir(join(metabenchHome, "harnesses"), { recursive: true });
+  await cp(profileDir, installedProfileDir, { recursive: true });
+  try {
+    process.env.METABENCH_HOME = metabenchHome;
+    const adapter = getAdapter("omx-codex") as unknown as {
+      opts: { homeTemplateDir?: string; extensions?: { skills?: { source: string }[] } };
+    };
+    assert.equal(adapter.opts.homeTemplateDir, join(installedProfileDir, ".codex"));
+    assert.equal(
+      adapter.opts.extensions?.skills?.[0]?.source,
+      join(installedProfileDir, ".codex", "skills", "oh-my-codex"),
+    );
   } finally {
     if (priorHome === undefined) delete process.env.METABENCH_HOME;
     else process.env.METABENCH_HOME = priorHome;

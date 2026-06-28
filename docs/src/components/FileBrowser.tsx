@@ -28,11 +28,14 @@ function roleFor(p: string, isDir: boolean): string | undefined {
       tests: "legacy judge",
       reference: "legacy answer",
       home: "runtime home",
+      ".codex": "CODEX_HOME",
       ".claude": "resources",
+      ".omx": "OMX state",
       agents: "agents",
       commands: "commands",
       prompts: "prompts",
       skills: "skills",
+      "oh-my-codex": "skill",
     }[p];
   }
   return {
@@ -67,7 +70,7 @@ function buildRows(files: BrowserFile[]): Row[] {
       path: f.path,
       viewable: canPreview(f),
       held: f.held,
-      role: roleFor(f.path, false),
+      role: roleFor(segs[segs.length - 1], false),
     });
   }
   return rows;
