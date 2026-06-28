@@ -99,6 +99,23 @@
   @keyframes dash{to{stroke-dashoffset:-260}}
 
   .hero-inner{position:relative;z-index:2}
+  .hero-topline{display:flex;align-items:center;justify-content:space-between;gap:18px;flex-wrap:wrap}
+  .github-badge{
+    display:inline-flex;align-items:center;gap:9px;flex:none;
+    min-height:36px;padding:7px 10px;border:1px solid var(--line-2);border-radius:4px;
+    color:var(--bone-dim);background:rgba(16,19,22,.58);
+    font-family:var(--mono);font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;
+    transition:border-color .22s,color .22s,background .22s,transform .22s;
+  }
+  .github-badge:hover{border-color:rgba(205,242,74,.46);color:var(--signal);background:rgba(205,242,74,.06);transform:translateY(-1px)}
+  .github-badge>svg{width:18px;height:18px;flex:none}
+  .github-badge__stars{display:inline-flex;align-items:center;gap:5px;color:var(--bone);padding-left:9px;border-left:1px solid var(--line)}
+  .github-badge__stars svg{width:13px;height:13px;color:var(--signal);flex:none}
+  @media(max-width:560px){
+    .hero-topline{align-items:flex-start}
+    .github-badge{width:100%;justify-content:space-between}
+    .github-badge__label{margin-right:auto}
+  }
   .hero h1{
     font-family:var(--serif);
     font-weight:400;
