@@ -7,11 +7,11 @@ import {
   createUserHarnessProfile,
   detectLocalHarnessSources,
   listUserHarnessesSync,
-  metabenchHome,
   readJsonConfigOption,
+  userHarnessesDirs,
   type UserHarnessType,
 } from "./adapters/user-harness.js";
-import { discoverBenchmarks, findBenchmarksRoot, resolveBenchmark } from "./benchmarks/discovery.js";
+import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "./benchmarks/discovery.js";
 import { refreshFixtures } from "./benchmarks/refresh-fixtures.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import {
@@ -96,9 +96,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .option("--rebench-reference", "Deprecated no-op: reference scoring has been removed")
     .action(async (opts) => {
-      const benchmarksRoot = opts.benchmarksDir
-        ? resolve(opts.benchmarksDir)
-        : await findBenchmarksRoot(process.cwd());
+      const benchmarkRoots = opts.benchmarksDir
+        ? [resolve(opts.benchmarksDir)]
+        : await findBenchmarkRoots(process.cwd());
       const resultsRoot = resolve(opts.resultsDir);
       const repeat = Math.max(1, opts.repeat ?? 3);
       const harnesses = optionValues(opts.harness);
@@ -111,7 +111,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           process.exitCode = 1;
           return;
         }
-        const loaded = await resolveBenchmark(benchmarksRoot, benchmarkSlugs[0]!);
+        const loaded = await resolveBenchmark(benchmarkRoots, benchmarkSlugs[0]!);
         const adapter = getAdapter(harnesses[0]!, { model: opts.model });
 
         console.error(
@@ -137,7 +137,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const selectedBenchmarks =
         benchmarkSlugs.length > 0
           ? benchmarkSlugs
-          : (await discoverBenchmarks(benchmarksRoot)).map((b) => `${b.suite}/${b.task}`);
+          : (await discoverBenchmarks(benchmarkRoots)).map((b) => `${b.suite}/${b.task}`);
       const entries: ReportEntry[] = [];
       const failures: { harness: string; benchmark: string; error: string }[] = [];
 
@@ -145,7 +145,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         `[metabench] matrix: ${selectedHarnesses.length} harness(es) × ${selectedBenchmarks.length} benchmark(s), repeat=${repeat}`,
       );
       for (const benchmark of selectedBenchmarks) {
-        const loaded = await resolveBenchmark(benchmarksRoot, benchmark);
+        const loaded = await resolveBenchmark(benchmarkRoots, benchmark);
         for (const harness of selectedHarnesses) {
           const adapter = getAdapter(harness, { model: opts.model });
           console.error(
@@ -228,7 +228,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .action(async (opts) => {
       const benchmarksRoot = opts.benchmarksDir
         ? resolve(opts.benchmarksDir)
-        : await findBenchmarksRoot(process.cwd());
+        : (await findBenchmarkRoots(process.cwd()))[0]!;
       const result = await refreshFixtures({
         benchmarksRoot,
         suite: opts.suite,
@@ -239,7 +239,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   program
     .command("harness")
-    .description("Manage user-defined harness profiles in ~/.metabench/harnesses")
+    .description("Manage user-defined harness profiles in ./.metabench/harnesses and ~/.metabench/harnesses")
     .option("--create [name]", "Create a user harness profile")
     .option("--type <type>", "Base harness type: claude-code, codex, or opencode")
     .option("--from-local [path]", "Copy a local .claude/.codex/opencode config folder into the profile")
@@ -261,7 +261,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       if (opts.list) {
         const profiles = listUserHarnessesSync();
         if (profiles.length === 0) {
-          console.log(`No user harness profiles found in ${metabenchHome()}/harnesses`);
+          console.log(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`);
           return;
         }
         for (const p of profiles) {
@@ -360,10 +360,10 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--deep", "Run task-quality audit checks in addition to basic validation")
     .option("--audit-out <path>", "Write a structured deep audit JSON report")
     .action(async (slug, opts) => {
-      const benchmarksRoot = opts.benchmarksDir
-        ? resolve(opts.benchmarksDir)
-        : await findBenchmarksRoot(process.cwd());
-      const benchmarks = await discoverBenchmarks(benchmarksRoot);
+      const benchmarkRoots = opts.benchmarksDir
+        ? [resolve(opts.benchmarksDir)]
+        : await findBenchmarkRoots(process.cwd());
+      const benchmarks = await discoverBenchmarks(benchmarkRoots);
       const targets = slug
         ? benchmarks.filter((b) => `${b.suite}/${b.task}` === slug)
         : benchmarks;
@@ -407,10 +407,10 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .description("List available benchmarks and adapters")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .action(async (opts) => {
-      const benchmarksRoot = opts.benchmarksDir
-        ? resolve(opts.benchmarksDir)
-        : await findBenchmarksRoot(process.cwd());
-      const benchmarks = await discoverBenchmarks(benchmarksRoot);
+      const benchmarkRoots = opts.benchmarksDir
+        ? [resolve(opts.benchmarksDir)]
+        : await findBenchmarkRoots(process.cwd());
+      const benchmarks = await discoverBenchmarks(benchmarkRoots);
       console.log("Benchmarks:");
       for (const b of benchmarks) {
         console.log(`  ${b.suite}/${b.task}`);

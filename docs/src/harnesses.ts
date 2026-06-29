@@ -66,11 +66,11 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     summary:
       "Use this shape when a Codex benchmark run needs a named, repeatable profile. The bundle is the unit of configuration: harness.json declares the Codex adapter, points resources.homeDir at .codex, and installs the bundled oh-my-codex skill into the isolated CODEX_HOME that Metabench mounts into Docker.",
     commands:
-      "# sample bundle root\n~/.metabench/harnesses/omx-codex/\n\n# once the bundle exists under METABENCH_HOME, run it by name\nmetabench harness --show omx-codex\nmetabench run --harness omx-codex --benchmark examples/sha256-node",
+      "# sample bundle root\n./.metabench/harnesses/omx-codex/\n\n# once the bundle exists, run it by name\nmetabench harness --show omx-codex\nmetabench run --harness omx-codex --benchmark examples/sha256-node",
     bundleRoot: "docs/examples/harnesses/omx-codex",
     files: bundleFiles["omx-codex"] ?? [],
     facts: [
-      ["profile root", "~/.metabench/harnesses/omx-codex"],
+      ["profile root", "./.metabench/harnesses/omx-codex"],
       ["manifest", "harness.json declares type, model, resources, and Codex config"],
       ["resources", ".codex contains config.toml, AGENTS.md, and skills/oh-my-codex"],
       ["runtime config", "resources.homeDir points to .codex for the temporary CODEX_HOME"],
@@ -115,11 +115,11 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     summary:
       "Use this shape when Claude Code should run with a controlled profile instead of whichever local ~/.claude happens to be active. The stored bundle carries the harness manifest and points its resources field at a .claude directory containing runtime settings and custom CLAUDE.md.",
     commands:
-      "# sample bundle root\n~/.metabench/harnesses/omc-claude-code/\n\n# once the bundle exists under METABENCH_HOME, run it by name\nmetabench harness --show omc-claude-code\nmetabench run --harness omc-claude-code --benchmark mining/randomx",
+      "# sample bundle root\n./.metabench/harnesses/omc-claude-code/\n\n# once the bundle exists, run it by name\nmetabench harness --show omc-claude-code\nmetabench run --harness omc-claude-code --benchmark mining/randomx",
     bundleRoot: "docs/examples/harnesses/omc-claude-code",
     files: bundleFiles["omc-claude-code"] ?? [],
     facts: [
-      ["profile root", "~/.metabench/harnesses/omc-claude-code"],
+      ["profile root", "./.metabench/harnesses/omc-claude-code"],
       ["manifest", "harness.json declares type, model, resources, and Claude options"],
       ["resources", ".claude contains settings.json and CLAUDE.md"],
       ["runtime config", "resources.homeDir points to .claude for the temporary CLAUDE_CONFIG_DIR"],

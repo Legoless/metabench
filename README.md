@@ -7,8 +7,9 @@ run records three user-facing metrics:
 - **Score** — optional deterministic scalar, only for benchmarks that define one.
 - **Cost** — wall-clock seconds, tokens, and USD.
 
-Benchmarks are pluggable folders under `benchmarks/`. Their scripts are invoked
-through a shell contract, so the core runner has no language coupling.
+Benchmarks are pluggable folders under `./.metabench/benchmarks/`,
+`~/.metabench/benchmarks/`, or the built-in `benchmarks/` tree. Their scripts are
+invoked through a shell contract, so the core runner has no language coupling.
 
 ## Install
 
@@ -20,16 +21,16 @@ npm run build
 ## Commands
 
 ```sh
-./bin/metabench.js list
-./bin/metabench.js validate
-./bin/metabench.js validate coingen/cn1
-./bin/metabench.js run --harness codex --benchmark examples/sha256-node
-./bin/metabench.js run --harness claude-code --benchmark coingen/cn1 \
+metabench list
+metabench validate
+metabench validate coingen/cn1
+metabench run --harness codex --benchmark examples/sha256-node
+metabench run --harness claude-code --benchmark coingen/cn1 \
   --model sonnet --repeat 3
-./bin/metabench.js run --all --harness codex \
+metabench run --all --harness codex \
   --repeat 1 --report-dir results/report
-./bin/metabench.js report results/
-./bin/metabench.js harness --create codex-local --type codex --from-local ~/.codex
+metabench report results/
+metabench harness --create codex-local --type codex --from-local ~/.codex
 ```
 
 ## Adapters
@@ -40,9 +41,11 @@ npm run build
 - `codex` — invokes `codex exec` from an isolated `CODEX_HOME`.
 - `opencode` — invokes `opencode run` from an isolated config/data home.
 
-User-defined harness profiles live under `~/.metabench/harnesses/<name>/` (or
-`$METABENCH_HOME/harnesses/<name>/`). Profiles can carry a copied harness home,
-default model, skills, plugins, marketplaces, config, and instruction files.
+User-defined harness profiles live under `./.metabench/harnesses/<name>/` for
+project-local config, and `~/.metabench/harnesses/<name>/` for global config.
+Project-local profiles are resolved before home profiles; `$METABENCH_HOME`
+overrides both. Profiles can carry a copied harness home, default model, skills,
+plugins, marketplaces, config, and instruction files.
 
 ## Pipeline
 
@@ -174,7 +177,10 @@ completion, optional score, the agent's completion claim, and artifacts.
 
 ## Adding A Benchmark
 
-Drop a folder under `benchmarks/<suite>/<task>/` containing:
+Drop a project-local folder under `./.metabench/benchmarks/<suite>/<task>/`.
+The built-in repo tree still uses `benchmarks/<suite>/<task>/`, and home-level
+reusable benchmarks can live under `~/.metabench/benchmarks/<suite>/<task>/`.
+Each benchmark folder contains:
 
 - `benchmark.json` — manifest declaring instructions, expected outputs,
   `respond_command`, and `judge_command`. Docker is required; add a `docker`
@@ -194,7 +200,7 @@ Drop a folder under `benchmarks/<suite>/<task>/` containing:
 - `judge/` fixtures — any files needed by the trusted judge.
 - `Dockerfile` — per-benchmark image used for grading.
 
-Run `./bin/metabench.js validate <suite>/<task>` to sanity-check.
+Run `metabench validate <suite>/<task>` to sanity-check.
 
 ## Layout
 

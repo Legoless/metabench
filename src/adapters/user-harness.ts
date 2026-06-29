@@ -1,10 +1,11 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
 import type { CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
+import { expandHome, metabenchHomes, userHome } from "../util/metabench-paths.js";
 
 export const USER_HARNESS_SCHEMA = "metabench/harness/v1" as const;
 
@@ -115,11 +116,15 @@ export interface CreateUserHarnessOptions {
 }
 
 export function metabenchHome(env: NodeJS.ProcessEnv = process.env): string {
-  return resolve(expandHome(env.METABENCH_HOME?.trim() || join(homedir(), ".metabench")));
+  return metabenchHomes(env)[0]!;
 }
 
 export function userHarnessesDir(env: NodeJS.ProcessEnv = process.env): string {
   return join(metabenchHome(env), "harnesses");
+}
+
+export function userHarnessesDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  return metabenchHomes(env).map((home) => join(home, "harnesses"));
 }
 
 export function userHarnessProfileDir(name: string, env: NodeJS.ProcessEnv = process.env): string {
@@ -127,7 +132,7 @@ export function userHarnessProfileDir(name: string, env: NodeJS.ProcessEnv = pro
 }
 
 export function detectLocalHarnessSources(env: NodeJS.ProcessEnv = process.env): DetectedLocalHarnessSource[] {
-  const home = env.HOME ? resolve(env.HOME) : homedir();
+  const home = userHome(env);
   return [
     { type: "claude-code" as const, path: join(home, ".claude"), defaultName: "claude-code-local" },
     { type: "codex" as const, path: join(home, ".codex"), defaultName: "codex-local" },
@@ -136,11 +141,19 @@ export function detectLocalHarnessSources(env: NodeJS.ProcessEnv = process.env):
 }
 
 export function listUserHarnessesSync(env: NodeJS.ProcessEnv = process.env): LoadedUserHarness[] {
-  const root = userHarnessesDir(env);
-  if (!existsSync(root)) return [];
-  return readdirSync(root)
-    .map((name) => loadUserHarnessSync(name, env))
-    .filter((h): h is LoadedUserHarness => h !== undefined)
+  const seen = new Set<string>();
+  const profiles: LoadedUserHarness[] = [];
+  for (const root of userHarnessesDirs(env)) {
+    if (!existsSync(root)) continue;
+    for (const name of readdirSync(root)) {
+      if (seen.has(name)) continue;
+      const profile = loadUserHarnessFromProfileDir(name, join(root, name));
+      if (!profile) continue;
+      seen.add(name);
+      profiles.push(profile);
+    }
+  }
+  return profiles
     .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name));
 }
 
@@ -148,7 +161,14 @@ export function loadUserHarnessSync(
   name: string,
   env: NodeJS.ProcessEnv = process.env,
 ): LoadedUserHarness | undefined {
-  const profileDir = userHarnessProfileDir(name, env);
+  for (const root of userHarnessesDirs(env)) {
+    const loaded = loadUserHarnessFromProfileDir(name, join(root, name));
+    if (loaded) return loaded;
+  }
+  return undefined;
+}
+
+function loadUserHarnessFromProfileDir(name: string, profileDir: string): LoadedUserHarness | undefined {
   const manifestPath = join(profileDir, "harness.json");
   if (!existsSync(manifestPath)) return undefined;
   const manifest = parseManifest(readFileSync(manifestPath, "utf8"), manifestPath);
@@ -421,8 +441,8 @@ function resolveCreateType(opts: CreateUserHarnessOptions): UserHarnessType {
 }
 
 function resolveLocalSource(type: UserHarnessType, fromLocal: string | true, env: NodeJS.ProcessEnv): string {
-  if (fromLocal !== true) return resolve(expandHome(fromLocal));
-  const home = env.HOME ? resolve(env.HOME) : homedir();
+  if (fromLocal !== true) return resolve(expandHome(fromLocal, env));
+  const home = userHome(env);
   if (type === "claude-code") return join(home, ".claude");
   if (type === "codex") return join(home, ".codex");
   return join(home, ".config", "opencode");
@@ -495,12 +515,6 @@ function stringifyConfigValues(config: Record<string, unknown>): Record<string, 
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(config)) out[k] = typeof v === "string" ? v : JSON.stringify(v);
   return out;
-}
-
-function expandHome(path: string): string {
-  if (path === "~") return homedir();
-  if (path.startsWith("~/")) return join(homedir(), path.slice(2));
-  return path;
 }
 
 function looksPathLike(source: string): boolean {

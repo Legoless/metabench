@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { loadManifest, type LoadedManifest } from "./manifest.js";
+import { metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 
 export interface DiscoveredBenchmark {
   suite: string;
@@ -26,7 +27,49 @@ export async function findBenchmarksRoot(start: string): Promise<string> {
   }
 }
 
-export async function discoverBenchmarks(root: string): Promise<DiscoveredBenchmark[]> {
+export async function findBenchmarkRoots(
+  start: string,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<string[]> {
+  const configured = env.METABENCH_HOME?.trim();
+  if (configured) {
+    const root = join(metabenchHomes(env, start)[0]!, "benchmarks");
+    if (await isDirectory(root)) return [root];
+    throw new Error(`No "benchmarks" directory found in ${root}`);
+  }
+
+  const homes = metabenchHomes(env, start);
+  const roots: string[] = [];
+  const projectRoot = homes[0] ? join(homes[0], "benchmarks") : undefined;
+  if (projectRoot && (await isDirectory(projectRoot))) roots.push(projectRoot);
+
+  const legacyRoot = await findBenchmarksRoot(start).catch(() => undefined);
+  if (legacyRoot) roots.push(legacyRoot);
+
+  const homeRoot = homes[1] ? join(homes[1], "benchmarks") : undefined;
+  if (homeRoot && (await isDirectory(homeRoot))) roots.push(homeRoot);
+
+  const unique = uniquePaths(roots);
+  if (unique.length > 0) return unique;
+  throw new Error(`No "benchmarks" or ".metabench/benchmarks" directory found above ${start}`);
+}
+
+export async function discoverBenchmarks(root: string | string[]): Promise<DiscoveredBenchmark[]> {
+  const roots = Array.isArray(root) ? root : [root];
+  const out: DiscoveredBenchmark[] = [];
+  const seen = new Set<string>();
+  for (const oneRoot of roots) {
+    for (const benchmark of await discoverBenchmarksInRoot(oneRoot)) {
+      const slug = `${benchmark.suite}/${benchmark.task}`;
+      if (seen.has(slug)) continue;
+      seen.add(slug);
+      out.push(benchmark);
+    }
+  }
+  return out;
+}
+
+async function discoverBenchmarksInRoot(root: string): Promise<DiscoveredBenchmark[]> {
   const out: DiscoveredBenchmark[] = [];
   const suites = await safeReaddir(root);
   for (const suite of suites) {
@@ -54,12 +97,24 @@ export async function discoverBenchmarks(root: string): Promise<DiscoveredBenchm
   return out;
 }
 
-export async function resolveBenchmark(root: string, slug: string): Promise<LoadedManifest> {
+export async function resolveBenchmark(root: string | string[], slug: string): Promise<LoadedManifest> {
   const [suite, task] = slug.split("/");
   if (!suite || !task) {
     throw new Error(`Benchmark must be specified as "<suite>/<task>", got "${slug}"`);
   }
-  const manifestPath = join(root, suite, task, "benchmark.json");
+  const roots = Array.isArray(root) ? root : [root];
+  for (const oneRoot of roots) {
+    const manifestPath = join(oneRoot, suite, task, "benchmark.json");
+    if (!(await isFile(manifestPath))) continue;
+    const loaded = await loadManifest(manifestPath);
+    if (loaded.manifest.suite !== suite || loaded.manifest.task !== task) {
+      throw new Error(
+        `Manifest suite/task mismatch: directory says ${suite}/${task}, manifest says ${loaded.manifest.suite}/${loaded.manifest.task}`,
+      );
+    }
+    return loaded;
+  }
+  const manifestPath = join(roots[0] ?? ".", suite, task, "benchmark.json");
   const loaded = await loadManifest(manifestPath);
   if (loaded.manifest.suite !== suite || loaded.manifest.task !== task) {
     throw new Error(
@@ -67,6 +122,22 @@ export async function resolveBenchmark(root: string, slug: string): Promise<Load
     );
   }
   return loaded;
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
 }
 
 async function safeReaddir(dir: string): Promise<string[]> {

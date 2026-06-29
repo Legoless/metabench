@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { cp, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { harnessImageKey } from "../adapters/harness-images.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
 import {
+  USER_HARNESS_SCHEMA,
   createUserHarnessProfile,
   listUserHarnessesSync,
   loadUserHarnessSync,
@@ -105,6 +106,53 @@ test("user harness profile: creates opencode from local config in the adapter ho
     assert.equal(await readFile(join(profile.profileDir, "home", "opencode.json"), "utf8"), '{"model":"openai/gpt-5"}\n');
     assert.equal(listUserHarnessesSync(env).map((p) => p.manifest.name).join(","), "oc-local");
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profiles merge project-local before home", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-merge-"));
+  const project = join(root, "project");
+  const home = join(root, "home");
+  const priorCwd = process.cwd();
+  const priorHome = process.env.HOME;
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+
+  const writeHarness = async (base: string, name: string, model: string): Promise<void> => {
+    const profileDir = join(base, ".metabench", "harnesses", name);
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(
+      join(profileDir, "harness.json"),
+      JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex", model }, null, 2) + "\n",
+      "utf8",
+    );
+  };
+
+  await mkdir(project, { recursive: true });
+  await writeHarness(project, "shared", "project-model");
+  await writeHarness(home, "shared", "home-model");
+  await writeHarness(home, "home-only", "home-only-model");
+
+  try {
+    process.chdir(project);
+    process.env.HOME = home;
+    delete process.env.METABENCH_HOME;
+
+    assert.equal(loadUserHarnessSync("shared")?.manifest.model, "project-model");
+    assert.equal(loadUserHarnessSync("home-only")?.manifest.model, "home-only-model");
+    assert.deepEqual(listUserHarnessesSync().map((p) => `${p.manifest.name}:${p.manifest.model}`), [
+      "home-only:home-only-model",
+      "shared:project-model",
+    ]);
+
+    const created = await createUserHarnessProfile({ name: "project-new", type: "codex" });
+    assert.equal(created.profileDir, resolve(process.cwd(), ".metabench", "harnesses", "project-new"));
+  } finally {
+    process.chdir(priorCwd);
+    if (priorHome === undefined) delete process.env.HOME;
+    else process.env.HOME = priorHome;
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
     await rm(root, { recursive: true, force: true });
   }
 });
