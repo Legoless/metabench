@@ -179,8 +179,8 @@
   .sec-no{font-family:var(--serif);font-style:italic;font-size:clamp(2.4rem,5vw,4rem);color:var(--line-2);line-height:.8}
 
   /* principle band */
-  .principle{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--ink-2)}
-  .principle .wrap{padding-top:78px;padding-bottom:78px}
+  .principle{padding:72px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--ink-2)}
+  .principle .wrap{padding-top:0;padding-bottom:0}
   .principle p{font-family:var(--serif);font-size:clamp(1.9rem,4.2vw,3.35rem);line-height:1.14;letter-spacing:-.01em;max-width:24ch;color:var(--bone)}
   .principle p em{font-style:italic;color:var(--signal)}
   .principle .tag{
@@ -200,8 +200,11 @@
     border-radius:4px;
     background:var(--ink);
     padding:13px 16px;
+    display:grid;
+    gap:8px;
   }
   .principle-install code{
+    display:block;
     font-family:var(--mono);
     font-size:.92rem;
     color:var(--bone);
