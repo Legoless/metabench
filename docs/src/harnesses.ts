@@ -29,25 +29,57 @@ export interface HarnessExample {
   source: string;
 }
 
+const stockCodexManifest = {
+  schema: "metabench/harness/v1",
+  name: "codex",
+  type: "codex",
+  model: "gpt-5.5",
+  codex: {
+    extensions: {
+      config: {
+        model_reasoning_effort: "high",
+      },
+    },
+    extraArgs: ["--skip-git-repo-check"],
+  },
+};
+
+const stockClaudeManifest = {
+  schema: "metabench/harness/v1",
+  name: "claude-code",
+  type: "claude-code",
+  model: "claude-opus-4-8",
+  claude: {
+    extraArgs: ["--dangerously-skip-permissions"],
+  },
+};
+
+function manifestFiles(manifest: Record<string, unknown>): HarnessFile[] {
+  return [{ path: "harness.json", content: `${JSON.stringify(manifest, null, 2)}\n` }];
+}
+
 export const HARNESS_EXAMPLES: HarnessExample[] = [
   {
     key: "codex",
     name: "codex",
     desc:
-      "The stock Codex CLI harness: no bundled CODEX_HOME, no bundled skills, and no custom AGENTS.md.",
-    tags: [{ label: "codex", kind: "lang" }, { label: "stock" }],
+      "The stock Codex CLI harness: harness.json pins GPT 5.5/high effort, with no bundled CODEX_HOME, skills, or custom AGENTS.md.",
+    tags: [{ label: "codex", kind: "lang" }, { label: "GPT 5.5 - HIGH" }],
     slug: "built-in harness / codex",
     title: "Stock Codex harness",
-    chips: [["lang", "codex"], ["", "stock"], ["", "CODEX_HOME"]],
+    chips: [["lang", "codex"], ["", "gpt-5.5"], ["", "high effort"], ["", "CODEX_HOME"]],
     summary:
-      "Use this built-in harness when you want the baseline Codex CLI behavior. Metabench creates an isolated CODEX_HOME for the run, seeds auth from explicit environment credentials, and does not add bundled skills, plugins, or instruction files.",
+      "Use this built-in harness when you want the baseline Codex CLI behavior with a declared model and reasoning effort. Metabench creates an isolated CODEX_HOME for the run, seeds auth from explicit environment credentials, and does not add bundled skills, plugins, or instruction files.",
     commands:
       "# built in; no profile bundle to install\nmetabench run --harness codex --benchmark examples/sha256-node",
-    bundleRoot: "built-in adapter (no user bundle)",
-    files: [],
+    bundleRoot: "built-in default",
+    files: manifestFiles(stockCodexManifest),
     facts: [
       ["harness name", "codex"],
       ["type", "built-in Codex adapter"],
+      ["model", "gpt-5.5"],
+      ["effort", "high via codex.extensions.config.model_reasoning_effort"],
+      ["manifest", "harness.json declares type, model, and Codex config"],
       ["runtime config", "Metabench creates an isolated CODEX_HOME for each run"],
       ["bundled resources", "none: no bundled skills, plugins, config.toml, or AGENTS.md"],
       ["auth", "explicit Codex auth from environment is copied into the isolated runtime home"],
@@ -83,20 +115,23 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     key: "claude-code",
     name: "claude-code",
     desc:
-      "The stock Claude Code harness: no bundled CLAUDE_CONFIG_DIR, no bundled plugins, and no custom CLAUDE.md.",
-    tags: [{ label: "claude-code", kind: "lang" }, { label: "stock" }],
+      "The stock Claude Code harness: harness.json pins Claude Opus 4.8/default effort, with no bundled CLAUDE_CONFIG_DIR, plugins, or custom CLAUDE.md.",
+    tags: [{ label: "claude-code", kind: "lang" }, { label: "CLAUDE OPUS 4.8 - DEFAULT" }],
     slug: "built-in harness / claude-code",
     title: "Stock Claude Code harness",
-    chips: [["lang", "claude-code"], ["", "stock"], ["", "CLAUDE_CONFIG_DIR"]],
+    chips: [["lang", "claude-code"], ["", "claude-opus-4-8"], ["", "default effort"], ["", "CLAUDE_CONFIG_DIR"]],
     summary:
-      "Use this built-in harness when you want the baseline Claude Code behavior. In Docker runs, Metabench prepares an isolated Claude config directory from explicit auth and does not add bundled plugins, skills, settings, or instruction files.",
+      "Use this built-in harness when you want the baseline Claude Code behavior with a declared model and default effort. In Docker runs, Metabench prepares an isolated Claude config directory from explicit auth and does not add bundled plugins, skills, settings, or instruction files.",
     commands:
       "# built in; no profile bundle to install\nmetabench run --harness claude-code --benchmark examples/sha256-node",
-    bundleRoot: "built-in adapter (no user bundle)",
-    files: [],
+    bundleRoot: "built-in default",
+    files: manifestFiles(stockClaudeManifest),
     facts: [
       ["harness name", "claude-code"],
       ["type", "built-in Claude Code adapter"],
+      ["model", "claude-opus-4-8"],
+      ["effort", "default Claude Code effort"],
+      ["manifest", "harness.json declares type, model, and Claude options"],
       ["runtime config", "Metabench prepares an isolated CLAUDE_CONFIG_DIR for containerized runs"],
       ["bundled resources", "none: no bundled plugins, skills, settings.json, or CLAUDE.md"],
       ["auth", "explicit Claude auth from environment is used for the isolated runtime config"],
