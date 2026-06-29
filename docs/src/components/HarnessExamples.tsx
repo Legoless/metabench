@@ -122,11 +122,13 @@ function HarnessModal({ openKey, onClose }: { openKey: string | null; onClose: (
                 <CodeBlock text={detail.commands} />
               </Section>
 
-              <Section label={`bundle files · ${detail.bundleRoot}`}>
-                <FileBrowser files={detail.files} />
-              </Section>
+              {detail.files.length > 0 && (
+                <Section label={`bundle files · ${detail.bundleRoot}`}>
+                  <FileBrowser files={detail.files} />
+                </Section>
+              )}
 
-              <Section label="bundle contract · from current CLI behavior">
+              <Section label="harness contract · from current CLI behavior">
                 <Facts facts={detail.facts} />
               </Section>
 

@@ -31,6 +31,30 @@ export interface HarnessExample {
 
 export const HARNESS_EXAMPLES: HarnessExample[] = [
   {
+    key: "codex",
+    name: "codex",
+    desc:
+      "The stock Codex CLI harness: no bundled CODEX_HOME, no bundled skills, and no custom AGENTS.md.",
+    tags: [{ label: "codex", kind: "lang" }, { label: "stock" }],
+    slug: "built-in harness / codex",
+    title: "Stock Codex harness",
+    chips: [["lang", "codex"], ["", "stock"], ["", "CODEX_HOME"]],
+    summary:
+      "Use this built-in harness when you want the baseline Codex CLI behavior. Metabench creates an isolated CODEX_HOME for the run, seeds auth from explicit environment credentials, and does not add bundled skills, plugins, or instruction files.",
+    commands:
+      "# built in; no profile bundle to install\n./bin/metabench.js run --harness codex --benchmark examples/sha256-node",
+    bundleRoot: "built-in adapter (no user bundle)",
+    files: [],
+    facts: [
+      ["harness name", "codex"],
+      ["type", "built-in Codex adapter"],
+      ["runtime config", "Metabench creates an isolated CODEX_HOME for each run"],
+      ["bundled resources", "none: no bundled skills, plugins, config.toml, or AGENTS.md"],
+      ["auth", "explicit Codex auth from environment is copied into the isolated runtime home"],
+    ],
+    source: "src/adapters/registry.ts · src/adapters/codex.ts",
+  },
+  {
     key: "omx-codex",
     name: "omx-codex",
     desc:
@@ -54,6 +78,30 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["instructions", "resources.instructions loads .codex/AGENTS.md"],
     ],
     source: "docs/examples/harnesses/omx-codex · src/adapters/user-harness.ts",
+  },
+  {
+    key: "claude-code",
+    name: "claude-code",
+    desc:
+      "The stock Claude Code harness: no bundled CLAUDE_CONFIG_DIR, no bundled plugins, and no custom CLAUDE.md.",
+    tags: [{ label: "claude-code", kind: "lang" }, { label: "stock" }],
+    slug: "built-in harness / claude-code",
+    title: "Stock Claude Code harness",
+    chips: [["lang", "claude-code"], ["", "stock"], ["", "CLAUDE_CONFIG_DIR"]],
+    summary:
+      "Use this built-in harness when you want the baseline Claude Code behavior. In Docker runs, Metabench prepares an isolated Claude config directory from explicit auth and does not add bundled plugins, skills, settings, or instruction files.",
+    commands:
+      "# built in; no profile bundle to install\n./bin/metabench.js run --harness claude-code --benchmark examples/sha256-node",
+    bundleRoot: "built-in adapter (no user bundle)",
+    files: [],
+    facts: [
+      ["harness name", "claude-code"],
+      ["type", "built-in Claude Code adapter"],
+      ["runtime config", "Metabench prepares an isolated CLAUDE_CONFIG_DIR for containerized runs"],
+      ["bundled resources", "none: no bundled plugins, skills, settings.json, or CLAUDE.md"],
+      ["auth", "explicit Claude auth from environment is used for the isolated runtime config"],
+    ],
+    source: "src/adapters/registry.ts · src/adapters/claude-code.ts",
   },
   {
     key: "omc-claude-code",
