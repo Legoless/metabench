@@ -54,7 +54,7 @@ test("CLI loads METABENCH_ENV_FILE without printing loaded variable names", asyn
   assert.equal(res.stderr, "");
 });
 
-test("top-level help omits redundant list and view-report commands", async () => {
+test("top-level help omits redundant and internal commands", async () => {
   const res = await runCli(["--help"], { ...process.env });
 
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
@@ -62,6 +62,7 @@ test("top-level help omits redundant list and view-report commands", async () =>
   assert.match(res.stdout, /^\s+benchmark\b/m);
   assert.match(res.stdout, /^\s+harness\b/m);
   assert.doesNotMatch(res.stdout, /^\s+view-report\b/m);
+  assert.doesNotMatch(res.stdout, /^\s+refresh-fixtures\b/m);
   assert.doesNotMatch(res.stdout, /^\s+list\b/m);
 });
 

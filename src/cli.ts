@@ -11,7 +11,6 @@ import {
   type UserHarnessType,
 } from "./adapters/user-harness.js";
 import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "./benchmarks/discovery.js";
-import { refreshFixtures } from "./benchmarks/refresh-fixtures.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import {
   buildReport,
@@ -227,24 +226,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       await writeReport(outDir, report, markdown, { html: viewer });
       console.error(`[metabench] wrote ${outDir}/report.json, ${outDir}/report.md, ${outDir}/report.html`);
       console.log(markdown);
-    });
-
-  program
-    .command("refresh-fixtures")
-    .description("Re-copy parity fixtures from a local CoinGen checkout")
-    .requiredOption("--coingen <path>", "Path to local CoinGen repo")
-    .option("--suite <name>", "Suite to refresh", "coingen")
-    .option("--benchmarks-dir <path>", "Benchmarks root directory")
-    .action(async (opts) => {
-      const benchmarksRoot = opts.benchmarksDir
-        ? resolve(opts.benchmarksDir)
-        : (await findBenchmarkRoots(process.cwd()))[0]!;
-      const result = await refreshFixtures({
-        benchmarksRoot,
-        suite: opts.suite,
-        coingenPath: resolve(opts.coingen),
-      });
-      console.error(`[metabench] copied parity fixtures into ${result.suiteFile}`);
     });
 
   const harnessCommand = program
