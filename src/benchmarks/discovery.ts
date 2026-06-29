@@ -1,5 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadManifest, type LoadedManifest } from "./manifest.js";
 import { metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 
@@ -31,11 +32,16 @@ export async function findBenchmarkRoots(
   start: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string[]> {
+  const bundledRoot = await bundledBenchmarksRoot();
   const configured = env.METABENCH_HOME?.trim();
   if (configured) {
     const root = join(metabenchHomes(env, start)[0]!, "benchmarks");
-    if (await isDirectory(root)) return [root];
-    throw new Error(`No "benchmarks" directory found in ${root}`);
+    const roots: string[] = [];
+    if (await isDirectory(root)) roots.push(root);
+    if (bundledRoot) roots.push(bundledRoot);
+    const unique = uniquePaths(roots);
+    if (unique.length > 0) return unique;
+    throw new Error(`No "benchmarks" directory found in ${root} or bundled with metabench`);
   }
 
   const homes = metabenchHomes(env, start);
@@ -48,10 +54,17 @@ export async function findBenchmarkRoots(
 
   const homeRoot = homes[1] ? join(homes[1], "benchmarks") : undefined;
   if (homeRoot && (await isDirectory(homeRoot))) roots.push(homeRoot);
+  if (bundledRoot) roots.push(bundledRoot);
 
   const unique = uniquePaths(roots);
   if (unique.length > 0) return unique;
-  throw new Error(`No "benchmarks" or ".metabench/benchmarks" directory found above ${start}`);
+  throw new Error(`No "benchmarks" or ".metabench/benchmarks" directory found above ${start} or bundled with metabench`);
+}
+
+async function bundledBenchmarksRoot(): Promise<string | undefined> {
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const root = resolve(moduleDir, "..", "..", "benchmarks");
+  return (await isDirectory(root)) ? root : undefined;
 }
 
 export async function discoverBenchmarks(root: string | string[]): Promise<DiscoveredBenchmark[]> {

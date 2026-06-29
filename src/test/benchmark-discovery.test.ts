@@ -2,9 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "../benchmarks/discovery.js";
 import { main } from "../cli.js";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const bundledBenchmarks = join(repoRoot, "benchmarks");
 
 async function writeBenchmark(root: string, suite: string, task: string, prompt: string): Promise<void> {
   const dir = join(root, suite, task);
@@ -51,10 +55,13 @@ test("benchmark discovery merges project-local before home", async () => {
 
   try {
     const roots = await findBenchmarkRoots(project, { HOME: home });
-    assert.deepEqual(roots, [projectBenchmarks, homeBenchmarks]);
+    assert.deepEqual(roots, [projectBenchmarks, homeBenchmarks, bundledBenchmarks]);
 
     const discovered = await discoverBenchmarks(roots);
-    assert.deepEqual(discovered.map((b) => `${b.suite}/${b.task}`).sort(), ["home/only", "shared/task"]);
+    const discoveredSlugs = discovered.map((b) => `${b.suite}/${b.task}`);
+    assert.ok(discoveredSlugs.includes("home/only"));
+    assert.ok(discoveredSlugs.includes("shared/task"));
+    assert.ok(discoveredSlugs.includes("examples/sha256-node"));
 
     assert.equal((await resolveBenchmark(roots, "shared/task")).prompt, "project prompt\n");
     assert.equal((await resolveBenchmark(roots, "home/only")).prompt, "home-only prompt\n");
@@ -81,12 +88,44 @@ test("CLI benchmark list command lists discovered benchmarks", async () => {
   try {
     await main(["node", "metabench", "benchmark", "list"]);
     const sorted = captured.slice().sort();
-    assert.deepEqual(sorted, ["alpha/one", "alpha/two", "beta/three"]);
+    assert.ok(sorted.includes("alpha/one"));
+    assert.ok(sorted.includes("alpha/two"));
+    assert.ok(sorted.includes("beta/three"));
+    assert.ok(sorted.includes("examples/sha256-node"));
   } finally {
     console.log = priorLog;
     process.chdir(priorCwd);
     if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
     else process.env.METABENCH_HOME = priorMetabenchHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI benchmark list falls back to bundled benchmarks outside a benchmarks tree", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cli-outside-"));
+  const home = join(root, "home");
+  await mkdir(home, { recursive: true });
+
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorHome = process.env.HOME;
+  const priorCwd = process.cwd();
+  const priorLog = console.log;
+  const captured: string[] = [];
+  delete process.env.METABENCH_HOME;
+  process.env.HOME = home;
+  process.chdir(root);
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await main(["node", "metabench", "benchmark", "list"]);
+    assert.ok(captured.includes("examples/sha256-node"));
+    assert.ok(captured.includes("coingen/cn1"));
+  } finally {
+    console.log = priorLog;
+    process.chdir(priorCwd);
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    if (priorHome === undefined) delete process.env.HOME;
+    else process.env.HOME = priorHome;
     await rm(root, { recursive: true, force: true });
   }
 });
