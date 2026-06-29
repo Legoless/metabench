@@ -42,7 +42,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     summary:
       "Use this built-in harness when you want the baseline Codex CLI behavior. Metabench creates an isolated CODEX_HOME for the run, seeds auth from explicit environment credentials, and does not add bundled skills, plugins, or instruction files.",
     commands:
-      "# built in; no profile bundle to install\n./bin/metabench.js run --harness codex --benchmark examples/sha256-node",
+      "# built in; no profile bundle to install\nmetabench run --harness codex --benchmark examples/sha256-node",
     bundleRoot: "built-in adapter (no user bundle)",
     files: [],
     facts: [
@@ -66,7 +66,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     summary:
       "Use this shape when a Codex benchmark run needs a named, repeatable profile. The bundle is the unit of configuration: harness.json declares the Codex adapter, points resources.homeDir at .codex, and installs the bundled oh-my-codex skill into the isolated CODEX_HOME that Metabench mounts into Docker.",
     commands:
-      "# sample bundle root\n~/.metabench/harnesses/omx-codex/\n\n# once the bundle exists under METABENCH_HOME, run it by name\n./bin/metabench.js harness --show omx-codex\n./bin/metabench.js run --harness omx-codex --benchmark examples/sha256-node",
+      "# sample bundle root\n~/.metabench/harnesses/omx-codex/\n\n# once the bundle exists under METABENCH_HOME, run it by name\nmetabench harness --show omx-codex\nmetabench run --harness omx-codex --benchmark examples/sha256-node",
     bundleRoot: "docs/examples/harnesses/omx-codex",
     files: bundleFiles["omx-codex"] ?? [],
     facts: [
@@ -91,7 +91,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     summary:
       "Use this built-in harness when you want the baseline Claude Code behavior. In Docker runs, Metabench prepares an isolated Claude config directory from explicit auth and does not add bundled plugins, skills, settings, or instruction files.",
     commands:
-      "# built in; no profile bundle to install\n./bin/metabench.js run --harness claude-code --benchmark examples/sha256-node",
+      "# built in; no profile bundle to install\nmetabench run --harness claude-code --benchmark examples/sha256-node",
     bundleRoot: "built-in adapter (no user bundle)",
     files: [],
     facts: [
@@ -115,7 +115,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     summary:
       "Use this shape when Claude Code should run with a controlled profile instead of whichever local ~/.claude happens to be active. The stored bundle carries the harness manifest and points its resources field at a .claude directory containing runtime settings and custom CLAUDE.md.",
     commands:
-      "# sample bundle root\n~/.metabench/harnesses/omc-claude-code/\n\n# once the bundle exists under METABENCH_HOME, run it by name\n./bin/metabench.js harness --show omc-claude-code\n./bin/metabench.js run --harness omc-claude-code --benchmark mining/randomx",
+      "# sample bundle root\n~/.metabench/harnesses/omc-claude-code/\n\n# once the bundle exists under METABENCH_HOME, run it by name\nmetabench harness --show omc-claude-code\nmetabench run --harness omc-claude-code --benchmark mining/randomx",
     bundleRoot: "docs/examples/harnesses/omc-claude-code",
     files: bundleFiles["omc-claude-code"] ?? [],
     facts: [

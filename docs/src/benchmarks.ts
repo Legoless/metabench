@@ -242,7 +242,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "swift"], ["", "docker · isolated"], ["", "sample"]],
     summary:
       "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against canonical fixtures. Floating-point divergence anywhere in the VM produces a wrong digest, so completion drops instead of receiving partial credit.",
-    run: "# 1 · build Metabench once\nnpm install\nnpm run build\n\n# 2 · score a real agent\n./bin/metabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
+    run: "# 1 · build Metabench once\nnpm install\nnpm run build\n\n# 2 · score a real agent\nmetabench run --harness claude-code --benchmark mining/randomx \\\n  --model claude-opus-4-8 --repeat 3",
     facts: [
       ...factsFromManifest(randomxManifest, randomxDockerfile),
       ["baseline", "RandomX light-mode fixtures · externally cross-checked"],
@@ -268,7 +268,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "node"]],
     summary:
       "A minimal iterated SHA-256 kernel for Node in a pinned Docker image. The agent's build.sh emits an executable solve, the same build.sh → solve contract the Swift and C++ benchmarks use.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark examples/sha256-node",
+    run: "npm install && npm run build\nmetabench run --harness codex --benchmark examples/sha256-node",
     facts: factsFromManifest(sha256Manifest, sha256NodeDockerfile),
     filesKey: "examples/sha256-node",
     files: filesFor("examples/sha256-node"),
@@ -288,7 +288,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "swift"], ["", "docker · isolated"], ["", "parity vs Monero"]],
     summary:
       "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1). The files below are the cn/1 variant.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark coingen/cn1",
+    run: "npm install && npm run build\nmetabench run --harness codex --benchmark coingen/cn1",
     facts: factsFromManifest(cnManifest, cnDockerfile),
     filesKey: "coingen/cn1",
     files: filesFor("coingen/cn1"),
@@ -308,7 +308,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "json"], ["", "vision · path tracing"], ["", "docker · isolated"]],
     summary:
       "A visual path-tracing benchmark built from KingdomSlashers levels. The agent sees five 1536x1024 background images plus level metadata, writes paths.json with route polylines, and the judge compares those paths to human-approved fixtures using sampled geometric distance and path-count similarity.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark kingdomslashers/pathways\n./bin/metabench run --harness claude-code --benchmark kingdomslashers/pathways",
+    run: "npm install && npm run build\nmetabench run --harness codex --benchmark kingdomslashers/pathways\nmetabench run --harness claude-code --benchmark kingdomslashers/pathways",
     facts: [
       ...factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
       ["real run · codex", "42% completion · score 42 · 138.1s · 29.4k in + 201.2k cached / 3.7k out"],
@@ -337,7 +337,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "go"], ["", "git workspace"], ["", "DeepSWE-derived"]],
     summary:
       "A compact DeepSWE adaptation that starts from a pinned `mattn/anko` Git checkout. Metabench materializes the repo once, removes `.git`, then asks the agent to add default function argument support while the judge checks the solved files and history-stripping contract.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark deepswe/anko-default-function-arguments\n./bin/metabench run --harness echo --benchmark deepswe/anko-default-function-arguments --repeat 1",
+    run: "npm install && npm run build\nmetabench run --harness codex --benchmark deepswe/anko-default-function-arguments\nmetabench run --harness echo --benchmark deepswe/anko-default-function-arguments --repeat 1",
     facts: [
       ...factsFromManifest(deepsweAnkoManifest, deepsweAnkoDockerfile),
       ["upstream task", "datacurve-ai/deep-swe · anko-default-function-arguments"],
@@ -362,7 +362,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     chips: [["lang", "python"], ["", "git workspace"], ["", "Terminal-Bench-derived"]],
     summary:
       "A Terminal-Bench adaptation of the Astropy nested CompoundModel separability bug. The workspace comes from a pinned `astropy/astropy` checkout with history stripped; the judge verifies the specific matrix-preservation fix and the absence of `.git`.",
-    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark terminal-bench/swe-bench-astropy-separability\n./bin/metabench run --harness echo --benchmark terminal-bench/swe-bench-astropy-separability --repeat 1",
+    run: "npm install && npm run build\nmetabench run --harness codex --benchmark terminal-bench/swe-bench-astropy-separability\nmetabench run --harness echo --benchmark terminal-bench/swe-bench-astropy-separability --repeat 1",
     facts: [
       ...factsFromManifest(terminalBenchAstropyManifest, terminalBenchAstropyDockerfile),
       ["upstream task", "harbor-framework/terminal-bench · swe-bench-astropy-1"],
