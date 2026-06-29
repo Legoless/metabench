@@ -193,6 +193,21 @@
     line-height:1.66;
     letter-spacing:0;
   }
+  .principle-install{
+    margin-top:24px;
+    max-width:68ch;
+    border:1px solid var(--line);
+    border-radius:4px;
+    background:var(--ink);
+    padding:13px 16px;
+  }
+  .principle-install code{
+    font-family:var(--mono);
+    font-size:.92rem;
+    color:var(--bone);
+    white-space:normal;
+    word-break:break-word;
+  }
 
   /* ================= FLOWCHART ================= */
   .flow{max-width:580px;margin:0 auto;position:relative}
