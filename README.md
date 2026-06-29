@@ -22,8 +22,8 @@ npm run build
 
 ```sh
 metabench benchmark list
-metabench validate
-metabench validate coingen/cn1
+metabench benchmark validate
+metabench benchmark validate coingen/cn1
 metabench run --harness codex --benchmark examples/sha256-node
 metabench run --harness claude-code --benchmark coingen/cn1 \
   --model sonnet --repeat 3
@@ -31,6 +31,7 @@ metabench run --all --harness codex \
   --repeat 1 --report-dir results/report
 metabench report results/
 metabench harness --create codex-local --type codex --from-local ~/.codex
+metabench harness validate
 ```
 
 ## Adapters
@@ -204,7 +205,7 @@ Each benchmark folder contains:
 - `judge/` fixtures — any files needed by the trusted judge.
 - `Dockerfile` — per-benchmark image used for grading.
 
-Run `metabench validate <suite>/<task>` to sanity-check.
+Run `metabench benchmark validate <suite>/<task>` to sanity-check.
 
 ## Layout
 

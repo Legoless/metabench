@@ -64,14 +64,17 @@ test("top-level help omits redundant and internal commands", async () => {
   assert.doesNotMatch(res.stdout, /^\s+view-report\b/m);
   assert.doesNotMatch(res.stdout, /^\s+refresh-fixtures\b/m);
   assert.doesNotMatch(res.stdout, /^\s+list\b/m);
+  assert.doesNotMatch(res.stdout, /^\s+validate\b/m);
 });
 
-test("benchmark and harness expose list subcommands", async () => {
+test("benchmark and harness expose grouped subcommands", async () => {
   const benchmark = await runCli(["benchmark", "--help"], { ...process.env });
   const harness = await runCli(["harness", "--help"], { ...process.env });
 
   assert.equal(benchmark.exitCode, 0, `stdout:\n${benchmark.stdout}\nstderr:\n${benchmark.stderr}`);
   assert.equal(harness.exitCode, 0, `stdout:\n${harness.stdout}\nstderr:\n${harness.stderr}`);
   assert.match(benchmark.stdout, /^\s+list\b/m);
+  assert.match(benchmark.stdout, /^\s+validate\b/m);
   assert.match(harness.stdout, /^\s+list\b/m);
+  assert.match(harness.stdout, /^\s+validate\b/m);
 });

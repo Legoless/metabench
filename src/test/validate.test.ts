@@ -310,7 +310,7 @@ test("deep validation rejects legacy runCommand", async () => {
   assert.ok(result.audit?.findings.some((f) => f.code === "baseline.manifest_load_failed"));
 });
 
-test("CLI validate --deep --audit-out exits non-zero on legacy runCommand", async () => {
+test("CLI benchmark validate --deep --audit-out exits non-zero on legacy runCommand", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-"));
   await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
     runCommand: "scripts/test.sh",
@@ -321,6 +321,7 @@ test("CLI validate --deep --audit-out exits non-zero on legacy runCommand", asyn
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-")), "audit.json");
 
   const res = await runCli([
+    "benchmark",
     "validate",
     "examples/demo",
     "--benchmarks-dir", benchmarksRoot,
@@ -344,7 +345,7 @@ test("CLI validate --deep --audit-out exits non-zero on legacy runCommand", asyn
   assert.ok(report.audits[0]!.findings.some((f) => f.code === "baseline.manifest_load_failed"));
 });
 
-test("CLI validate --deep --audit-out exits non-zero on concrete validation errors", async () => {
+test("CLI benchmark validate --deep --audit-out exits non-zero on concrete validation errors", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-fail-"));
   await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
     judge_command: "scripts/missing.sh",
@@ -352,6 +353,7 @@ test("CLI validate --deep --audit-out exits non-zero on concrete validation erro
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-fail-")), "audit.json");
 
   const res = await runCli([
+    "benchmark",
     "validate",
     "examples/demo",
     "--benchmarks-dir", benchmarksRoot,

@@ -1,13 +1,17 @@
 import { Command } from "commander";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
 import {
   createUserHarnessProfile,
   detectLocalHarnessSources,
   listUserHarnessesSync,
+  loadUserHarnessSync,
   readJsonConfigOption,
+  resolveProfilePath,
   userHarnessesDirs,
+  userHarnessHomeDir,
+  type LoadedUserHarness,
   type UserHarnessType,
 } from "./adapters/user-harness.js";
 import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "./benchmarks/discovery.js";
@@ -85,6 +89,129 @@ function listHarnessProfiles(): void {
   for (const p of profiles) {
     const model = p.manifest.model ? ` model=${p.manifest.model}` : "";
     console.log(`${p.manifest.name}\t${p.manifest.type}${model}\t${p.profileDir}`);
+  }
+}
+
+async function validateBenchmarkCommand(slug: string | undefined, opts: Record<string, unknown>): Promise<void> {
+  const benchmarksDir = typeof opts.benchmarksDir === "string" ? opts.benchmarksDir : undefined;
+  const benchmarkRoots = benchmarksDir ? [resolve(benchmarksDir)] : await findBenchmarkRoots(process.cwd());
+  const benchmarks = await discoverBenchmarks(benchmarkRoots);
+  const targets = slug
+    ? benchmarks.filter((b) => `${b.suite}/${b.task}` === slug)
+    : benchmarks;
+  if (targets.length === 0) {
+    console.error(`No benchmarks matched ${slug ?? "(all)"}`);
+    process.exitCode = 1;
+    return;
+  }
+  const deep = opts.deep === true || !!opts.auditOut;
+  const audits: BenchmarkAudit[] = [];
+  let hadError = false;
+  for (const b of targets) {
+    const result = await validateBenchmark(b.manifestPath, { deep });
+    const tag = result.ok ? "OK" : "FAIL";
+    console.log(`[${tag}] ${b.suite}/${b.task}`);
+    for (const issue of result.issues) {
+      console.log(`  ${issue.level}: ${issue.message}`);
+    }
+    if (result.audit) {
+      audits.push(result.audit);
+      for (const finding of result.audit.findings) {
+        if (finding.level === "pass" || finding.code.startsWith("baseline.")) continue;
+        const instruction = finding.instruction ? ` instruction=${finding.instruction}` : "";
+        const path = finding.path ? ` path=${finding.path}` : "";
+        console.log(`  audit ${finding.level}: [${finding.code}]${instruction}${path} ${finding.message}`);
+      }
+    }
+    if (!result.ok) hadError = true;
+  }
+  if (opts.auditOut) {
+    const outPath = resolve(String(opts.auditOut));
+    await mkdir(dirname(outPath), { recursive: true });
+    await writeFile(outPath, `${JSON.stringify(buildAuditReport(audits), null, 2)}\n`, "utf8");
+    console.error(`[metabench] wrote ${outPath}`);
+  }
+  if (hadError) process.exitCode = 1;
+}
+
+async function validateHarnessCommand(name?: string): Promise<void> {
+  let targets: Array<LoadedUserHarness | undefined>;
+  try {
+    targets = name ? [loadUserHarnessSync(name)] : listUserHarnessesSync();
+  } catch (err) {
+    console.log(`[FAIL] ${name ?? "harness profiles"}`);
+    console.log(`  error: ${err instanceof Error ? err.message : String(err)}`);
+    process.exitCode = 1;
+    return;
+  }
+  if (name && !targets[0]) {
+    console.error(`[metabench] user harness "${name}" not found`);
+    process.exitCode = 1;
+    return;
+  }
+  if (!name && targets.length === 0) {
+    console.log(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`);
+    return;
+  }
+
+  let hadError = false;
+  for (const profile of targets) {
+    if (!profile) continue;
+    const issues = await validateHarnessProfile(profile);
+    const tag = issues.length === 0 ? "OK" : "FAIL";
+    console.log(`[${tag}] ${profile.manifest.name}`);
+    for (const issue of issues) console.log(`  error: ${issue}`);
+    if (issues.length > 0) hadError = true;
+  }
+  if (hadError) process.exitCode = 1;
+}
+
+async function validateHarnessProfile(profile: LoadedUserHarness): Promise<string[]> {
+  const issues: string[] = [];
+  const addMissingDir = async (label: string, path: string | undefined): Promise<void> => {
+    if (!path) return;
+    const abs = resolveProfilePath(profile.profileDir, path);
+    if (!(await isDirectory(abs))) issues.push(`${label} is not a directory: ${path}`);
+  };
+  const addMissingFile = async (label: string, path: string | undefined): Promise<void> => {
+    if (!path) return;
+    const abs = resolveProfilePath(profile.profileDir, path);
+    if (!(await isFile(abs))) issues.push(`${label} is not a file: ${path}`);
+  };
+
+  await addMissingDir("homeDir", userHarnessHomeDir(profile.manifest));
+  const instructions = profile.manifest.instructions ?? profile.manifest.resources?.instructions;
+  await addMissingFile("instructions.claudeMd", instructions?.claudeMd);
+  await addMissingFile("instructions.agentsMd", instructions?.agentsMd);
+  for (const file of profile.manifest.resources?.files ?? []) {
+    const abs = resolveProfilePath(profile.profileDir, file);
+    if (!(await exists(abs))) issues.push(`resources.files entry does not exist: ${file}`);
+  }
+  return issues;
+}
+
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+async function isFile(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -336,6 +463,14 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       listHarnessProfiles();
     });
 
+  harnessCommand
+    .command("validate")
+    .description("Validate user harness profiles")
+    .argument("[name]", "User harness profile name (default: validate all)")
+    .action(async (name) => {
+      await validateHarnessCommand(name);
+    });
+
   const benchmarkCommand = program
     .command("benchmark")
     .description("Manage benchmarks")
@@ -352,7 +487,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       await listBenchmarkSlugs(opts.benchmarksDir);
     });
 
-  program
+  benchmarkCommand
     .command("validate")
     .description("Sanity-check a benchmark manifest, workspace, judge, and scripts")
     .argument("[slug]", 'Benchmark "suite/task" (default: validate all)')
@@ -360,46 +495,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--deep", "Run task-quality audit checks in addition to basic validation")
     .option("--audit-out <path>", "Write a structured deep audit JSON report")
     .action(async (slug, opts) => {
-      const benchmarkRoots = opts.benchmarksDir
-        ? [resolve(opts.benchmarksDir)]
-        : await findBenchmarkRoots(process.cwd());
-      const benchmarks = await discoverBenchmarks(benchmarkRoots);
-      const targets = slug
-        ? benchmarks.filter((b) => `${b.suite}/${b.task}` === slug)
-        : benchmarks;
-      if (targets.length === 0) {
-        console.error(`No benchmarks matched ${slug ?? "(all)"}`);
-        process.exitCode = 1;
-        return;
-      }
-      const deep = opts.deep === true || !!opts.auditOut;
-      const audits: BenchmarkAudit[] = [];
-      let hadError = false;
-      for (const b of targets) {
-        const result = await validateBenchmark(b.manifestPath, { deep });
-        const tag = result.ok ? "OK" : "FAIL";
-        console.log(`[${tag}] ${b.suite}/${b.task}`);
-        for (const issue of result.issues) {
-          console.log(`  ${issue.level}: ${issue.message}`);
-        }
-        if (result.audit) {
-          audits.push(result.audit);
-          for (const finding of result.audit.findings) {
-            if (finding.level === "pass" || finding.code.startsWith("baseline.")) continue;
-            const instruction = finding.instruction ? ` instruction=${finding.instruction}` : "";
-            const path = finding.path ? ` path=${finding.path}` : "";
-            console.log(`  audit ${finding.level}: [${finding.code}]${instruction}${path} ${finding.message}`);
-          }
-        }
-        if (!result.ok) hadError = true;
-      }
-      if (opts.auditOut) {
-        const outPath = resolve(opts.auditOut);
-        await mkdir(dirname(outPath), { recursive: true });
-        await writeFile(outPath, `${JSON.stringify(buildAuditReport(audits), null, 2)}\n`, "utf8");
-        console.error(`[metabench] wrote ${outPath}`);
-      }
-      if (hadError) process.exitCode = 1;
+      await validateBenchmarkCommand(slug, opts);
     });
 
   await program.parseAsync(argv);

@@ -399,6 +399,93 @@ test("CLI --root-dir wins over METABENCH_HOME env var", async () => {
   }
 });
 
+test("CLI harness validate reports valid user profiles", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-harness-validate-"));
+  const home = join(root, "home");
+  const localCodex = join(root, ".codex");
+  await mkdir(localCodex, { recursive: true });
+  await writeFile(join(localCodex, "auth.json"), "{}\n", "utf8");
+
+  const priorHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const captured: string[] = [];
+  process.env.METABENCH_HOME = home;
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await createUserHarnessProfile({
+      env: process.env,
+      name: "valid-codex",
+      type: "codex",
+      fromLocal: localCodex,
+    });
+    await main(["node", "metabench", "harness", "validate"]);
+    assert.deepEqual(captured, ["[OK] valid-codex"]);
+  } finally {
+    console.log = priorLog;
+    process.exitCode = undefined;
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI harness validate fails profiles with missing resources", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-harness-validate-fail-"));
+  const home = join(root, "home");
+  const profileDir = join(home, "harnesses", "broken");
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(
+    join(profileDir, "harness.json"),
+    JSON.stringify({ schema: USER_HARNESS_SCHEMA, name: "broken", type: "codex", homeDir: "missing-home" }, null, 2) +
+      "\n",
+    "utf8",
+  );
+
+  const priorHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const captured: string[] = [];
+  process.env.METABENCH_HOME = home;
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await main(["node", "metabench", "harness", "validate", "broken"]);
+    assert.equal(process.exitCode, 1);
+    assert.equal(captured[0], "[FAIL] broken");
+    assert.match(captured[1] ?? "", /homeDir is not a directory: missing-home/);
+  } finally {
+    console.log = priorLog;
+    process.exitCode = undefined;
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI harness validate reports malformed profile manifests without throwing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-harness-validate-malformed-"));
+  const home = join(root, "home");
+  const profileDir = join(home, "harnesses", "broken");
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(join(profileDir, "harness.json"), "{ nope\n", "utf8");
+
+  const priorHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const captured: string[] = [];
+  process.env.METABENCH_HOME = home;
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await main(["node", "metabench", "harness", "validate", "broken"]);
+    assert.equal(process.exitCode, 1);
+    assert.equal(captured[0], "[FAIL] broken");
+    assert.match(captured[1] ?? "", /invalid user harness manifest/);
+  } finally {
+    console.log = priorLog;
+    process.exitCode = undefined;
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("CLI harness --from-dir snapshots one config dir and --overwrite replaces it", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-alias-"));
   const localClaude = join(root, ".claude");

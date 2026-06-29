@@ -85,7 +85,7 @@ export function CreateBenchmarkModal() {
                 scaffold <code>benchmarks/&lt;your-suite&gt;/&lt;your-task&gt;</code>.
               </li>
               <li>
-                <b>Validate</b> with <code>metabench validate &lt;suite&gt;/&lt;task&gt;</code> and run
+                <b>Validate</b> with <code>metabench benchmark validate &lt;suite&gt;/&lt;task&gt;</code> and run
                 the <code>echo</code> adapter to confirm the contract wiring scores 100%.
               </li>
               <li>
@@ -121,7 +121,7 @@ export function CreateBenchmarkModal() {
           </Section>
 
           <Section label="smoke check">
-            <CodeBlock text={`npm run build\nmetabench validate <suite>/<task>\nmetabench run --harness echo --benchmark <suite>/<task> --repeat 1`} />
+            <CodeBlock text={`npm run build\nmetabench benchmark validate <suite>/<task>\nmetabench run --harness echo --benchmark <suite>/<task> --repeat 1`} />
           </Section>
 
           <p className="msrc">
