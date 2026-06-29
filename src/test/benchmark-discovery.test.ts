@@ -63,7 +63,7 @@ test("benchmark discovery merges project-local before home", async () => {
   }
 });
 
-test("CLI benchmark command lists discovered benchmarks", async () => {
+test("CLI benchmark list command lists discovered benchmarks", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-cli-benchmark-"));
   const home = join(root, "home");
   const benchmarksDir = join(home, "benchmarks");
@@ -79,7 +79,7 @@ test("CLI benchmark command lists discovered benchmarks", async () => {
   process.chdir(root);
   console.log = (...args: unknown[]) => captured.push(args.join(" "));
   try {
-    await main(["node", "metabench", "benchmark"]);
+    await main(["node", "metabench", "benchmark", "list"]);
     const sorted = captured.slice().sort();
     assert.deepEqual(sorted, ["alpha/one", "alpha/two", "beta/three"]);
   } finally {

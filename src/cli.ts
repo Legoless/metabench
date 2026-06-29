@@ -1,5 +1,4 @@
 import { Command } from "commander";
-import { spawn } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
@@ -66,16 +65,35 @@ function logSummary(summary: RunSummary): void {
   );
 }
 
+async function listBenchmarkSlugs(benchmarksDir?: string): Promise<void> {
+  const benchmarkRoots = benchmarksDir ? [resolve(benchmarksDir)] : await findBenchmarkRoots(process.cwd());
+  const benchmarks = await discoverBenchmarks(benchmarkRoots);
+  if (benchmarks.length === 0) {
+    console.log("No benchmarks found");
+    return;
+  }
+  for (const b of benchmarks) {
+    console.log(`${b.suite}/${b.task}`);
+  }
+}
+
+function listHarnessProfiles(): void {
+  const profiles = listUserHarnessesSync();
+  if (profiles.length === 0) {
+    console.log(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`);
+    return;
+  }
+  for (const p of profiles) {
+    const model = p.manifest.model ? ` model=${p.manifest.model}` : "";
+    console.log(`${p.manifest.name}\t${p.manifest.type}${model}\t${p.profileDir}`);
+  }
+}
+
 export async function main(argv: string[] = process.argv): Promise<void> {
   // Load harness auth + config from a local .env (cwd, or METABENCH_ENV_FILE)
   // before anything reads process.env. Shell-exported vars win; .env fills the
   // rest. Done first so every command and adapter sees the values.
-  const env = loadDotenv({ file: process.env.METABENCH_ENV_FILE });
-  if (env.applied.length > 0) {
-    process.stderr.write(
-      `[metabench] loaded ${env.applied.length} var(s) from ${env.path}: ${env.applied.join(", ")}\n`,
-    );
-  }
+  loadDotenv({ file: process.env.METABENCH_ENV_FILE });
 
   const program = new Command();
   program
@@ -212,26 +230,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     });
 
   program
-    .command("view-report")
-    .description("Render a static HTML report viewer that loads report.json client-side")
-    .argument("<paths...>", "Paths to summary roots, summary.json files, or report.json files")
-    .option("--out <file>", "Output HTML file", "report.html")
-    .option("--open", "Open the rendered HTML file in the default browser")
-    .action(async (paths, opts) => {
-      const entries = await loadReportSources(paths.map((p: string) => resolve(p)));
-      const report = buildReport(entries);
-      const viewer = renderViewerHtml();
-      const outPath = resolve(opts.out);
-      const outDir = dirname(outPath);
-      await mkdir(outDir, { recursive: true });
-      await writeFile(join(outDir, "report.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
-      await writeFile(outPath, viewer, "utf8");
-      console.error(`[metabench] wrote ${outPath} (loads ${join(outDir, "report.json")} client-side)`);
-      if (opts.open === true) openFile(outPath);
-      console.log(outPath);
-    });
-
-  program
     .command("refresh-fixtures")
     .description("Re-copy parity fixtures from a local CoinGen checkout")
     .requiredOption("--coingen <path>", "Path to local CoinGen repo")
@@ -249,7 +247,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       console.error(`[metabench] copied parity fixtures into ${result.suiteFile}`);
     });
 
-  program
+  const harnessCommand = program
     .command("harness")
     .description("Manage user-defined harness profiles in ./.metabench/harnesses and ~/.metabench/harnesses")
     .option("--create [name]", "Create a user harness profile")
@@ -267,22 +265,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--agents-md <path>", "Copy an AGENTS.md file into the profile")
     .option("--force", "Replace an existing profile with the same name")
     .option("--overwrite", "Alias for --force")
-    .option("--list", "List user harness profiles")
     .option("--show <name>", "Print a user harness manifest")
     .action(async (opts) => {
-      if (opts.list) {
-        const profiles = listUserHarnessesSync();
-        if (profiles.length === 0) {
-          console.log(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`);
-          return;
-        }
-        for (const p of profiles) {
-          const model = p.manifest.model ? ` model=${p.manifest.model}` : "";
-          console.log(`${p.manifest.name}\t${p.manifest.type}${model}\t${p.profileDir}`);
-        }
-        return;
-      }
-
       if (opts.show) {
         const profile = listUserHarnessesSync().find((p) => p.manifest.name === opts.show);
         if (!profile) {
@@ -360,23 +344,31 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         return;
       }
 
-      console.log("User harness profiles:");
-      for (const p of listUserHarnessesSync()) console.log(`  ${p.manifest.name} (${p.manifest.type})`);
+      harnessCommand.outputHelp();
+      process.exitCode = 1;
     });
 
-  program
+  harnessCommand
+    .command("list")
+    .description("List user harness profiles")
+    .action(() => {
+      listHarnessProfiles();
+    });
+
+  const benchmarkCommand = program
     .command("benchmark")
+    .description("Manage benchmarks")
+    .action(() => {
+      benchmarkCommand.outputHelp();
+      process.exitCode = 1;
+    });
+
+  benchmarkCommand
+    .command("list")
     .description("List available benchmarks")
-    .action(async () => {
-      const benchmarkRoots = await findBenchmarkRoots(process.cwd());
-      const benchmarks = await discoverBenchmarks(benchmarkRoots);
-      if (benchmarks.length === 0) {
-        console.log("No benchmarks found");
-        return;
-      }
-      for (const b of benchmarks) {
-        console.log(`${b.suite}/${b.task}`);
-      }
+    .option("--benchmarks-dir <path>", "Benchmarks root directory")
+    .action(async (opts) => {
+      await listBenchmarkSlugs(opts.benchmarksDir);
     });
 
   program
@@ -429,25 +421,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       if (hadError) process.exitCode = 1;
     });
 
-  program
-    .command("list")
-    .description("List available benchmarks and adapters")
-    .option("--benchmarks-dir <path>", "Benchmarks root directory")
-    .action(async (opts) => {
-      const benchmarkRoots = opts.benchmarksDir
-        ? [resolve(opts.benchmarksDir)]
-        : await findBenchmarkRoots(process.cwd());
-      const benchmarks = await discoverBenchmarks(benchmarkRoots);
-      console.log("Benchmarks:");
-      for (const b of benchmarks) {
-        console.log(`  ${b.suite}/${b.task}`);
-      }
-      console.log("\nAdapters:");
-      for (const name of listAdapters()) {
-        console.log(`  ${name}`);
-      }
-    });
-
   await program.parseAsync(argv);
 }
 
@@ -464,13 +437,6 @@ function inferHarnessTypeFromLocalArg(value: string | true | undefined): UserHar
   if (base === ".codex" || base === "codex") return "codex";
   if (base === "opencode") return "opencode";
   return undefined;
-}
-
-function openFile(path: string): void {
-  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "cmd" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", path] : [path];
-  const child = spawn(command, args, { detached: true, stdio: "ignore" });
-  child.unref();
 }
 
 // Auto-invoke when this file is the entry point (e.g., under `bun build --compile`).

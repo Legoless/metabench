@@ -347,7 +347,7 @@ test("CLI --root-dir points metabench at a custom home without .metabench suffix
   console.log = () => undefined;
   console.error = () => undefined;
   try {
-    await main(["node", "metabench", "--root-dir", customHome, "harness", "--list"]);
+    await main(["node", "metabench", "--root-dir", customHome, "harness", "list"]);
     const loaded = loadUserHarnessSync("codex-root-dir");
     assert.equal(loaded?.manifest.type, "codex");
     assert.equal(loaded?.manifest.model, "gpt-5.5");
@@ -387,7 +387,7 @@ test("CLI --root-dir wins over METABENCH_HOME env var", async () => {
   console.log = () => undefined;
   console.error = () => undefined;
   try {
-    await main(["node", "metabench", "--root-dir", cliHome, "harness", "--list"]);
+    await main(["node", "metabench", "--root-dir", cliHome, "harness", "list"]);
     assert.equal(loadUserHarnessSync("cli-profile")?.profileDir, cliProfile);
     assert.equal(loadUserHarnessSync("env-profile"), undefined);
   } finally {
