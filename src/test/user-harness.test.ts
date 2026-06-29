@@ -280,6 +280,50 @@ test("CLI harness --create writes a user profile from a local codex home", async
   }
 });
 
+test("CLI harness --from-dir snapshots one config dir and --overwrite replaces it", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-alias-"));
+  const localClaude = join(root, ".claude");
+  const replacementClaude = join(root, "replacement", ".claude");
+  await mkdir(localClaude, { recursive: true });
+  await mkdir(replacementClaude, { recursive: true });
+  await writeFile(join(localClaude, "settings.json"), '{"profile":"original"}\n', "utf8");
+  await writeFile(join(replacementClaude, "settings.json"), '{"profile":"replacement"}\n', "utf8");
+
+  const priorHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const priorError = console.error;
+  process.env.METABENCH_HOME = join(root, "home");
+  console.log = () => undefined;
+  console.error = () => undefined;
+  try {
+    await main(["node", "metabench", "harness", "--create", "--from-dir", localClaude]);
+    await assert.rejects(
+      () => main(["node", "metabench", "harness", "--create", "--from-dir", replacementClaude]),
+      /already exists; pass --overwrite/,
+    );
+    await main([
+      "node",
+      "metabench",
+      "harness",
+      "--create",
+      "--from-dir",
+      replacementClaude,
+      "--overwrite",
+    ]);
+
+    const loaded = loadUserHarnessSync("claude-code-local");
+    assert.equal(loaded?.manifest.type, "claude-code");
+    assert.equal(loaded?.manifest.source?.path, replacementClaude);
+    assert.equal(await readFile(join(loaded!.profileDir, "home", "settings.json"), "utf8"), '{"profile":"replacement"}\n');
+  } finally {
+    console.log = priorLog;
+    console.error = priorError;
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("CLI harness --create --from-local auto-creates detected local profiles", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-auto-"));
   const fakeHome = join(root, "user");

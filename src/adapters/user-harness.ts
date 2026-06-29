@@ -221,7 +221,9 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
   const homeDir = join(profileDir, "home");
 
   if (existsSync(profileDir)) {
-    if (!opts.force) throw new Error(`[metabench] user harness "${opts.name}" already exists; pass --force to replace`);
+    if (!opts.force) {
+      throw new Error(`[metabench] user harness "${opts.name}" already exists; pass --overwrite to replace`);
+    }
     await rm(profileDir, { recursive: true, force: true });
   }
   await mkdir(profileDir, { recursive: true });
@@ -415,7 +417,7 @@ function resolveCreateType(opts: CreateUserHarnessOptions): UserHarnessType {
     const inferred = inferTypeFromLocalPath(opts.fromLocal);
     if (inferred) return inferred;
   }
-  throw new Error("[metabench] --type is required unless --from-local points at .claude, .codex, or opencode");
+  throw new Error("[metabench] --type is required unless --from-dir/--from-local points at .claude, .codex, or opencode");
 }
 
 function resolveLocalSource(type: UserHarnessType, fromLocal: string | true, env: NodeJS.ProcessEnv): string {

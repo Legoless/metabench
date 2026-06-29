@@ -243,6 +243,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--create [name]", "Create a user harness profile")
     .option("--type <type>", "Base harness type: claude-code, codex, or opencode")
     .option("--from-local [path]", "Copy a local .claude/.codex/opencode config folder into the profile")
+    .option("--from-dir [path]", "Alias for --from-local")
     .option("--model <model>", "Default model for the profile")
     .option("--skill <path>", "Add a SKILL.md directory to the profile", collectOption, [])
     .option("--plugin <selector>", "Add a plugin selector/module to the profile", collectOption, [])
@@ -253,6 +254,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--claude-md <path>", "Copy a CLAUDE.md file into the profile")
     .option("--agents-md <path>", "Copy an AGENTS.md file into the profile")
     .option("--force", "Replace an existing profile with the same name")
+    .option("--overwrite", "Alias for --force")
     .option("--list", "List user harness profiles")
     .option("--show <name>", "Print a user harness manifest")
     .action(async (opts) => {
@@ -282,12 +284,14 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
       if (opts.create !== undefined) {
         const type = parseHarnessType(opts.type);
-        const fromLocal = opts.fromLocal === undefined ? undefined : opts.fromLocal === true ? true : String(opts.fromLocal);
+        const rawFromLocal = opts.fromDir !== undefined ? opts.fromDir : opts.fromLocal;
+        const fromLocal = rawFromLocal === undefined ? undefined : rawFromLocal === true ? true : String(rawFromLocal);
+        const force = opts.force === true || opts.overwrite === true;
         const config = opts.config ? await readJsonConfigOption(String(opts.config)) : undefined;
         if (opts.create === true && fromLocal === true && !type) {
           const detected = detectLocalHarnessSources();
           if (detected.length === 0) {
-            console.error("[metabench] --from-local found no local .claude, .codex, or opencode config folders");
+            console.error("[metabench] found no local .claude, .codex, or opencode config folders");
             process.exitCode = 1;
             return;
           }
@@ -306,7 +310,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               extraArgs: opts.extraArg,
               ...(opts.claudeMd ? { claudeMd: String(opts.claudeMd) } : {}),
               ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
-              force: opts.force === true,
+              force,
             });
             profiles.push(profile);
             console.error(`[metabench] wrote ${profile.manifestPath}`);
@@ -319,7 +323,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         const name = typeof opts.create === "string" ? opts.create : fallbackName;
         if (!name) {
           console.error(
-            "[metabench] --create needs a name unless --type is provided or --from-local points at .claude/.codex/opencode",
+            "[metabench] --create needs a name unless --type is provided or --from-dir/--from-local points at .claude/.codex/opencode",
           );
           process.exitCode = 1;
           return;
@@ -337,7 +341,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           extraArgs: opts.extraArg,
           ...(opts.claudeMd ? { claudeMd: String(opts.claudeMd) } : {}),
           ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
-          force: opts.force === true,
+          force,
         });
         console.error(`[metabench] wrote ${profile.manifestPath}`);
         console.log(JSON.stringify(profile.manifest, null, 2));

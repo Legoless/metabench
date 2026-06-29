@@ -21,10 +21,14 @@ export function HarnessExamples() {
 
         <div className="hintro reveal">
           <p>
-            Snapshot your local configuration for metabench and evaluate it against your own benchmarks.
+            Snapshot your local configuration for metabench and evaluate it against your own benchmarks. By default,
+            Metabench scans <code>~</code> and creates every supported local harness it finds. Use <code>--from-dir</code>
+            for a specific config directory. Existing profiles are rejected unless <code>--overwrite</code> is set.
           </p>
           <div className="hquick" aria-label="local harness creation commands">
             <code>./bin/metabench.js harness --create --from-local</code>
+            <code>./bin/metabench.js harness --create --from-dir ~/.claude</code>
+            <code>./bin/metabench.js harness --create --from-local --overwrite</code>
           </div>
         </div>
 
