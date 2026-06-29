@@ -82,8 +82,8 @@
         <div class="phaselabel"><span class="pno">RUN</span><span class="pname">Benchmark execution</span><span class="pwhen">per harness × benchmark</span></div>
 
         <div class="node"><span class="n">1</span><div>
-          <h4>Build the shared Docker image <span class="tag-pill">same env</span></h4>
-          <p>The benchmark <code>Dockerfile</code> defines the runtime used by both containers. Docker is required; host execution is not a supported benchmark mode.</p>
+          <h4>Prepare a Docker image</h4>
+          <p>Each benchmark defines a Docker image. Two containers are created: one with the agentic harness, and one without it for validation.</p>
         </div></div>
         <div class="conn"></div>
 
