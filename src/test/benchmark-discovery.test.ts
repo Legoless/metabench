@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "../benchmarks/discovery.js";
+import { main } from "../cli.js";
 
 async function writeBenchmark(root: string, suite: string, task: string, prompt: string): Promise<void> {
   const dir = join(root, suite, task);
@@ -58,6 +59,34 @@ test("benchmark discovery merges project-local before home", async () => {
     assert.equal((await resolveBenchmark(roots, "shared/task")).prompt, "project prompt\n");
     assert.equal((await resolveBenchmark(roots, "home/only")).prompt, "home-only prompt\n");
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI benchmark command lists discovered benchmarks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cli-benchmark-"));
+  const home = join(root, "home");
+  const benchmarksDir = join(home, "benchmarks");
+  await writeBenchmark(benchmarksDir, "alpha", "one", "prompt one\n");
+  await writeBenchmark(benchmarksDir, "alpha", "two", "prompt two\n");
+  await writeBenchmark(benchmarksDir, "beta", "three", "prompt three\n");
+
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorCwd = process.cwd();
+  const priorLog = console.log;
+  const captured: string[] = [];
+  process.env.METABENCH_HOME = home;
+  process.chdir(root);
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await main(["node", "metabench", "benchmark"]);
+    const sorted = captured.slice().sort();
+    assert.deepEqual(sorted, ["alpha/one", "alpha/two", "beta/three"]);
+  } finally {
+    console.log = priorLog;
+    process.chdir(priorCwd);
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
     await rm(root, { recursive: true, force: true });
   }
 });

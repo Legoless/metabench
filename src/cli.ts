@@ -365,6 +365,21 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     });
 
   program
+    .command("benchmark")
+    .description("List available benchmarks")
+    .action(async () => {
+      const benchmarkRoots = await findBenchmarkRoots(process.cwd());
+      const benchmarks = await discoverBenchmarks(benchmarkRoots);
+      if (benchmarks.length === 0) {
+        console.log("No benchmarks found");
+        return;
+      }
+      for (const b of benchmarks) {
+        console.log(`${b.suite}/${b.task}`);
+      }
+    });
+
+  program
     .command("validate")
     .description("Sanity-check a benchmark manifest, workspace, judge, and scripts")
     .argument("[slug]", 'Benchmark "suite/task" (default: validate all)')
