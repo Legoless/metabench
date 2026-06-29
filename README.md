@@ -44,8 +44,12 @@ metabench harness --create codex-local --type codex --from-local ~/.codex
 User-defined harness profiles live under `./.metabench/harnesses/<name>/` for
 project-local config, and `~/.metabench/harnesses/<name>/` for global config.
 Project-local profiles are resolved before home profiles; `$METABENCH_HOME`
-overrides both. Profiles can carry a copied harness home, default model, skills,
-plugins, marketplaces, config, and instruction files.
+overrides both. The global CLI flag `--root-dir <path>` is an alias for
+`$METABENCH_HOME` and wins over both the env var and the auto-discovered
+`.metabench` paths, so `metabench --root-dir /path/to/configs harness --list`
+reads harnesses from `/path/to/configs/harnesses/` without requiring a
+`.metabench` suffix. Profiles can carry a copied harness home, default model,
+skills, plugins, marketplaces, config, and instruction files.
 
 ## Pipeline
 

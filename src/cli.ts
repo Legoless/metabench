@@ -25,6 +25,7 @@ import {
 import type { RunSummary } from "./results/aggregate.js";
 import { runBenchmark } from "./runner/orchestrator.js";
 import { loadDotenv } from "./util/dotenv.js";
+import { expandHome } from "./util/metabench-paths.js";
 
 const VERSION = "0.1.0";
 
@@ -80,7 +81,18 @@ export async function main(argv: string[] = process.argv): Promise<void> {
   program
     .name("metabench")
     .description("Benchmark framework for AI agent harnesses and models")
-    .version(VERSION);
+    .version(VERSION)
+    .option(
+      "--root-dir <path>",
+      "Metabench home directory used for harness + benchmark discovery (overrides ./.metabench and ~/.metabench)",
+    )
+    .hook("preAction", (thisCommand) => {
+      const rootDir = (thisCommand.opts().rootDir as string | undefined)?.trim();
+      if (rootDir) {
+        // Alias for METABENCH_HOME so all discovery (harnesses + benchmarks) picks it up.
+        process.env.METABENCH_HOME = resolve(expandHome(rootDir));
+      }
+    });
 
   program
     .command("run")

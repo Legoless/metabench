@@ -328,6 +328,77 @@ test("CLI harness --create writes a user profile from a local codex home", async
   }
 });
 
+test("CLI --root-dir points metabench at a custom home without .metabench suffix", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-root-dir-"));
+  const customHome = join(root, "custom-home");
+  const profileDir = join(customHome, "harnesses", "codex-root-dir");
+  await mkdir(profileDir, { recursive: true });
+  await writeFile(
+    join(profileDir, "harness.json"),
+    JSON.stringify({ schema: USER_HARNESS_SCHEMA, name: "codex-root-dir", type: "codex", model: "gpt-5.5" }, null, 2) +
+      "\n",
+    "utf8",
+  );
+
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const priorError = console.error;
+  delete process.env.METABENCH_HOME;
+  console.log = () => undefined;
+  console.error = () => undefined;
+  try {
+    await main(["node", "metabench", "--root-dir", customHome, "harness", "--list"]);
+    const loaded = loadUserHarnessSync("codex-root-dir");
+    assert.equal(loaded?.manifest.type, "codex");
+    assert.equal(loaded?.manifest.model, "gpt-5.5");
+    assert.equal(loaded?.profileDir, profileDir);
+  } finally {
+    console.log = priorLog;
+    console.error = priorError;
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI --root-dir wins over METABENCH_HOME env var", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-root-dir-precedence-"));
+  const envHome = join(root, "env-home");
+  const cliHome = join(root, "cli-home");
+  const envProfile = join(envHome, "harnesses", "env-profile");
+  const cliProfile = join(cliHome, "harnesses", "cli-profile");
+  await mkdir(envProfile, { recursive: true });
+  await mkdir(cliProfile, { recursive: true });
+  await writeFile(
+    join(envProfile, "harness.json"),
+    JSON.stringify({ schema: USER_HARNESS_SCHEMA, name: "env-profile", type: "codex" }, null, 2) + "\n",
+    "utf8",
+  );
+  await writeFile(
+    join(cliProfile, "harness.json"),
+    JSON.stringify({ schema: USER_HARNESS_SCHEMA, name: "cli-profile", type: "codex" }, null, 2) + "\n",
+    "utf8",
+  );
+
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const priorError = console.error;
+  process.env.METABENCH_HOME = envHome;
+  console.log = () => undefined;
+  console.error = () => undefined;
+  try {
+    await main(["node", "metabench", "--root-dir", cliHome, "harness", "--list"]);
+    assert.equal(loadUserHarnessSync("cli-profile")?.profileDir, cliProfile);
+    assert.equal(loadUserHarnessSync("env-profile"), undefined);
+  } finally {
+    console.log = priorLog;
+    console.error = priorError;
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("CLI harness --from-dir snapshots one config dir and --overwrite replaces it", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-alias-"));
   const localClaude = join(root, ".claude");
