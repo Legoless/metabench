@@ -15,8 +15,6 @@ import miningFixtures from "../../benchmarks/mining/randomx/judge/fixtures.json"
 
 import sha256Manifest from "../../benchmarks/examples/sha256-node/benchmark.json";
 import sha256NodeDockerfile from "../../benchmarks/examples/sha256-node/Dockerfile?raw";
-import sha256RubyDockerfile from "../../benchmarks/examples/sha256-ruby/Dockerfile?raw";
-import sha256PythonDockerfile from "../../benchmarks/examples/sha256-python/Dockerfile?raw";
 
 import cnManifest from "../../benchmarks/coingen/cn1/benchmark.json";
 import cnDockerfile from "../../benchmarks/coingen/cn1/Dockerfile?raw";
@@ -196,11 +194,6 @@ function randomxVectors(): Vector[] {
   return out;
 }
 
-const exampleImages = [sha256NodeDockerfile, sha256RubyDockerfile, sha256PythonDockerfile]
-  .map((df) => deriveDockerfile(df).image)
-  .filter(Boolean)
-  .join(" · ");
-
 // ── the registry: cards (presentation) + details (live data) ───────────────
 export const BENCH_CARDS: BenchCard[] = [
   {
@@ -212,13 +205,9 @@ export const BENCH_CARDS: BenchCard[] = [
   },
   {
     key: "examples",
-    name: "examples/sha256-node · -ruby · -python",
-    desc: "A minimal iterated-SHA-256 kernel, one task per pinned image — the copy-paste templates for bringing a new language toolchain via Docker.",
-    tags: [
-      { label: "node", kind: "lang" },
-      { label: "ruby", kind: "lang" },
-      { label: "python", kind: "lang" },
-    ],
+    name: "examples/sha256-node",
+    desc: "A minimal iterated-SHA-256 Node benchmark — the copy-paste template for bringing a pinned language toolchain via Docker.",
+    tags: [{ label: "node", kind: "lang" }],
   },
   {
     key: "coingen",
@@ -274,16 +263,16 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     },
   },
   examples: {
-    slug: "examples / sha256-node · -ruby · -python",
-    title: "Iterated SHA-256 — language templates",
-    chips: [["lang", "node"], ["lang", "ruby"], ["lang", "python"]],
+    slug: "examples / sha256-node",
+    title: "Iterated SHA-256 — Node",
+    chips: [["lang", "node"]],
     summary:
-      "A minimal iterated SHA-256 kernel, one task per pinned image — the copy-paste templates for bringing a new language toolchain in via Docker. The agent's build.sh just emits an executable solve (a shebang wrapper for interpreted languages), the same build.sh → solve contract the Swift and C++ benchmarks use. The files below are the node variant.",
-    run: "npm install && npm run build\n# one task per language image — swap the slug:\n./bin/metabench run --harness codex --benchmark examples/sha256-node\n./bin/metabench run --harness opencode --benchmark examples/sha256-ruby\n./bin/metabench run --harness codex --benchmark examples/sha256-python",
-    facts: [["images", exampleImages], ...factsFromManifest(sha256Manifest, sha256NodeDockerfile)],
+      "A minimal iterated SHA-256 kernel for Node in a pinned Docker image. The agent's build.sh emits an executable solve, the same build.sh → solve contract the Swift and C++ benchmarks use.",
+    run: "npm install && npm run build\n./bin/metabench run --harness codex --benchmark examples/sha256-node",
+    facts: factsFromManifest(sha256Manifest, sha256NodeDockerfile),
     filesKey: "examples/sha256-node",
     files: filesFor("examples/sha256-node"),
-    source: "benchmarks/examples/sha256-{node,ruby,python}/",
+    source: "benchmarks/examples/sha256-node/",
     outputExample: {
       rows: [
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.52, wallClockSeconds: 41.2, tokensIn: 3120, tokensOut: 1840 },
