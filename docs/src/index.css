@@ -254,7 +254,7 @@
   .node--bench .container-tab{color:var(--score);border-color:rgba(91,199,255,.35);background:rgba(91,199,255,.06)}
 
   .tag-pill{font-family:var(--mono);font-size:.56rem;letter-spacing:.12em;text-transform:uppercase;padding:.28em .55em;border-radius:2px;border:1px solid var(--line-2);color:var(--mute);white-space:nowrap}
-  .tag-pill.measured{color:var(--score);border-color:rgba(91,199,255,.35);background:rgba(91,199,255,.06)}
+  .tag-pill.measured{color:var(--score);border-color:rgba(91,199,255,.35);background:rgba(91,199,255,.06);text-transform:none}
   /* ============================================= */
 
   /* ---------------- axes ---------------- */

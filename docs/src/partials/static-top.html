@@ -90,7 +90,7 @@
         <div class="node node--agent"><span class="container-tab">container A</span><span class="n">2</span><div>
           <h4>Run the harness <span class="agent-pill">harness installed</span></h4>
           <p>Metabench starts the container and runs the set up harness and waits for the generated output.</p>
-          <span class="art">Grab output, completion, score and cost</span>
+          <span class="art">Grab output and cost</span>
         </div></div>
         <div class="conn"></div>
 
@@ -101,16 +101,16 @@
         <div class="conn"></div>
 
         <div class="node"><span class="n">4</span><div>
-          <h4>Execute output and measure correctness <span class="tag-pill measured">measured</span></h4>
-          <p>The benchmark runs the generated output, measures <code>completion</code> from 0-100%, and emits a deterministic <code>score</code> when it defines one.</p>
-          <span class="art">test-result.json · result.json · summary.json</span>
+          <h4>Execute the judge <span class="tag-pill measured">Measure</span></h4>
+          <p>The judge evaluates the harness output and calculates completion and score.</p>
+          <span class="art">result.json · completion · score</span>
         </div></div>
         <div class="conn"></div>
 
         <div class="node"><span class="n">5</span><div>
-          <h4>Inspect the generated report <span class="tag-pill">framework</span></h4>
-          <p>Open the report to compare harness runs: cost-vs-completion is charted for every run, and cost-vs-score appears when the benchmark emits a score.</p>
-          <span class="art">inspect report.json · report.md</span>
+          <h4>Generate the report</h4>
+          <p>Prepare a nicely formatted HTML report with charts, costs and scores.</p>
+          <span class="art">report.html</span>
         </div></div>
       </div>
 
@@ -143,7 +143,7 @@
       <div class="axis reveal" style="--c:var(--score)">
         <span class="ax-no">axis 03</span>
         <h3>Score</h3>
-        <div class="formula">score <span class="op">=</span> deterministic benchmark metric</div>
+        <div class="formula">score <span class="op">=</span> 0 - ∞</div>
         <p>Score is emitted only by benchmarks that define a meaningful deterministic scalar. Parity-only benchmarks can omit it and still report completion.</p>
       </div>
     </div>
