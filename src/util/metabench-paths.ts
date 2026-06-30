@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 export function userHome(env: NodeJS.ProcessEnv = process.env): string {
   return env.HOME ? resolve(env.HOME) : homedir();
@@ -27,6 +28,14 @@ export function metabenchHomes(
   const configured = env.METABENCH_HOME?.trim();
   if (configured) return [resolve(expandHome(configured, env))];
   return uniquePaths([projectMetabenchHome(cwd), userMetabenchHome(env)]);
+}
+
+// Root of the bundled authoring skills (this repo's top-level `skills/`),
+// resolved relative to the compiled module at `dist/util/`. Mirrors how the
+// built-in benchmarks and harnesses roots are located.
+export function builtInSkillsRoot(): string {
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  return resolve(moduleDir, "..", "..", "skills");
 }
 
 export function uniquePaths(paths: string[]): string[] {

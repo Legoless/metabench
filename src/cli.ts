@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
 import {
@@ -43,7 +43,13 @@ import {
   statusLabel,
 } from "./util/cli-renderer.js";
 import { loadDotenv } from "./util/dotenv.js";
-import { expandHome, projectMetabenchHome, userMetabenchHome } from "./util/metabench-paths.js";
+import {
+  builtInSkillsRoot,
+  expandHome,
+  projectMetabenchHome,
+  userHome,
+  userMetabenchHome,
+} from "./util/metabench-paths.js";
 
 const VERSION = "0.1.0";
 
@@ -67,6 +73,17 @@ interface BenchmarkListRecord {
   benchmark: string;
   type: ProfileLocationType;
 }
+
+interface SkillInstallOutput {
+  ok: true;
+  skill: string;
+  source: string;
+  dest: string;
+}
+
+// The authoring skill installed by `metabench benchmark install-skill`. Lives in
+// the bundled top-level `skills/` dir (see builtInSkillsRoot).
+const BENCHMARK_SKILL = "create-benchmark";
 
 interface HarnessProfileRecord {
   name: string;
@@ -421,6 +438,31 @@ async function validateBenchmarkCommand(
     }
   }
   if (hadError) process.exitCode = 1;
+}
+
+function skillsDestDir(opts: Record<string, unknown>): string {
+  const dest = typeof opts.dest === "string" ? opts.dest.trim() : "";
+  if (dest) return resolve(expandHome(dest));
+  if (opts.project === true) return resolve(process.cwd(), ".claude", "skills");
+  return join(userHome(), ".claude", "skills");
+}
+
+async function installSkillCommand(opts: Record<string, unknown>, json: boolean): Promise<void> {
+  const source = join(builtInSkillsRoot(), BENCHMARK_SKILL);
+  if (!(await isDirectory(source))) {
+    failCommand(`bundled skill "${BENCHMARK_SKILL}" not found at ${source}`, json, "benchmark install-skill");
+    return;
+  }
+  const destRoot = skillsDestDir(opts);
+  const dest = join(destRoot, BENCHMARK_SKILL);
+  await mkdir(destRoot, { recursive: true });
+  await rm(dest, { recursive: true, force: true });
+  await cp(source, dest, { recursive: true });
+  if (json) {
+    printJson({ ok: true, skill: BENCHMARK_SKILL, source, dest } satisfies SkillInstallOutput);
+  } else {
+    logMessage(`installed ${BENCHMARK_SKILL} skill -> ${dest}`, "success");
+  }
 }
 
 async function validateHarnessCommand(name: string | undefined, json: boolean): Promise<void> {
@@ -861,6 +903,15 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--audit-out <path>", "Write a structured deep audit JSON report")
     .action(async (slug, opts) => {
       await validateBenchmarkCommand(slug, opts, isJson());
+    });
+
+  benchmarkCommand
+    .command("install-skill")
+    .description("Install the bundled create-benchmark authoring skill into a Claude Code skills directory")
+    .option("--project", "Install into <cwd>/.claude/skills instead of ~/.claude/skills")
+    .option("--dest <dir>", "Install into an explicit skills directory")
+    .action(async (opts) => {
+      await installSkillCommand(opts, isJson());
     });
 
   try {

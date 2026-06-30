@@ -98,10 +98,27 @@ test("benchmark and harness expose grouped subcommands", async () => {
   assert.equal(harness.exitCode, 0, `stdout:\n${harness.stdout}\nstderr:\n${harness.stderr}`);
   assert.match(benchmark.stdout, /^\s+list\b/m);
   assert.match(benchmark.stdout, /^\s+validate\b/m);
+  assert.match(benchmark.stdout, /^\s+install-skill\b/m);
   assert.match(harness.stdout, /^\s+create\b/m);
   assert.match(harness.stdout, /^\s+list\b/m);
   assert.match(harness.stdout, /^\s+remove\b/m);
   assert.match(harness.stdout, /^\s+validate\b/m);
+});
+
+test("benchmark install-skill copies the bundled skill into --dest", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-install-skill-"));
+  const dest = join(dir, "skills");
+
+  const res = await runCli(["--json", "benchmark", "install-skill", "--dest", dest], { ...process.env });
+
+  assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  const output = JSON.parse(res.stdout) as { ok: boolean; skill?: string; dest?: string };
+  assert.equal(output.ok, true);
+  assert.equal(output.skill, "create-benchmark");
+  assert.equal(output.dest, join(dest, "create-benchmark"));
+
+  const installed = await readFile(join(dest, "create-benchmark", "SKILL.md"), "utf8");
+  assert.match(installed, /name:\s*create-benchmark/);
 });
 
 test("harness create owns creation-only options", async () => {

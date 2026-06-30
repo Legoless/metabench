@@ -1,12 +1,10 @@
 import { useEffect, useState } from "react";
-import skillMarkdown from "../../../skills/create-benchmark/SKILL.md?raw";
 import { CodeBlock, Section } from "./DetailModalParts";
 
 // "Create a Benchmark" popup. Triggered from the hero CTA button
 // (`#cb-trigger[data-cb-open]`). Reuses the benchmark modal styles (`.bmodal*`).
 export function CreateBenchmarkModal() {
   const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
 
   // Open when any element marked [data-cb-open] is clicked (hero CTA, the
   // big button above the benchmark examples, etc.).
@@ -60,63 +58,46 @@ export function CreateBenchmarkModal() {
         <div className="bmodal-body">
           <Section label="overview">
             <p>
-              A metabench benchmark is a folder under <code>benchmarks/&lt;suite&gt;/&lt;task&gt;/</code>{" "}
-              containing a <code>benchmark.json</code> manifest, a prompt, a Dockerfile, a starting workspace,
-              and a <code>judge/</code> script that grades the agent's output. The runner builds the image,
-              runs the harness, then runs the judge in a clean container to score completion, optional score,
-              and cost.
+              A metabench benchmark starts from a concrete task you want agents to solve: a bug report, an
+              algorithm spec, a visual fixture, a coding exercise, or a task adapted from another benchmark
+              suite. Metabench packages that task as a reproducible folder under{" "}
+              <code>benchmarks/&lt;suite&gt;/&lt;task&gt;/</code>.
             </p>
             <p>
-              The bundled <strong>create-benchmark</strong> skill walks an AI agent (Claude Code, Codex,
-              opencode) through scaffolding a new benchmark correctly — manifest schema, shell contracts,
-              Docker isolation, network/sandbox, and validation. Download the skill below and install it into
-              your agent, then ask it to scaffold a benchmark for your task.
+              The folder defines what the agent sees, where it runs, and how correctness is judged. The runner
+              builds the Docker image, gives the harness only the prompt and workspace inputs, then runs the
+              judge in a clean container. Reports combine the judge result with wall-clock time, tokens, and cost.
             </p>
           </Section>
 
-          <Section label="the workflow">
+          <Section label="benchmark anatomy">
+            <p>A benchmark needs only three things:</p>
             <ol className="cb-steps">
               <li>
-                <b>Pick a template</b> — copy the closest existing benchmark
-                (<code>benchmarks/examples/sha256-node</code> for the simplest case).
+                <b>Environment</b> — a <code>Dockerfile</code> pins the language toolchain and system packages
+                used to build and grade the task. Optionally seed the starting workspace from a Git repo
+                (<code>workspace_repo</code>), with history stripped, squashed, or kept.
               </li>
               <li>
-                <b>Install the skill</b> into your agent (see the install command below), then ask it to
-                scaffold <code>benchmarks/&lt;your-suite&gt;/&lt;your-task&gt;</code>.
+                <b>Task</b> — the prompt tells the agent what to do; the workspace holds the files it may edit
+                or the inputs it must transform. The manifest names the expected outputs.
               </li>
               <li>
-                <b>Validate</b> with <code>metabench benchmark validate &lt;suite&gt;/&lt;task&gt;</code> and run
-                the <code>echo</code> adapter to confirm the contract wiring scores 100%.
-              </li>
-              <li>
-                <b>Run a real harness</b> — <code>metabench run --harness claude-code --benchmark …</code> —
-                and read cost vs completion in the report.
+                <b>Judge</b> — trusted code checks the generated output against fixtures, reference behavior,
+                or deterministic rules, then writes <code>completion</code> (0–100%) and an optional{" "}
+                <code>score</code>.
               </li>
             </ol>
           </Section>
 
-          <Section label="install the skill">
-            <CodeBlock text={`# Clone metabench, then install the skill into Claude Code (global):\n./skills/install.sh\n\n# Or into this repo only (auto-loaded while working here):\n./skills/install.sh --project\n\n# Or into ~/.agents/skills for Cursor / Antigravity:\n./skills/install.sh --agents && /sync-skills`} />
-          </Section>
-
-          <Section label="download the skill (SKILL.md)">
+          <Section label="optional scaffold skill">
             <div className="cb-dl">
               <p className="cb-dl-note">
-                The skill file below is the same one shipped in this repo. Drop it into your agent's skills
-                directory or share it with a teammate.
+                Optional: install the <code>create-benchmark</code> skill, then let an agent scaffold the folder.
               </p>
-              <div className="cb-dl-actions">
-                <button className="btn btn--primary cb-dl-btn" type="button" onClick={() => downloadSkill(skillMarkdown)}>
-                  ⬇ Download SKILL.md
-                </button>
-                <button className="btn btn--ghost mono cb-copy-btn" type="button" onClick={() => copySkill(skillMarkdown, setCopied)}>
-                  {copied ? "copied" : "copy"}
-                </button>
-              </div>
-              <details className="cb-preview">
-                <summary>preview SKILL.md</summary>
-                <CodeBlock text={skillMarkdown} />
-              </details>
+              <CodeBlock text="metabench benchmark install-skill" />
+              <p className="cb-dl-note">Then prompt the agent:</p>
+              <CodeBlock text="Create a metabench benchmark in this project from the current conversation" />
             </div>
           </Section>
 
@@ -127,23 +108,4 @@ export function CreateBenchmarkModal() {
       </div>
     </div>
   );
-}
-
-function downloadSkill(text: string) {
-  const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "SKILL.md";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
-}
-
-function copySkill(text: string, setCopied: (v: boolean) => void) {
-  navigator.clipboard?.writeText(text).then(() => {
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1200);
-  });
 }

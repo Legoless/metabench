@@ -575,16 +575,6 @@
   .cb-steps code{font-family:var(--mono);font-size:.78rem;color:var(--signal-deep)}
   .cb-dl{display:flex;flex-direction:column;gap:14px}
   .cb-dl-note{margin:0;color:var(--bone-dim);line-height:1.6}
-  .cb-dl-actions{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-  .cb-dl-btn,.cb-copy-btn{font-family:var(--mono);font-size:.82rem;padding:12px 20px;border-radius:2px;cursor:pointer;transition:.22s;display:inline-flex;align-items:center;gap:.5em}
-  .cb-copy-btn{background:transparent;color:var(--bone);border:1px solid var(--line-2)}
-  .cb-copy-btn:hover{border-color:var(--signal);color:var(--signal)}
-  .cb-preview{border:1px solid var(--line);border-radius:4px;background:var(--ink);padding:0}
-  .cb-preview > summary{cursor:pointer;padding:11px 14px;font-family:var(--mono);font-size:.72rem;letter-spacing:.06em;text-transform:uppercase;color:var(--bone-dim);list-style:none}
-  .cb-preview > summary::-webkit-details-marker{display:none}
-  .cb-preview > summary:hover{color:var(--signal)}
-  .cb-preview[open] > summary{border-bottom:1px solid var(--line)}
-  .cb-preview .cblock{border:0;border-radius:0;max-height:46vh}
 
   /* ---- benchmark output example ---- */
   .ox{display:flex;flex-direction:column;gap:16px}
