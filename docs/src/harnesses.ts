@@ -53,28 +53,6 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     source: "harnesses/codex · src/adapters/registry.ts · src/adapters/codex.ts",
   },
   {
-    key: "omx-codex",
-    name: "omx-codex",
-    desc:
-      "A Codex harness profile as a real bundle: harness.json plus a .codex home with config, AGENTS.md, and an oh-my-codex skill.",
-    tags: [{ label: "codex", kind: "lang" }, { label: "GPT 5.5 - HIGH" }],
-    slug: "harness bundle / omx-codex",
-    title: "OMX Codex harness with a portable CODEX_HOME",
-    chips: [["lang", "codex"], ["", "CODEX_HOME"], ["", "oh-my-codex"]],
-    summary:
-      "Use this shape when a Codex benchmark run needs a named, repeatable profile. The bundle is the unit of configuration: harness.json declares the Codex adapter, points resources.homeDir at .codex, and installs the bundled oh-my-codex skill into the isolated CODEX_HOME that Metabench mounts into Docker.",
-    commands:
-      "# built in from ./harnesses/omx-codex\nmetabench harness --show omx-codex\nmetabench run --harness omx-codex --benchmark examples/sha256-node",
-    bundleRoot: "harnesses/omx-codex",
-    files: bundleFiles["omx-codex"] ?? [],
-    facts: [
-      ["model", "gpt-5.5"],
-      ["effort", "high"],
-      ["CLI type", "Codex CLI"],
-    ],
-    source: "harnesses/omx-codex · src/adapters/user-harness.ts",
-  },
-  {
     key: "claude-code",
     name: "claude-code",
     desc:
@@ -95,27 +73,5 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["CLI type", "Claude Code CLI"],
     ],
     source: "harnesses/claude-code · src/adapters/registry.ts · src/adapters/claude-code.ts",
-  },
-  {
-    key: "omc-claude-code",
-    name: "omc-claude-code",
-    desc:
-      "A Claude Code harness profile as a bundle: harness.json plus a .claude resource pack with settings and custom CLAUDE.md.",
-    tags: [{ label: "claude-code", kind: "lang" }, { label: "CLAUDE OPUS 4.8 - DEFAULT" }],
-    slug: "harness bundle / omc-claude-code",
-    title: "OMC Claude Code bundle with local instructions",
-    chips: [["lang", "claude-code"], ["", "CLAUDE_CONFIG_DIR"], ["", "local instructions"]],
-    summary:
-      "Use this shape when Claude Code should run with a controlled profile instead of whichever local ~/.claude happens to be active. The stored bundle carries the harness manifest and points its resources field at a .claude directory containing runtime settings and custom CLAUDE.md.",
-    commands:
-      "# built in from ./harnesses/omc-claude-code\nmetabench harness --show omc-claude-code\nmetabench run --harness omc-claude-code --benchmark mining/randomx",
-    bundleRoot: "harnesses/omc-claude-code",
-    files: bundleFiles["omc-claude-code"] ?? [],
-    facts: [
-      ["model", "claude-opus-4-8"],
-      ["effort", "default"],
-      ["CLI type", "Claude Code CLI"],
-    ],
-    source: "harnesses/omc-claude-code · src/adapters/user-harness.ts",
   },
 ];

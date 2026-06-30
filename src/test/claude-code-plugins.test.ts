@@ -181,7 +181,8 @@ test("registry: claude-code extra args are configurable via env", () => {
       "WebSearch,WebFetch",
     ]);
     const adapter = getAdapter("claude-code") as unknown as { opts: { extraArgs?: string[] } };
-    assert.deepEqual(adapter.opts.extraArgs, ["--disallowedTools", "WebSearch,WebFetch"]);
+    // The built-in claude-code profile pins --effort max; env args append after it.
+    assert.deepEqual(adapter.opts.extraArgs, ["--effort", "max", "--disallowedTools", "WebSearch,WebFetch"]);
   } finally {
     if (prior === undefined) delete process.env.METABENCH_CLAUDE_EXTRA_ARGS;
     else process.env.METABENCH_CLAUDE_EXTRA_ARGS = prior;
