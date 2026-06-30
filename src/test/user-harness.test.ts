@@ -242,6 +242,54 @@ test("user harness profiles merge project-local before home", async () => {
   }
 });
 
+test("CLI harness list labels CLI and profile location type", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-harness-list-type-"));
+  const project = join(root, "project");
+  const home = join(root, "home");
+  const priorCwd = process.cwd();
+  const priorHome = process.env.HOME;
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const captured: string[] = [];
+
+  const writeHarness = async (base: string, name: string, model: string): Promise<void> => {
+    const profileDir = join(base, ".metabench", "harnesses", name);
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(
+      join(profileDir, "harness.json"),
+      JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex", model }, null, 2) + "\n",
+      "utf8",
+    );
+  };
+
+  await mkdir(project, { recursive: true });
+  await writeHarness(project, "project-only", "project-model");
+  await writeHarness(home, "user-only", "user-model");
+
+  try {
+    process.chdir(project);
+    process.env.HOME = home;
+    delete process.env.METABENCH_HOME;
+    console.log = (...args: unknown[]) => captured.push(args.join(" "));
+
+    await main(["node", "metabench", "harness", "list"]);
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Name\s+CLI\s+Type\s+Model\s+Profile dir/);
+    assert.match(stdout, /codex\s+codex\s+Built-in\s+gpt-5\.5/);
+    assert.match(stdout, /project-only\s+codex\s+Project\s+project-model/);
+    assert.match(stdout, /user-only\s+codex\s+User\s+user-model/);
+  } finally {
+    console.log = priorLog;
+    process.chdir(priorCwd);
+    if (priorHome === undefined) delete process.env.HOME;
+    else process.env.HOME = priorHome;
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    process.exitCode = undefined;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("user harness profile: exact manifest type wins over built-in name prefixes", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-prefix-"));
   const priorHome = process.env.METABENCH_HOME;

@@ -1,8 +1,9 @@
 import { Command } from "commander";
 import { mkdir, stat, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
 import {
+  builtInHarnessesDir,
   createUserHarnessProfile,
   detectLocalHarnessSources,
   harnessesDirs,
@@ -36,7 +37,7 @@ import {
   statusLabel,
 } from "./util/cli-renderer.js";
 import { loadDotenv } from "./util/dotenv.js";
-import { expandHome } from "./util/metabench-paths.js";
+import { expandHome, projectMetabenchHome, userMetabenchHome } from "./util/metabench-paths.js";
 
 const VERSION = "0.1.0";
 
@@ -56,7 +57,8 @@ interface BenchmarkValidationOutput {
 
 interface HarnessProfileRecord {
   name: string;
-  type: UserHarnessType;
+  cli: UserHarnessType;
+  type: "Built-in" | "Project" | "User";
   model?: string;
   profileDir: string;
 }
@@ -172,15 +174,30 @@ function listHarnessProfiles(): HarnessProfileRecord[] {
 function profileRecordFromLoaded(profile: LoadedUserHarness): HarnessProfileRecord {
   return {
     name: profile.manifest.name,
-    type: profile.manifest.type,
+    cli: profile.manifest.type,
+    type: harnessProfileType(profile),
     ...(profile.manifest.model ? { model: profile.manifest.model } : {}),
     profileDir: profile.profileDir,
   };
 }
 
+function harnessProfileType(profile: LoadedUserHarness): HarnessProfileRecord["type"] {
+  const builtInRoot = builtInHarnessesDir();
+  if (builtInRoot && pathIsInside(profile.profileDir, builtInRoot)) return "Built-in";
+  if (pathIsInside(profile.profileDir, join(userMetabenchHome(), "harnesses"))) return "User";
+  if (pathIsInside(profile.profileDir, join(projectMetabenchHome(), "harnesses"))) return "Project";
+  return "Project";
+}
+
+function pathIsInside(path: string, root: string): boolean {
+  const rel = relative(resolve(root), resolve(path));
+  return rel === "" || (rel.length > 0 && !rel.startsWith("..") && !isAbsolute(rel));
+}
+
 function renderHarnessProfileTable(profiles: HarnessProfileRecord[]): string {
   return renderTable(profiles, [
     { header: "Name", value: (profile) => profile.name },
+    { header: "CLI", value: (profile) => profile.cli },
     { header: "Type", value: (profile) => profile.type },
     { header: "Model", value: (profile) => profile.model ?? "-" },
     { header: "Profile dir", value: (profile) => profile.profileDir },
@@ -721,7 +738,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
   harnessCommand
     .command("validate")
     .description("Validate harness profiles")
-    .argument("[name]", "User harness profile name (default: validate all)")
+    .argument("[name]", "Harness profile name (default: validate all)")
     .action(async (name) => {
       await validateHarnessCommand(name, isJson());
     });
