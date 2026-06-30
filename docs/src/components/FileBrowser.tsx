@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { CheckIcon, CopyIcon } from "./DetailModalParts";
 
 export interface BrowserFile {
   path: string;
@@ -159,8 +160,10 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
               </span>
               {current.content != null && !current.path.endsWith(".md") && (
                 <button
-                  className="copy"
+                  className={"copy" + (copied ? " copied" : "")}
                   type="button"
+                  aria-label={copied ? "Copied" : "Copy"}
+                  title={copied ? "Copied" : "Copy"}
                   onClick={() => {
                     navigator.clipboard?.writeText(current.content ?? "").then(() => {
                       setCopied(true);
@@ -168,7 +171,7 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
                     });
                   }}
                 >
-                  {copied ? "copied" : "copy"}
+                  {copied ? <CheckIcon /> : <CopyIcon />}
                 </button>
               )}
             </div>
