@@ -201,7 +201,7 @@ export const BENCH_CARDS: BenchCard[] = [
     name: "mining/randomx",
     featured: true,
     desc: "RandomX — Monero's CPU proof-of-work. The agent implements the full VM (256 MiB Argon2d cache, AES generators, eight 256-instruction programs, IEEE-754 float ops) and is checked byte-for-byte against canonical fixtures.",
-    tags: [{ label: "swift", kind: "lang" }, { label: "parity vs canonical fixtures · tevador C++" }],
+    tags: [{ label: "swift", kind: "lang" }],
   },
   {
     key: "examples",
@@ -213,25 +213,25 @@ export const BENCH_CARDS: BenchCard[] = [
     key: "coingen",
     name: "coingen/cn0 · coingen/cn1",
     desc: "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1).",
-    tags: [{ label: "swift", kind: "lang" }, { label: "parity vs Monero cn/0 · cn/1" }],
+    tags: [{ label: "swift", kind: "lang" }],
   },
   {
     key: "kingdomslashers/pathways",
     name: "kingdomslashers/pathways",
     desc: "Trace enemy path centerlines from five KingdomSlashers map backgrounds. The judge scores each generated polyline against human-approved routes by geometric closeness and path count.",
-    tags: [{ label: "json", kind: "lang" }, { label: "vision · path geometry" }],
+    tags: [{ label: "json", kind: "lang" }],
   },
   {
     key: "deepswe/anko-default-function-arguments",
     name: "deepswe/anko-default-function-arguments",
     desc: "A DeepSWE-derived Anko task: clone a pinned upstream Go repo, strip git history, then add default function-argument support without regenerating parser artifacts.",
-    tags: [{ label: "go", kind: "lang" }, { label: "git workspace · DeepSWE" }],
+    tags: [{ label: "go", kind: "lang" }],
   },
   {
     key: "terminal-bench/swe-bench-astropy-separability",
     name: "terminal-bench/swe-bench-astropy-separability",
     desc: "A Terminal-Bench-derived Astropy debugging task: clone the pinned Astropy repo, strip git history, and fix nested CompoundModel separability.",
-    tags: [{ label: "python", kind: "lang" }, { label: "git workspace · Terminal-Bench" }],
+    tags: [{ label: "python", kind: "lang" }],
   },
 ];
 
