@@ -11,7 +11,6 @@ import benchFiles from "virtual:benchmark-files";
 
 import randomxManifest from "../../benchmarks/mining/randomx/benchmark.json";
 import randomxDockerfile from "../../benchmarks/mining/randomx/Dockerfile?raw";
-import miningFixtures from "../../benchmarks/mining/randomx/judge/fixtures.json";
 
 import sha256Manifest from "../../benchmarks/examples/sha256-node/benchmark.json";
 import sha256NodeDockerfile from "../../benchmarks/examples/sha256-node/Dockerfile?raw";
@@ -48,21 +47,12 @@ interface Manifest {
   instructions?: Instruction[];
   docker?: { enabled?: boolean; target?: string; reference_target?: string; run_args?: string[] };
 }
-interface Fixtures {
-  groups: { name: string; key_hex: string; vectors: { name: string; input_hex: string; expected_hex: string }[] }[];
-}
-
 export interface BenchFile {
   path: string;
   content: string | null;
   held?: boolean;
   mediaType?: string;
   previewUrl?: string;
-}
-export interface Vector {
-  key: string;
-  input: string;
-  hash: string;
 }
 export interface Tag {
   label: string;
@@ -82,7 +72,6 @@ export interface BenchDetail {
   summary: string;
   run: string;
   facts: [string, string][];
-  vectors?: Vector[];
   filesKey: string;
   files: BenchFile[];
   source: string;
@@ -140,15 +129,6 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
     const ref = repo.ref ? `@${repo.ref.slice(0, 12)}` : "@default HEAD";
     facts.push(["workspace repo", `${source}${ref} · history=${repo.history ?? "strip"}`]);
   }
-  if (t) {
-    const flow = [
-      t.respond_command && "respond",
-      t.judge_command && "judge",
-    ]
-      .filter(Boolean)
-      .join(" → ");
-    facts.push(["instruction", `${t.id}${flow ? " — " + flow : ""}`]);
-  }
   if (m.budgets) {
     const b = m.budgets;
     const parts: string[] = [];
@@ -158,40 +138,12 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
     if (b.cost_usd) parts.push(`≤ $${b.cost_usd}`);
     if (parts.length) facts.push(["budgets", parts.join(" · ")]);
   }
-  const d = m.docker;
-  const parts: string[] = ["docker required"];
-  if (d?.target) parts.push(`target=${d.target}`);
-  if (d?.reference_target) parts.push(`reference_target=${d.reference_target}`);
-  if (d?.run_args?.length) parts.push(d.run_args.join(" "));
-  facts.push(["container", parts.join(" · ")]);
-  if (t?.respond_command && t?.judge_command) {
-    facts.push(["isolation", "respond → judge"]);
-  }
   if (m.network?.sandbox || m.network?.mode) {
     const mode = m.network.mode ?? "open";
     facts.push(["agent sandbox", `container filesystem · network=${mode}`]);
   }
   if (refTag) facts.push(["upstream", `tevador/RandomX ${refTag} C++`]);
   return facts;
-}
-
-// ── decode parity fixtures → readable vectors ──────────────────────────────
-function hexToText(hex: string): string {
-  const bytes = new Uint8Array((hex.match(/.{1,2}/g) || []).map((h) => parseInt(h, 16)));
-  try {
-    const s = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    if (/^[\x20-\x7e]*$/.test(s)) return s;
-  } catch {
-    /* not printable UTF-8 → fall through */
-  }
-  return `0x${hex.slice(0, 16)}… (${bytes.length} B binary)`;
-}
-function randomxVectors(): Vector[] {
-  const out: Vector[] = [];
-  for (const g of (miningFixtures as unknown as Fixtures).groups) {
-    for (const v of g.vectors) out.push({ key: g.name, input: hexToText(v.input_hex), hash: v.expected_hex });
-  }
-  return out;
 }
 
 // ── the registry: cards (presentation) + details (live data) ───────────────
@@ -243,13 +195,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     summary:
       "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against canonical fixtures. Floating-point divergence anywhere in the VM produces a wrong digest, so completion drops instead of receiving partial credit.",
     run: "metabench run --harness claude-code --benchmark mining/randomx",
-    facts: [
-      ...factsFromManifest(randomxManifest, randomxDockerfile),
-      ["baseline", "RandomX light-mode fixtures · externally cross-checked"],
-      ["completion", "byte-for-byte vs judge fixtures"],
-      ["last real run", "100% completion · claude-opus-4-8"],
-    ],
-    vectors: randomxVectors(),
+    facts: factsFromManifest(randomxManifest, randomxDockerfile),
     filesKey: "mining/randomx",
     files: filesFor("mining/randomx"),
     source: "benchmarks/mining/randomx/",
@@ -309,16 +255,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     summary:
       "A visual path-tracing benchmark built from KingdomSlashers levels. The agent sees five 1536x1024 background images plus level metadata, writes paths.json with route polylines, and the judge compares those paths to human-approved fixtures using sampled geometric distance and path-count similarity.",
     run: "metabench run --harness codex --benchmark kingdomslashers/pathways",
-    facts: [
-      ...factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
-      ["real run · codex", "42% completion · score 42 · 138.1s · 29.4k in + 201.2k cached / 3.7k out"],
-      ["real run · claude-code", "70.6% completion · score 71 · 1029.0s · 3.2k in / 59.4k out · $3.477"],
-      ["input fixtures", "5 map PNGs · levels.json metadata"],
-      ["grading fixtures", "judge/expected-paths.json"],
-      ["human path points", "73 · 71/71 · 51/58 · 40/58 · 43/44"],
-      ["completion", "sampled polyline distance vs human-approved paths"],
-      ["scoring", "integer path-geometry score · 0-100"],
-    ],
+    facts: factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
     filesKey: "kingdomslashers/pathways",
     files: filesFor("kingdomslashers/pathways"),
     source: "benchmarks/kingdomslashers/pathways/",
@@ -338,12 +275,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     summary:
       "A compact DeepSWE adaptation that starts from a pinned `mattn/anko` Git checkout. Metabench materializes the repo once, removes `.git`, then asks the agent to add default function argument support while the judge checks the solved files and history-stripping contract.",
     run: "metabench run --harness codex --benchmark deepswe/anko-default-function-arguments",
-    facts: [
-      ...factsFromManifest(deepsweAnkoManifest, deepsweAnkoDockerfile),
-      ["upstream task", "datacurve-ai/deep-swe · anko-default-function-arguments"],
-      ["base repo", "github.com/mattn/anko · 9d2d84bb1564"],
-      ["echo validation", "100% completion · history=strip"],
-    ],
+    facts: factsFromManifest(deepsweAnkoManifest, deepsweAnkoDockerfile),
     filesKey: "deepswe/anko-default-function-arguments",
     files: filesFor("deepswe/anko-default-function-arguments"),
     source: "benchmarks/deepswe/anko-default-function-arguments/",
@@ -363,12 +295,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     summary:
       "A Terminal-Bench adaptation of the Astropy nested CompoundModel separability bug. The workspace comes from a pinned `astropy/astropy` checkout with history stripped; the judge verifies the specific matrix-preservation fix and the absence of `.git`.",
     run: "metabench run --harness codex --benchmark terminal-bench/swe-bench-astropy-separability",
-    facts: [
-      ...factsFromManifest(terminalBenchAstropyManifest, terminalBenchAstropyDockerfile),
-      ["upstream task", "harbor-framework/terminal-bench · swe-bench-astropy-1"],
-      ["base repo", "github.com/astropy/astropy · d16bfe05a744"],
-      ["echo validation", "100% completion · history=strip"],
-    ],
+    facts: factsFromManifest(terminalBenchAstropyManifest, terminalBenchAstropyDockerfile),
     filesKey: "terminal-bench/swe-bench-astropy-separability",
     files: filesFor("terminal-bench/swe-bench-astropy-separability"),
     source: "benchmarks/terminal-bench/swe-bench-astropy-separability/",

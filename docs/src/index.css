@@ -449,11 +449,6 @@
   .cblock .copy{position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;color:var(--bone-dim);background:var(--ink-2);border:1px solid var(--line-2);border-radius:4px;cursor:pointer;transition:.2s}
   .cblock .copy:hover{color:var(--signal);border-color:var(--signal)}
   .cblock .copy.copied{color:var(--correct);border-color:var(--correct)}
-  .vtab{width:100%;border-collapse:collapse;font-family:var(--mono);font-size:.73rem}
-  .vtab th{text-align:left;color:var(--mute);font-weight:500;letter-spacing:.08em;text-transform:uppercase;font-size:.58rem;padding:8px 10px;border-bottom:1px solid var(--line-2)}
-  .vtab td{padding:9px 10px;border-bottom:1px solid var(--line);color:var(--bone-dim);vertical-align:top}
-  .vtab td.hash{color:var(--correct);word-break:break-all}
-  .vtab tr:last-child td{border-bottom:0}
   .rawmd{max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:5px;background:var(--ink);padding:18px 20px;font-family:var(--mono);font-size:.75rem;line-height:1.72;color:var(--bone-dim);white-space:pre-wrap;word-wrap:break-word}
   .msrc{font-family:var(--mono);font-size:.66rem;color:var(--mute);margin-top:26px}
   .msrc b{color:var(--bone-dim);font-weight:500}

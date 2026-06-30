@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { BENCH_DETAIL, type BenchDetail, type OutputExample, type Vector } from "../benchmarks";
+import { BENCH_DETAIL, type BenchDetail, type OutputExample } from "../benchmarks";
 import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
 import { buildReport, renderViewerHtml, type ReportEntry } from "../viewer";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
@@ -75,12 +75,6 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
                 </Section>
               )}
 
-              {detail.vectors && detail.vectors.length > 0 && (
-                <Section label="parity test vectors · judge/fixtures.json">
-                  <Vectors vectors={detail.vectors} />
-                </Section>
-              )}
-
               {detail.files.length > 0 && (
                 <Section label={`files · benchmarks/${detail.filesKey}/ · live`}>
                   <FileBrowser files={detail.files} />
@@ -95,29 +89,6 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
         </div>
       </div>
     </div>
-  );
-}
-
-function Vectors({ vectors }: { vectors: Vector[] }) {
-  return (
-    <table className="vtab">
-      <thead>
-        <tr>
-          <th>key</th>
-          <th>input</th>
-          <th>expected hash</th>
-        </tr>
-      </thead>
-      <tbody>
-        {vectors.map((r, i) => (
-          <tr key={i}>
-            <td>{r.key}</td>
-            <td>{r.input}</td>
-            <td className="hash">{r.hash}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 
