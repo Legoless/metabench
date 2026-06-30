@@ -579,7 +579,6 @@
   .cb-modal .bmodal-body>.msec:first-child{margin-top:6px}
   .cb-modal .msec p{margin:0}
   .cb-modal .msec p+p{margin-top:.75em}
-  .cb-modal .msrc{margin-top:32px;padding-top:18px;border-top:1px solid var(--line)}
   /* anatomy: three numbered "part" cards (badge + serif title + description) */
   .cb-steps{list-style:none;counter-reset:cbstep;margin:18px 0 0;padding:0;display:grid;gap:14px}
   .cb-steps li{counter-increment:cbstep;display:grid;grid-template-columns:auto 1fr;column-gap:17px;row-gap:8px;margin:0;padding:18px 20px;background:var(--ink-2);border:1px solid var(--line);border-radius:11px;transition:border-color .2s,background .2s,transform .2s}

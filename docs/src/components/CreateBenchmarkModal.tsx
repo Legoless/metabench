@@ -130,20 +130,16 @@ export function CreateBenchmarkModal() {
             </ol>
           </Section>
 
-          <Section label="optional scaffold skill">
+          <Section label="optional - create benchmark skill">
             <div className="cb-dl">
               <p className="cb-dl-note">
-                Optional: install the <code>create-benchmark</code> skill, then let an agent scaffold the folder.
+                Install the <code>create-benchmark</code> skill, then let an agent scaffold the folder.
               </p>
               <CodeBlock text="metabench benchmark install-skill" />
               <p className="cb-dl-note">Then prompt the agent:</p>
               <CodeBlock text="Create a metabench benchmark in this project from the current conversation" />
             </div>
           </Section>
-
-          <p className="msrc">
-            source · <b>skills/create-benchmark/SKILL.md</b>
-          </p>
         </div>
       </div>
     </div>
