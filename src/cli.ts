@@ -15,7 +15,13 @@ import {
   type LoadedUserHarness,
   type UserHarnessType,
 } from "./adapters/user-harness.js";
-import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "./benchmarks/discovery.js";
+import {
+  builtInBenchmarksRoot,
+  discoverBenchmarks,
+  findBenchmarkRoots,
+  resolveBenchmark,
+  type DiscoveredBenchmark,
+} from "./benchmarks/discovery.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import {
   buildReport,
@@ -55,10 +61,17 @@ interface BenchmarkValidationOutput {
   error?: string;
 }
 
+type ProfileLocationType = "Built-in" | "Project" | "User";
+
+interface BenchmarkListRecord {
+  benchmark: string;
+  type: ProfileLocationType;
+}
+
 interface HarnessProfileRecord {
   name: string;
   cli: UserHarnessType;
-  type: "Built-in" | "Project" | "User";
+  type: ProfileLocationType;
   model?: string;
   profileDir: string;
 }
@@ -165,10 +178,28 @@ function logMessage(message: string, tone: "info" | "success" | "warning" | "err
   console.error(renderMessage(message, tone));
 }
 
-async function listBenchmarkSlugs(benchmarksDir?: string): Promise<string[]> {
+async function listBenchmarkRecords(benchmarksDir?: string): Promise<BenchmarkListRecord[]> {
   const benchmarkRoots = benchmarksDir ? [resolve(benchmarksDir)] : await findBenchmarkRoots(process.cwd());
   const benchmarks = await discoverBenchmarks(benchmarkRoots);
-  return benchmarks.map((b) => `${b.suite}/${b.task}`);
+  const builtInRoot = await builtInBenchmarksRoot();
+  return benchmarks.map((benchmark) => benchmarkRecordFromDiscovered(benchmark, builtInRoot));
+}
+
+function benchmarkRecordFromDiscovered(
+  benchmark: DiscoveredBenchmark,
+  builtInRoot: string | undefined,
+): BenchmarkListRecord {
+  return {
+    benchmark: `${benchmark.suite}/${benchmark.task}`,
+    type: benchmarkRootType(benchmark.root, builtInRoot),
+  };
+}
+
+function benchmarkRootType(root: string, builtInRoot: string | undefined): ProfileLocationType {
+  if (builtInRoot && pathIsInside(root, builtInRoot)) return "Built-in";
+  if (pathIsInside(root, join(userMetabenchHome(), "benchmarks"))) return "User";
+  if (pathIsInside(root, join(projectMetabenchHome(), "benchmarks"))) return "Project";
+  return "Project";
 }
 
 function listHarnessProfiles(): HarnessProfileRecord[] {
@@ -186,7 +217,7 @@ function profileRecordFromLoaded(profile: LoadedUserHarness): HarnessProfileReco
   };
 }
 
-function harnessProfileType(profile: LoadedUserHarness): HarnessProfileRecord["type"] {
+function harnessProfileType(profile: LoadedUserHarness): ProfileLocationType {
   const builtInRoot = builtInHarnessesDir();
   if (builtInRoot && pathIsInside(profile.profileDir, builtInRoot)) return "Built-in";
   if (pathIsInside(profile.profileDir, join(userMetabenchHome(), "harnesses"))) return "User";
@@ -801,19 +832,22 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .description("List available benchmarks")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .action(async (opts) => {
-      const slugs = await listBenchmarkSlugs(opts.benchmarksDir);
+      const benchmarks = await listBenchmarkRecords(opts.benchmarksDir);
       if (isJson()) {
-        printJson(slugs);
+        printJson(benchmarks);
         return;
       }
-      if (slugs.length === 0) {
+      if (benchmarks.length === 0) {
         console.log(renderMessage("No benchmarks found"));
         return;
       }
       console.log(
         renderTable(
-          slugs.map((slug) => ({ slug })),
-          [{ header: "Benchmark", value: (row) => row.slug }],
+          benchmarks,
+          [
+            { header: "Benchmark", value: (row) => row.benchmark },
+            { header: "Type", value: (row) => row.type },
+          ],
         ),
       );
     });

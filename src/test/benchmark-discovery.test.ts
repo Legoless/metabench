@@ -89,6 +89,7 @@ test("CLI benchmark list command lists discovered benchmarks", async () => {
     await main(["node", "metabench", "benchmark", "list"]);
     const stdout = captured.join("\n");
     assert.match(stdout, /Benchmark/);
+    assert.match(stdout, /Type/);
     assert.match(stdout, /alpha\/one/);
     assert.match(stdout, /alpha\/two/);
     assert.match(stdout, /beta\/three/);
@@ -98,6 +99,42 @@ test("CLI benchmark list command lists discovered benchmarks", async () => {
     process.chdir(priorCwd);
     if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
     else process.env.METABENCH_HOME = priorMetabenchHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI benchmark list labels project, user, and built-in benchmark types", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cli-benchmark-types-"));
+  const project = join(root, "project");
+  const home = join(root, "home");
+  const projectBenchmarks = join(project, ".metabench", "benchmarks");
+  const homeBenchmarks = join(home, ".metabench", "benchmarks");
+  await writeBenchmark(projectBenchmarks, "project", "one", "project prompt\n");
+  await writeBenchmark(homeBenchmarks, "user", "one", "user prompt\n");
+
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorHome = process.env.HOME;
+  const priorCwd = process.cwd();
+  const priorLog = console.log;
+  const captured: string[] = [];
+  delete process.env.METABENCH_HOME;
+  process.env.HOME = home;
+  process.chdir(project);
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await main(["node", "metabench", "benchmark", "list"]);
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Benchmark\s+Type/);
+    assert.match(stdout, /project\/one\s+Project/);
+    assert.match(stdout, /user\/one\s+User/);
+    assert.match(stdout, /examples\/sha256-node\s+Built-in/);
+  } finally {
+    console.log = priorLog;
+    process.chdir(priorCwd);
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    if (priorHome === undefined) delete process.env.HOME;
+    else process.env.HOME = priorHome;
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -118,9 +155,11 @@ test("CLI benchmark list command emits parseable JSON with --json", async () => 
   try {
     await main(["node", "metabench", "--json", "benchmark", "list"]);
     assert.equal(captured.length, 1);
-    const slugs = JSON.parse(captured[0]!) as string[];
-    assert.ok(slugs.includes("alpha/one"));
-    assert.ok(slugs.includes("examples/sha256-node"));
+    const benchmarks = JSON.parse(captured[0]!) as Array<{ benchmark: string; type: string }>;
+    assert.ok(benchmarks.some((benchmark) => benchmark.benchmark === "alpha/one" && benchmark.type === "Project"));
+    assert.ok(
+      benchmarks.some((benchmark) => benchmark.benchmark === "examples/sha256-node" && benchmark.type === "Built-in"),
+    );
     assert.doesNotMatch(captured[0]!, /\x1B\[/);
   } finally {
     console.log = priorLog;

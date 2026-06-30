@@ -7,6 +7,7 @@ import { metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 export interface DiscoveredBenchmark {
   suite: string;
   task: string;
+  root: string;
   manifestPath: string;
 }
 
@@ -32,7 +33,7 @@ export async function findBenchmarkRoots(
   start: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string[]> {
-  const bundledRoot = await bundledBenchmarksRoot();
+  const bundledRoot = await builtInBenchmarksRoot();
   const configured = env.METABENCH_HOME?.trim();
   if (configured) {
     const root = join(metabenchHomes(env, start)[0]!, "benchmarks");
@@ -61,7 +62,7 @@ export async function findBenchmarkRoots(
   throw new Error(`No "benchmarks" or ".metabench/benchmarks" directory found above ${start} or bundled with metabench`);
 }
 
-async function bundledBenchmarksRoot(): Promise<string | undefined> {
+export async function builtInBenchmarksRoot(): Promise<string | undefined> {
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const root = resolve(moduleDir, "..", "..", "benchmarks");
   return (await isDirectory(root)) ? root : undefined;
@@ -100,7 +101,7 @@ async function discoverBenchmarksInRoot(root: string): Promise<DiscoveredBenchma
       try {
         const s2 = await stat(manifestPath);
         if (s2.isFile()) {
-          out.push({ suite, task, manifestPath });
+          out.push({ suite, task, root, manifestPath });
         }
       } catch {
         // skip dirs without manifest
