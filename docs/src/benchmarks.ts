@@ -122,7 +122,6 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   if (t?.language) facts.push(["language", t.language]);
   if (image) facts.push(["image", image]);
   if (t?.expectedOutputs?.length) facts.push(["agent produces", t.expectedOutputs.join(" · ")]);
-  if (t?.answer_masks?.length) facts.push(["answer masks", t.answer_masks.join(" · ")]);
   if (t?.workspace_repo?.source) {
     const repo = t.workspace_repo;
     const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");
@@ -137,10 +136,6 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
     if (b.tokens_out) parts.push(`${Math.round(b.tokens_out / 1000)}k out`);
     if (b.cost_usd) parts.push(`≤ $${b.cost_usd}`);
     if (parts.length) facts.push(["budgets", parts.join(" · ")]);
-  }
-  if (m.network?.sandbox || m.network?.mode) {
-    const mode = m.network.mode ?? "open";
-    facts.push(["agent sandbox", `container filesystem · network=${mode}`]);
   }
   if (refTag) facts.push(["upstream", `tevador/RandomX ${refTag} C++`]);
   return facts;
