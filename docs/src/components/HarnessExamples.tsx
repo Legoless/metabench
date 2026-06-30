@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { HARNESS_EXAMPLES, type HarnessExample } from "../harnesses";
+import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
 
 export function HarnessExamples() {
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const route = usePopupRoute();
+  const openKey = route?.kind === "harness" ? route.key : null;
+  const openHarness = (key: string) => navigatePopup({ kind: "harness", key }, "push");
 
   return (
     <section id="harnesses" className="harnesses">
@@ -39,11 +42,11 @@ export function HarnessExamples() {
               role="button"
               tabIndex={0}
               aria-haspopup="dialog"
-              onClick={() => setOpenKey(card.key)}
+              onClick={() => openHarness(card.key)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  setOpenKey(card.key);
+                  openHarness(card.key);
                 }
               }}
             >
@@ -63,7 +66,7 @@ export function HarnessExamples() {
         </div>
       </div>
 
-      <HarnessModal openKey={openKey} onClose={() => setOpenKey(null)} />
+      <HarnessModal openKey={openKey} onClose={() => navigatePopup(null, "replace")} />
     </section>
   );
 }

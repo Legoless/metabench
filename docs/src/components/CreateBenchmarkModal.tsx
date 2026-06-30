@@ -1,27 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
+import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
 import { CodeBlock, Section } from "./DetailModalParts";
 
 // "Create a Benchmark" popup. Triggered from the hero CTA button
 // (`#cb-trigger[data-cb-open]`). Reuses the benchmark modal styles (`.bmodal*`).
 //
-// The open state is mirrored in the URL hash so refreshing (or opening a shared
-// link) with the popup open reopens it, and browser back/forward track it.
-const OPEN_HASH = "#create-benchmark";
-
-function isOpenHash(): boolean {
-  return typeof window !== "undefined" && window.location.hash === OPEN_HASH;
-}
-
+// The open state is mirrored in the URL hash (see usePopupHash) so refreshing —
+// or opening a shared link — with the popup open reopens it, and browser
+// back/forward track it.
 export function CreateBenchmarkModal() {
-  const [open, setOpen] = useState(isOpenHash);
+  const route = usePopupRoute();
+  const open = route?.kind === "create";
 
-  const close = useCallback(() => {
-    setOpen(false);
-    if (window.location.hash === OPEN_HASH) {
-      // Drop the hash without a scroll jump or an extra history entry.
-      window.history.replaceState(null, "", window.location.pathname + window.location.search);
-    }
-  }, []);
+  const close = useCallback(() => navigatePopup(null, "replace"), []);
 
   // Open when any element marked [data-cb-open] is clicked (hero CTA, the big
   // button above the benchmark examples, etc.), and record it in the hash.
@@ -29,22 +20,10 @@ export function CreateBenchmarkModal() {
     const onTrigger = (e: Event) => {
       const target = e.target as HTMLElement | null;
       if (!target?.closest?.("[data-cb-open]")) return;
-      if (window.location.hash !== OPEN_HASH) window.history.pushState(null, "", OPEN_HASH);
-      setOpen(true);
+      navigatePopup({ kind: "create" }, "push");
     };
     document.addEventListener("click", onTrigger);
     return () => document.removeEventListener("click", onTrigger);
-  }, []);
-
-  // Follow browser navigation (back/forward, manual hash edits).
-  useEffect(() => {
-    const sync = () => setOpen(isOpenHash());
-    window.addEventListener("hashchange", sync);
-    window.addEventListener("popstate", sync);
-    return () => {
-      window.removeEventListener("hashchange", sync);
-      window.removeEventListener("popstate", sync);
-    };
   }, []);
 
   // Esc to close + lock body scroll while open (same pattern as BenchmarkModal).

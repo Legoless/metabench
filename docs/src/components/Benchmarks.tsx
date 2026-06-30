@@ -1,9 +1,11 @@
-import { useState } from "react";
 import { BENCH_CARDS } from "../benchmarks";
+import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
 import { BenchmarkModal } from "./BenchmarkModal";
 
 export function Benchmarks() {
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const route = usePopupRoute();
+  const openKey = route?.kind === "benchmark" ? route.key : null;
+  const openBenchmark = (key: string) => navigatePopup({ kind: "benchmark", key, report: false }, "push");
 
   return (
     <section id="benchmarks">
@@ -38,11 +40,11 @@ export function Benchmarks() {
               role="button"
               tabIndex={0}
               aria-haspopup="dialog"
-              onClick={() => setOpenKey(card.key)}
+              onClick={() => openBenchmark(card.key)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  setOpenKey(card.key);
+                  openBenchmark(card.key);
                 }
               }}
             >
@@ -65,7 +67,7 @@ export function Benchmarks() {
         </div>
       </div>
 
-      <BenchmarkModal openKey={openKey} onClose={() => setOpenKey(null)} />
+      <BenchmarkModal openKey={openKey} onClose={() => navigatePopup(null, "replace")} />
     </section>
   );
 }

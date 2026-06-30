@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { BENCH_DETAIL, type BenchDetail, type OutputExample, type Vector } from "../benchmarks";
+import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
 import { buildReport, renderViewerHtml, type ReportEntry } from "../viewer";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
@@ -62,9 +63,9 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
                 <CodeBlock text={detail.run} />
               </Section>
 
-              {detail.outputExample && (
+              {detail.outputExample && openKey && (
                 <Section label="output example · what a run produces">
-                  <OutputExampleView detail={detail} ex={detail.outputExample} />
+                  <OutputExampleView benchmarkKey={openKey} detail={detail} ex={detail.outputExample} />
                 </Section>
               )}
 
@@ -120,11 +121,13 @@ function Vectors({ vectors }: { vectors: Vector[] }) {
   );
 }
 
-function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExample }) {
-  const [viewerOpen, setViewerOpen] = useState(false);
+function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string; detail: BenchDetail; ex: OutputExample }) {
+  const route = usePopupRoute();
+  const viewerOpen = route?.kind === "benchmark" && route.key === benchmarkKey && route.report;
   const viewerHtml = useMemo(() => renderViewerHtml(buildReport(outputExampleToEntries(detail, ex))), [detail, ex]);
   const reportRow = useMemo(() => outputExampleReportRow(detail, ex), [detail, ex]);
-  const openViewer = () => setViewerOpen(true);
+  const openViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: true }, "push");
+  const closeViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: false }, "replace");
   const onOpenKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -197,7 +200,7 @@ function OutputExampleView({ detail, ex }: { detail: BenchDetail; ex: OutputExam
         <div className="ox-file-label">test-result.json</div>
         <CodeBlock text={testJson} />
       </div>
-      <ReportViewerPopup title={detail.title} html={viewerHtml} open={viewerOpen} onClose={() => setViewerOpen(false)} />
+      <ReportViewerPopup title={detail.title} html={viewerHtml} open={viewerOpen} onClose={closeViewer} />
     </div>
   );
 }
