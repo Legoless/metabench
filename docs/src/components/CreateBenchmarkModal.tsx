@@ -99,18 +99,33 @@ export function CreateBenchmarkModal() {
             <p>A benchmark needs only three things:</p>
             <ol className="cb-steps">
               <li>
-                <b>Environment</b> — a <code>Dockerfile</code> pins the language toolchain and system packages
-                used to build and grade the task. Optionally seed the starting workspace from a Git repo
-                (<code>workspace_repo</code>), with history stripped, squashed, or kept.
+                <div className="cb-step-head">
+                  <b>Environment</b>
+                </div>
+                <div className="cb-step-desc">
+                  — a <code>Dockerfile</code> pins the language toolchain and system packages used to build and
+                  grade the task. Optionally seed the starting workspace from a Git repo (
+                  <code>workspace_repo</code>), with history stripped, squashed, or kept.
+                </div>
               </li>
               <li>
-                <b>Task</b> — the prompt tells the agent what to do; the workspace holds the files it may edit
-                or the inputs it must transform. The manifest names the expected outputs.
+                <div className="cb-step-head">
+                  <b>Task</b>
+                </div>
+                <div className="cb-step-desc">
+                  — the prompt tells the agent what to do; the workspace holds the files it may edit or the
+                  inputs it must transform. The manifest names the expected outputs.
+                </div>
               </li>
               <li>
-                <b>Judge</b> — trusted code checks the generated output against fixtures, reference behavior,
-                or deterministic rules, then writes <code>completion</code> (0–100%) and an optional{" "}
-                <code>score</code>.
+                <div className="cb-step-head">
+                  <b>Judge</b>
+                </div>
+                <div className="cb-step-desc">
+                  — trusted code checks the generated output against fixtures, reference behavior, or
+                  deterministic rules, then writes <code>completion</code> (0–100%) and an optional{" "}
+                  <code>score</code>.
+                </div>
               </li>
             </ol>
           </Section>

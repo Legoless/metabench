@@ -578,12 +578,14 @@
   .cb-modal .msec p{margin:0}
   .cb-modal .msec p+p{margin-top:.75em}
   .cb-modal .msrc{margin-top:32px;padding-top:18px;border-top:1px solid var(--line)}
-  /* anatomy: numbered cards */
-  .cb-steps{list-style:none;counter-reset:cbstep;margin:16px 0 0;padding:0;display:grid;gap:12px}
-  .cb-steps li{counter-increment:cbstep;display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start;margin:0;padding:15px 18px;background:var(--ink-2);border:1px solid var(--line);border-radius:9px;color:var(--bone-dim);font-size:.95rem;line-height:1.62;transition:border-color .2s,background .2s}
-  .cb-steps li::before{content:counter(cbstep,decimal-leading-zero);font-family:var(--mono);font-size:.82rem;color:var(--signal);background:rgba(205,242,74,.07);border:1px solid var(--line-2);border-radius:7px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;flex:none}
+  /* anatomy: three numbered "part" cards (badge + serif title + description) */
+  .cb-steps{list-style:none;counter-reset:cbstep;margin:18px 0 0;padding:0;display:grid;gap:14px}
+  .cb-steps li{counter-increment:cbstep;display:grid;grid-template-columns:auto 1fr;column-gap:17px;row-gap:8px;margin:0;padding:18px 20px;background:var(--ink-2);border:1px solid var(--line);border-radius:11px;transition:border-color .2s,background .2s,transform .2s}
   .cb-steps li:hover{border-color:var(--line-2);background:var(--ink-3)}
-  .cb-steps li b{color:var(--bone);font-weight:600}
+  .cb-steps li::before{content:counter(cbstep,decimal-leading-zero);grid-column:1;grid-row:1;align-self:center;font-family:var(--mono);font-size:.9rem;font-weight:500;color:var(--ink);background:var(--signal);border-radius:8px;width:38px;height:38px;display:flex;align-items:center;justify-content:center;flex:none}
+  .cb-step-head{grid-column:2;grid-row:1;align-self:center}
+  .cb-step-head b{font-family:var(--serif);font-weight:400;font-size:1.34rem;letter-spacing:.005em;line-height:1;color:var(--bone)}
+  .cb-step-desc{grid-column:2;grid-row:2;color:var(--bone-dim);font-size:.93rem;line-height:1.6}
   .cb-steps code{font-family:var(--mono);font-size:.78rem;color:var(--signal-deep)}
   /* install: stacked notes + command blocks */
   .cb-dl{display:flex;flex-direction:column;gap:13px}
