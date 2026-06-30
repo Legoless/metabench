@@ -569,12 +569,26 @@
   .cb-cta-title{display:block;font-family:var(--serif);font-size:clamp(1.25rem,2.6vw,1.7rem);line-height:1.1;letter-spacing:-.01em;color:var(--bone)}
   .cb-cta-sub{display:block;margin-top:4px;font-family:var(--mono);font-size:.72rem;letter-spacing:.04em;color:var(--bone-dim)}
   .benchlist-label{font-family:var(--mono);font-size:.66rem;letter-spacing:.18em;text-transform:uppercase;color:var(--mute);margin-bottom:14px}
-  .cb-steps{margin:6px 0 0;padding-left:22px}
-  .cb-steps li{margin-bottom:10px;color:var(--bone-dim);line-height:1.6}
+  /* create-benchmark modal: focused width + signal accent, scoped so the shared bmodal styles stay intact */
+  .cb-modal{position:relative;width:min(880px,calc(100vw - 36px))}
+  .cb-modal::before{content:"";position:absolute;top:0;left:0;right:0;height:2px;background:linear-gradient(90deg,var(--signal),var(--signal-deep) 32%,transparent 74%);z-index:2}
+  .cb-modal .bmodal-body{padding:26px 30px 34px}
+  .cb-modal .msec{margin-top:36px}
+  .cb-modal .bmodal-body>.msec:first-child{margin-top:6px}
+  .cb-modal .msec p{margin:0}
+  .cb-modal .msec p+p{margin-top:.75em}
+  .cb-modal .msrc{margin-top:32px;padding-top:18px;border-top:1px solid var(--line)}
+  /* anatomy: numbered cards */
+  .cb-steps{list-style:none;counter-reset:cbstep;margin:16px 0 0;padding:0;display:grid;gap:12px}
+  .cb-steps li{counter-increment:cbstep;display:grid;grid-template-columns:auto 1fr;gap:16px;align-items:start;margin:0;padding:15px 18px;background:var(--ink-2);border:1px solid var(--line);border-radius:9px;color:var(--bone-dim);font-size:.95rem;line-height:1.62;transition:border-color .2s,background .2s}
+  .cb-steps li::before{content:counter(cbstep,decimal-leading-zero);font-family:var(--mono);font-size:.82rem;color:var(--signal);background:rgba(205,242,74,.07);border:1px solid var(--line-2);border-radius:7px;width:34px;height:34px;display:flex;align-items:center;justify-content:center;flex:none}
+  .cb-steps li:hover{border-color:var(--line-2);background:var(--ink-3)}
   .cb-steps li b{color:var(--bone);font-weight:600}
   .cb-steps code{font-family:var(--mono);font-size:.78rem;color:var(--signal-deep)}
-  .cb-dl{display:flex;flex-direction:column;gap:14px}
+  /* install: stacked notes + command blocks */
+  .cb-dl{display:flex;flex-direction:column;gap:13px}
   .cb-dl-note{margin:0;color:var(--bone-dim);line-height:1.6}
+  .cb-modal .cb-dl .cblock{border-color:var(--line-2)}
 
   /* ---- benchmark output example ---- */
   .ox{display:flex;flex-direction:column;gap:16px}

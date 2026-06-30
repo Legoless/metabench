@@ -1,27 +1,57 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { CodeBlock, Section } from "./DetailModalParts";
 
 // "Create a Benchmark" popup. Triggered from the hero CTA button
 // (`#cb-trigger[data-cb-open]`). Reuses the benchmark modal styles (`.bmodal*`).
-export function CreateBenchmarkModal() {
-  const [open, setOpen] = useState(false);
+//
+// The open state is mirrored in the URL hash so refreshing (or opening a shared
+// link) with the popup open reopens it, and browser back/forward track it.
+const OPEN_HASH = "#create-benchmark";
 
-  // Open when any element marked [data-cb-open] is clicked (hero CTA, the
-  // big button above the benchmark examples, etc.).
+function isOpenHash(): boolean {
+  return typeof window !== "undefined" && window.location.hash === OPEN_HASH;
+}
+
+export function CreateBenchmarkModal() {
+  const [open, setOpen] = useState(isOpenHash);
+
+  const close = useCallback(() => {
+    setOpen(false);
+    if (window.location.hash === OPEN_HASH) {
+      // Drop the hash without a scroll jump or an extra history entry.
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }, []);
+
+  // Open when any element marked [data-cb-open] is clicked (hero CTA, the big
+  // button above the benchmark examples, etc.), and record it in the hash.
   useEffect(() => {
     const onTrigger = (e: Event) => {
       const target = e.target as HTMLElement | null;
-      if (target?.closest?.("[data-cb-open]")) setOpen(true);
+      if (!target?.closest?.("[data-cb-open]")) return;
+      if (window.location.hash !== OPEN_HASH) window.history.pushState(null, "", OPEN_HASH);
+      setOpen(true);
     };
     document.addEventListener("click", onTrigger);
     return () => document.removeEventListener("click", onTrigger);
+  }, []);
+
+  // Follow browser navigation (back/forward, manual hash edits).
+  useEffect(() => {
+    const sync = () => setOpen(isOpenHash());
+    window.addEventListener("hashchange", sync);
+    window.addEventListener("popstate", sync);
+    return () => {
+      window.removeEventListener("hashchange", sync);
+      window.removeEventListener("popstate", sync);
+    };
   }, []);
 
   // Esc to close + lock body scroll while open (same pattern as BenchmarkModal).
   useEffect(() => {
     if (!open) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
+      if (e.key === "Escape") close();
     };
     document.addEventListener("keydown", onEsc);
     const prev = document.body.style.overflow;
@@ -30,9 +60,7 @@ export function CreateBenchmarkModal() {
       document.removeEventListener("keydown", onEsc);
       document.body.style.overflow = prev;
     };
-  }, [open]);
-
-  const close = () => setOpen(false);
+  }, [open, close]);
 
   return (
     <div
@@ -42,7 +70,7 @@ export function CreateBenchmarkModal() {
         if (e.target === e.currentTarget) close();
       }}
     >
-      <div className="bmodal" role="dialog" aria-modal="true" aria-labelledby="cbTitle">
+      <div className="bmodal cb-modal" role="dialog" aria-modal="true" aria-labelledby="cbTitle">
         <div className="bmodal-head">
           <div>
             <span className="hslug">skills/create-benchmark</span>
