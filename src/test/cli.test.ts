@@ -98,8 +98,27 @@ test("benchmark and harness expose grouped subcommands", async () => {
   assert.equal(harness.exitCode, 0, `stdout:\n${harness.stdout}\nstderr:\n${harness.stderr}`);
   assert.match(benchmark.stdout, /^\s+list\b/m);
   assert.match(benchmark.stdout, /^\s+validate\b/m);
+  assert.match(harness.stdout, /^\s+create\b/m);
   assert.match(harness.stdout, /^\s+list\b/m);
+  assert.match(harness.stdout, /^\s+remove\b/m);
   assert.match(harness.stdout, /^\s+validate\b/m);
+});
+
+test("harness create owns creation-only options", async () => {
+  const harness = await runCli(["harness", "--help"], { ...process.env });
+  const list = await runCli(["harness", "list", "--help"], { ...process.env });
+  const create = await runCli(["harness", "create", "--help"], { ...process.env });
+
+  assert.equal(harness.exitCode, 0, `stdout:\n${harness.stdout}\nstderr:\n${harness.stderr}`);
+  assert.equal(list.exitCode, 0, `stdout:\n${list.stdout}\nstderr:\n${list.stderr}`);
+  assert.equal(create.exitCode, 0, `stdout:\n${create.stdout}\nstderr:\n${create.stderr}`);
+  assert.doesNotMatch(harness.stdout, /--model\b/);
+  assert.doesNotMatch(harness.stdout, /--skill\b/);
+  assert.doesNotMatch(list.stdout, /--model\b/);
+  assert.doesNotMatch(list.stdout, /--skill\b/);
+  assert.match(create.stdout, /--model\b/);
+  assert.match(create.stdout, /--skill\b/);
+  assert.match(create.stdout, /--plugin\b/);
 });
 
 test("--json emits parseable errors for invalid command usage", async () => {
@@ -109,7 +128,7 @@ test("--json emits parseable errors for invalid command usage", async () => {
     ["--json", "harness"],
     ["--json", "benchmark"],
     ["--json", "harness", "--show", "missing-profile"],
-    ["--json", "harness", "--create"],
+    ["--json", "harness", "create"],
     ["--json", "report"],
   ];
 

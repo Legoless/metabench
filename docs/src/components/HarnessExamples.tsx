@@ -26,8 +26,8 @@ export function HarnessExamples() {
             for a specific config directory. Existing profiles are rejected unless <code>--overwrite</code> is set.
           </p>
           <div className="hquick" aria-label="local harness creation commands">
-            <code>metabench harness --create --from-local</code>
-            <code>metabench harness --create --from-dir ~/.claude</code>
+            <code>metabench harness create --from-local</code>
+            <code>metabench harness create --from-dir ~/.claude</code>
           </div>
         </div>
 

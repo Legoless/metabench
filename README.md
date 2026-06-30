@@ -30,7 +30,7 @@ metabench run --harness claude-code --benchmark coingen/cn1 \
 metabench run --all --harness codex \
   --repeat 1 --report-dir results/report
 metabench report results/
-metabench harness --create codex-local --type codex --from-local ~/.codex
+metabench harness create codex-local --type codex --from-local ~/.codex
 metabench harness validate
 ```
 

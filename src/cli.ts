@@ -1,5 +1,5 @@
 import { Command } from "commander";
-import { mkdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
 import {
@@ -73,6 +73,11 @@ interface HarnessValidationOutput {
   ok: boolean;
   profiles: HarnessValidationProfile[];
   error?: string;
+}
+
+interface HarnessRemoveOutput {
+  ok: true;
+  removed: HarnessProfileRecord;
 }
 
 interface CliErrorOutput {
@@ -209,6 +214,102 @@ function renderHarnessManifest(profile: LoadedUserHarness): string {
     { label: "profileDir", value: profile.profileDir },
     ...Object.entries(profile.manifest).map(([label, value]) => ({ label, value })),
   ]);
+}
+
+async function createHarnessCommand(
+  nameArg: string | undefined,
+  opts: Record<string, unknown>,
+  json: boolean,
+): Promise<void> {
+  const type = parseHarnessType(opts.type);
+  const rawFromLocal = opts.fromDir !== undefined ? opts.fromDir : opts.fromLocal;
+  const fromLocal = rawFromLocal === undefined ? undefined : rawFromLocal === true ? true : String(rawFromLocal);
+  const force = opts.force === true || opts.overwrite === true;
+  const config = opts.config ? await readJsonConfigOption(String(opts.config)) : undefined;
+  const profileOpts = {
+    ...(opts.model ? { model: String(opts.model) } : {}),
+    skills: optionValues(opts.skill),
+    plugins: optionValues(opts.plugin),
+    marketplaces: optionValues(opts.marketplace),
+    ...(config ? { config } : {}),
+    ...(opts.agent ? { agent: String(opts.agent) } : {}),
+    extraArgs: optionValues(opts.extraArg),
+    ...(opts.claudeMd ? { claudeMd: String(opts.claudeMd) } : {}),
+    ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
+    force,
+  };
+
+  if (!nameArg && fromLocal === true && !type) {
+    const detected = detectLocalHarnessSources();
+    if (detected.length === 0) {
+      failCommand("found no local .claude, .codex, or opencode config folders", json, "harness create");
+      return;
+    }
+    const profiles = [];
+    for (const source of detected) {
+      const profile = await createUserHarnessProfile({
+        name: source.defaultName,
+        type: source.type,
+        fromLocal: source.path,
+        ...profileOpts,
+      });
+      profiles.push(profile);
+      if (!json) logMessage(`wrote ${profile.manifestPath}`, "success");
+    }
+    if (json) {
+      printJson(profiles.map((p) => p.manifest));
+    } else {
+      console.log(heading("Created harness profiles"));
+      console.log(renderHarnessProfileTable(profiles.map(profileRecordFromLoaded)));
+    }
+    return;
+  }
+
+  const inferredType = type ?? inferHarnessTypeFromLocalArg(fromLocal);
+  const fallbackName = inferredType ? `${inferredType}-local` : undefined;
+  const name = nameArg ?? fallbackName;
+  if (!name) {
+    failCommand(
+      "harness create needs a name unless --type is provided or --from-dir/--from-local points at .claude/.codex/opencode",
+      json,
+      "harness create",
+    );
+    return;
+  }
+  const profile = await createUserHarnessProfile({
+    name,
+    ...(type ? { type } : {}),
+    ...(fromLocal !== undefined ? { fromLocal } : {}),
+    ...profileOpts,
+  });
+  if (json) {
+    printJson(profile.manifest);
+  } else {
+    logMessage(`wrote ${profile.manifestPath}`, "success");
+    console.log(heading("Created harness profile"));
+    console.log(renderHarnessProfileTable([profileRecordFromLoaded(profile)]));
+  }
+}
+
+async function removeHarnessCommand(name: string, json: boolean): Promise<void> {
+  const profile = loadHarnessProfileSync(name);
+  if (!profile) {
+    failCommand(`harness profile "${name}" not found`, json, "harness remove");
+    return;
+  }
+
+  const record = profileRecordFromLoaded(profile);
+  if (record.type === "Built-in") {
+    failCommand(`cannot remove built-in harness profile "${name}"`, json, "harness remove");
+    return;
+  }
+
+  await rm(profile.profileDir, { recursive: true, force: true });
+  if (json) {
+    printJson({ ok: true, removed: record } satisfies HarnessRemoveOutput);
+  } else {
+    logMessage(`removed ${profile.profileDir}`, "success");
+  }
 }
 
 async function validateBenchmarkCommand(
@@ -603,21 +704,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
   const harnessCommand = program
     .command("harness")
     .description("Manage harness profiles in ./harnesses, ./.metabench/harnesses, and ~/.metabench/harnesses")
-    .option("--create [name]", "Create a user harness profile")
-    .option("--type <type>", "Base harness type: claude-code, codex, or opencode")
-    .option("--from-local [path]", "Copy a local .claude/.codex/opencode config folder into the profile")
-    .option("--from-dir [path]", "Alias for --from-local")
-    .option("--model <model>", "Default model for the profile")
-    .option("--skill <path>", "Add a SKILL.md directory to the profile", collectOption, [])
-    .option("--plugin <selector>", "Add a plugin selector/module to the profile", collectOption, [])
-    .option("--marketplace <source>", "Add a plugin marketplace source", collectOption, [])
-    .option("--config <json-or-path>", "Adapter config JSON object or path")
-    .option("--agent <name>", "Default opencode agent")
-    .option("--extra-arg <arg>", "Extra CLI arg to pass to the harness", collectOption, [])
-    .option("--claude-md <path>", "Copy a CLAUDE.md file into the profile")
-    .option("--agents-md <path>", "Copy an AGENTS.md file into the profile")
-    .option("--force", "Replace an existing profile with the same name")
-    .option("--overwrite", "Alias for --force")
     .option("--show <name>", "Print a user harness manifest")
     .action(async (opts) => {
       if (opts.show) {
@@ -635,88 +721,34 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         return;
       }
 
-      if (opts.create !== undefined) {
-        const type = parseHarnessType(opts.type);
-        const rawFromLocal = opts.fromDir !== undefined ? opts.fromDir : opts.fromLocal;
-        const fromLocal = rawFromLocal === undefined ? undefined : rawFromLocal === true ? true : String(rawFromLocal);
-        const force = opts.force === true || opts.overwrite === true;
-        const config = opts.config ? await readJsonConfigOption(String(opts.config)) : undefined;
-        if (opts.create === true && fromLocal === true && !type) {
-          const detected = detectLocalHarnessSources();
-          if (detected.length === 0) {
-            failCommand("found no local .claude, .codex, or opencode config folders", isJson(), "harness");
-            return;
-          }
-          const profiles = [];
-          for (const source of detected) {
-            const profile = await createUserHarnessProfile({
-              name: source.defaultName,
-              type: source.type,
-              fromLocal: source.path,
-              ...(opts.model ? { model: String(opts.model) } : {}),
-              skills: opts.skill,
-              plugins: opts.plugin,
-              marketplaces: opts.marketplace,
-              ...(config ? { config } : {}),
-              ...(opts.agent ? { agent: String(opts.agent) } : {}),
-              extraArgs: opts.extraArg,
-              ...(opts.claudeMd ? { claudeMd: String(opts.claudeMd) } : {}),
-              ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
-              force,
-            });
-            profiles.push(profile);
-            if (!isJson()) logMessage(`wrote ${profile.manifestPath}`, "success");
-          }
-          if (isJson()) {
-            printJson(profiles.map((p) => p.manifest));
-          } else {
-            console.log(heading("Created harness profiles"));
-            console.log(renderHarnessProfileTable(profiles.map(profileRecordFromLoaded)));
-          }
-          return;
-        }
-        const inferredType = type ?? inferHarnessTypeFromLocalArg(fromLocal);
-        const fallbackName = inferredType ? `${inferredType}-local` : undefined;
-        const name = typeof opts.create === "string" ? opts.create : fallbackName;
-        if (!name) {
-          failCommand(
-            "--create needs a name unless --type is provided or --from-dir/--from-local points at .claude/.codex/opencode",
-            isJson(),
-            "harness",
-          );
-          return;
-        }
-        const profile = await createUserHarnessProfile({
-          name,
-          ...(type ? { type } : {}),
-          ...(fromLocal !== undefined ? { fromLocal } : {}),
-          ...(opts.model ? { model: String(opts.model) } : {}),
-          skills: opts.skill,
-          plugins: opts.plugin,
-          marketplaces: opts.marketplace,
-          ...(config ? { config } : {}),
-          ...(opts.agent ? { agent: String(opts.agent) } : {}),
-          extraArgs: opts.extraArg,
-          ...(opts.claudeMd ? { claudeMd: String(opts.claudeMd) } : {}),
-          ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
-          force,
-        });
-        if (isJson()) {
-          printJson(profile.manifest);
-        } else {
-          logMessage(`wrote ${profile.manifestPath}`, "success");
-          console.log(heading("Created harness profile"));
-          console.log(renderHarnessProfileTable([profileRecordFromLoaded(profile)]));
-        }
-        return;
-      }
-
       if (isJson()) {
-        printJsonError("harness requires --create, --show, or a subcommand", "harness");
+        printJsonError("harness requires --show or a subcommand", "harness");
       } else {
         harnessCommand.outputHelp();
       }
       process.exitCode = 1;
+    });
+
+  harnessCommand
+    .command("create")
+    .description("Create a harness profile")
+    .argument("[name]", "Harness profile name")
+    .option("--type <type>", "Base harness type: claude-code, codex, or opencode")
+    .option("--from-local [path]", "Copy a local .claude/.codex/opencode config folder into the profile")
+    .option("--from-dir [path]", "Alias for --from-local")
+    .option("--model <model>", "Default model for the profile")
+    .option("--skill <path>", "Add a SKILL.md directory to the profile", collectOption, [])
+    .option("--plugin <selector>", "Add a plugin selector/module to the profile", collectOption, [])
+    .option("--marketplace <source>", "Add a plugin marketplace source", collectOption, [])
+    .option("--config <json-or-path>", "Adapter config JSON object or path")
+    .option("--agent <name>", "Default opencode agent")
+    .option("--extra-arg <arg>", "Extra CLI arg to pass to the harness", collectOption, [])
+    .option("--claude-md <path>", "Copy a CLAUDE.md file into the profile")
+    .option("--agents-md <path>", "Copy an AGENTS.md file into the profile")
+    .option("--force", "Replace an existing profile with the same name")
+    .option("--overwrite", "Alias for --force")
+    .action(async (name, opts) => {
+      await createHarnessCommand(name, opts, isJson());
     });
 
   harnessCommand
@@ -733,6 +765,15 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         return;
       }
       console.log(renderHarnessProfileTable(profiles));
+    });
+
+  harnessCommand
+    .command("remove")
+    .alias("rm")
+    .description("Remove a project or user harness profile")
+    .argument("<name>", "Harness profile name")
+    .action(async (name) => {
+      await removeHarnessCommand(name, isJson());
     });
 
   harnessCommand

@@ -290,6 +290,61 @@ test("CLI harness list labels CLI and profile location type", async () => {
   }
 });
 
+test("CLI harness remove deletes project and user profiles but refuses built-ins", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-harness-remove-"));
+  const project = join(root, "project");
+  const home = join(root, "home");
+  const priorCwd = process.cwd();
+  const priorHome = process.env.HOME;
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const priorError = console.error;
+  const errors: string[] = [];
+
+  const writeHarness = async (base: string, name: string): Promise<void> => {
+    const profileDir = join(base, ".metabench", "harnesses", name);
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(
+      join(profileDir, "harness.json"),
+      JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex" }, null, 2) + "\n",
+      "utf8",
+    );
+  };
+
+  await mkdir(project, { recursive: true });
+  await writeHarness(project, "project-remove");
+  await writeHarness(home, "user-remove");
+
+  try {
+    process.chdir(project);
+    process.env.HOME = home;
+    delete process.env.METABENCH_HOME;
+    console.log = () => undefined;
+    console.error = (...args: unknown[]) => errors.push(args.join(" "));
+
+    await main(["node", "metabench", "harness", "remove", "project-remove"]);
+    assert.equal(loadUserHarnessSync("project-remove"), undefined);
+
+    await main(["node", "metabench", "harness", "remove", "user-remove"]);
+    assert.equal(loadUserHarnessSync("user-remove"), undefined);
+
+    await main(["node", "metabench", "harness", "remove", "codex"]);
+    assert.equal(process.exitCode, 1);
+    assert.match(errors.join("\n"), /cannot remove built-in harness profile "codex"/);
+    assert.equal(loadHarnessProfileSync("codex")?.manifest.name, "codex");
+  } finally {
+    console.log = priorLog;
+    console.error = priorError;
+    process.chdir(priorCwd);
+    if (priorHome === undefined) delete process.env.HOME;
+    else process.env.HOME = priorHome;
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    process.exitCode = undefined;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("user harness profile: exact manifest type wins over built-in name prefixes", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-prefix-"));
   const priorHome = process.env.METABENCH_HOME;
@@ -423,7 +478,7 @@ test("user harness profile: opencode config overrides merge onto copied template
   }
 });
 
-test("CLI harness --create writes a user profile from a local codex home", async () => {
+test("CLI harness create writes a user profile from a local codex home", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-"));
   const localCodex = join(root, ".codex");
   await mkdir(localCodex, { recursive: true });
@@ -440,7 +495,7 @@ test("CLI harness --create writes a user profile from a local codex home", async
       "node",
       "metabench",
       "harness",
-      "--create",
+      "create",
       "cli-codex",
       "--type",
       "codex",
@@ -721,7 +776,7 @@ test("CLI harness validate reports malformed profile manifests without throwing"
   }
 });
 
-test("CLI harness --from-dir snapshots one config dir and --overwrite replaces it", async () => {
+test("CLI harness create --from-dir snapshots one config dir and --overwrite replaces it", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-alias-"));
   const localClaude = join(root, ".claude");
   const replacementClaude = join(root, "replacement", ".claude");
@@ -737,16 +792,16 @@ test("CLI harness --from-dir snapshots one config dir and --overwrite replaces i
   console.log = () => undefined;
   console.error = () => undefined;
   try {
-    await main(["node", "metabench", "harness", "--create", "--from-dir", localClaude]);
+    await main(["node", "metabench", "harness", "create", "--from-dir", localClaude]);
     await assert.rejects(
-      () => main(["node", "metabench", "harness", "--create", "--from-dir", replacementClaude]),
+      () => main(["node", "metabench", "harness", "create", "--from-dir", replacementClaude]),
       /already exists; pass --overwrite/,
     );
     await main([
       "node",
       "metabench",
       "harness",
-      "--create",
+      "create",
       "--from-dir",
       replacementClaude,
       "--overwrite",
@@ -765,7 +820,7 @@ test("CLI harness --from-dir snapshots one config dir and --overwrite replaces i
   }
 });
 
-test("CLI harness --create --from-local auto-creates detected local profiles", async () => {
+test("CLI harness create --from-local auto-creates detected local profiles", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-cli-auto-"));
   const fakeHome = join(root, "user");
   await mkdir(join(fakeHome, ".claude"), { recursive: true });
@@ -782,7 +837,7 @@ test("CLI harness --create --from-local auto-creates detected local profiles", a
   console.log = () => undefined;
   console.error = () => undefined;
   try {
-    await main(["node", "metabench", "harness", "--create", "--from-local"]);
+    await main(["node", "metabench", "harness", "create", "--from-local"]);
     assert.equal(loadUserHarnessSync("claude-code-local")?.manifest.type, "claude-code");
     assert.equal(loadUserHarnessSync("codex-local")?.manifest.type, "codex");
   } finally {
