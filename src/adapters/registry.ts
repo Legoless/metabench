@@ -8,9 +8,10 @@ import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec 
 import { EchoAdapter } from "./echo.js";
 import type { HarnessAdapter } from "./types.js";
 import {
-  listUserHarnessesSync,
+  listHarnessProfilesSync,
+  loadBuiltInHarnessSync,
+  loadHarnessProfileSync,
   loadProfileInstructions,
-  loadUserHarnessSync,
   resolveClaudePluginSpec,
   resolveCodexExtensionSpec,
   resolveOpencodeSpec,
@@ -50,12 +51,16 @@ registry.set("echo", () => new EchoAdapter());
 // SKILL.md directories) — so the bare harness supports skills, not just plugins.
 const envSkills = () => parseSkillsEnv(process.env.METABENCH_CLAUDE_SKILLS);
 registry.set("claude-code", (opts: AdapterOptions) => {
+  const profile = loadBuiltInHarnessSync("claude-code");
   const ccOpts: ClaudeCodeAdapterOptions = {};
-  if (opts.model) ccOpts.model = opts.model;
+  const model = opts.model ?? process.env.METABENCH_CLAUDE_MODEL ?? profile?.manifest.model;
+  if (model) ccOpts.model = model;
   const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
-  if (extraArgs.length) ccOpts.extraArgs = extraArgs;
-  const skills = envSkills();
-  if (skills.length) ccOpts.plugins = { skills };
+  const profileExtraArgs = profile?.manifest.claude?.extraArgs ?? [];
+  if (profileExtraArgs.length || extraArgs.length) ccOpts.extraArgs = [...profileExtraArgs, ...extraArgs];
+  const profilePlugins = profile ? resolveClaudePluginSpec(profile.manifest.claude?.plugins, profile.profileDir) : undefined;
+  const plugins = mergeClaudePluginSpec(profilePlugins, { skills: envSkills() });
+  if (hasClaudePluginSpec(plugins)) ccOpts.plugins = plugins;
   return new ClaudeCodeAdapter(ccOpts);
 });
 
@@ -97,15 +102,21 @@ registry.set("claude-code-ruflo", (opts: AdapterOptions) => {
 // spec for every codex run (never the host ~/.codex), with auth from
 // OPENAI_API_KEY / CODEX_ACCESS_TOKEN; extensions are only installed when set.
 registry.set("codex", (opts: AdapterOptions) => {
+  const profile = loadBuiltInHarnessSync("codex");
   const cOpts: CodexAdapterOptions = {};
-  if (opts.model) cOpts.model = opts.model;
-  const ext: CodexExtensionSpec = {
+  const model = opts.model ?? process.env.METABENCH_CODEX_MODEL ?? profile?.manifest.model;
+  if (model) cOpts.model = model;
+  const profileExtraArgs = profile?.manifest.codex?.extraArgs ?? [];
+  if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
+  const envExt: CodexExtensionSpec = {
     skills: parseSkillsEnv(process.env.METABENCH_CODEX_SKILLS),
     marketplaces: envList(process.env.METABENCH_CODEX_MARKETPLACES),
     plugins: envList(process.env.METABENCH_CODEX_PLUGINS),
   };
   const codexConfig = parseCodexConfigEnv(process.env.METABENCH_CODEX_CONFIG);
-  if (codexConfig) ext.config = codexConfig;
+  if (codexConfig) envExt.config = codexConfig;
+  const profileExt = profile ? resolveCodexExtensionSpec(profile.manifest.codex?.extensions, profile.profileDir) : undefined;
+  const ext = mergeCodexExtensionSpec(profileExt, envExt);
   if (hasCodexWork(ext)) cOpts.extensions = ext;
   return new CodexAdapter(cOpts);
 });
@@ -117,15 +128,21 @@ registry.set("codex", (opts: AdapterOptions) => {
 // auth comes from provider env keys. Register a named variant in code for a fuller
 // OpencodeSpec.
 registry.set("opencode", (opts: AdapterOptions) => {
+  const profile = loadBuiltInHarnessSync("opencode");
   const cOpts: OpencodeAdapterOptions = {};
-  if (opts.model) cOpts.model = opts.model;
-  const spec: OpencodeSpec = { skills: parseOcSkillsEnv(process.env.METABENCH_OPENCODE_SKILLS) };
+  const model = opts.model ?? process.env.METABENCH_OPENCODE_MODEL ?? profile?.manifest.model;
+  if (model) cOpts.model = model;
+  const profileExtraArgs = profile?.manifest.opencode?.extraArgs ?? [];
+  if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
+  const envSpec: OpencodeSpec = { skills: parseOcSkillsEnv(process.env.METABENCH_OPENCODE_SKILLS) };
   const cfg = loadOpencodeConfigEnv(process.env.METABENCH_OPENCODE_CONFIG);
-  if (cfg) spec.config = cfg;
+  if (cfg) envSpec.config = cfg;
   const agent = process.env.METABENCH_OPENCODE_AGENT?.trim();
-  if (agent) spec.agent = agent;
+  if (agent) envSpec.agent = agent;
   const plugins = envList(process.env.METABENCH_OPENCODE_PLUGINS);
-  if (plugins.length) spec.plugins = plugins;
+  if (plugins.length) envSpec.plugins = plugins;
+  const profileSpec = profile ? resolveOpencodeSpec(profile.manifest.opencode?.spec, profile.profileDir) : undefined;
+  const spec = mergeOpencodeSpec(profileSpec, envSpec);
   if (hasOpencodeWork(spec)) cOpts.spec = spec;
   return new OpencodeAdapter(cOpts);
 });
@@ -159,7 +176,7 @@ export function registerAdapter(name: string, factory: AdapterFactory): void {
 export function getAdapter(name: string, opts: AdapterOptions = {}): HarnessAdapter {
   const factory = registry.get(name);
   if (factory) return factory(opts);
-  const userHarness = loadUserHarnessSync(name);
+  const userHarness = loadHarnessProfileSync(name);
   if (userHarness) return adapterFromUserHarness(userHarness, opts);
   const available = listAdapters().join(", ");
   throw new Error(`Unknown harness "${name}". Available: ${available}`);
@@ -167,8 +184,55 @@ export function getAdapter(name: string, opts: AdapterOptions = {}): HarnessAdap
 
 export function listAdapters(): string[] {
   const names = new Set([...registry.keys()]);
-  for (const h of listUserHarnessesSync()) names.add(h.manifest.name);
+  for (const h of listHarnessProfilesSync()) names.add(h.manifest.name);
   return [...names].sort();
+}
+
+function mergeClaudePluginSpec(
+  base: ClaudeCodePluginSpec | undefined,
+  overlay: ClaudeCodePluginSpec | undefined,
+): ClaudeCodePluginSpec | undefined {
+  const merged: ClaudeCodePluginSpec = {
+    marketplaces: [...(base?.marketplaces ?? []), ...(overlay?.marketplaces ?? [])],
+    install: [...(base?.install ?? []), ...(overlay?.install ?? [])],
+    mcpServers: [...(base?.mcpServers ?? []), ...(overlay?.mcpServers ?? [])],
+    skills: [...(base?.skills ?? []), ...(overlay?.skills ?? [])],
+  };
+  return hasClaudePluginSpec(merged) ? merged : undefined;
+}
+
+function hasClaudePluginSpec(spec: ClaudeCodePluginSpec | undefined): boolean {
+  return Boolean(
+    spec?.marketplaces?.length ||
+      spec?.install?.length ||
+      spec?.mcpServers?.length ||
+      spec?.skills?.length,
+  );
+}
+
+function mergeCodexExtensionSpec(
+  base: CodexExtensionSpec | undefined,
+  overlay: CodexExtensionSpec | undefined,
+): CodexExtensionSpec | undefined {
+  const merged: CodexExtensionSpec = {
+    marketplaces: [...(base?.marketplaces ?? []), ...(overlay?.marketplaces ?? [])],
+    plugins: [...(base?.plugins ?? []), ...(overlay?.plugins ?? [])],
+    mcpServers: [...(base?.mcpServers ?? []), ...(overlay?.mcpServers ?? [])],
+    skills: [...(base?.skills ?? []), ...(overlay?.skills ?? [])],
+    config: { ...(base?.config ?? {}), ...(overlay?.config ?? {}) },
+  };
+  return hasCodexWork(merged) ? merged : undefined;
+}
+
+function mergeOpencodeSpec(base: OpencodeSpec | undefined, overlay: OpencodeSpec | undefined): OpencodeSpec | undefined {
+  const merged: OpencodeSpec = {
+    config: { ...(base?.config ?? {}), ...(overlay?.config ?? {}) },
+    skills: [...(base?.skills ?? []), ...(overlay?.skills ?? [])],
+    plugins: [...(base?.plugins ?? []), ...(overlay?.plugins ?? [])],
+    ...(base?.agent ? { agent: base.agent } : {}),
+    ...(overlay?.agent ? { agent: overlay.agent } : {}),
+  };
+  return hasOpencodeWork(merged) ? merged : undefined;
 }
 
 function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions): HarnessAdapter {

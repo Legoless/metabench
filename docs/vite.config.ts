@@ -173,7 +173,7 @@ function benchmarkFilesPlugin(): Plugin {
 function harnessBundleFilesPlugin(): Plugin {
   const VID = "virtual:harness-bundle-files";
   const RID = "\0" + VID;
-  const sampleDir = path.resolve(import.meta.dirname, "examples", "harnesses");
+  const sampleDir = path.resolve(import.meta.dirname, "..", "harnesses");
   return {
     name: "metabench-harness-bundle-files",
     resolveId(id) {
@@ -209,6 +209,6 @@ export default defineConfig({
   base: "./",
   plugins: [react(), benchmarkFilesPlugin(), harnessBundleFilesPlugin()],
   server: {
-    fs: { allow: [".."] }, // allow importing ../benchmarks/** and docs/examples/**
+    fs: { allow: [".."] }, // allow importing ../benchmarks/** and ../harnesses/**
   },
 });

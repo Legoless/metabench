@@ -11,7 +11,7 @@ declare module "virtual:benchmark-files" {
 }
 
 declare module "virtual:harness-bundle-files" {
-  // harness name → sample bundle files under docs/examples/harnesses/<name>/.
+  // harness name -> built-in bundle files under ../harnesses/<name>/.
   const files: Record<
     string,
     { path: string; content: string | null; held?: boolean; mediaType?: string; previewUrl?: string }[]

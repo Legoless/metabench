@@ -12,8 +12,5 @@
       ".claude/CLAUDE.md",
       ".claude/settings.json"
     ]
-  },
-  "claude": {
-    "extraArgs": ["--dangerously-skip-permissions"]
   }
 }

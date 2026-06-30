@@ -5,11 +5,11 @@ import { getAdapter, listAdapters } from "./adapters/registry.js";
 import {
   createUserHarnessProfile,
   detectLocalHarnessSources,
-  listUserHarnessesSync,
-  loadUserHarnessSync,
+  harnessesDirs,
+  listHarnessProfilesSync,
+  loadHarnessProfileSync,
   readJsonConfigOption,
   resolveProfilePath,
-  userHarnessesDirs,
   userHarnessHomeDir,
   type LoadedUserHarness,
   type UserHarnessType,
@@ -165,7 +165,7 @@ async function listBenchmarkSlugs(benchmarksDir?: string): Promise<string[]> {
 }
 
 function listHarnessProfiles(): HarnessProfileRecord[] {
-  const profiles = listUserHarnessesSync();
+  const profiles = listHarnessProfilesSync();
   return profiles.map(profileRecordFromLoaded);
 }
 
@@ -277,7 +277,7 @@ async function validateBenchmarkCommand(
 async function validateHarnessCommand(name: string | undefined, json: boolean): Promise<void> {
   let targets: Array<LoadedUserHarness | undefined>;
   try {
-    targets = name ? [loadUserHarnessSync(name)] : listUserHarnessesSync();
+    targets = name ? [loadHarnessProfileSync(name)] : listHarnessProfilesSync();
   } catch (err) {
     const issue = err instanceof Error ? err.message : String(err);
     const output = {
@@ -302,7 +302,7 @@ async function validateHarnessCommand(name: string | undefined, json: boolean): 
     return;
   }
   if (name && !targets[0]) {
-    const error = `user harness "${name}" not found`;
+    const error = `harness profile "${name}" not found`;
     if (json) {
       printJson({ ok: false, profiles: [], error } satisfies HarnessValidationOutput);
     } else {
@@ -315,7 +315,7 @@ async function validateHarnessCommand(name: string | undefined, json: boolean): 
     if (json) {
       printJson({ ok: true, profiles: [] } satisfies HarnessValidationOutput);
     } else {
-      console.log(renderMessage(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`));
+      console.log(renderMessage(`No harness profiles found in ${harnessesDirs().join(", ")}`));
     }
     return;
   }
@@ -585,7 +585,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   const harnessCommand = program
     .command("harness")
-    .description("Manage user-defined harness profiles in ./.metabench/harnesses and ~/.metabench/harnesses")
+    .description("Manage harness profiles in ./harnesses, ./.metabench/harnesses, and ~/.metabench/harnesses")
     .option("--create [name]", "Create a user harness profile")
     .option("--type <type>", "Base harness type: claude-code, codex, or opencode")
     .option("--from-local [path]", "Copy a local .claude/.codex/opencode config folder into the profile")
@@ -604,9 +604,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--show <name>", "Print a user harness manifest")
     .action(async (opts) => {
       if (opts.show) {
-        const profile = listUserHarnessesSync().find((p) => p.manifest.name === opts.show);
+        const profile = loadHarnessProfileSync(String(opts.show));
         if (!profile) {
-          failCommand(`user harness "${opts.show}" not found`, isJson(), "harness");
+          failCommand(`harness profile "${opts.show}" not found`, isJson(), "harness");
           return;
         }
         if (isJson()) {
@@ -704,7 +704,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   harnessCommand
     .command("list")
-    .description("List user harness profiles")
+    .description("List harness profiles")
     .action(() => {
       const profiles = listHarnessProfiles();
       if (isJson()) {
@@ -712,7 +712,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         return;
       }
       if (profiles.length === 0) {
-        console.log(renderMessage(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`));
+        console.log(renderMessage(`No harness profiles found in ${harnessesDirs().join(", ")}`));
         return;
       }
       console.log(renderHarnessProfileTable(profiles));
@@ -720,7 +720,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   harnessCommand
     .command("validate")
-    .description("Validate user harness profiles")
+    .description("Validate harness profiles")
     .argument("[name]", "User harness profile name (default: validate all)")
     .action(async (name) => {
       await validateHarnessCommand(name, isJson());

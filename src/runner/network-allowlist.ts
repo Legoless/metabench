@@ -2,7 +2,7 @@
 // the concrete egress allowlist handed to the proxy container. Kept side-effect
 // free so the host-selection logic is unit-tested without docker.
 import type { ResolvedNetworkPolicy } from "../benchmarks/manifest.js";
-import { loadUserHarnessSync, userHarnessHomeDir, type LoadedUserHarness } from "../adapters/user-harness.js";
+import { loadHarnessProfileSync, userHarnessHomeDir, type LoadedUserHarness } from "../adapters/user-harness.js";
 
 // Model / auth API hosts the supported harnesses contact. A "model-apis" run
 // allows all of these (cheap superset) so the common path works without
@@ -77,7 +77,7 @@ function hostOf(value: string | undefined): string | undefined {
 // extra union for "model-apis" (covers a custom base-URL host not in the baseline).
 export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string[] {
   const hosts: string[] = [];
-  const profile = loadUserHarnessSync(harness);
+  const profile = loadHarnessProfileSync(harness);
   const family = harnessFamily(harness, profile);
   const hasProfileHome = profile ? Boolean(userHarnessHomeDir(profile.manifest)) : false;
   if (family === "claude-code") {

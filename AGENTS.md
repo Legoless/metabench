@@ -19,6 +19,7 @@ generated output as completion plus an optional deterministic score.
   - `util/` — exec, env, fs helpers
 - `benchmarks/` — pluggable benchmark folders. They are invoked by shell
   contract only; do not import from `src/`.
+- `harnesses/` — built-in harness profile bundles loaded by default.
 - `results/` — per-run output, gitignored.
 - `bin/metabench.js` — thin shim that loads `dist/cli.js`.
 

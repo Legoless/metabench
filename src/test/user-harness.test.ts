@@ -9,13 +9,98 @@ import { getAdapter, listAdapters } from "../adapters/registry.js";
 import {
   USER_HARNESS_SCHEMA,
   createUserHarnessProfile,
+  listHarnessProfilesSync,
   listUserHarnessesSync,
+  loadHarnessProfileSync,
   loadUserHarnessSync,
   resolveProfilePath,
 } from "../adapters/user-harness.js";
 import { collectAuthEnv } from "../adapters/launch.js";
 import { defaultAllowFor } from "../runner/network-allowlist.js";
 import { main } from "../cli.js";
+
+test("built-in harness profiles load from root harnesses by default", async () => {
+  const names = listHarnessProfilesSync().map((p) => p.manifest.name);
+  for (const name of ["codex", "omx-codex", "claude-code", "omc-claude-code"]) {
+    assert.ok(names.includes(name), `expected built-in profile ${name}`);
+  }
+
+  const omx = loadHarnessProfileSync("omx-codex");
+  assert.ok(omx);
+  assert.equal(omx.manifest.resources?.homeDir, ".codex");
+  assert.equal(omx.profileDir, join(process.cwd(), "harnesses", "omx-codex"));
+  assert.equal(harnessImageKey("omx-codex"), "codex");
+  assert.ok(defaultAllowFor("omx-codex", {}).includes("chatgpt.com"));
+
+  const omc = loadHarnessProfileSync("omc-claude-code");
+  assert.ok(omc);
+  assert.equal(omc.manifest.resources?.homeDir, ".claude");
+  assert.equal(harnessImageKey("omc-claude-code"), "claude-code");
+  assert.ok(defaultAllowFor("omc-claude-code", {}).includes("claude.ai"));
+
+  const adapter = getAdapter("omx-codex") as unknown as {
+    name: string;
+    opts: {
+      model?: string;
+      homeTemplateDir?: string;
+      instructions?: string;
+      extensions?: { skills?: { source: string }[]; config?: Record<string, string> };
+    };
+  };
+  assert.equal(adapter.name, "omx-codex");
+  assert.equal(adapter.opts.model, "gpt-5.5");
+  assert.equal(adapter.opts.homeTemplateDir, join(process.cwd(), "harnesses", "omx-codex", ".codex"));
+  assert.match(adapter.opts.instructions ?? "", /OMX-aware Codex profile/);
+  assert.equal(
+    adapter.opts.extensions?.skills?.[0]?.source,
+    join(process.cwd(), "harnesses", "omx-codex", ".codex", "skills", "oh-my-codex"),
+  );
+  assert.deepEqual(adapter.opts.extensions?.config, { model_reasoning_effort: "high" });
+});
+
+test("stock built-in harness profiles provide defaults while env still overrides", () => {
+  const priorCodexModel = process.env.METABENCH_CODEX_MODEL;
+  const priorCodexConfig = process.env.METABENCH_CODEX_CONFIG;
+  const priorClaudeModel = process.env.METABENCH_CLAUDE_MODEL;
+  try {
+    delete process.env.METABENCH_CODEX_MODEL;
+    delete process.env.METABENCH_CODEX_CONFIG;
+    delete process.env.METABENCH_CLAUDE_MODEL;
+
+    const codex = getAdapter("codex") as unknown as {
+      opts: { model?: string; extensions?: { config?: Record<string, string> } };
+    };
+    assert.equal(codex.opts.model, "gpt-5.5");
+    assert.deepEqual(codex.opts.extensions?.config, { model_reasoning_effort: "high" });
+
+    const claude = getAdapter("claude-code") as unknown as { opts: { model?: string } };
+    assert.equal(claude.opts.model, "claude-opus-4-8");
+
+    process.env.METABENCH_CODEX_MODEL = "codex-env-model";
+    process.env.METABENCH_CODEX_CONFIG = JSON.stringify({
+      model_reasoning_effort: "medium",
+      sandbox_mode: "workspace-write",
+    });
+    process.env.METABENCH_CLAUDE_MODEL = "claude-env-model";
+
+    const envCodex = getAdapter("codex") as unknown as {
+      opts: { model?: string; extensions?: { config?: Record<string, string> } };
+    };
+    assert.equal(envCodex.opts.model, "codex-env-model");
+    assert.deepEqual(envCodex.opts.extensions?.config, {
+      model_reasoning_effort: "medium",
+      sandbox_mode: "workspace-write",
+    });
+    assert.equal((getAdapter("claude-code") as unknown as { opts: { model?: string } }).opts.model, "claude-env-model");
+  } finally {
+    if (priorCodexModel === undefined) delete process.env.METABENCH_CODEX_MODEL;
+    else process.env.METABENCH_CODEX_MODEL = priorCodexModel;
+    if (priorCodexConfig === undefined) delete process.env.METABENCH_CODEX_CONFIG;
+    else process.env.METABENCH_CODEX_CONFIG = priorCodexConfig;
+    if (priorClaudeModel === undefined) delete process.env.METABENCH_CLAUDE_MODEL;
+    else process.env.METABENCH_CLAUDE_MODEL = priorClaudeModel;
+  }
+});
 
 test("user harness profile: creates a codex profile from local config and resolves as an adapter", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-"));
@@ -457,7 +542,8 @@ test("CLI harness validate emits parseable JSON with --json", async () => {
       profiles: Array<{ name: string; ok: boolean; issues: string[] }>;
     };
     assert.equal(output.ok, true);
-    assert.deepEqual(output.profiles, [{ name: "valid-codex", ok: true, issues: [] }]);
+    assert.ok(output.profiles.some((profile) => profile.name === "valid-codex" && profile.ok));
+    assert.ok(output.profiles.some((profile) => profile.name === "omx-codex" && profile.ok));
     assert.doesNotMatch(captured[0]!, /\x1B\[/);
   } finally {
     console.log = priorLog;
@@ -506,6 +592,23 @@ test("CLI harness --show renders the full manifest in human mode", async () => {
     if (priorHome === undefined) delete process.env.METABENCH_HOME;
     else process.env.METABENCH_HOME = priorHome;
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI harness --show can render a built-in root harness profile", async () => {
+  const priorLog = console.log;
+  const captured: string[] = [];
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await main(["node", "metabench", "harness", "--show", "omx-codex"]);
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Harness manifest/);
+    assert.match(stdout, /profileDir\s+.*harnesses.*omx-codex/);
+    assert.match(stdout, /name\s+omx-codex/);
+    assert.match(stdout, /homeDir":"\.codex"/);
+  } finally {
+    console.log = priorLog;
+    process.exitCode = undefined;
   }
 });
 
@@ -652,6 +755,10 @@ test("user harness profile: rejects names that would be shadowed by built-ins", 
       () => createUserHarnessProfile({ env: { METABENCH_HOME: root }, name: "codex", type: "codex" }),
       /conflicts with a built-in harness/,
     );
+    await assert.rejects(
+      () => createUserHarnessProfile({ env: { METABENCH_HOME: root }, name: "omx-codex", type: "codex" }),
+      /conflicts with a built-in harness/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -722,8 +829,8 @@ test("user harness profile: resources field can define home and instruction file
   }
 });
 
-test("omx-codex sample harness is a Codex bundle with oh-my-codex installed", async () => {
-  const profileDir = join(process.cwd(), "docs", "examples", "harnesses", "omx-codex");
+test("omx-codex built-in harness is a Codex bundle with oh-my-codex installed", async () => {
+  const profileDir = join(process.cwd(), "harnesses", "omx-codex");
   const manifest = JSON.parse(await readFile(join(profileDir, "harness.json"), "utf8"));
 
   assert.equal(manifest.type, "codex");
@@ -737,7 +844,7 @@ test("omx-codex sample harness is a Codex bundle with oh-my-codex installed", as
   );
   await assert.rejects(readFile(join(profileDir, ".claude", "AGENTS.md"), "utf8"), /ENOENT/);
 
-  const root = await mkdtemp(join(tmpdir(), "metabench-omx-codex-sample-"));
+  const root = await mkdtemp(join(tmpdir(), "metabench-omx-codex-builtin-"));
   const priorHome = process.env.METABENCH_HOME;
   const metabenchHome = join(root, "home");
   const installedProfileDir = join(metabenchHome, "harnesses", "omx-codex");

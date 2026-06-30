@@ -24,7 +24,6 @@
       "config": {
         "model_reasoning_effort": "high"
       }
-    },
-    "extraArgs": ["--skip-git-repo-check"]
+    }
   }
 }

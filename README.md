@@ -47,15 +47,17 @@ small `{ ok, ... }` envelopes.
 - `codex` — invokes `codex exec` from an isolated `CODEX_HOME`.
 - `opencode` — invokes `opencode run` from an isolated config/data home.
 
-User-defined harness profiles live under `./.metabench/harnesses/<name>/` for
+Built-in harness profiles live under `./harnesses/<name>/` and load by default.
+User-defined profiles live under `./.metabench/harnesses/<name>/` for
 project-local config, and `~/.metabench/harnesses/<name>/` for global config.
-Project-local profiles are resolved before home profiles; `$METABENCH_HOME`
-overrides both. The global CLI flag `--root-dir <path>` is an alias for
-`$METABENCH_HOME` and wins over both the env var and the auto-discovered
-`.metabench` paths, so `metabench --root-dir /path/to/configs harness list`
-reads harnesses from `/path/to/configs/harnesses/` without requiring a
-`.metabench` suffix. Profiles can carry a copied harness home, default model,
-skills, plugins, marketplaces, config, and instruction files.
+Project-local profiles are resolved before home profiles, then built-ins fill in
+the defaults. `$METABENCH_HOME` overrides the two `.metabench` paths but still
+keeps the built-in root harnesses available. The global CLI flag
+`--root-dir <path>` is an alias for `$METABENCH_HOME`, so
+`metabench --root-dir /path/to/configs harness list` reads additional harnesses
+from `/path/to/configs/harnesses/` without requiring a `.metabench` suffix.
+Profiles can carry a copied harness home, default model, skills, plugins,
+marketplaces, config, and instruction files.
 
 ## Pipeline
 
@@ -224,6 +226,7 @@ metabench/
 │   ├── results/
 │   └── util/
 ├── benchmarks/
+├── harnesses/
 ├── results/
 └── bin/metabench.js
 ```

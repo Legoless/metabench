@@ -12,7 +12,7 @@ import {
   type DockerImageIdentity,
 } from "../runner/docker.js";
 import { exec } from "../util/exec.js";
-import { loadUserHarnessSync } from "./user-harness.js";
+import { loadHarnessProfileSync } from "./user-harness.js";
 
 export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 
@@ -64,7 +64,7 @@ export function harnessImageKey(harness: string): HarnessImageKey {
 }
 
 export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefined {
-  const profile = loadUserHarnessSync(harness);
+  const profile = loadHarnessProfileSync(harness);
   if (profile) return profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";

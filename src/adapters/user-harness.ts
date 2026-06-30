@@ -1,11 +1,12 @@
 import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
 import type { CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
-import { expandHome, metabenchHomes, userHome } from "../util/metabench-paths.js";
+import { expandHome, metabenchHomes, uniquePaths, userHome } from "../util/metabench-paths.js";
 
 export const USER_HARNESS_SCHEMA = "metabench/harness/v1" as const;
 
@@ -127,6 +128,20 @@ export function userHarnessesDirs(env: NodeJS.ProcessEnv = process.env): string[
   return metabenchHomes(env).map((home) => join(home, "harnesses"));
 }
 
+export function builtInHarnessesDir(): string | undefined {
+  const moduleDir = dirname(fileURLToPath(import.meta.url));
+  const root = resolve(moduleDir, "..", "..", "harnesses");
+  return directoryExists(root) ? root : undefined;
+}
+
+export function harnessesDirs(env: NodeJS.ProcessEnv = process.env): string[] {
+  const builtInRoot = builtInHarnessesDir();
+  return uniquePaths([
+    ...userHarnessesDirs(env),
+    ...(builtInRoot ? [builtInRoot] : []),
+  ]);
+}
+
 export function userHarnessProfileDir(name: string, env: NodeJS.ProcessEnv = process.env): string {
   return join(userHarnessesDir(env), name);
 }
@@ -141,9 +156,22 @@ export function detectLocalHarnessSources(env: NodeJS.ProcessEnv = process.env):
 }
 
 export function listUserHarnessesSync(env: NodeJS.ProcessEnv = process.env): LoadedUserHarness[] {
+  return listHarnessesFromRoots(userHarnessesDirs(env));
+}
+
+export function listBuiltInHarnessesSync(): LoadedUserHarness[] {
+  const root = builtInHarnessesDir();
+  return root ? listHarnessesFromRoots([root]) : [];
+}
+
+export function listHarnessProfilesSync(env: NodeJS.ProcessEnv = process.env): LoadedUserHarness[] {
+  return listHarnessesFromRoots(harnessesDirs(env));
+}
+
+function listHarnessesFromRoots(roots: string[]): LoadedUserHarness[] {
   const seen = new Set<string>();
   const profiles: LoadedUserHarness[] = [];
-  for (const root of userHarnessesDirs(env)) {
+  for (const root of roots) {
     if (!existsSync(root)) continue;
     for (const name of readdirSync(root)) {
       if (seen.has(name)) continue;
@@ -161,7 +189,23 @@ export function loadUserHarnessSync(
   name: string,
   env: NodeJS.ProcessEnv = process.env,
 ): LoadedUserHarness | undefined {
-  for (const root of userHarnessesDirs(env)) {
+  return loadHarnessFromRoots(name, userHarnessesDirs(env));
+}
+
+export function loadBuiltInHarnessSync(name: string): LoadedUserHarness | undefined {
+  const root = builtInHarnessesDir();
+  return root ? loadHarnessFromRoots(name, [root]) : undefined;
+}
+
+export function loadHarnessProfileSync(
+  name: string,
+  env: NodeJS.ProcessEnv = process.env,
+): LoadedUserHarness | undefined {
+  return loadHarnessFromRoots(name, harnessesDirs(env));
+}
+
+function loadHarnessFromRoots(name: string, roots: string[]): LoadedUserHarness | undefined {
+  for (const root of roots) {
     const loaded = loadUserHarnessFromProfileDir(name, join(root, name));
     if (loaded) return loaded;
   }
@@ -231,7 +275,7 @@ export function loadProfileInstructions(profile: LoadedUserHarness): string | un
 
 export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): Promise<LoadedUserHarness> {
   validateHarnessName(opts.name);
-  if (RESERVED_HARNESS_NAMES.has(opts.name)) {
+  if (isReservedHarnessName(opts.name)) {
     throw new Error(`[metabench] user harness name "${opts.name}" conflicts with a built-in harness`);
   }
   const env = opts.env ?? process.env;
@@ -491,6 +535,10 @@ function validateHarnessName(name: string): void {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)) {
     throw new Error(`[metabench] invalid harness name "${name}"`);
   }
+}
+
+function isReservedHarnessName(name: string): boolean {
+  return RESERVED_HARNESS_NAMES.has(name) || loadBuiltInHarnessSync(name) !== undefined;
 }
 
 function isHarnessType(v: unknown): v is UserHarnessType {
