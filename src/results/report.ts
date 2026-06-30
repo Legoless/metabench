@@ -1,6 +1,7 @@
 import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunSummary, StatBlock } from "./aggregate.js";
+import { preferredCost } from "./cost.js";
 import {
   buildReport as buildReportFromViewer,
   renderViewerHtml,
@@ -146,13 +147,7 @@ function renderChartTables(report: Report): string {
   return md;
 }
 
-function preferredCost(summary: RunSummary): StatBlock {
-  return summary.run_cost.computed_cost_usd.n > 0
-    ? summary.run_cost.computed_cost_usd
-    : summary.run_cost.cost_usd;
-}
-
-function comparabilityWarnings(list: ReportEntry[]): string[] {
+export function comparabilityWarnings(list: ReportEntry[]): string[] {
   const out: string[] = [];
   const distinct = <T>(fn: (s: RunSummary) => T): Set<string> =>
     new Set(list.map((e) => JSON.stringify(fn(e.summary))));

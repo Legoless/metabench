@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -61,10 +61,33 @@ test("top-level help omits redundant and internal commands", async () => {
   assert.match(res.stdout, /^\s+report\b/m);
   assert.match(res.stdout, /^\s+benchmark\b/m);
   assert.match(res.stdout, /^\s+harness\b/m);
+  assert.match(res.stdout, /--json\b/);
   assert.doesNotMatch(res.stdout, /^\s+view-report\b/m);
   assert.doesNotMatch(res.stdout, /^\s+refresh-fixtures\b/m);
   assert.doesNotMatch(res.stdout, /^\s+list\b/m);
   assert.doesNotMatch(res.stdout, /^\s+validate\b/m);
+});
+
+test("--json wraps commander help and version output", async () => {
+  const cases: Array<{ args: string[]; expected: RegExp }> = [
+    { args: ["--json", "--help"], expected: /Usage: metabench/ },
+    { args: ["--json", "--version"], expected: /^0\.1\.0\n$/ },
+    { args: ["--json", "benchmark", "--help"], expected: /Usage: metabench benchmark/ },
+    { args: ["--json", "help"], expected: /Usage: metabench/ },
+    { args: ["--json", "help", "benchmark"], expected: /Usage: metabench benchmark/ },
+    { args: ["--json", "help", "run"], expected: /Usage: metabench run/ },
+    { args: ["--json", "help", "harness"], expected: /Usage: metabench harness/ },
+  ];
+
+  for (const { args, expected } of cases) {
+    const res = await runCli(args, { ...process.env });
+    assert.equal(res.exitCode, 0, `${args.join(" ")}\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.equal(res.stderr, "");
+    assert.doesNotMatch(res.stdout, /\x1B\[/);
+    const output = JSON.parse(res.stdout) as { ok: boolean; output?: string };
+    assert.equal(output.ok, true);
+    assert.match(output.output ?? "", expected);
+  }
 });
 
 test("benchmark and harness expose grouped subcommands", async () => {
@@ -77,4 +100,80 @@ test("benchmark and harness expose grouped subcommands", async () => {
   assert.match(benchmark.stdout, /^\s+validate\b/m);
   assert.match(harness.stdout, /^\s+list\b/m);
   assert.match(harness.stdout, /^\s+validate\b/m);
+});
+
+test("--json emits parseable errors for invalid command usage", async () => {
+  const cases: string[][] = [
+    ["--json", "--not-a-real-option"],
+    ["--json", "run"],
+    ["--json", "harness"],
+    ["--json", "benchmark"],
+    ["--json", "harness", "--show", "missing-profile"],
+    ["--json", "harness", "--create"],
+    ["--json", "report"],
+  ];
+
+  for (const args of cases) {
+    const res = await runCli(args, { ...process.env });
+    assert.equal(res.exitCode, 1, `${args.join(" ")}\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.doesNotMatch(res.stdout, /\x1B\[/);
+    const output = JSON.parse(res.stdout) as { ok: boolean; error?: string };
+    assert.equal(output.ok, false);
+    assert.equal(typeof output.error, "string");
+    assert.ok((output.error ?? "").length > 0);
+  }
+});
+
+test("human commander parse errors stay concise", async () => {
+  const res = await runCli(["--not-a-real-option"], { ...process.env });
+
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.equal(res.stdout, "");
+  assert.match(res.stderr, /^\[metabench\] error: unknown option '--not-a-real-option'/);
+  assert.doesNotMatch(res.stderr, /CommanderError/);
+  assert.doesNotMatch(res.stderr, /node_modules/);
+});
+
+test("--json wraps unexpected action errors from the executable shim", async () => {
+  const res = await runCli(
+    ["--json", "run", "--harness", "echo", "--benchmark", "missing/benchmark", "--repeat", "1"],
+    { ...process.env },
+  );
+
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.doesNotMatch(res.stdout, /\x1B\[/);
+  const output = JSON.parse(res.stdout) as { ok: boolean; error?: string };
+  assert.equal(output.ok, false);
+  assert.match(output.error ?? "", /missing\/benchmark/);
+});
+
+test("--json wraps executable import failures", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-cli-import-failure-"));
+  const binDir = join(dir, "bin");
+  await mkdir(binDir, { recursive: true });
+  await writeFile(join(dir, "package.json"), JSON.stringify({ type: "module" }), "utf8");
+  const copiedShim = join(binDir, "metabench.js");
+  await writeFile(copiedShim, await readFile(cliPath, "utf8"), "utf8");
+
+  const res = await new Promise<CliResult>((resolveRun, rejectRun) => {
+    execFile(process.execPath, [copiedShim, "--json", "--version"], { cwd: dir, timeout: 10_000 }, (err, stdout, stderr) => {
+      if (!err) {
+        resolveRun({ exitCode: 0, stdout, stderr });
+        return;
+      }
+      const code = (err as NodeJS.ErrnoException).code;
+      if (typeof code === "number") {
+        resolveRun({ exitCode: code, stdout, stderr });
+        return;
+      }
+      rejectRun(new Error(`CLI did not exit normally: ${err.message}\nstderr:\n${stderr}`));
+    });
+  });
+
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.equal(res.stderr, "");
+  assert.doesNotMatch(res.stdout, /\x1B\[/);
+  const output = JSON.parse(res.stdout) as { ok: boolean; error?: string };
+  assert.equal(output.ok, false);
+  assert.match(output.error ?? "", /dist\/cli\.js/);
 });

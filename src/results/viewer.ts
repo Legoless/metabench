@@ -1,4 +1,5 @@
-import type { RunSummary, StatBlock } from "./aggregate.js";
+import type { RunSummary } from "./aggregate.js";
+import { preferredCost } from "./cost.js";
 
 export interface ReportEntry {
   suite: string;
@@ -58,12 +59,6 @@ function chartPoint(e: ReportEntry): ReportChartPoint {
     ...(s.correctness.score.n > 0 ? { score_label: s.correctness.score_label ?? "score" } : {}),
     source: e.source,
   };
-}
-
-function preferredCost(summary: RunSummary): StatBlock {
-  return summary.run_cost.computed_cost_usd.n > 0
-    ? summary.run_cost.computed_cost_usd
-    : summary.run_cost.cost_usd;
 }
 
 export function renderViewerHtml(report?: Report): string {

@@ -87,11 +87,41 @@ test("CLI benchmark list command lists discovered benchmarks", async () => {
   console.log = (...args: unknown[]) => captured.push(args.join(" "));
   try {
     await main(["node", "metabench", "benchmark", "list"]);
-    const sorted = captured.slice().sort();
-    assert.ok(sorted.includes("alpha/one"));
-    assert.ok(sorted.includes("alpha/two"));
-    assert.ok(sorted.includes("beta/three"));
-    assert.ok(sorted.includes("examples/sha256-node"));
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Benchmark/);
+    assert.match(stdout, /alpha\/one/);
+    assert.match(stdout, /alpha\/two/);
+    assert.match(stdout, /beta\/three/);
+    assert.match(stdout, /examples\/sha256-node/);
+  } finally {
+    console.log = priorLog;
+    process.chdir(priorCwd);
+    if (priorMetabenchHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorMetabenchHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI benchmark list command emits parseable JSON with --json", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cli-benchmark-json-"));
+  const home = join(root, "home");
+  const benchmarksDir = join(home, "benchmarks");
+  await writeBenchmark(benchmarksDir, "alpha", "one", "prompt one\n");
+
+  const priorMetabenchHome = process.env.METABENCH_HOME;
+  const priorCwd = process.cwd();
+  const priorLog = console.log;
+  const captured: string[] = [];
+  process.env.METABENCH_HOME = home;
+  process.chdir(root);
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await main(["node", "metabench", "--json", "benchmark", "list"]);
+    assert.equal(captured.length, 1);
+    const slugs = JSON.parse(captured[0]!) as string[];
+    assert.ok(slugs.includes("alpha/one"));
+    assert.ok(slugs.includes("examples/sha256-node"));
+    assert.doesNotMatch(captured[0]!, /\x1B\[/);
   } finally {
     console.log = priorLog;
     process.chdir(priorCwd);
@@ -117,8 +147,9 @@ test("CLI benchmark list falls back to bundled benchmarks outside a benchmarks t
   console.log = (...args: unknown[]) => captured.push(args.join(" "));
   try {
     await main(["node", "metabench", "benchmark", "list"]);
-    assert.ok(captured.includes("examples/sha256-node"));
-    assert.ok(captured.includes("coingen/cn1"));
+    const stdout = captured.join("\n");
+    assert.match(stdout, /examples\/sha256-node/);
+    assert.match(stdout, /coingen\/cn1/);
   } finally {
     console.log = priorLog;
     process.chdir(priorCwd);

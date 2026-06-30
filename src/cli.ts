@@ -26,10 +26,76 @@ import {
 } from "./results/report.js";
 import type { RunSummary } from "./results/aggregate.js";
 import { runBenchmark } from "./runner/orchestrator.js";
+import {
+  heading,
+  renderKeyValues,
+  renderMessage,
+  renderReportSummary,
+  renderRunSummary,
+  renderTable,
+  statusLabel,
+} from "./util/cli-renderer.js";
 import { loadDotenv } from "./util/dotenv.js";
 import { expandHome } from "./util/metabench-paths.js";
 
 const VERSION = "0.1.0";
+
+interface BenchmarkValidationTarget {
+  slug: string;
+  ok: boolean;
+  issues: Awaited<ReturnType<typeof validateBenchmark>>["issues"];
+  audit?: BenchmarkAudit;
+}
+
+interface BenchmarkValidationOutput {
+  ok: boolean;
+  targets: BenchmarkValidationTarget[];
+  audit_report?: ReturnType<typeof buildAuditReport>;
+  error?: string;
+}
+
+interface HarnessProfileRecord {
+  name: string;
+  type: UserHarnessType;
+  model?: string;
+  profileDir: string;
+}
+
+interface HarnessValidationProfile {
+  name: string;
+  ok: boolean;
+  issues: string[];
+}
+
+interface HarnessValidationOutput {
+  ok: boolean;
+  profiles: HarnessValidationProfile[];
+  error?: string;
+}
+
+interface CliErrorOutput {
+  ok: false;
+  error: string;
+  command?: string;
+}
+
+interface CliTextOutput {
+  ok: true;
+  output: string;
+}
+
+interface MatrixRunFailure {
+  harness: string;
+  benchmark: string;
+  error: string;
+}
+
+interface MatrixRunFailureOutput {
+  ok: false;
+  error: string;
+  report: ReturnType<typeof buildReport>;
+  failures: MatrixRunFailure[];
+}
 
 function collectOption(value: string, previous: string[]): string[] {
   previous.push(value);
@@ -53,46 +119,86 @@ function entryForSummary(summary: RunSummary, source: string): ReportEntry {
   };
 }
 
-function logSummary(summary: RunSummary): void {
-  const c = summary.correctness;
-  const rc = summary.run_cost;
-  const score = c.score.n > 0 ? ` score=${c.score.mean.toFixed(3)}` : "";
-  console.error(
-    `  completion:  ${c.completion.mean.toFixed(1)}% correctness=${c.pass_rate.mean.toFixed(3)}${score} ` +
-      `(all-passed ${c.all_passed_count}/${summary.repeats})`,
-  );
-  console.error(
-    `  cost:        $${rc.cost_usd.mean.toFixed(4)}±${rc.cost_usd.stddev.toFixed(4)} ` +
-      `${Math.round(rc.tokens_in.mean)} in / ${Math.round(rc.tokens_out.mean)} out ` +
-      `${rc.wall_clock_seconds.mean.toFixed(1)}±${rc.wall_clock_seconds.stddev.toFixed(1)}s`,
-  );
+function printJson(value: unknown): void {
+  console.log(JSON.stringify(value, null, 2));
 }
 
-async function listBenchmarkSlugs(benchmarksDir?: string): Promise<void> {
+function printJsonError(error: string, command?: string): void {
+  printJson({
+    ok: false,
+    error,
+    ...(command ? { command } : {}),
+  } satisfies CliErrorOutput);
+}
+
+export function handleFatalError(err: unknown, argv: string[] = process.argv): void {
+  const message = err instanceof Error ? err.message : String(err);
+  if (argv.includes("--json")) {
+    printJsonError(message);
+  } else {
+    console.error(renderMessage(message, "error"));
+  }
+  process.exit(1);
+}
+
+function failCommand(message: string, json: boolean, command?: string): void {
+  if (json) {
+    printJsonError(message, command);
+  } else {
+    console.error(renderMessage(message, "error"));
+  }
+  process.exitCode = 1;
+}
+
+function logSummary(summary: RunSummary): void {
+  console.error(renderRunSummary(summary));
+}
+
+function logMessage(message: string, tone: "info" | "success" | "warning" | "error" = "info"): void {
+  console.error(renderMessage(message, tone));
+}
+
+async function listBenchmarkSlugs(benchmarksDir?: string): Promise<string[]> {
   const benchmarkRoots = benchmarksDir ? [resolve(benchmarksDir)] : await findBenchmarkRoots(process.cwd());
   const benchmarks = await discoverBenchmarks(benchmarkRoots);
-  if (benchmarks.length === 0) {
-    console.log("No benchmarks found");
-    return;
-  }
-  for (const b of benchmarks) {
-    console.log(`${b.suite}/${b.task}`);
-  }
+  return benchmarks.map((b) => `${b.suite}/${b.task}`);
 }
 
-function listHarnessProfiles(): void {
+function listHarnessProfiles(): HarnessProfileRecord[] {
   const profiles = listUserHarnessesSync();
-  if (profiles.length === 0) {
-    console.log(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`);
-    return;
-  }
-  for (const p of profiles) {
-    const model = p.manifest.model ? ` model=${p.manifest.model}` : "";
-    console.log(`${p.manifest.name}\t${p.manifest.type}${model}\t${p.profileDir}`);
-  }
+  return profiles.map(profileRecordFromLoaded);
 }
 
-async function validateBenchmarkCommand(slug: string | undefined, opts: Record<string, unknown>): Promise<void> {
+function profileRecordFromLoaded(profile: LoadedUserHarness): HarnessProfileRecord {
+  return {
+    name: profile.manifest.name,
+    type: profile.manifest.type,
+    ...(profile.manifest.model ? { model: profile.manifest.model } : {}),
+    profileDir: profile.profileDir,
+  };
+}
+
+function renderHarnessProfileTable(profiles: HarnessProfileRecord[]): string {
+  return renderTable(profiles, [
+    { header: "Name", value: (profile) => profile.name },
+    { header: "Type", value: (profile) => profile.type },
+    { header: "Model", value: (profile) => profile.model ?? "-" },
+    { header: "Profile dir", value: (profile) => profile.profileDir },
+  ]);
+}
+
+function renderHarnessManifest(profile: LoadedUserHarness): string {
+  return renderKeyValues([
+    { label: "profileDir", value: profile.profileDir },
+    ...Object.entries(profile.manifest).map(([label, value]) => ({ label, value })),
+  ]);
+}
+
+async function validateBenchmarkCommand(
+  slug: string | undefined,
+  opts: Record<string, unknown>,
+  json: boolean,
+): Promise<void> {
   const benchmarksDir = typeof opts.benchmarksDir === "string" ? opts.benchmarksDir : undefined;
   const benchmarkRoots = benchmarksDir ? [resolve(benchmarksDir)] : await findBenchmarkRoots(process.cwd());
   const benchmarks = await discoverBenchmarks(benchmarkRoots);
@@ -100,68 +206,145 @@ async function validateBenchmarkCommand(slug: string | undefined, opts: Record<s
     ? benchmarks.filter((b) => `${b.suite}/${b.task}` === slug)
     : benchmarks;
   if (targets.length === 0) {
-    console.error(`No benchmarks matched ${slug ?? "(all)"}`);
+    const error = `No benchmarks matched ${slug ?? "(all)"}`;
+    if (json) {
+      printJson({ ok: false, targets: [], error } satisfies BenchmarkValidationOutput);
+    } else {
+      logMessage(error, "error");
+    }
     process.exitCode = 1;
     return;
   }
   const deep = opts.deep === true || !!opts.auditOut;
   const audits: BenchmarkAudit[] = [];
+  const outputTargets: BenchmarkValidationTarget[] = [];
   let hadError = false;
   for (const b of targets) {
     const result = await validateBenchmark(b.manifestPath, { deep });
-    const tag = result.ok ? "OK" : "FAIL";
-    console.log(`[${tag}] ${b.suite}/${b.task}`);
-    for (const issue of result.issues) {
-      console.log(`  ${issue.level}: ${issue.message}`);
-    }
+    const slugLabel = `${b.suite}/${b.task}`;
+    outputTargets.push({
+      slug: slugLabel,
+      ok: result.ok,
+      issues: result.issues,
+      ...(result.audit ? { audit: result.audit } : {}),
+    });
     if (result.audit) {
       audits.push(result.audit);
-      for (const finding of result.audit.findings) {
-        if (finding.level === "pass" || finding.code.startsWith("baseline.")) continue;
+    }
+    if (!result.ok) hadError = true;
+  }
+  const auditReport = buildAuditReport(audits);
+  if (opts.auditOut) {
+    const outPath = resolve(String(opts.auditOut));
+    await mkdir(dirname(outPath), { recursive: true });
+    await writeFile(outPath, `${JSON.stringify(auditReport, null, 2)}\n`, "utf8");
+    if (!json) logMessage(`wrote ${outPath}`, "success");
+  }
+  if (json) {
+    printJson({
+      ok: !hadError,
+      targets: outputTargets,
+      ...(audits.length > 0 || opts.auditOut ? { audit_report: auditReport } : {}),
+    } satisfies BenchmarkValidationOutput);
+  } else {
+    console.log(
+      renderTable(outputTargets, [
+        { header: "Status", value: (target) => statusLabel(target.ok) },
+        { header: "Benchmark", value: (target) => target.slug },
+        { header: "Issues", value: (target) => target.issues.length, align: "right" },
+      ]),
+    );
+    for (const target of outputTargets) {
+      const auditFindings =
+        target.audit?.findings.filter((finding) => finding.level !== "pass" && !finding.code.startsWith("baseline.")) ??
+        [];
+      if (target.issues.length === 0 && auditFindings.length === 0) continue;
+      console.log("");
+      console.log(`${statusLabel(target.ok)} ${target.slug}`);
+      for (const issue of target.issues) {
+        console.log(`  ${issue.level}: ${issue.message}`);
+      }
+      for (const finding of auditFindings) {
         const instruction = finding.instruction ? ` instruction=${finding.instruction}` : "";
         const path = finding.path ? ` path=${finding.path}` : "";
         console.log(`  audit ${finding.level}: [${finding.code}]${instruction}${path} ${finding.message}`);
       }
     }
-    if (!result.ok) hadError = true;
-  }
-  if (opts.auditOut) {
-    const outPath = resolve(String(opts.auditOut));
-    await mkdir(dirname(outPath), { recursive: true });
-    await writeFile(outPath, `${JSON.stringify(buildAuditReport(audits), null, 2)}\n`, "utf8");
-    console.error(`[metabench] wrote ${outPath}`);
   }
   if (hadError) process.exitCode = 1;
 }
 
-async function validateHarnessCommand(name?: string): Promise<void> {
+async function validateHarnessCommand(name: string | undefined, json: boolean): Promise<void> {
   let targets: Array<LoadedUserHarness | undefined>;
   try {
     targets = name ? [loadUserHarnessSync(name)] : listUserHarnessesSync();
   } catch (err) {
-    console.log(`[FAIL] ${name ?? "harness profiles"}`);
-    console.log(`  error: ${err instanceof Error ? err.message : String(err)}`);
+    const issue = err instanceof Error ? err.message : String(err);
+    const output = {
+      ok: false,
+      profiles: [{ name: name ?? "harness profiles", ok: false, issues: [issue] }],
+    } satisfies HarnessValidationOutput;
+    if (json) {
+      printJson(output);
+    } else {
+      console.log(
+        renderTable(output.profiles, [
+          { header: "Status", value: (profile) => statusLabel(profile.ok) },
+          { header: "Profile", value: (profile) => profile.name },
+          { header: "Issues", value: (profile) => profile.issues.length, align: "right" },
+        ]),
+      );
+      console.log("");
+      console.log(`${statusLabel(false)} ${name ?? "harness profiles"}`);
+      console.log(`  error: ${issue}`);
+    }
     process.exitCode = 1;
     return;
   }
   if (name && !targets[0]) {
-    console.error(`[metabench] user harness "${name}" not found`);
+    const error = `user harness "${name}" not found`;
+    if (json) {
+      printJson({ ok: false, profiles: [], error } satisfies HarnessValidationOutput);
+    } else {
+      logMessage(error, "error");
+    }
     process.exitCode = 1;
     return;
   }
   if (!name && targets.length === 0) {
-    console.log(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`);
+    if (json) {
+      printJson({ ok: true, profiles: [] } satisfies HarnessValidationOutput);
+    } else {
+      console.log(renderMessage(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`));
+    }
     return;
   }
 
   let hadError = false;
+  const profiles: HarnessValidationProfile[] = [];
   for (const profile of targets) {
     if (!profile) continue;
     const issues = await validateHarnessProfile(profile);
-    const tag = issues.length === 0 ? "OK" : "FAIL";
-    console.log(`[${tag}] ${profile.manifest.name}`);
-    for (const issue of issues) console.log(`  error: ${issue}`);
+    const ok = issues.length === 0;
+    profiles.push({ name: profile.manifest.name, ok, issues });
     if (issues.length > 0) hadError = true;
+  }
+  if (json) {
+    printJson({ ok: !hadError, profiles } satisfies HarnessValidationOutput);
+  } else {
+    console.log(
+      renderTable(profiles, [
+        { header: "Status", value: (profile) => statusLabel(profile.ok) },
+        { header: "Profile", value: (profile) => profile.name },
+        { header: "Issues", value: (profile) => profile.issues.length, align: "right" },
+      ]),
+    );
+    for (const profile of profiles) {
+      if (profile.issues.length === 0) continue;
+      console.log("");
+      console.log(`${statusLabel(profile.ok)} ${profile.name}`);
+      for (const issue of profile.issues) console.log(`  error: ${issue}`);
+    }
   }
   if (hadError) process.exitCode = 1;
 }
@@ -216,16 +399,20 @@ async function exists(path: string): Promise<boolean> {
 }
 
 export async function main(argv: string[] = process.argv): Promise<void> {
+  process.exitCode = undefined;
   // Load harness auth + config from a local .env (cwd, or METABENCH_ENV_FILE)
   // before anything reads process.env. Shell-exported vars win; .env fills the
   // rest. Done first so every command and adapter sees the values.
   loadDotenv({ file: process.env.METABENCH_ENV_FILE });
 
   const program = new Command();
+  const jsonRequested = argv.includes("--json");
+  program.exitOverride();
   program
     .name("metabench")
     .description("Benchmark framework for AI agent harnesses and models")
     .version(VERSION)
+    .option("--json", "Emit command-specific parseable JSON to stdout and disable human formatting")
     .option(
       "--root-dir <path>",
       "Metabench home directory used for harness + benchmark discovery (overrides ./.metabench and ~/.metabench)",
@@ -237,6 +424,24 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         process.env.METABENCH_HOME = resolve(expandHome(rootDir));
       }
     });
+
+  const isJson = (): boolean => jsonRequested || program.opts().json === true;
+
+  program.configureOutput({
+    writeOut: (text) => {
+      if (isJson()) {
+        printJson({ ok: true, output: text } satisfies CliTextOutput);
+      } else {
+        process.stdout.write(text);
+      }
+    },
+    writeErr: (text) => {
+      if (!isJson()) {
+        const trimmed = text.trimEnd();
+        process.stderr.write(trimmed ? `${renderMessage(trimmed, "error")}\n` : text);
+      }
+    },
+  });
 
   program
     .command("run")
@@ -263,16 +468,17 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
       if (!matrixMode) {
         if (harnesses.length !== 1 || benchmarkSlugs.length !== 1) {
-          console.error('[metabench] run requires --harness and --benchmark, or pass --all for matrix mode');
-          process.exitCode = 1;
+          failCommand("run requires --harness and --benchmark, or pass --all for matrix mode", isJson(), "run");
           return;
         }
         const loaded = await resolveBenchmark(benchmarkRoots, benchmarkSlugs[0]!);
         const adapter = getAdapter(harnesses[0]!, { model: opts.model });
 
-        console.error(
-          `[metabench] harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=true`,
-        );
+        if (!isJson()) {
+          logMessage(
+            `harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=true`,
+          );
+        }
         const { summary, resultDir } = await runBenchmark({
           loaded,
           adapter,
@@ -283,9 +489,12 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           repeat,
         });
 
-        console.error(`[metabench] summary written to ${resultDir}/summary.json`);
-        logSummary(summary);
-        console.log(JSON.stringify(summary, null, 2));
+        if (isJson()) {
+          printJson(summary);
+        } else {
+          logMessage(`summary written to ${resultDir}/summary.json`, "success");
+          console.log(renderRunSummary(summary));
+        }
         return;
       }
 
@@ -295,18 +504,20 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           ? benchmarkSlugs
           : (await discoverBenchmarks(benchmarkRoots)).map((b) => `${b.suite}/${b.task}`);
       const entries: ReportEntry[] = [];
-      const failures: { harness: string; benchmark: string; error: string }[] = [];
+      const failures: MatrixRunFailure[] = [];
 
-      console.error(
-        `[metabench] matrix: ${selectedHarnesses.length} harness(es) × ${selectedBenchmarks.length} benchmark(s), repeat=${repeat}`,
-      );
+      if (!isJson()) {
+        logMessage(`matrix: ${selectedHarnesses.length} harness(es) × ${selectedBenchmarks.length} benchmark(s), repeat=${repeat}`);
+      }
       for (const benchmark of selectedBenchmarks) {
         const loaded = await resolveBenchmark(benchmarkRoots, benchmark);
         for (const harness of selectedHarnesses) {
           const adapter = getAdapter(harness, { model: opts.model });
-          console.error(
-            `[metabench] matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} docker=true`,
-          );
+          if (!isJson()) {
+            logMessage(
+              `matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} docker=true`,
+            );
+          }
           try {
             const { summary, resultDir } = await runBenchmark({
               loaded,
@@ -318,11 +529,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               repeat,
             });
             entries.push(entryForSummary(summary, `${resultDir}/summary.json`));
-            logSummary(summary);
+            if (!isJson()) logSummary(summary);
           } catch (err) {
             const error = err instanceof Error ? err.message : String(err);
             failures.push({ harness, benchmark, error });
-            console.error(`[metabench] matrix run failed: harness=${harness} benchmark=${benchmark}: ${error}`);
+            if (!isJson()) logMessage(`matrix run failed: harness=${harness} benchmark=${benchmark}: ${error}`, "error");
           }
         }
       }
@@ -331,12 +542,25 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const markdown = renderMarkdown(report);
       const outDir = resolve(opts.reportDir ?? join(resultsRoot, "report"));
       await writeReport(outDir, report, markdown);
-      console.error(`[metabench] matrix report written to ${outDir}/report.json and ${outDir}/report.md`);
       if (failures.length > 0) {
-        console.error(`[metabench] matrix completed with ${failures.length} failed combination(s)`);
+        if (!isJson()) logMessage(`matrix completed with ${failures.length} failed combination(s)`, "error");
         process.exitCode = 1;
       }
-      console.log(markdown);
+      if (isJson()) {
+        if (failures.length > 0) {
+          printJson({
+            ok: false,
+            error: `matrix completed with ${failures.length} failed combination(s)`,
+            report,
+            failures,
+          } satisfies MatrixRunFailureOutput);
+        } else {
+          printJson(report);
+        }
+      } else {
+        logMessage(`matrix report written to ${outDir}/report.json and ${outDir}/report.md`, "success");
+        console.log(renderReportSummary(report));
+      }
     });
 
   program
@@ -351,8 +575,12 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const viewer = renderViewerHtml();
       const outDir = resolve(opts.out);
       await writeReport(outDir, report, markdown, { html: viewer });
-      console.error(`[metabench] wrote ${outDir}/report.json, ${outDir}/report.md, ${outDir}/report.html`);
-      console.log(markdown);
+      if (isJson()) {
+        printJson(report);
+      } else {
+        logMessage(`wrote ${outDir}/report.json, ${outDir}/report.md, ${outDir}/report.html`, "success");
+        console.log(renderReportSummary(report));
+      }
     });
 
   const harnessCommand = program
@@ -378,11 +606,15 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       if (opts.show) {
         const profile = listUserHarnessesSync().find((p) => p.manifest.name === opts.show);
         if (!profile) {
-          console.error(`[metabench] user harness "${opts.show}" not found`);
-          process.exitCode = 1;
+          failCommand(`user harness "${opts.show}" not found`, isJson(), "harness");
           return;
         }
-        console.log(JSON.stringify(profile.manifest, null, 2));
+        if (isJson()) {
+          printJson(profile.manifest);
+        } else {
+          console.log(heading("Harness manifest"));
+          console.log(renderHarnessManifest(profile));
+        }
         return;
       }
 
@@ -395,8 +627,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         if (opts.create === true && fromLocal === true && !type) {
           const detected = detectLocalHarnessSources();
           if (detected.length === 0) {
-            console.error("[metabench] found no local .claude, .codex, or opencode config folders");
-            process.exitCode = 1;
+            failCommand("found no local .claude, .codex, or opencode config folders", isJson(), "harness");
             return;
           }
           const profiles = [];
@@ -417,19 +648,25 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               force,
             });
             profiles.push(profile);
-            console.error(`[metabench] wrote ${profile.manifestPath}`);
+            if (!isJson()) logMessage(`wrote ${profile.manifestPath}`, "success");
           }
-          console.log(JSON.stringify(profiles.map((p) => p.manifest), null, 2));
+          if (isJson()) {
+            printJson(profiles.map((p) => p.manifest));
+          } else {
+            console.log(heading("Created harness profiles"));
+            console.log(renderHarnessProfileTable(profiles.map(profileRecordFromLoaded)));
+          }
           return;
         }
         const inferredType = type ?? inferHarnessTypeFromLocalArg(fromLocal);
         const fallbackName = inferredType ? `${inferredType}-local` : undefined;
         const name = typeof opts.create === "string" ? opts.create : fallbackName;
         if (!name) {
-          console.error(
-            "[metabench] --create needs a name unless --type is provided or --from-dir/--from-local points at .claude/.codex/opencode",
+          failCommand(
+            "--create needs a name unless --type is provided or --from-dir/--from-local points at .claude/.codex/opencode",
+            isJson(),
+            "harness",
           );
-          process.exitCode = 1;
           return;
         }
         const profile = await createUserHarnessProfile({
@@ -447,12 +684,21 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           ...(opts.agentsMd ? { agentsMd: String(opts.agentsMd) } : {}),
           force,
         });
-        console.error(`[metabench] wrote ${profile.manifestPath}`);
-        console.log(JSON.stringify(profile.manifest, null, 2));
+        if (isJson()) {
+          printJson(profile.manifest);
+        } else {
+          logMessage(`wrote ${profile.manifestPath}`, "success");
+          console.log(heading("Created harness profile"));
+          console.log(renderHarnessProfileTable([profileRecordFromLoaded(profile)]));
+        }
         return;
       }
 
-      harnessCommand.outputHelp();
+      if (isJson()) {
+        printJsonError("harness requires --create, --show, or a subcommand", "harness");
+      } else {
+        harnessCommand.outputHelp();
+      }
       process.exitCode = 1;
     });
 
@@ -460,7 +706,16 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .command("list")
     .description("List user harness profiles")
     .action(() => {
-      listHarnessProfiles();
+      const profiles = listHarnessProfiles();
+      if (isJson()) {
+        printJson(profiles);
+        return;
+      }
+      if (profiles.length === 0) {
+        console.log(renderMessage(`No user harness profiles found in ${userHarnessesDirs().join(", ")}`));
+        return;
+      }
+      console.log(renderHarnessProfileTable(profiles));
     });
 
   harnessCommand
@@ -468,14 +723,18 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .description("Validate user harness profiles")
     .argument("[name]", "User harness profile name (default: validate all)")
     .action(async (name) => {
-      await validateHarnessCommand(name);
+      await validateHarnessCommand(name, isJson());
     });
 
   const benchmarkCommand = program
     .command("benchmark")
     .description("Manage benchmarks")
     .action(() => {
-      benchmarkCommand.outputHelp();
+      if (isJson()) {
+        printJsonError("benchmark requires a subcommand", "benchmark");
+      } else {
+        benchmarkCommand.outputHelp();
+      }
       process.exitCode = 1;
     });
 
@@ -484,7 +743,21 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .description("List available benchmarks")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .action(async (opts) => {
-      await listBenchmarkSlugs(opts.benchmarksDir);
+      const slugs = await listBenchmarkSlugs(opts.benchmarksDir);
+      if (isJson()) {
+        printJson(slugs);
+        return;
+      }
+      if (slugs.length === 0) {
+        console.log(renderMessage("No benchmarks found"));
+        return;
+      }
+      console.log(
+        renderTable(
+          slugs.map((slug) => ({ slug })),
+          [{ header: "Benchmark", value: (row) => row.slug }],
+        ),
+      );
     });
 
   benchmarkCommand
@@ -495,16 +768,39 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--deep", "Run task-quality audit checks in addition to basic validation")
     .option("--audit-out <path>", "Write a structured deep audit JSON report")
     .action(async (slug, opts) => {
-      await validateBenchmarkCommand(slug, opts);
+      await validateBenchmarkCommand(slug, opts, isJson());
     });
 
-  await program.parseAsync(argv);
+  try {
+    await program.parseAsync(argv);
+  } catch (err) {
+    const commanderError = err as { code?: string; exitCode?: number };
+    if (commanderError.code === "commander.helpDisplayed" || commanderError.code === "commander.version") {
+      process.exitCode = commanderError.exitCode ?? 0;
+      return;
+    }
+    const message = err instanceof Error ? err.message : String(err);
+    if (message === "(outputHelp)") {
+      process.exitCode = commanderError.exitCode ?? 0;
+      return;
+    }
+    if (isJson()) {
+      printJsonError(message);
+      process.exitCode = commanderError.exitCode ?? 1;
+      return;
+    }
+    if (commanderError.code?.startsWith("commander.")) {
+      process.exitCode = commanderError.exitCode ?? 1;
+      return;
+    }
+    throw err;
+  }
 }
 
 function parseHarnessType(value: unknown): UserHarnessType | undefined {
   if (value === undefined) return undefined;
   if (value === "claude-code" || value === "codex" || value === "opencode") return value;
-  throw new Error(`[metabench] unsupported harness type "${String(value)}"`);
+  throw new Error(`unsupported harness type "${String(value)}"`);
 }
 
 function inferHarnessTypeFromLocalArg(value: string | true | undefined): UserHarnessType | undefined {
@@ -519,8 +815,5 @@ function inferHarnessTypeFromLocalArg(value: string | true | undefined): UserHar
 // Auto-invoke when this file is the entry point (e.g., under `bun build --compile`).
 declare const Bun: unknown | undefined;
 if (typeof Bun !== "undefined" && import.meta && (import.meta as { main?: boolean }).main) {
-  main().catch((err) => {
-    console.error(err);
-    process.exit(1);
-  });
+  main().catch((err) => handleFatalError(err));
 }

@@ -345,6 +345,42 @@ test("CLI benchmark validate --deep --audit-out exits non-zero on legacy runComm
   assert.ok(report.audits[0]!.findings.some((f) => f.code === "baseline.manifest_load_failed"));
 });
 
+test("CLI benchmark validate emits parseable JSON with --json", async () => {
+  const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-json-"));
+  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
+    runCommand: "scripts/test.sh",
+    respond_command: undefined,
+    judge_command: undefined,
+    reference: {},
+  });
+  const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-json-")), "audit.json");
+
+  const res = await runCli([
+    "--json",
+    "benchmark",
+    "validate",
+    "examples/demo",
+    "--benchmarks-dir", benchmarksRoot,
+    "--deep",
+    "--audit-out", outPath,
+  ]);
+
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.doesNotMatch(res.stdout, /\x1B\[/);
+  const output = JSON.parse(res.stdout) as {
+    ok: boolean;
+    targets: Array<{ slug: string; ok: boolean; issues: Array<{ message: string }> }>;
+    audit_report: { ok: boolean };
+  };
+  assert.equal(output.ok, false);
+  assert.equal(output.targets.length, 1);
+  assert.equal(output.targets[0]!.slug, "examples/demo");
+  assert.equal(output.targets[0]!.ok, false);
+  assert.ok(output.targets[0]!.issues.some((issue) => issue.message.includes("runCommand is no longer supported")));
+  assert.equal(output.audit_report.ok, false);
+  assert.ok(JSON.parse(await readFile(outPath, "utf8")));
+});
+
 test("CLI benchmark validate --deep --audit-out exits non-zero on concrete validation errors", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-fail-"));
   await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {

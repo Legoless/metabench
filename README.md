@@ -34,6 +34,11 @@ metabench harness --create codex-local --type codex --from-local ~/.codex
 metabench harness validate
 ```
 
+Pass `--json` before the command to disable human formatting and print
+command-specific parseable JSON to stdout. Success payloads keep the same shape
+as the underlying command artifact, while CLI help, version, and error paths use
+small `{ ok, ... }` envelopes.
+
 ## Adapters
 
 - `echo` — trusted smoke adapter for framework tests; it can synthesize simple

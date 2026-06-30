@@ -419,7 +419,87 @@ test("CLI harness validate reports valid user profiles", async () => {
       fromLocal: localCodex,
     });
     await main(["node", "metabench", "harness", "validate"]);
-    assert.deepEqual(captured, ["[OK] valid-codex"]);
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Status\s+Profile\s+Issues/);
+    assert.match(stdout, /\[OK\]\s+valid-codex\s+0/);
+  } finally {
+    console.log = priorLog;
+    process.exitCode = undefined;
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI harness validate emits parseable JSON with --json", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-harness-validate-json-"));
+  const home = join(root, "home");
+  const localCodex = join(root, ".codex");
+  await mkdir(localCodex, { recursive: true });
+  await writeFile(join(localCodex, "auth.json"), "{}\n", "utf8");
+
+  const priorHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const captured: string[] = [];
+  process.env.METABENCH_HOME = home;
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await createUserHarnessProfile({
+      env: process.env,
+      name: "valid-codex",
+      type: "codex",
+      fromLocal: localCodex,
+    });
+    await main(["node", "metabench", "--json", "harness", "validate"]);
+    assert.equal(captured.length, 1);
+    const output = JSON.parse(captured[0]!) as {
+      ok: boolean;
+      profiles: Array<{ name: string; ok: boolean; issues: string[] }>;
+    };
+    assert.equal(output.ok, true);
+    assert.deepEqual(output.profiles, [{ name: "valid-codex", ok: true, issues: [] }]);
+    assert.doesNotMatch(captured[0]!, /\x1B\[/);
+  } finally {
+    console.log = priorLog;
+    process.exitCode = undefined;
+    if (priorHome === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CLI harness --show renders the full manifest in human mode", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-harness-show-"));
+  const home = join(root, "home");
+  const localCodex = join(root, ".codex");
+  await mkdir(localCodex, { recursive: true });
+  await writeFile(join(localCodex, "auth.json"), "{}\n", "utf8");
+
+  const priorHome = process.env.METABENCH_HOME;
+  const priorLog = console.log;
+  const captured: string[] = [];
+  process.env.METABENCH_HOME = home;
+  console.log = (...args: unknown[]) => captured.push(args.join(" "));
+  try {
+    await createUserHarnessProfile({
+      env: process.env,
+      name: "show-codex",
+      type: "codex",
+      fromLocal: localCodex,
+      model: "gpt-test",
+      config: { approval_policy: "never" },
+      extraArgs: ["--flag"],
+    });
+    await main(["node", "metabench", "harness", "--show", "show-codex"]);
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Harness manifest/);
+    assert.match(stdout, /schema\s+metabench\/harness\/v1/);
+    assert.match(stdout, /name\s+show-codex/);
+    assert.match(stdout, /homeDir\s+home/);
+    assert.match(stdout, /source\s+\{/);
+    assert.match(stdout, /codex\s+\{"extensions":\{"config":\{"approval_policy":"never"\}\}/);
+    assert.match(stdout, /"extraArgs":\["--flag"\]/);
+    assert.match(stdout, /profileDir\s+/);
   } finally {
     console.log = priorLog;
     process.exitCode = undefined;
@@ -449,8 +529,10 @@ test("CLI harness validate fails profiles with missing resources", async () => {
   try {
     await main(["node", "metabench", "harness", "validate", "broken"]);
     assert.equal(process.exitCode, 1);
-    assert.equal(captured[0], "[FAIL] broken");
-    assert.match(captured[1] ?? "", /homeDir is not a directory: missing-home/);
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Status\s+Profile\s+Issues/);
+    assert.match(stdout, /\[FAIL\]\s+broken\s+1/);
+    assert.match(stdout, /homeDir is not a directory: missing-home/);
   } finally {
     console.log = priorLog;
     process.exitCode = undefined;
@@ -475,8 +557,10 @@ test("CLI harness validate reports malformed profile manifests without throwing"
   try {
     await main(["node", "metabench", "harness", "validate", "broken"]);
     assert.equal(process.exitCode, 1);
-    assert.equal(captured[0], "[FAIL] broken");
-    assert.match(captured[1] ?? "", /invalid user harness manifest/);
+    const stdout = captured.join("\n");
+    assert.match(stdout, /Status\s+Profile\s+Issues/);
+    assert.match(stdout, /\[FAIL\]\s+broken\s+1/);
+    assert.match(stdout, /invalid user harness manifest/);
   } finally {
     console.log = priorLog;
     process.exitCode = undefined;

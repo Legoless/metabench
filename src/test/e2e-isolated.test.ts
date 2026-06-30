@@ -128,6 +128,43 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
   return root;
 }
 
+async function writeBrokenDockerBenchmark(root: string): Promise<void> {
+  const dir = join(root, "broken", "dockerfile");
+  await mkdir(join(dir, "workspace"), { recursive: true });
+  await mkdir(join(dir, "judge"), { recursive: true });
+  await writeFile(join(dir, "prompt.md"), "This benchmark has an intentionally invalid Dockerfile.\n", "utf8");
+  await writeFile(join(dir, "Dockerfile"), "NOT A VALID DOCKERFILE\n", "utf8");
+  await writeFile(join(dir, "judge", "respond.js"), "process.exit(0);\n", "utf8");
+  await writeFile(join(dir, "judge", "judge.js"), "process.exit(0);\n", "utf8");
+  await chmod(join(dir, "judge", "respond.js"), 0o755);
+  await chmod(join(dir, "judge", "judge.js"), 0o755);
+  await writeFile(
+    join(dir, "benchmark.json"),
+    JSON.stringify(
+      {
+        schema: "metabench/benchmark/v1",
+        suite: "broken",
+        task: "dockerfile",
+        title: "Broken Dockerfile benchmark",
+        prompt_file: "prompt.md",
+        instructions: [
+          {
+            id: "text",
+            language: "text",
+            workspace_template: "workspace",
+            expectedOutputs: ["answer.txt"],
+            respond_command: "node judge/respond.js",
+            judge_command: "node judge/judge.js",
+          },
+        ],
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+}
+
 async function findFiles(root: string, name: string): Promise<string[]> {
   const found: string[] = [];
   for (const entry of await readdir(root, { withFileTypes: true })) {
@@ -173,6 +210,8 @@ test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000
     "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.match(res.stdout, /Run summary/);
+  assert.match(res.stdout, /Metric\s+Value/);
 
   const { summary } = await readSummary(resultsDir);
   assert.equal(summary.schema, "metabench/summary/v1");
@@ -181,6 +220,32 @@ test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000
   assert.deepEqual(summary.run_cost.exit_reasons, { success: 1 });
   assert.equal(summary.execution.docker_enabled, true);
   assert.equal(summary.execution.isolated, true);
+});
+
+test("e2e: run --json emits parseable summary JSON", { timeout: 100_000 }, async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for CLI e2e");
+    return;
+  }
+  const benchmarksRoot = await writeBenchmarksRoot();
+  const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-json-"));
+  const res = await runCli([
+    "--json",
+    "run",
+    "--harness", "echo",
+    "--benchmark", "smoke/isolated",
+    "--repeat", "1",
+    "--results-dir", resultsDir,
+    "--benchmarks-dir", benchmarksRoot,
+  ]);
+  assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.doesNotMatch(res.stdout, /\x1B\[/);
+  assert.doesNotMatch(res.stdout, /Run summary/);
+
+  const summary = JSON.parse(res.stdout) as SummaryJson;
+  assert.equal(summary.schema, "metabench/summary/v1");
+  assert.equal(summary.repeats, 1);
+  assert.deepEqual(summary.run_cost.exit_reasons, { success: 1 });
 });
 
 test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, async (t) => {
@@ -233,6 +298,10 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
     "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.match(res.stdout, /metabench report/);
+  assert.match(res.stdout, /Task\s+Harness\s+Model/);
+  assert.match(res.stderr, /Run summary/);
+  assert.match(res.stderr, /Metric\s+Value/);
 
   const report = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
     schema: string;
@@ -252,4 +321,65 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   const md = await readFile(join(reportDir, "report.md"), "utf8");
   assert.ok(md.includes("## Chart data"));
   assert.ok(md.includes("### Cost vs completion"));
+
+  const jsonReport = await runCli([
+    "--json",
+    "report",
+    join(reportDir, "report.json"),
+    "--out", join(root, "rerendered-report"),
+  ]);
+  assert.equal(jsonReport.exitCode, 0, `stdout:\n${jsonReport.stdout}\nstderr:\n${jsonReport.stderr}`);
+  assert.doesNotMatch(jsonReport.stdout, /\x1B\[/);
+  assert.doesNotMatch(jsonReport.stdout, /metabench report/);
+  const rendered = JSON.parse(jsonReport.stdout) as { schema: string; entries: unknown[] };
+  assert.equal(rendered.schema, "metabench/report/v1");
+  assert.equal(rendered.entries.length, 1);
+});
+
+test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for CLI e2e");
+    return;
+  }
+  const benchmarksRoot = await writeBenchmarksRoot();
+  await writeBrokenDockerBenchmark(benchmarksRoot);
+  const root = await mkdtemp(join(tmpdir(), "metabench-e2e-matrix-json-fail-"));
+  const resultsDir = join(root, "results");
+  const reportDir = join(root, "report");
+  const res = await runCli([
+    "--json",
+    "run",
+    "--all",
+    "--harness", "echo",
+    "--benchmark", "smoke/isolated",
+    "--benchmark", "broken/dockerfile",
+    "--repeat", "1",
+    "--results-dir", resultsDir,
+    "--report-dir", reportDir,
+    "--benchmarks-dir", benchmarksRoot,
+  ]);
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.doesNotMatch(res.stdout, /\x1B\[/);
+
+  const output = JSON.parse(res.stdout) as {
+    ok: boolean;
+    error: string;
+    report: { schema: string; entries: unknown[] };
+    failures: Array<{ harness: string; benchmark: string; error: string }>;
+  };
+  assert.equal(output.ok, false);
+  assert.match(output.error, /matrix completed with 1 failed combination/);
+  assert.equal(output.report.schema, "metabench/report/v1");
+  assert.equal(output.report.entries.length, 1);
+  assert.deepEqual(output.failures.map((failure) => `${failure.harness}:${failure.benchmark}`), [
+    "echo:broken/dockerfile",
+  ]);
+  assert.match(output.failures[0]!.error, /docker/i);
+
+  const persisted = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
+    schema: string;
+    entries: unknown[];
+  };
+  assert.equal(persisted.schema, "metabench/report/v1");
+  assert.equal(persisted.entries.length, 1);
 });

@@ -1,0 +1,247 @@
+import chalk, { Chalk, type ChalkInstance } from "chalk";
+import type { RunSummary, StatBlock } from "../results/aggregate.js";
+import { preferredCost } from "../results/cost.js";
+import { comparabilityWarnings, type Report } from "../results/report.js";
+
+export interface CliRenderOptions {
+  color?: boolean;
+}
+
+export interface TableColumn<T> {
+  header: string;
+  value: (row: T) => unknown;
+  align?: "left" | "right";
+}
+
+const ANSI_PATTERN = /\x1B\[[0-?]*[ -/]*[@-~]/g;
+
+function palette(options: CliRenderOptions = {}): ChalkInstance {
+  return options.color === false ? new Chalk({ level: 0 }) : chalk;
+}
+
+function visibleLength(value: string): number {
+  return value.replace(ANSI_PATTERN, "").length;
+}
+
+function pad(value: string, width: number, align: "left" | "right" = "left"): string {
+  const padding = " ".repeat(Math.max(0, width - visibleLength(value)));
+  return align === "right" ? `${padding}${value}` : `${value}${padding}`;
+}
+
+function cell(value: unknown): string {
+  if (value === undefined || value === null || value === "") return "-";
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+}
+
+export function renderTable<T>(
+  rows: T[],
+  columns: Array<TableColumn<T>>,
+  options: CliRenderOptions = {},
+): string {
+  const c = palette(options);
+  const body = rows.map((row) => columns.map((column) => cell(column.value(row))));
+  const widths = columns.map((column, index) =>
+    Math.max(
+      visibleLength(column.header),
+      ...body.map((row) => visibleLength(row[index] ?? "")),
+    ),
+  );
+
+  const header = columns
+    .map((column, index) => pad(column.header, widths[index]!, column.align))
+    .join("  ");
+  const separator = widths.map((width) => "-".repeat(width)).join("  ");
+  const lines = [c.bold(header), c.dim(separator)];
+  for (const row of body) {
+    lines.push(
+      row
+        .map((value, index) => pad(value, widths[index]!, columns[index]!.align))
+        .join("  "),
+    );
+  }
+  return lines.join("\n");
+}
+
+export function renderKeyValues(
+  rows: Array<{ label: string; value: unknown }>,
+  options: CliRenderOptions = {},
+): string {
+  return renderTable(
+    rows,
+    [
+      { header: "Field", value: (row) => row.label },
+      { header: "Value", value: (row) => row.value },
+    ],
+    options,
+  );
+}
+
+export function statusLabel(ok: boolean, options: CliRenderOptions = {}): string {
+  const c = palette(options);
+  return ok ? c.green("[OK]") : c.red("[FAIL]");
+}
+
+export function heading(label: string, options: CliRenderOptions = {}): string {
+  return palette(options).bold(label);
+}
+
+export function renderMessage(
+  message: string,
+  tone: "info" | "success" | "warning" | "error" = "info",
+  options: CliRenderOptions = {},
+): string {
+  const c = palette(options);
+  const prefix =
+    tone === "error"
+      ? c.red("[metabench]")
+      : tone === "warning"
+        ? c.yellow("[metabench]")
+        : tone === "success"
+          ? c.green("[metabench]")
+          : c.cyan("[metabench]");
+  return `${prefix} ${message}`;
+}
+
+export function formatStat(stat: StatBlock, digits = 3): string {
+  if (stat.n === 0) return "-";
+  if (stat.n === 1 || stat.stddev === 0) return stat.mean.toFixed(digits);
+  return `${stat.mean.toFixed(digits)} +/- ${stat.stddev.toFixed(digits)}`;
+}
+
+function reportWarningRows(report: Report): Array<{ task: string; warning: string }> {
+  const tasks = new Map<string, Report["entries"]>();
+  for (const entry of report.entries) {
+    const key = `${entry.suite}/${entry.task}`;
+    const entries = tasks.get(key) ?? [];
+    entries.push(entry);
+    tasks.set(key, entries);
+  }
+
+  const rows: Array<{ task: string; warning: string }> = [];
+  for (const [task, entries] of [...tasks.entries()].sort()) {
+    for (const warning of comparabilityWarnings(entries)) {
+      rows.push({ task, warning });
+    }
+  }
+  return rows;
+}
+
+export function renderRunSummary(summary: RunSummary, options: CliRenderOptions = {}): string {
+  const c = palette(options);
+  const correctness = summary.correctness;
+  const cost = summary.run_cost;
+  const score =
+    correctness.score.n > 0
+      ? `${formatStat(correctness.score)} ${correctness.score_label ?? "score"}`
+      : "-";
+  const exitReasons = Object.entries(cost.exit_reasons)
+    .map(([reason, count]) => `${reason}:${count}`)
+    .join(", ");
+
+  return [
+    c.bold("Run summary"),
+    renderKeyValues(
+      [
+        { label: "Benchmark", value: `${summary.benchmark.suite}/${summary.benchmark.task}` },
+        { label: "Harness", value: summary.harness.name },
+        { label: "Model", value: summary.harness.model ?? "<unknown>" },
+        { label: "Repeats", value: `${summary.scored_repeats}/${summary.repeats} scored` },
+        { label: "Exit reasons", value: exitReasons },
+      ],
+      options,
+    ),
+    "",
+    renderTable(
+      [
+        { metric: "Completion", value: `${formatStat(correctness.completion, 1)}%` },
+        { metric: "Correctness", value: formatStat(correctness.pass_rate) },
+        { metric: "Score", value: score },
+        { metric: "Cost", value: `$${formatStat(preferredCost(summary), 4)}` },
+        { metric: "Tokens", value: `${Math.round(cost.tokens_in.mean)} in / ${Math.round(cost.tokens_out.mean)} out` },
+        { metric: "Wall", value: `${formatStat(cost.wall_clock_seconds, 1)}s` },
+      ],
+      [
+        { header: "Metric", value: (row) => row.metric },
+        { header: "Value", value: (row) => row.value, align: "right" },
+      ],
+      options,
+    ),
+  ].join("\n");
+}
+
+export function renderReportSummary(report: Report, options: CliRenderOptions = {}): string {
+  const c = palette(options);
+  if (report.entries.length === 0) {
+    return `${c.bold("metabench report")}\nNo summaries found.`;
+  }
+
+  const tasks = new Set(report.entries.map((entry) => `${entry.suite}/${entry.task}`));
+  const rows = [...report.entries].sort((a, b) =>
+    `${a.suite}/${a.task}/${a.harness}/${a.model}`.localeCompare(
+      `${b.suite}/${b.task}/${b.harness}/${b.model}`,
+    ),
+  );
+  const warnings = reportWarningRows(report);
+
+  return [
+    c.bold("metabench report"),
+    renderKeyValues(
+      [
+        { label: "Generated", value: report.generated_at },
+        { label: "Summaries", value: report.entries.length },
+        { label: "Tasks", value: tasks.size },
+        { label: "Score charts", value: report.charts.cost_vs_score.length },
+      ],
+      options,
+    ),
+    ...(warnings.length > 0
+      ? [
+          "",
+          c.yellow("Comparability warnings"),
+          renderTable(
+            warnings,
+            [
+              { header: "Task", value: (row) => row.task },
+              { header: "Warning", value: (row) => row.warning },
+            ],
+            options,
+          ),
+        ]
+      : []),
+    "",
+    renderTable(
+      rows,
+      [
+        { header: "Task", value: (entry) => `${entry.suite}/${entry.task}` },
+        { header: "Harness", value: (entry) => entry.harness },
+        { header: "Model", value: (entry) => entry.model },
+        { header: "Repeats", value: (entry) => entry.summary.repeats, align: "right" },
+        {
+          header: "Completion",
+          value: (entry) => `${formatStat(entry.summary.correctness.completion, 1)}%`,
+          align: "right",
+        },
+        {
+          header: "Score",
+          value: (entry) =>
+            entry.summary.correctness.score.n > 0
+              ? formatStat(entry.summary.correctness.score)
+              : "-",
+          align: "right",
+        },
+        {
+          header: "Cost",
+          value: (entry) => `$${formatStat(preferredCost(entry.summary), 4)}`,
+          align: "right",
+        },
+        {
+          header: "Wall",
+          value: (entry) => `${formatStat(entry.summary.run_cost.wall_clock_seconds, 1)}s`,
+          align: "right",
+        },
+      ],
+      options,
+    ),
+  ].join("\n");
+}
