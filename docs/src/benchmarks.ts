@@ -239,7 +239,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
   "mining/randomx": {
     slug: "mining / randomx · sample",
     title: M(randomxManifest).title,
-    chips: [["lang", "swift"], ["", "docker · isolated"], ["", "sample"]],
+    chips: [["lang", "swift"]],
     summary:
       "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against canonical fixtures. Floating-point divergence anywhere in the VM produces a wrong digest, so completion drops instead of receiving partial credit.",
     run: "metabench run --harness claude-code --benchmark mining/randomx",
@@ -285,7 +285,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
   coingen: {
     slug: "coingen / cn0 · cn1",
     title: "CryptoNight v0 / v1 — Swift",
-    chips: [["lang", "swift"], ["", "docker · isolated"], ["", "parity vs Monero"]],
+    chips: [["lang", "swift"]],
     summary:
       "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1). The files below are the cn/1 variant.",
     run: "metabench run --harness codex --benchmark coingen/cn1",
@@ -305,7 +305,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
   "kingdomslashers/pathways": {
     slug: "kingdomslashers / pathways",
     title: M(kingdomSlashersManifest).title,
-    chips: [["lang", "json"], ["", "vision · path tracing"], ["", "docker · isolated"]],
+    chips: [["lang", "json"]],
     summary:
       "A visual path-tracing benchmark built from KingdomSlashers levels. The agent sees five 1536x1024 background images plus level metadata, writes paths.json with route polylines, and the judge compares those paths to human-approved fixtures using sampled geometric distance and path-count similarity.",
     run: "metabench run --harness codex --benchmark kingdomslashers/pathways",
@@ -334,7 +334,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
   "deepswe/anko-default-function-arguments": {
     slug: "deepswe / anko-default-function-arguments",
     title: M(deepsweAnkoManifest).title,
-    chips: [["lang", "go"], ["", "git workspace"], ["", "DeepSWE-derived"]],
+    chips: [["lang", "go"]],
     summary:
       "A compact DeepSWE adaptation that starts from a pinned `mattn/anko` Git checkout. Metabench materializes the repo once, removes `.git`, then asks the agent to add default function argument support while the judge checks the solved files and history-stripping contract.",
     run: "metabench run --harness codex --benchmark deepswe/anko-default-function-arguments",
@@ -359,7 +359,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
   "terminal-bench/swe-bench-astropy-separability": {
     slug: "terminal-bench / swe-bench-astropy-separability",
     title: M(terminalBenchAstropyManifest).title,
-    chips: [["lang", "python"], ["", "git workspace"], ["", "Terminal-Bench-derived"]],
+    chips: [["lang", "python"]],
     summary:
       "A Terminal-Bench adaptation of the Astropy nested CompoundModel separability bug. The workspace comes from a pinned `astropy/astropy` checkout with history stripped; the judge verifies the specific matrix-preservation fix and the absence of `.git`.",
     run: "metabench run --harness codex --benchmark terminal-bench/swe-bench-astropy-separability",
