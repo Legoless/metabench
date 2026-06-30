@@ -120,10 +120,6 @@ export function CreateBenchmarkModal() {
             </div>
           </Section>
 
-          <Section label="smoke check">
-            <CodeBlock text={`npm run build\nmetabench benchmark validate <suite>/<task>\nmetabench run --harness echo --benchmark <suite>/<task> --repeat 1`} />
-          </Section>
-
           <p className="msrc">
             source · <b>skills/create-benchmark/SKILL.md</b>
           </p>
