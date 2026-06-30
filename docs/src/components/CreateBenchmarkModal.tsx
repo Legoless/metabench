@@ -47,7 +47,7 @@ export function CreateBenchmarkModal() {
           <div>
             <span className="hslug">skills/create-benchmark</span>
             <div className="htitle" id="cbTitle">
-              Create a benchmark
+              How to create a benchmark
             </div>
           </div>
           <button className="bmodal-x" type="button" aria-label="Close" onClick={close}>
@@ -58,15 +58,12 @@ export function CreateBenchmarkModal() {
         <div className="bmodal-body">
           <Section label="overview">
             <p>
-              A metabench benchmark starts from a concrete task you want agents to solve: a bug report, an
-              algorithm spec, a visual fixture, a coding exercise, or a task adapted from another benchmark
-              suite. Metabench packages that task as a reproducible folder under{" "}
-              <code>benchmarks/&lt;suite&gt;/&lt;task&gt;/</code>.
+              A benchmark is a coding task you want agents to solve — fix a bug, write an algorithm, or match a
+              fixture.
             </p>
             <p>
-              The folder defines what the agent sees, where it runs, and how correctness is judged. The runner
-              builds the Docker image, gives the harness only the prompt and workspace inputs, then runs the
-              judge in a clean container. Reports combine the judge result with wall-clock time, tokens, and cost.
+              Metabench runs an agent on the task in a clean Docker container, grades the result, and reports
+              how well it did alongside the time, tokens, and cost it took.
             </p>
           </Section>
 
