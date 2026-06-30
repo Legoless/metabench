@@ -101,6 +101,7 @@ export interface OutputExampleRow {
 }
 
 export interface OutputExample {
+  date: string;
   rows: OutputExampleRow[];
   testResult: {
     passed: number;
@@ -111,7 +112,6 @@ export interface OutputExample {
     scoreLabel?: string;
     failures: string[];
   };
-  note: string;
 }
 
 const M = (x: unknown) => x as Manifest;
@@ -254,12 +254,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor("mining/randomx"),
     source: "benchmarks/mining/randomx/",
     outputExample: {
+      date: "2026-06-28",
       rows: [
         { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 3.86, wallClockSeconds: 912.4, tokensIn: 8420, tokensOut: 41280 },
         { harness: "claude-code-ruflo", model: "claude-opus-4-8", completion: 58, score: null, costUsd: 4.21, wallClockSeconds: 1003.7, tokensIn: 9110, tokensOut: 38640 },
       ],
       testResult: { passed: 8, failed: 0, total: 8, completion: 100, failures: [] },
-      note: "Byte-for-byte parity against canonical RandomX fixtures. A single floating-point divergence anywhere in the VM drops the digest and completion falls to 58%.",
     },
   },
   examples: {
@@ -274,12 +274,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor("examples/sha256-node"),
     source: "benchmarks/examples/sha256-node/",
     outputExample: {
+      date: "2026-06-11",
       rows: [
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.52, wallClockSeconds: 41.2, tokensIn: 3120, tokensOut: 1840 },
         { harness: "opencode", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.37, wallClockSeconds: 33.8, tokensIn: 2980, tokensOut: 1620 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
-      note: "Parity-only: the judge compares the agent's iterated-SHA-256 output to expected digests. No score scalar — completion is the only metric.",
     },
   },
   coingen: {
@@ -294,12 +294,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor("coingen/cn1"),
     source: "benchmarks/coingen/{cn0,cn1}/",
     outputExample: {
+      date: "2026-06-19",
       rows: [
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 1.14, wallClockSeconds: 187.3, tokensIn: 5240, tokensOut: 9120 },
         { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 2.81, wallClockSeconds: 642.0, tokensIn: 4760, tokensOut: 22880 },
       ],
       testResult: { passed: 6, failed: 0, total: 6, completion: 100, failures: [] },
-      note: "CryptoNight v0 / v1 hashes checked byte-for-byte against canonical Monero fixtures. Both harnesses reached full parity offline.",
     },
   },
   "kingdomslashers/pathways": {
@@ -323,12 +323,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor("kingdomslashers/pathways"),
     source: "benchmarks/kingdomslashers/pathways/",
     outputExample: {
+      date: "2026-06-23",
       rows: [
         { harness: "codex", model: "codex-cli 0.142.0", completion: 42, score: 42, costUsd: 0, wallClockSeconds: 138.1, tokensIn: 29410, tokensOut: 3677 },
         { harness: "claude-code", model: "claude-opus-4-8", completion: 70.6, score: 71, costUsd: 3.48, wallClockSeconds: 1029.0, tokensIn: 3224, tokensOut: 59414 },
       ],
       testResult: { passed: 3, failed: 2, total: 5, completion: 70.6, score: 71, scoreLabel: "path geometry", failures: ["map 3: path count mismatch (2 vs 3)", "map 5: polyline distance 41.2% off"] },
-      note: "Scored benchmark: the judge samples each generated polyline against human-approved routes. Codex was 7.5× faster but reached 42%; Claude Code scored 71 at higher cost.",
     },
   },
   "deepswe/anko-default-function-arguments": {
@@ -348,12 +348,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor("deepswe/anko-default-function-arguments"),
     source: "benchmarks/deepswe/anko-default-function-arguments/",
     outputExample: {
+      date: "2026-06-25",
       rows: [
         { harness: "echo", completion: 100, score: null, costUsd: 0, wallClockSeconds: 4.1 },
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.94, wallClockSeconds: 96.4, tokensIn: 4180, tokensOut: 3260 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
-      note: "echo adapter validation confirms the contract wiring scores 100% (history=strip). A real codex run solved the default-arguments feature without regenerating parser artifacts.",
     },
   },
   "terminal-bench/swe-bench-astropy-separability": {
@@ -373,12 +373,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor("terminal-bench/swe-bench-astropy-separability"),
     source: "benchmarks/terminal-bench/swe-bench-astropy-separability/",
     outputExample: {
+      date: "2026-06-26",
       rows: [
         { harness: "echo", completion: 100, score: null, costUsd: 0, wallClockSeconds: 6.8 },
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 1.32, wallClockSeconds: 148.7, tokensIn: 6210, tokensOut: 4840 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
-      note: "echo adapter validates history-stripping and the separability fix contract. A real codex run fixed the nested CompoundModel matrix-preservation bug.",
     },
   },
 };

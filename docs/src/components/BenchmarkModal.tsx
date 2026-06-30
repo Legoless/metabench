@@ -125,7 +125,7 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
   const route = usePopupRoute();
   const viewerOpen = route?.kind === "benchmark" && route.key === benchmarkKey && route.report;
   const viewerHtml = useMemo(() => renderViewerHtml(buildReport(outputExampleToEntries(detail, ex))), [detail, ex]);
-  const reportRow = useMemo(() => outputExampleReportRow(detail, ex), [detail, ex]);
+  const reportRow = useMemo(() => outputExampleReportRow(ex), [ex]);
   const openViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: true }, "push");
   const closeViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: false }, "replace");
   const onOpenKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
@@ -134,21 +134,6 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
       openViewer();
     }
   };
-  const testJson = JSON.stringify(
-    {
-      passed: ex.testResult.passed,
-      failed: ex.testResult.failed,
-      total: ex.testResult.total,
-      failures: ex.testResult.failures,
-      duration_seconds: 0.12,
-      completion: ex.testResult.completion,
-      ...(ex.testResult.score !== undefined && { score: ex.testResult.score }),
-      ...(ex.testResult.scoreLabel && { score_label: ex.testResult.scoreLabel }),
-    },
-    null,
-    2,
-  );
-
   return (
     <div className="ox">
       <div className="report-panel ox-report-panel">
@@ -160,7 +145,7 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
           <table className="report-table ox-report-table">
             <thead>
               <tr>
-                <th>report</th>
+                <th>date</th>
                 <th>harnesses</th>
                 <th>completion</th>
                 <th>score rows</th>
@@ -177,8 +162,7 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
                 onKeyDown={onOpenKeyDown}
               >
                 <td>
-                  <b>{reportRow.title}</b>
-                  <span>{reportRow.slug}</span>
+                  <b>{reportRow.date}</b>
                 </td>
                 <td>{reportRow.harnesses}</td>
                 <td>
@@ -192,13 +176,6 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
             </tbody>
           </table>
         </div>
-      </div>
-
-      <p className="ox-note">{ex.note}</p>
-
-      <div className="ox-files">
-        <div className="ox-file-label">test-result.json</div>
-        <CodeBlock text={testJson} />
       </div>
       <ReportViewerPopup title={detail.title} html={viewerHtml} open={viewerOpen} onClose={closeViewer} />
     </div>
@@ -246,10 +223,9 @@ function ReportViewerPopup({ title, html, open, onClose }: { title: string; html
   );
 }
 
-function outputExampleReportRow(detail: BenchDetail, ex: OutputExample) {
+function outputExampleReportRow(ex: OutputExample) {
   return {
-    title: detail.title,
-    slug: `results/report/${detail.filesKey}/report.json`,
+    date: ex.date,
     harnesses: ex.rows.length,
     bestCompletion: Math.max(...ex.rows.map((row) => row.completion)),
     scoreRows: ex.rows.filter((row) => row.score !== null && row.score !== undefined).length,

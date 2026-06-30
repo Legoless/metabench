@@ -606,7 +606,3 @@
   .report-popup-head{flex:none}
   .report-popup-frame{width:100%;flex:1;border:0;background:var(--ink)}
   @media(max-width:700px){.report-popup-back{padding:10px}.report-popup{height:94vh}}
-  .ox-note{margin:0;color:var(--bone-dim);line-height:1.6;font-size:.88rem}
-  .ox-files{border:1px solid var(--line);border-radius:5px;overflow:hidden}
-  .ox-file-label{font-family:var(--mono);font-size:.64rem;letter-spacing:.14em;text-transform:uppercase;color:var(--bone-dim);padding:9px 14px;border-bottom:1px solid var(--line);background:var(--ink-3)}
-  .ox-files .cblock{border:0;border-radius:0;max-height:40vh}
