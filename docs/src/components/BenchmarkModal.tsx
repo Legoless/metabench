@@ -63,15 +63,15 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
                 <CodeBlock text={detail.run} />
               </Section>
 
-              {detail.outputExample && openKey && (
-                <Section label="output example · what a run produces">
-                  <OutputExampleView benchmarkKey={openKey} detail={detail} ex={detail.outputExample} />
-                </Section>
-              )}
-
               {detail.facts.length > 0 && (
                 <Section label="at a glance · derived from benchmark.json">
                   <Facts facts={detail.facts} />
+                </Section>
+              )}
+
+              {detail.outputExample && openKey && (
+                <Section label="output example · what a run produces">
+                  <OutputExampleView benchmarkKey={openKey} detail={detail} ex={detail.outputExample} />
                 </Section>
               )}
 
