@@ -68,7 +68,11 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     name: "codex",
     desc:
       "Default OpenAI Codex harness with their best available model.",
-    tags: [{ label: "codex", kind: "lang" }, { label: "GPT 5.5 - XHIGH" }],
+    tags: [
+      { label: "codex", kind: "lang" },
+      { label: "GPT 5.5 - XHIGH" },
+      { label: `v${bundleCliVersion("codex") ?? "?"}` },
+    ],
     slug: "built-in harness / codex",
     title: "Codex harness",
     chips: [["lang", "codex"], ["", "gpt-5.5"], ["", "xhigh effort"], ["", "CODEX_HOME"]],
@@ -90,7 +94,11 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     name: "claude-code",
     desc:
       "Default Anthropic Claude Code harness with their best available model.",
-    tags: [{ label: "claude-code", kind: "lang" }, { label: "CLAUDE OPUS 4.8 - MAX" }],
+    tags: [
+      { label: "claude-code", kind: "lang" },
+      { label: "CLAUDE OPUS 4.8 - MAX" },
+      { label: `v${bundleCliVersion("claude-code") ?? "?"}` },
+    ],
     slug: "built-in harness / claude-code",
     title: "Claude Code harness",
     chips: [["lang", "claude-code"], ["", "claude-opus-4-8"], ["", "max effort"], ["", "CLAUDE_CONFIG_DIR"]],
