@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadManifest } from "../benchmarks/manifest.js";
@@ -38,10 +38,7 @@ class CompletionAdapter implements HarnessAdapter {
 async function writeBenchmark(
   opts: {
     legacyRunCommand?: boolean;
-    leakProbe?: boolean;
     noFixtures?: boolean;
-    extraExpectedFile?: boolean;
-    nestedExpectedFile?: boolean;
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-isolated-contract-"));
@@ -56,46 +53,12 @@ async function writeBenchmark(
       "utf8",
     );
   }
-  await writeFile(
-    join(dir, "judge", "expected-answer.json"),
-    JSON.stringify({ expected: "secret" }) + "\n",
-    "utf8",
-  );
-  if (opts.extraExpectedFile) {
-    await writeFile(
-      join(dir, "judge", "expected-extra.json"),
-      JSON.stringify({ expected: "other-secret" }) + "\n",
-      "utf8",
-    );
-  }
-  if (opts.nestedExpectedFile) {
-    await mkdir(join(dir, "judge", "data"), { recursive: true });
-    await writeFile(
-      join(dir, "judge", "data", "expected-extra.json"),
-      JSON.stringify({ expected: "nested-secret" }) + "\n",
-      "utf8",
-    );
-  }
-
-  const respond = opts.leakProbe
-    ? [
-        "#!/usr/bin/env node",
-        "const fs = require('fs');",
-        "const fixtures = fs.readFileSync('/benchmark/judge/fixtures.json', 'utf8');",
-        "const expected = fs.readFileSync('/benchmark/judge/expected-answer.json', 'utf8');",
-        "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
-        "  sawExpectedInFixtures: fixtures.includes('expected'),",
-        "  sawSecretInFixtures: fixtures.includes('secret'),",
-        "  sawExpectedFileSecret: expected.includes('secret')",
-        "}, null, 2));",
-        "",
-      ].join("\n")
-    : [
-        "#!/usr/bin/env node",
-        "const fs = require('fs');",
-        "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({ answer: fs.existsSync('/workspace/answer.txt') }, null, 2));",
-        "",
-      ].join("\n");
+  const respond = [
+    "#!/usr/bin/env node",
+    "const fs = require('fs');",
+    "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({ answer: fs.existsSync('/workspace/answer.txt') }, null, 2));",
+    "",
+  ].join("\n");
   await writeFile(join(dir, "judge", "respond.js"), respond, "utf8");
   await writeFile(
     join(dir, "judge", "judge.js"),
@@ -103,7 +66,7 @@ async function writeBenchmark(
       "#!/usr/bin/env node",
       "const fs = require('fs');",
       "const response = JSON.parse(fs.readFileSync(process.env.METABENCH_RESPONSES, 'utf8'));",
-      "const ok = response.answer === true || (response.sawExpectedInFixtures === false && response.sawSecretInFixtures === false && response.sawExpectedFileSecret === false);",
+      "const ok = response.answer === true;",
       "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
       "  passed: ok ? 1 : 0,",
       "  failed: ok ? 0 : 1,",
@@ -124,7 +87,6 @@ async function writeBenchmark(
     language: "text",
     workspace_template: "workspace",
     expectedOutputs: ["answer.txt"],
-    answer_masks: ["judge/expected-answer.json"],
     respond_command: "node judge/respond.js",
     judge_command: "node judge/judge.js",
   };
@@ -164,19 +126,6 @@ async function runFixture(
   });
 }
 
-async function findFiles(root: string, name: string): Promise<string[]> {
-  const found: string[] = [];
-  for (const entry of await readdir(root, { withFileTypes: true })) {
-    const full = join(root, entry.name);
-    if (entry.isDirectory()) {
-      found.push(...(await findFiles(full, name)));
-    } else if (entry.isFile() && entry.name === name) {
-      found.push(full);
-    }
-  }
-  return found;
-}
-
 test("manifest-owned runCommand is rejected at load time", async () => {
   const manifestPath = await writeBenchmark({ legacyRunCommand: true });
   await assert.rejects(
@@ -204,72 +153,6 @@ test("harness-returned runCommand is an invalid completion contract", async (t) 
   assert.ok(
     runs[0]!.agent_claim.errors.some((e) => e.includes("runCommand is no longer supported")),
   );
-});
-
-test("respond stage sees input-only local fixtures and masked expected files", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
-  const manifestPath = await writeBenchmark({ leakProbe: true });
-  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
-  const { runs } = await runFixture(
-    manifestPath,
-    { success: true, outputs: ["answer.txt"] },
-    resultsRoot,
-  );
-
-  assert.equal(runs[0]!.run_cost.exit_reason, "success");
-  assert.equal(runs[0]!.execution.docker_enabled, true);
-  assert.equal(runs[0]!.execution.isolated, true);
-  assert.equal(runs[0]!.correctness.completion, 100);
-});
-
-test("run rejects partially declared answer-like judge files before respond", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
-  const manifestPath = await writeBenchmark({ extraExpectedFile: true });
-  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
-  await assert.rejects(
-    () => runFixture(
-      manifestPath,
-      { success: true, outputs: ["answer.txt"] },
-      resultsRoot,
-    ),
-    /all 1 repeat\(s\) failed with infra errors/,
-  );
-  assert.deepEqual(await findFiles(resultsRoot, "outputs.json"), []);
-  const errors = await findFiles(resultsRoot, "error.json");
-  assert.equal(errors.length, 1);
-  const error = JSON.parse(await readFile(errors[0]!, "utf8")) as { error: string };
-  assert.match(error.error, /answer-like judge files must be declared in answer_masks: judge\/expected-extra\.json/);
-});
-
-test("run rejects nested undeclared answer-like judge files before respond", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
-  const manifestPath = await writeBenchmark({ nestedExpectedFile: true });
-  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
-  await assert.rejects(
-    () => runFixture(
-      manifestPath,
-      { success: true, outputs: ["answer.txt"] },
-      resultsRoot,
-    ),
-    /all 1 repeat\(s\) failed with infra errors/,
-  );
-  assert.deepEqual(await findFiles(resultsRoot, "outputs.json"), []);
-  const errors = await findFiles(resultsRoot, "error.json");
-  assert.equal(errors.length, 1);
-  const error = JSON.parse(await readFile(errors[0]!, "utf8")) as { error: string };
-  assert.match(error.error, /answer-like judge files must be declared in answer_masks: judge\/data\/expected-extra\.json/);
 });
 
 test("static-output benchmarks do not require fixtures", async (t) => {

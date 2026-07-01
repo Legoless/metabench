@@ -3,7 +3,6 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   findInstruction,
   loadManifest,
-  normalizeBenchmarkRelativePath,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type LoadedManifest,
@@ -11,7 +10,6 @@ import {
 } from "./manifest.js";
 import type { GitHubIssueFetcher } from "./prompt.js";
 import { isRemoteUrl } from "../runner/repo.js";
-import { findUndeclaredAnswerMaskCandidates, isAnswerMaskDeclared } from "./answer-masks.js";
 
 export interface ValidationIssue {
   level: "error" | "warning";
@@ -132,13 +130,6 @@ export async function validateBenchmark(
       }
     }
 
-    if (instruction.reference.oracle_command) {
-      const referenceDir = join(loaded.dir, "reference", instruction.id);
-      if (!(await isDir(referenceDir))) {
-        issues.push({ level: "warning", message: `instruction ${instruction.id}: reference/${instruction.id}/ missing — oracle command may fail` });
-      }
-    }
-
     const scriptChecks = await checkInstructionScripts(loaded.dir, instruction);
     scriptChecksByInstruction.set(instruction, scriptChecks);
     for (const check of scriptChecks) {
@@ -164,41 +155,6 @@ export async function validateBenchmark(
       if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
         issues.push({ level: "warning", message: `instruction ${instruction.id}: docker mount host path missing (may be external): ${m.host}` });
       }
-    }
-    for (const rel of instruction.answer_masks) {
-      let normalizedRel: string;
-      try {
-        normalizedRel = normalizeBenchmarkRelativePath(rel);
-      } catch (err) {
-        issues.push({ level: "error", message: `instruction ${instruction.id}: invalid answer_masks path: ${(err as Error).message}` });
-        continue;
-      }
-      const abs = resolve(loaded.dir, normalizedRel);
-      const relToBenchmark = relative(loaded.dir, abs);
-      if (relToBenchmark.startsWith("..") || isAbsolute(relToBenchmark)) {
-        issues.push({ level: "error", message: `instruction ${instruction.id}: answer_masks path escapes benchmark dir: ${rel}` });
-        continue;
-      }
-      if (!(await isFile(abs)) && !(await isDir(abs))) {
-        issues.push({ level: "error", message: `instruction ${instruction.id}: answer_masks path not found: ${rel}` });
-      }
-    }
-
-    const declaredAnswerMasks = new Set<string>();
-    for (const rel of instruction.answer_masks) {
-      try {
-        declaredAnswerMasks.add(normalizeBenchmarkRelativePath(rel));
-      } catch {
-        // The invalid path was already reported above.
-      }
-    }
-    const undeclaredAnswerMasks = (await findUndeclaredAnswerMaskCandidates(loaded.dir))
-      .filter((candidate) => !isAnswerMaskDeclared(candidate, declaredAnswerMasks));
-    if (undeclaredAnswerMasks.length > 0) {
-      issues.push({
-        level: "error",
-        message: `instruction ${instruction.id}: answer-like judge files must be declared in answer_masks: ${undeclaredAnswerMasks.join(", ")}`,
-      });
     }
   }
 
@@ -279,23 +235,6 @@ function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scri
       code: "isolation.respond_judge_required",
       instruction: instruction.id,
       message: "instruction must define both respond_command and judge_command",
-    });
-  }
-
-  if (instruction.reference.oracle_command) {
-    findings.push({
-      level: "pass",
-      code: "oracle.command_present",
-      instruction: instruction.id,
-      message: "reference oracle command is present for seeded or reference-backed grading",
-    });
-  } else {
-    findings.push({
-      level: "warning",
-      code: "oracle.command_absent",
-      instruction: instruction.id,
-      message:
-        "no reference oracle command; committed expected outputs remain easier to memorize or hard-code",
     });
   }
 
@@ -437,7 +376,6 @@ function collectInstructionScripts(instruction: Instruction): string[] {
     instruction.runCommand,
     instruction.respond_command,
     instruction.judge_command,
-    instruction.reference.oracle_command,
   ]
     .filter((c): c is string => !!c)
     .map(expanded);

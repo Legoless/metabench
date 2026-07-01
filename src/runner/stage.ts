@@ -1,11 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { basename, dirname, join, posix, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { ZodType } from "zod";
-import {
-  normalizeBenchmarkRelativePath,
-  type DockerMount,
-  type Instruction,
-} from "../benchmarks/manifest.js";
+import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 
 // Per-stage timeouts (ms). An instruction can override any of these via the optional
@@ -13,7 +9,6 @@ import type { ExecResult } from "../util/exec.js";
 export const STAGE_TIMEOUTS_MS = {
   test: 30 * 60_000,
   respond: 30 * 60_000,
-  oracle: 30 * 60_000,
   judge: 10 * 60_000,
 } as const;
 
@@ -34,22 +29,19 @@ export const CONTAINER_PATHS = {
   inputsDir: "/inputs",
 } as const;
 
-// Isolation profile. Defaults reproduce the permissive legacy behavior
-// (workspace + _shared + benchmark all mounted, no masking, network on). The
-// respond tightens these so the agent's code runs with NO reference and NO
-// answers; judge/oracle run network-none because they never need egress.
+// Isolation profile. The grading stage runs in Room B (benchmark image, no CLI)
+// over the assembled grading workspace and the judge folder; the agent never
+// runs here, so no reference/answer masking is needed. networkNone keeps grading
+// offline.
 export interface StageIsolation {
   mountWorkspace?: boolean; // mount the workspace at /workspace (default true)
   mountShared?: boolean;    // mount the suite _shared/ (incl. fixtures) at /_shared (default true)
-  maskReference?: boolean;  // overlay an empty dir at /benchmark/reference (default false)
-  benchmarkMasks?: Array<{ path: string; kind: "file" | "dir" }>;
-  benchmarkOverrides?: Array<{ path: string; host: string }>;
   networkNone?: boolean;    // add --network=none (default false)
 }
 
 export interface StagePlanRequest {
-  benchmarkDir: string;       // host benchmark dir, mounted RO at /benchmark
-  hostWorkspaceDir: string;   // provisioned agent workspace OR reference dir
+  benchmarkDir: string;       // host benchmark dir, mounted RO at /benchmark (judge folder)
+  hostWorkspaceDir: string;   // assembled grading workspace (scaffolding + agent outputs)
   commandTemplate: string;    // manifest command with {{workspace}} placeholders
   outPath: string;            // host out file; its dirname is mounted RW at /out
   extraEnv: Record<string, string>;
@@ -57,8 +49,6 @@ export interface StagePlanRequest {
   inputsFile?: string;        // host path; mounted RO and exposed as METABENCH_INPUTS
   extraMounts: DockerMount[]; // manifest-declared docker.mounts
   extraRunArgs: string[];     // manifest-declared docker.run_args
-  maskDir: string;            // host path of an EMPTY dir overlaid on /benchmark/reference
-  maskFile: string;           // host path of an EMPTY file overlaid on answer files
 }
 
 export interface StagePlan {
@@ -75,12 +65,10 @@ export interface StagePlan {
 export function planStage(req: StagePlanRequest): StagePlan {
   const mountWorkspace = req.isolation.mountWorkspace ?? true;
   const mountShared = req.isolation.mountShared ?? true;
-  const maskReference = req.isolation.maskReference ?? false;
   const networkNone = req.isolation.networkNone ?? false;
 
   const command = expandCommand(req.commandTemplate, {
     workspace: CONTAINER_PATHS.workspace,
-    reference_workspace: CONTAINER_PATHS.workspace,
   });
 
   const mounts: DockerMount[] = [
@@ -97,29 +85,6 @@ export function planStage(req: StagePlanRequest): StagePlan {
       readonly: true,
     });
   }
-  if (maskReference) {
-    mounts.push({
-      host: req.maskDir,
-      container: join(CONTAINER_PATHS.benchmark, "reference"),
-      readonly: true,
-    });
-  }
-  for (const mask of req.isolation.benchmarkMasks ?? []) {
-    const maskPath = normalizeBenchmarkRelativePath(mask.path);
-    mounts.push({
-      host: mask.kind === "file" ? req.maskFile : req.maskDir,
-      container: posix.join(CONTAINER_PATHS.benchmark, maskPath),
-      readonly: true,
-    });
-  }
-  for (const override of req.isolation.benchmarkOverrides ?? []) {
-    const overridePath = normalizeBenchmarkRelativePath(override.path);
-    mounts.push({
-      host: override.host,
-      container: posix.join(CONTAINER_PATHS.benchmark, overridePath),
-      readonly: true,
-    });
-  }
 
   const env: Record<string, string> = {
     METABENCH_OUT: join(CONTAINER_PATHS.outDir, basename(req.outPath)),
@@ -133,7 +98,7 @@ export function planStage(req: StagePlanRequest): StagePlan {
 
   // Rewrite host-path env values to in-container mount points.
   for (const [k, v] of Object.entries(req.extraEnv)) {
-    if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES" || k === "METABENCH_TRUTH") {
+    if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES") {
       env[k] = join(CONTAINER_PATHS.outDir, basename(v)); // these live in the repeat dir, mounted at /out
     } else {
       env[k] = v;

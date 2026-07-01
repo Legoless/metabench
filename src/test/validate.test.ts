@@ -51,13 +51,11 @@ async function writeBenchmarkAt(
   } = {},
 ): Promise<string> {
   await mkdir(join(dir, "workspace"), { recursive: true });
-  await mkdir(join(dir, "reference", "js"), { recursive: true });
   await mkdir(join(dir, "scripts"), { recursive: true });
 
   const scripts = [
     "respond.sh",
     "judge.sh",
-    "oracle.sh",
     "test.sh",
   ];
   for (const script of scripts) {
@@ -76,9 +74,6 @@ async function writeBenchmarkAt(
     expectedOutputs: ["solve.js"],
     respond_command: "scripts/respond.sh {{workspace}}",
     judge_command: "scripts/judge.sh",
-    reference: {
-      oracle_command: "scripts/oracle.sh",
-    },
     ...instructionOverrides,
   };
 
@@ -212,78 +207,7 @@ test("validation checks the default Dockerfile even without an explicit docker b
   assert.ok(result.issues.some((issue) => issue.message.includes("docker.dockerfile not found: Dockerfile")));
 });
 
-test("validation rejects missing answer mask paths", async () => {
-  const manifestPath = await writeBenchmark({
-    answer_masks: ["judge/missing-answer.json"],
-  });
-  const result = await validateBenchmark(manifestPath);
-
-  assert.equal(result.ok, false);
-  assert.ok(result.issues.some((issue) => issue.message.includes("answer_masks path not found: judge/missing-answer.json")));
-});
-
-test("validation rejects answer-like judge files not declared in answer_masks", async () => {
-  const manifestPath = await writeBenchmark();
-  await mkdir(join(dirname(manifestPath), "judge"), { recursive: true });
-  await writeFile(join(dirname(manifestPath), "judge", "expected-answer.json"), '{"expected":"secret"}\n', "utf8");
-
-  const result = await validateBenchmark(manifestPath);
-
-  assert.equal(result.ok, false);
-  assert.ok(result.issues.some((issue) => issue.message.includes("answer-like judge files must be declared in answer_masks: judge/expected-answer.json")));
-});
-
-test("validation rejects partially declared answer-like judge files", async () => {
-  const manifestPath = await writeBenchmark({
-    answer_masks: ["judge/expected-answer.json"],
-  });
-  await mkdir(join(dirname(manifestPath), "judge"), { recursive: true });
-  await writeFile(join(dirname(manifestPath), "judge", "expected-answer.json"), '{"expected":"secret"}\n', "utf8");
-  await writeFile(join(dirname(manifestPath), "judge", "expected-extra.json"), '{"expected":"other-secret"}\n', "utf8");
-
-  const result = await validateBenchmark(manifestPath);
-
-  assert.equal(result.ok, false);
-  assert.ok(result.issues.some((issue) => issue.message.includes("answer-like judge files must be declared in answer_masks: judge/expected-extra.json")));
-});
-
-test("validation rejects nested answer-like judge files not declared in answer_masks", async () => {
-  const manifestPath = await writeBenchmark({
-    answer_masks: ["judge/expected-answer.json"],
-  });
-  await mkdir(join(dirname(manifestPath), "judge", "data"), { recursive: true });
-  await writeFile(join(dirname(manifestPath), "judge", "expected-answer.json"), '{"expected":"secret"}\n', "utf8");
-  await writeFile(join(dirname(manifestPath), "judge", "data", "expected-extra.json"), '{"expected":"other-secret"}\n', "utf8");
-
-  const result = await validateBenchmark(manifestPath);
-
-  assert.equal(result.ok, false);
-  assert.ok(result.issues.some((issue) => issue.message.includes("answer-like judge files must be declared in answer_masks: judge/data/expected-extra.json")));
-});
-
-test("validation accepts a declared answer mask directory for nested answer files", async () => {
-  const manifestPath = await writeBenchmark({
-    answer_masks: ["judge/data"],
-  });
-  await mkdir(join(dirname(manifestPath), "judge", "data"), { recursive: true });
-  await writeFile(join(dirname(manifestPath), "judge", "data", "expected-extra.json"), '{"expected":"other-secret"}\n', "utf8");
-
-  const result = await validateBenchmark(manifestPath);
-
-  assert.equal(result.ok, true);
-});
-
-test("validation rejects answer mask traversal", async () => {
-  const manifestPath = await writeBenchmark({
-    answer_masks: ["judge/../../workspace/answer.json"],
-  });
-  const result = await validateBenchmark(manifestPath);
-
-  assert.equal(result.ok, false);
-  assert.ok(result.issues.some((issue) => issue.message.includes("answer_masks.0: path must be relative and inside the benchmark")));
-});
-
-test("deep validation records split correctness and oracle evidence", async () => {
+test("deep validation records split correctness evidence", async () => {
   const manifestPath = await writeBenchmark();
   const result = await validateBenchmark(manifestPath, { deep: true });
 
@@ -291,7 +215,6 @@ test("deep validation records split correctness and oracle evidence", async () =
   assert.equal(result.audit?.schema, "metabench/audit/v1");
   assert.equal(result.audit?.ok, true);
   assert.ok(result.audit?.findings.some((f) => f.code === "isolation.respond_judge_split"));
-  assert.ok(result.audit?.findings.some((f) => f.code === "oracle.command_present"));
   assert.ok(result.audit?.findings.some((f) => f.code === "noop.required_outputs_declared"));
 });
 
@@ -300,7 +223,6 @@ test("deep validation rejects legacy runCommand", async () => {
     runCommand: "scripts/test.sh",
     respond_command: undefined,
     judge_command: undefined,
-    reference: {},
   });
   const result = await validateBenchmark(manifestPath, { deep: true });
 
@@ -316,7 +238,6 @@ test("CLI benchmark validate --deep --audit-out exits non-zero on legacy runComm
     runCommand: "scripts/test.sh",
     respond_command: undefined,
     judge_command: undefined,
-    reference: {},
   });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-")), "audit.json");
 
@@ -351,7 +272,6 @@ test("CLI benchmark validate emits parseable JSON with --json", async () => {
     runCommand: "scripts/test.sh",
     respond_command: undefined,
     judge_command: undefined,
-    reference: {},
   });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-json-")), "audit.json");
 

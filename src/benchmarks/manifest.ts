@@ -7,18 +7,6 @@ import {
   type LoadedPrompt,
 } from "./prompt.js";
 
-const ReferenceSchema = z.object({
-  // Legacy measurement fields are accepted for old manifests but ignored by the
-  // runner.
-  perf_command: z.string().min(1).optional(),
-  perf_cache_ttl_seconds: z.number().int().positive().optional(),
-  // OPTIONAL reference-as-oracle: when set, correctness is graded against the
-  // reference's output over SEEDED, per-run-random inputs (computed by this
-  // command in the reference image at judge time) instead of committed
-  // expected_hex. Omitting it keeps the fixtures-compare path unchanged.
-  oracle_command: z.string().min(1).optional(),
-});
-
 const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
 
 export function normalizeBenchmarkRelativePath(path: string): string {
@@ -37,18 +25,6 @@ export function normalizeBenchmarkRelativePath(path: string): string {
   }
   return normalized;
 }
-
-const BenchmarkRelativePathSchema = z.string().min(1).refine(
-  (path) => {
-    try {
-      normalizeBenchmarkRelativePath(path);
-      return true;
-    } catch {
-      return false;
-    }
-  },
-  { message: "path must be relative and inside the benchmark; absolute paths and '..' segments are not allowed" },
-);
 
 // OPTIONAL: source the agent's workspace from a git repo instead of (or layered
 // under) a static workspace_template. The runner clones it on the host BEFORE the
@@ -120,12 +96,10 @@ const DockerConfigSchema = z.object({
   build_args: z.record(z.string()).optional(),
   run_args: z.array(z.string()).default([]),           // extra `docker run` flags (e.g. --cpus=1)
   mounts: z.array(DockerMountSchema).default([]),       // EXTRA mounts beyond the implicit ones
-  // Multi-stage targets: the agent's code runs in `target`; the reference (which
-  // may legitimately contain the answer) is built into `reference_target`, a
-  // distinct image the agent's code never runs in. When unset, a single image
-  // serves both (use only for benchmarks that do NOT bake the reference).
+  // Optional multi-stage target: which Dockerfile stage the benchmark (and the
+  // composed agent) image is built from. A single image serves both the agent
+  // (Room A, + CLI layer) and the judge (Room B).
   target: z.string().min(1).optional(),
-  reference_target: z.string().min(1).optional(),
 });
 
 // Optional per-stage timeout overrides (seconds). Absent keys keep the
@@ -135,7 +109,6 @@ const StageTimeoutsSchema = z
     test: z.number().positive(),
     respond: z.number().positive(),
     judge: z.number().positive(),
-    oracle: z.number().positive(),
   })
   .partial();
 
@@ -158,14 +131,8 @@ const InstructionSchema = z
     runCommand: z.string().min(1).optional(),
     respond_command: z.string().min(1).optional(),
     judge_command: z.string().min(1).optional(),
-    // Benchmark-relative files or directories that contain trusted answers and
-    // must be overlaid with an empty mask during respond. Local fixtures get a
-    // generated inputs-only overlay automatically; use this for other answer
-    // files such as expected paths or reference artifacts.
-    answer_masks: z.array(BenchmarkRelativePathSchema).default([]),
     // Legacy perf_command is accepted for old manifests but ignored.
     perf_command: z.string().min(1).optional(),
-    reference: ReferenceSchema.default({}),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
     timeouts_seconds: StageTimeoutsSchema.optional(),

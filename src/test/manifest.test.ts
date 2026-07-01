@@ -124,8 +124,6 @@ test("minimal manifest with respond/judge loads and applies defaults", async () 
   assert.equal(instruction.respond_command, "scripts/respond.sh");
   assert.equal(instruction.judge_command, "scripts/judge.sh");
   assert.equal(instruction.runCommand, undefined);
-  assert.deepEqual(instruction.answer_masks, []);
-  assert.deepEqual(instruction.reference, {}, "reference defaults to an empty object");
 });
 
 test("prompt_source github_issue loads from snapshot without fetching", async () => {
@@ -335,50 +333,6 @@ test("instruction with respond_command + judge_command and no runCommand loads",
   assert.equal(instruction.judge_command, "scripts/judge.sh");
 });
 
-test("instruction accepts explicit answer masks", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(
-      makeManifest({
-        instructions: [
-          makeInstruction({
-            answer_masks: ["judge/expected.json", "judge/reference-output"],
-          }),
-        ],
-      }),
-    ),
-  );
-  const loaded = await loadManifest(manifestPath);
-  assert.deepEqual(loaded.manifest.instructions[0]!.answer_masks, [
-    "judge/expected.json",
-    "judge/reference-output",
-  ]);
-});
-
-test("instruction rejects answer masks that escape the benchmark", async () => {
-  for (const answerMask of [
-    "/tmp/answer.json",
-    "../answer.json",
-    "judge/../../workspace/answer.json",
-    "C:/answer.json",
-    "judge\\expected.json",
-  ]) {
-    const manifestPath = await writeBenchmark(
-      JSON.stringify(
-        makeManifest({
-          instructions: [
-            makeInstruction({
-              answer_masks: [answerMask],
-            }),
-          ],
-        }),
-      ),
-    );
-    await assert.rejects(
-      () => loadManifest(manifestPath),
-      /answer_masks\.0: path must be relative and inside the benchmark/,
-    );
-  }
-});
 
 test("instruction rejects runCommand", async () => {
   const manifestPath = await writeBenchmark(
@@ -407,24 +361,6 @@ test("instruction without respond/judge pair rejects", async () => {
     () => loadManifest(manifestPath),
     /instruction must define both respond_command and judge_command/,
   );
-});
-
-test("instruction with oracle_command and respond/judge pair loads", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(
-      makeManifest({
-        instructions: [
-          makeInstruction({
-            reference: {
-              oracle_command: "scripts/oracle.sh",
-            },
-          }),
-        ],
-      }),
-    ),
-  );
-  const loaded = await loadManifest(manifestPath);
-  assert.equal(loaded.manifest.instructions[0]!.reference.oracle_command, "scripts/oracle.sh");
 });
 
 test("timeouts_seconds partial override loads", async () => {

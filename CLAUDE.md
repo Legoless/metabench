@@ -59,11 +59,14 @@ Test JSON:
 Completion defaults to `passed / total * 100`; score is included only when the
 benchmark has a meaningful deterministic scalar.
 
-Stages that run the agent's code (`respond` or legacy `test`) fail as
-`exit_reason: "agent_error"` and score completion zero. Trusted `judge` or
-`oracle` failures are infrastructure errors; the repeat records
-`exit_reason: "infra_error"`, writes `error.json`, preserves its workspace, and
-the run continues. Infra repeats are excluded from summary stat blocks.
+The agent phase (Room A) runs the agent's CLI and is scored separately. Grading
+runs in Room B (the benchmark image, no CLI): the agent's declared outputs are
+copied into clean scaffolding, then `respond_command` and `judge_command` run in
+ONE container. A non-zero exit there scores completion zero (the agent's output
+failed to build/run/grade). A trusted stage that dies on infrastructure (e.g. the
+judge emits invalid JSON) records `exit_reason: "infra_error"`, writes
+`error.json`, preserves its workspace, and the run continues; infra repeats are
+excluded from summary stat blocks.
 
 ## Docker Execution
 
@@ -82,15 +85,17 @@ one layer. The benchmark image build produces two container roles:
   It mounts only `/workspace` (the problem) and solves. Node is bootstrapped into
   the composed layer only when the benchmark image lacks it; a non-apt base image
   must preinstall Node.
-- The **judge container(s)** (`respond`/`judge`/`oracle`) run the benchmark image
-  WITHOUT the CLI and get the grading code, fixtures, and reference.
+- The **judge container** (Room B) runs the benchmark image WITHOUT the CLI. It
+  gets a clean grading workspace (fresh scaffolding + the agent's copied
+  `expectedOutputs`) plus the judge folder, and runs `respond_command` then
+  `judge_command` in one container.
 
 The agent-stage image is passed to `adapter.describe()` via
 `DescribeContext.agentImage`; composition happens there, once, outside the timed
 loop.
 
 Per-stage timeouts live in `src/runner/stage.ts` and can be overridden with
-`timeouts_seconds` for active stages: `respond`, `judge`, and `oracle`.
+`timeouts_seconds` for active stages: `respond` and `judge`.
 
 ## Pipeline
 
@@ -101,9 +106,10 @@ For every configured harness and benchmark:
    synthesize the harness config home.
 3. Run the agent container (composed image, only `/workspace` mounted) so it
    writes generated output.
-4. Create a fresh benchmark container from the same benchmark image (no CLI) and
-   install the generated output into it.
-5. Install/run the benchmark grading code in that container.
+4. Copy only the agent's declared `expectedOutputs` into a fresh copy of the
+   benchmark scaffolding (the Room B grading workspace).
+5. In a fresh benchmark container (no CLI), run the benchmark's respond + judge
+   over that grading workspace and the judge folder.
 6. Write completion, optional score, and cost results.
 
 Matrix runs then write `report.json` and `report.md` with cost-vs-completion and
@@ -111,30 +117,28 @@ cost-vs-score chart data.
 
 ## Isolation
 
-Use benchmark `respond_command` + `judge_command` for correctness. Agent code
-must always be separated from trusted judging:
+Correctness uses the benchmark's `respond_command` + `judge_command`. The anti-
+cheat is that the agent never sees the judge folder, so it cannot hardcode
+fixtures:
 
-- `respond` runs the agent's code with the workspace and expected-free inputs.
-  It does not mount `/_shared`, masks `/benchmark/reference`, and uses
-  `--network=none`.
-- `judge` is trusted. It sees fixtures and response outputs, mounts no
-  workspace, and uses `--network=none`.
-- `oracle` is optional and trusted. It runs reference code over seeded generated
-  inputs to produce `truth.json` for the judge.
+- The **agent** (Room A) solves inside the composed agent image with only
+  `/workspace` mounted. It never mounts `/benchmark`, so it never sees the judge
+  folder, fixtures, or answers.
+- **Grading** (Room B) runs the benchmark image WITHOUT the CLI. A clean grading
+  workspace is assembled from the benchmark scaffolding with ONLY the agent's
+  declared `expectedOutputs` overlaid — so the agent can influence grading solely
+  through those files, never the harness/build scaffolding. `respond_command`
+  then `judge_command` run in one `--network=none` container, with the judge
+  folder and committed fixtures present.
 
-Declare `answer_masks` for answer-bearing files outside `judge/fixtures.json`.
-Mask paths must be benchmark-relative; absolute paths and `..` segments are
-rejected, and answer-like judge files without explicit masks fail validation.
+This stops hardcoding (the agent wrote its output blind); it does not stop an
+agent's output from reading fixtures at runtime while `respond` executes it.
 `runCommand` is unsupported. Harness completion JSON must not include it.
 
-The harness phase is a separate trust boundary. The agent solves inside the
-composed agent image (benchmark agent-stage image + CLI) with only `/workspace`
-mounted, so the agent-stage image MUST be answer-free: keep answers in host
-`benchmark/` files (mounted only at trusted stages) or a distinct
-`reference_target`, and never `COPY` them into the agent stage. Trusted adapters
-such as `echo` may receive `benchmarkDir`; real agent adapters solve blind. A
-tamper check fingerprints the benchmark dir plus `_shared/` before and after
-`adapter.run`; mismatch skips grading as an agent error.
+The harness phase is a separate trust boundary. Trusted adapters such as `echo`
+may receive `benchmarkDir`; real agent adapters solve blind. A tamper check
+fingerprints the benchmark dir plus `_shared/` before and after `adapter.run`;
+mismatch skips grading as an agent error.
 
 ## Workspace Repos
 
@@ -146,8 +150,7 @@ policy:
 - `squash` — re-init a fresh single-commit repo.
 - `keep` — preserve full history; this weakens anti-cheat and is flagged.
 
-If upstream history contains the answer, use a local mirror with a pinned ref or
-grade through `reference.oracle_command`.
+If upstream history contains the answer, use a local mirror with a pinned ref.
 
 ## Agent Network Control
 

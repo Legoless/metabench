@@ -21,8 +21,6 @@ import { TestResultSchema } from "../results/schema.js";
 
 const BENCHMARK_DIR = "/host/benchmarks/suite/task";
 const WORKSPACE_DIR = "/host/tmp/workspace-abc123";
-const MASK_DIR = "/host/tmp/mask-empty";
-const MASK_FILE = "/host/tmp/mask-empty-file";
 const OUT_PATH = "/host/tmp/repeat-0/test-result.json";
 
 function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanRequest {
@@ -35,16 +33,15 @@ function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanReques
     isolation: {},
     extraMounts: [],
     extraRunArgs: [],
-    maskDir: MASK_DIR,
-    maskFile: MASK_FILE,
     ...overrides,
   };
 }
 
+// The grading profile: workspace mounted (assembled scaffolding + agent outputs),
+// no _shared, offline. There is no masking — the agent never runs here.
 const RESPOND_ISOLATION: StageIsolation = {
   mountWorkspace: true,
   mountShared: false,
-  maskReference: true,
   networkNone: true,
 };
 
@@ -82,89 +79,6 @@ test("respond profile never mounts /_shared", () => {
     plan.mounts.find((m) => m.container === "/_shared"),
     undefined,
   );
-});
-
-test("respond profile masks /benchmark/reference with the empty maskDir, readonly", () => {
-  const plan = planStage(makeRequest({ isolation: RESPOND_ISOLATION }));
-  const mask = findMount(plan, "/benchmark/reference");
-  assert.equal(mask.host, MASK_DIR);
-  assert.equal(mask.readonly, true);
-});
-
-test("respond profile can mask benchmark answer files and directories", () => {
-  const plan = planStage(
-    makeRequest({
-      isolation: {
-        ...RESPOND_ISOLATION,
-        benchmarkMasks: [
-          { path: "judge/expected-paths.json", kind: "file" },
-          { path: "judge/reference", kind: "dir" },
-        ],
-      },
-    }),
-  );
-  const expectedFile = findMount(plan, "/benchmark/judge/expected-paths.json");
-  assert.equal(expectedFile.host, MASK_FILE);
-  assert.equal(expectedFile.readonly, true);
-  const expectedDir = findMount(plan, "/benchmark/judge/reference");
-  assert.equal(expectedDir.host, MASK_DIR);
-  assert.equal(expectedDir.readonly, true);
-});
-
-test("respond profile rejects benchmark masks outside /benchmark", () => {
-  for (const path of [
-    "../expected-paths.json",
-    "/tmp/expected-paths.json",
-    "judge/../../workspace/expected-paths.json",
-    "C:/expected-paths.json",
-    "judge\\expected-paths.json",
-  ]) {
-    assert.throws(
-      () => planStage(
-        makeRequest({
-          isolation: {
-            ...RESPOND_ISOLATION,
-            benchmarkMasks: [{ path, kind: "file" }],
-          },
-        }),
-      ),
-      /path must be relative and inside the benchmark|path must not contain '\.\.' segments/,
-    );
-  }
-});
-
-test("respond profile can overlay local fixtures with the generated inputs-only file", () => {
-  const plan = planStage(
-    makeRequest({
-      isolation: {
-        ...RESPOND_ISOLATION,
-        benchmarkOverrides: [{ path: "judge/fixtures.json", host: "/host/tmp/repeat-0/inputs.json" }],
-      },
-    }),
-  );
-  const fixtures = findMount(plan, "/benchmark/judge/fixtures.json");
-  assert.equal(fixtures.host, "/host/tmp/repeat-0/inputs.json");
-  assert.equal(fixtures.readonly, true);
-});
-
-test("respond profile rejects benchmark overrides outside /benchmark", () => {
-  for (const path of [
-    "../fixtures.json",
-    "/tmp/fixtures.json",
-    "judge/../../workspace/fixtures.json",
-  ]) {
-    assert.throws(
-      () => planStage(
-        makeRequest({
-          isolation: {
-            ...RESPOND_ISOLATION,
-            benchmarkOverrides: [{ path, host: "/host/tmp/repeat-0/inputs.json" }],
-          },
-        }),
-      ),
-      /path must be relative and inside the benchmark|path must not contain '\.\.' segments/,
-    );
-  }
 });
 
 test("respond profile adds --network=none", () => {
@@ -234,18 +148,14 @@ test("judge profile mounts the suite _shared readonly and runs network-none", ()
   assert.ok(plan.runArgs.includes("--network=none"));
 });
 
-test("judge profile rewrites METABENCH_RESPONSES and METABENCH_TRUTH to /out/<basename>", () => {
+test("judge profile rewrites METABENCH_RESPONSES to /out/<basename>", () => {
   const plan = planStage(
     makeRequest({
       isolation: JUDGE_ISOLATION,
-      extraEnv: {
-        METABENCH_RESPONSES: "/host/tmp/repeat-0/responses.json",
-        METABENCH_TRUTH: "/host/tmp/repeat-0/truth.json",
-      },
+      extraEnv: { METABENCH_RESPONSES: "/host/tmp/repeat-0/responses.json" },
     }),
   );
   assert.equal(plan.env.METABENCH_RESPONSES, "/out/responses.json");
-  assert.equal(plan.env.METABENCH_TRUTH, "/out/truth.json");
 });
 
 // ---------------------------------------------------------------------------
@@ -331,7 +241,7 @@ test("assertStageExit throws on timeout even when exitCode is 0", () => {
 
 test("assertStageExit treats a null exitCode (killed by signal) as failure", () => {
   assert.throws(
-    () => assertStageExit("oracle", execResult({ exitCode: null, signal: "SIGKILL" })),
+    () => assertStageExit("judge", execResult({ exitCode: null, signal: "SIGKILL" })),
     (err: unknown) => {
       assert.ok(err instanceof StageError);
       assert.ok(err.message.includes("signal SIGKILL"));

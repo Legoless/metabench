@@ -1,13 +1,11 @@
-import { createHash, randomBytes } from "node:crypto";
-import { cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
-import { findUndeclaredAnswerMaskCandidates, isAnswerMaskDeclared } from "../benchmarks/answer-masks.js";
 import {
   findInstruction,
-  normalizeBenchmarkRelativePath,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type DockerConfig,
@@ -36,6 +34,7 @@ import {
 } from "./docker.js";
 import {
   assertStageExit,
+  CONTAINER_PATHS,
   parseOutput,
   planStage,
   StageError,
@@ -51,8 +50,6 @@ import {
 } from "./workspace.js";
 import { materializeRepo, type MaterializedRepo } from "./repo.js";
 import { shouldIgnore } from "./ignore.js";
-import { deriveInputsFile } from "./inputs.js";
-import { generateInputs } from "./generate-inputs.js";
 import { buildAllowlist } from "./network-allowlist.js";
 import { countDenied, startEgressGateway, type EgressGateway } from "./docker-network.js";
 import { computeCost, loadPricingTable, priceFor, type PricingTable } from "../results/pricing.js";
@@ -80,8 +77,7 @@ interface RunCtx {
   instruction: Instruction;
   dockerEnabled: boolean;
   dockerCfg: DockerConfig;
-  image: DockerImageIdentity;          // agent-stage image
-  referenceImage: DockerImageIdentity; // trusted reference image
+  image: DockerImageIdentity;          // benchmark image: agent (Room A) + judge (Room B)
   // Agent-phase network policy + the live egress gateway (present only when the
   // policy is restricted; the gateway runs for the whole repeat loop).
   netPolicy: ResolvedNetworkPolicy;
@@ -115,36 +111,25 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   };
   const containerize = !adapter.trusted;
   const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
-  // The agent's code runs in `image`; the reference (which may legitimately bake
-  // the answer) is built into `referenceImage` — a distinct multi-stage target
-  // when the benchmark declares one, otherwise the same image (benchmarks that do
-  // not bake a reference).
+  // One benchmark image serves both roles: the agent (Room A, this image + the
+  // harness CLI layer) and the judge (Room B, this image, no CLI). An optional
+  // multi-stage `target` picks which stage to build.
   await ensureDockerAvailable();
   const stem = `metabench-${manifest.suite}-${manifest.task}`;
-  let image: DockerImageIdentity;
-  let referenceImage: DockerImageIdentity;
-  if (dockerCfg.target || dockerCfg.reference_target) {
-    image = await buildImage(
-      loaded.dir,
-      dockerCfg.dockerfile,
-      sanitizeTag(`${stem}:${dockerCfg.target ?? "agent"}`),
-      dockerCfg.build_args,
-      dockerCfg.target,
-    );
-    referenceImage = dockerCfg.reference_target
-      ? await buildImage(
-          loaded.dir,
-          dockerCfg.dockerfile,
-          sanitizeTag(`${stem}:${dockerCfg.reference_target}`),
-          dockerCfg.build_args,
-          dockerCfg.reference_target,
-        )
-      : image;
-  } else {
-    const ref = sanitizeTag(dockerCfg.image ?? `${stem}:latest`);
-    image = await buildImage(loaded.dir, dockerCfg.dockerfile, ref, dockerCfg.build_args);
-    referenceImage = image;
-  }
+  const image: DockerImageIdentity = dockerCfg.target
+    ? await buildImage(
+        loaded.dir,
+        dockerCfg.dockerfile,
+        sanitizeTag(`${stem}:${dockerCfg.target}`),
+        dockerCfg.build_args,
+        dockerCfg.target,
+      )
+    : await buildImage(
+        loaded.dir,
+        dockerCfg.dockerfile,
+        sanitizeTag(dockerCfg.image ?? `${stem}:latest`),
+        dockerCfg.build_args,
+      );
 
   const ctx: RunCtx = {
     loaded,
@@ -152,7 +137,6 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     dockerEnabled,
     dockerCfg,
     image,
-    referenceImage,
     netPolicy,
     containerize,
     gateway: undefined,
@@ -431,7 +415,13 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     if (skipReason) {
       testJson = await writeSkippedTest(testRawPath, skipReason);
     } else {
-      testJson = await runRespondJudge(ctx, workspace.workDir, repeatDir, testRawPath);
+      testJson = await runRespondJudge(ctx, {
+        agentWorkspaceDir: workspace.workDir,
+        repeatDir,
+        testOutPath: testRawPath,
+        materializedRepo: opts.materializedRepo,
+        gradeId: `${opts.runId}-${opts.repeatIndex}-grade`,
+      });
     }
 
     const measurementSkip = skipReason ?? testJson.skipped_reason;
@@ -613,9 +603,6 @@ function buildExecution(
     ...(network ? { network } : {}),
     ...(fingerprintOk === undefined ? {} : { benchmark_fingerprint_ok: fingerprintOk }),
     ...(ctx.image ? { image_ref: ctx.image.ref, image_id: ctx.image.id } : {}),
-    ...(ctx.referenceImage
-      ? { reference_image_ref: ctx.referenceImage.ref, reference_image_id: ctx.referenceImage.id }
-      : {}),
     ...(repo
       ? {
           workspace_repo: {
@@ -848,8 +835,8 @@ async function evaluateAgentClaim(
 
 interface StageExecOptions {
   label: string;
-  image: DockerImageIdentity;             // agent image or reference image
-  hostWorkspaceDir: string;               // provisioned agent workspace OR reference dir
+  image: DockerImageIdentity;             // the benchmark image (Room B)
+  hostWorkspaceDir: string;               // assembled grading workspace
   command: string;                        // manifest command template
   outPath: string;
   timeoutMs: number;
@@ -858,19 +845,12 @@ interface StageExecOptions {
   inputsFile?: string;                    // host path; exposed as METABENCH_INPUTS
 }
 
-// Empty directory mounted over benchmark answer locations to hide references from
-// containers that run the agent's code. Created on demand, reused (stays empty).
-const MASK_DIR = join(tmpdir(), "metabench-empty-mask");
-const MASK_FILE = join(tmpdir(), "metabench-empty-mask-file");
-
 // Single execution seam shared by every stage. All benchmark stages run in
 // Docker; the pure planStage() keeps mount and network isolation unit-testable.
 async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResult> {
   const isolation = opts.isolation ?? {};
   const extraEnv = opts.extraEnv ?? {};
 
-  await mkdir(MASK_DIR, { recursive: true });
-  await writeFile(MASK_FILE, "", "utf8");
   const plan = planStage({
     benchmarkDir: ctx.loaded.dir,
     hostWorkspaceDir: opts.hostWorkspaceDir,
@@ -881,8 +861,6 @@ async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResul
     ...(opts.inputsFile ? { inputsFile: opts.inputsFile } : {}),
     extraMounts: ctx.dockerCfg.mounts ?? [],
     extraRunArgs: ctx.dockerCfg.run_args ?? [],
-    maskDir: MASK_DIR,
-    maskFile: MASK_FILE,
   });
   const res = await runInContainer(
     {
@@ -901,211 +879,88 @@ async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResul
   return res;
 }
 
-// Respond — isolated: runs the agent's code with NO reference, NO answers.
-// Returns undefined on success; a skipped TestResultJson when the agent's code
-// violated the contract (build failure, crash, timeout) — that is an agent
-// failure scored zero, not an infra error.
-async function runRespondStage(
-  ctx: RunCtx,
-  workspaceDir: string,
-  inputsPath: string,
-  outputsPath: string,
-  testOutPath: string,
-  answerMasks: StageIsolation["benchmarkMasks"],
-  fixtureOverlayPath: string | undefined,
-): Promise<TestResultJson | undefined> {
-  let res: ExecResult;
-  try {
-    const maskReference = await hasBenchmarkReferenceDir(ctx.loaded);
-    res = await execStage(ctx, {
-      label: "respond",
-      image: ctx.image,
-      hostWorkspaceDir: workspaceDir,
-      command: ctx.instruction.respond_command!,
-      outPath: outputsPath,
-      timeoutMs: stageTimeoutMs(ctx.instruction, "respond"),
-      isolation: {
-        mountWorkspace: true,
-        mountShared: false,
-        maskReference,
-        networkNone: true,
-        benchmarkMasks: answerMasks,
-        benchmarkOverrides: fixtureOverlayPath
-          ? [{ path: "judge/fixtures.json", host: fixtureOverlayPath }]
-          : [],
-      },
-      inputsFile: inputsPath,
-    });
-  } catch (err) {
-    if (!(err instanceof StageError)) throw err;
-    return writeSkippedTest(testOutPath, `respond stage failed: ${err.message}`);
-  }
-  try {
-    await stat(outputsPath);
-  } catch {
-    // Exited 0 but wrote nothing: a benchmark-script bug, not an agent failure.
-    throw new Error(
-      `respond step did not write ${outputsPath}.\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`,
-    );
-  }
-  return undefined;
+interface GradeOptions {
+  agentWorkspaceDir: string;                    // Room A output (agent's full workspace)
+  repeatDir: string;
+  testOutPath: string;
+  materializedRepo: MaterializedRepo | undefined;
+  gradeId: string;
 }
 
-// Judge — trusted: compares respond outputs to the fixtures or oracle truth;
-// NO workspace mounted (the agent's code never runs alongside the answers) and
-// no egress (it only reads local files).
-async function runJudgeStage(
-  ctx: RunCtx,
-  workspaceDir: string,
-  testOutPath: string,
-  extraEnv: Record<string, string>,
-): Promise<TestResultJson> {
-  const res = await execStage(ctx, {
-    label: "judge",
-    image: ctx.image,
-    hostWorkspaceDir: workspaceDir,
-    command: ctx.instruction.judge_command!,
-    outPath: testOutPath,
-    timeoutMs: stageTimeoutMs(ctx.instruction, "judge"),
-    extraEnv,
-    isolation: { mountWorkspace: false, mountShared: true, maskReference: false, networkNone: true },
-  });
-  return parseOutput(testOutPath, res, TestResultSchema, "judge");
-}
-
-// Isolated correctness: respond (agent code, sandboxed) -> judge (trusted compare).
-// Two correctness sources, selected by instruction.reference.oracle_command:
-//   - fixtures-compare (default): judge compares respond outputs to the committed
-//     expected_hex over an inputs-only view of the canonical fixtures.
-//   - reference-as-oracle (when oracle_command is set): inputs are SEEDED and
-//     per-run-random (curated edge vectors preserved + fuzz vectors), the trusted
-//     REFERENCE runs over those SAME inputs in the reference image to produce the
-//     truth, and judge compares respond outputs to that truth by position. This
-//     defeats hardcoded constants, precomputed lookup tables, and memorized
-//     canonical vectors — the agent cannot predict the inputs.
-// Either way the respond step is byte-for-byte identical: it just consumes the
-// inputs.json it is handed; it never sees expected, truth, or the seed.
-async function runRespondJudge(
-  ctx: RunCtx,
-  workspaceDir: string,
-  repeatDir: string,
-  testOutPath: string,
-): Promise<TestResultJson> {
+// Grade in Room B — the benchmark image with NO CLI. Assemble a fresh grading
+// workspace from the same scaffolding the agent started with and overlay ONLY the
+// agent's declared expectedOutputs, so the agent can influence grading solely
+// through those files (never the harness/build scaffolding). Then run the
+// benchmark's respond + judge in ONE container over the committed fixtures. The
+// agent never saw the judge folder, so it cannot hardcode fixtures; the combined
+// stage runs the agent's output alongside the fixtures (accepted: this stops
+// hardcoding, not runtime reads). A non-zero exit scores completion 0.
+async function runRespondJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson> {
   const { loaded, instruction } = ctx;
-  const fixturesPath = await resolveFixturesPath(loaded);
-  const inputsPath = join(repeatDir, "inputs.json");
-  const outputsPath = join(repeatDir, "outputs.json");
+  const { agentWorkspaceDir, testOutPath } = opts;
 
-  if (instruction.reference.oracle_command) {
-    if (!fixturesPath) {
-      throw new Error(
-        "reference oracle requires judge/fixtures.json or suite _shared/parity-fixtures.json as its input source",
-      );
-    }
-    // 1. Generate SEEDED, per-run-random inputs (host-side). generateInputs writes
-    // an expected-free inputs.json; the agent receives those inputs but never the
-    // seed that produced them — the seed record (inputs-seed.json) is written only
-    // AFTER respond returns (step 3), so it is absent from the /out mount (which is
-    // repeatDir) while the agent's code runs. A missing/zero/negative fuzz count
-    // falls back to the default 16 so the anti-hardcoding guard can never be
-    // silently disabled by config.
-    const seed = randomBytes(16).toString("hex");
-    const parsedFuzz = Number.parseInt(process.env.METABENCH_FUZZ_VECTORS ?? "", 10);
-    const fuzzPerGroup = Number.isFinite(parsedFuzz) && parsedFuzz >= 1 ? parsedFuzz : 16;
-    const meta = await generateInputs(
-      fixturesPath,
-      inputsPath,
-      seed,
-      fuzzPerGroup,
-    );
-    process.stderr.write(
-      `[metabench] oracle: seed=${seed} inputs_sha256=${meta.sha256} vectors=${meta.count}\n`,
-    );
-
-    // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
-    const skipped = await runRespondStage(
-      ctx,
-      workspaceDir,
-      inputsPath,
-      outputsPath,
-      testOutPath,
-      await answerMasksForBenchmark(loaded.dir, instruction),
-      fixturesPath === localFixturesPath(loaded) ? inputsPath : undefined,
-    );
-
-    // 3. Record the seed + input digest for reproducibility/audit — only now that
-    // respond has finished, so the agent sandbox (repeatDir is its /out mount) never
-    // observed it.
-    await writeFile(
-      join(repeatDir, "inputs-seed.json"),
-      JSON.stringify(
-        { seed, count: meta.count, inputs_sha256: meta.sha256, generated_at: new Date().toISOString() },
-        null,
-        2,
-      ) + "\n",
-      "utf8",
-    );
-
-    if (skipped) return skipped;
-
-    // 4. Oracle — trusted: the REFERENCE workspace computes truth over the SAME
-    // inputs.json in the reference image. The agent workspace is NEVER mounted
-    // here; agent code never executes in the reference image.
-    const truthPath = join(repeatDir, "truth.json");
-    const oracleExec = await execStage(ctx, {
-      label: "oracle",
-      image: ctx.referenceImage,
-      hostWorkspaceDir: join(loaded.dir, "reference", instruction.id),
-      command: instruction.reference.oracle_command,
-      outPath: truthPath,
-      timeoutMs: stageTimeoutMs(instruction, "oracle"),
-      extraEnv: {},
-      isolation: { mountWorkspace: true, mountShared: false, maskReference: false, networkNone: true },
-      inputsFile: inputsPath,
-    });
-    try {
-      await stat(truthPath);
-    } catch {
-      throw new Error(
-        `oracle step did not write ${truthPath}.\nstdout:\n${oracleExec.stdout}\nstderr:\n${oracleExec.stderr}`,
-      );
-    }
-
-    // 5. Judge — trusted: compares respond outputs to the reference truth by position.
-    return runJudgeStage(ctx, workspaceDir, testOutPath, {
-      METABENCH_RESPONSES: outputsPath,
-      METABENCH_TRUTH: truthPath,
-    });
-  }
-
-  // Default fixtures-compare path.
-  // 1. Derive an inputs-only fixtures view (expected stripped) on the host when
-  // fixtures exist. Static-output benchmarks may not need inputs at all; they
-  // still receive a harmless empty object so METABENCH_INPUTS is always defined.
-  if (fixturesPath) {
-    await deriveInputsFile(fixturesPath, inputsPath);
-  } else {
-    await writeFile(inputsPath, "{}\n", "utf8");
-  }
-
-  // 2. Respond — isolated: runs the agent's code with NO reference, NO answers.
-  const skipped = await runRespondStage(
-    ctx,
-    workspaceDir,
-    inputsPath,
-    outputsPath,
-    testOutPath,
-    await answerMasksForBenchmark(loaded.dir, instruction),
-    fixturesPath === localFixturesPath(loaded) ? inputsPath : undefined,
+  const grade = await provisionWorkspace(
+    {
+      ...(opts.materializedRepo ? { repoDir: opts.materializedRepo.dir } : {}),
+      ...(instruction.workspace_template
+        ? { templateDir: join(loaded.dir, instruction.workspace_template) }
+        : {}),
+    },
+    opts.gradeId,
   );
-  if (skipped) return skipped;
+  try {
+    // Overlay only the agent's declared outputs onto the clean scaffolding.
+    for (const rel of instruction.expectedOutputs) {
+      const src = join(agentWorkspaceDir, rel);
+      try {
+        await stat(src);
+      } catch {
+        continue; // agent did not produce this file; leave the scaffolding stub
+      }
+      const dst = join(grade.workDir, rel);
+      await mkdir(dirname(dst), { recursive: true });
+      await copyFile(src, dst);
+    }
 
-  // 3. Judge — trusted: compares outputs to the fixtures.
-  return runJudgeStage(ctx, workspaceDir, testOutPath, { METABENCH_RESPONSES: outputsPath });
+    // Run respond then judge in ONE Room B container over the committed fixtures.
+    const fixturesPath = await resolveFixturesPath(loaded);
+    const respOut = join(CONTAINER_PATHS.outDir, "outputs.json");
+    const judgeOut = join(CONTAINER_PATHS.outDir, basename(testOutPath));
+    const command = [
+      "set -e",
+      `export METABENCH_OUT='${respOut}'`,
+      instruction.respond_command!,
+      `export METABENCH_RESPONSES='${respOut}'`,
+      `export METABENCH_OUT='${judgeOut}'`,
+      `cd '${CONTAINER_PATHS.benchmark}'`,
+      instruction.judge_command!,
+    ].join("\n");
+
+    let res: ExecResult;
+    try {
+      res = await execStage(ctx, {
+        label: "judge",
+        image: ctx.image,
+        hostWorkspaceDir: grade.workDir,
+        command,
+        outPath: testOutPath,
+        timeoutMs: stageTimeoutMs(instruction, "judge"),
+        isolation: { mountWorkspace: true, mountShared: true, networkNone: true },
+        ...(fixturesPath ? { inputsFile: fixturesPath } : {}),
+      });
+    } catch (err) {
+      if (!(err instanceof StageError)) throw err;
+      // Non-zero exit: the agent's output failed to build/run/grade. Score 0.
+      return writeSkippedTest(testOutPath, `grading failed: ${err.message}`);
+    }
+    return parseOutput(testOutPath, res, TestResultSchema, "judge");
+  } finally {
+    await grade.cleanup();
+  }
 }
 
 async function resolveFixturesPath(loaded: LoadedManifest): Promise<string | undefined> {
-  const local = localFixturesPath(loaded);
+  const local = join(loaded.dir, "judge", "fixtures.json");
   try {
     if ((await stat(local)).isFile()) return local;
   } catch {
@@ -1118,42 +973,6 @@ async function resolveFixturesPath(loaded: LoadedManifest): Promise<string | und
     // no suite-shared fixtures
   }
   return undefined;
-}
-
-function localFixturesPath(loaded: LoadedManifest): string {
-  return join(loaded.dir, "judge", "fixtures.json");
-}
-
-async function hasBenchmarkReferenceDir(loaded: LoadedManifest): Promise<boolean> {
-  try {
-    return (await stat(join(loaded.dir, "reference"))).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-async function answerMasksForBenchmark(
-  benchmarkDir: string,
-  instruction: Instruction,
-): Promise<NonNullable<StageIsolation["benchmarkMasks"]>> {
-  const masks: NonNullable<StageIsolation["benchmarkMasks"]> = [];
-  const declaredAnswerMasks = new Set<string>();
-  for (const rel of instruction.answer_masks) {
-    const normalizedRel = normalizeBenchmarkRelativePath(rel);
-    declaredAnswerMasks.add(normalizedRel);
-    const s = await stat(join(benchmarkDir, normalizedRel));
-    if (s.isFile()) masks.push({ path: normalizedRel, kind: "file" });
-    if (s.isDirectory()) masks.push({ path: normalizedRel, kind: "dir" });
-  }
-
-  const undeclaredAnswerMasks = (await findUndeclaredAnswerMaskCandidates(benchmarkDir))
-    .filter((candidate) => !isAnswerMaskDeclared(candidate, declaredAnswerMasks));
-  if (undeclaredAnswerMasks.length > 0) {
-    throw new Error(
-      `answer-like judge files must be declared in answer_masks: ${undeclaredAnswerMasks.join(", ")}`,
-    );
-  }
-  return masks;
 }
 
 function deriveCompletion(testJson: TestResultJson, passRate: number): number {

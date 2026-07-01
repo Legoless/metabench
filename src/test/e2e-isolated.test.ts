@@ -274,7 +274,7 @@ test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, asy
   const testResult = JSON.parse(await readFile(join(repeatDir, "test-result.json"), "utf8")) as {
     skipped_reason?: string;
   };
-  assert.ok(testResult.skipped_reason?.startsWith("respond stage failed"));
+  assert.ok(testResult.skipped_reason?.startsWith("grading failed"));
   await assert.rejects(stat(join(repeatDir, "workspace")), "workspace/ must not be preserved for scored agent errors");
 });
 
