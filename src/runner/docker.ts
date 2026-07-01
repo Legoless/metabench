@@ -22,6 +22,41 @@ export interface DockerRunRequest {
 // stages and build time is paid once.
 const builtImages = new Map<string, DockerImageIdentity>();
 
+// Docker tag safety; suite/task/harness names are usually already lowercase
+// slugs, so this is defensive. Shared so the judge and agent image names are
+// sanitized identically.
+export function sanitizeDockerTag(s: string): string {
+  return s.toLowerCase().replace(/[^a-z0-9._:/-]/g, "-");
+}
+
+// Reduce one name (a harness or benchmark slug) to a Docker-safe repository
+// component: lowercase, every run of non-alphanumerics collapsed to a single
+// `-`, and no leading/trailing separator. This guarantees a valid reference even
+// for unusual-but-valid harness profile names like `codex-2.` or `myharness_`
+// (Docker rejects separator runs and boundary separators).
+export function slugifyImageComponent(s: string): string {
+  return s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+// The judge image tag: the manifest's explicit `docker.image` override when set,
+// else the role-derived metabench-judge-<benchmark>. One judge image per
+// benchmark, shared (no CLI) across every harness in a matrix.
+export function judgeImageTag(imageOverride: string | undefined, benchmarkSlug: string): string {
+  return sanitizeDockerTag(imageOverride ?? `metabench-judge-${slugifyImageComponent(benchmarkSlug)}:latest`);
+}
+
+// The composed agent image tag: metabench-agent-<harness>-<benchmark>, one per
+// harness per benchmark. Components are slugified so an arbitrary harness profile
+// name cannot produce an invalid Docker reference.
+export function agentImageTag(harness: string, benchmarkSlug: string): string {
+  return sanitizeDockerTag(
+    `metabench-agent-${slugifyImageComponent(harness)}-${slugifyImageComponent(benchmarkSlug)}:latest`,
+  );
+}
+
 export async function ensureDockerAvailable(): Promise<void> {
   const res = await exec("docker", ["version"], { timeoutMs: 30_000 });
   if (res.exitCode !== 0) {

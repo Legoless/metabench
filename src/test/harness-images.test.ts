@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  HARNESS_CLI_VERSION,
   HARNESS_DOCKERFILES,
   harnessImageKeyMaybe,
-  parseVersionLine,
+  resolveHarnessCliVersion,
   type HarnessImageKey,
 } from "../adapters/harness-images.js";
+import { agentImageTag, judgeImageTag, slugifyImageComponent } from "../runner/docker.js";
 
 // The composed agent image LAYERS the CLI onto the benchmark's agent-stage image
 // (BASE_IMAGE), so these are the invariants that keep the agent container equal to
@@ -51,9 +53,51 @@ test("harnessImageKeyMaybe maps harness names and variants to an image key", () 
   assert.equal(harnessImageKeyMaybe("nope"), undefined);
 });
 
-test("parseVersionLine falls back to a stable label per harness", () => {
-  assert.equal(parseVersionLine("claude-code", ""), "claude-code-cli (version unknown)");
-  assert.equal(parseVersionLine("codex", ""), "codex-cli (version unknown)");
-  assert.equal(parseVersionLine("opencode", ""), "opencode (version unknown)");
-  assert.equal(parseVersionLine("claude-code", "1.2.3\n"), "1.2.3");
+test("HARNESS_CLI_VERSION locks a concrete semver for every built-in harness", () => {
+  for (const key of Object.keys(PKG) as HarnessImageKey[]) {
+    assert.match(
+      HARNESS_CLI_VERSION[key],
+      /^\d+\.\d+\.\d+/,
+      `${key} must lock a concrete CLI version (no probe container records it)`,
+    );
+  }
+});
+
+test("slugifyImageComponent collapses separator runs and trims boundaries", () => {
+  assert.equal(slugifyImageComponent("codex"), "codex");
+  assert.equal(slugifyImageComponent("claude-code-ruflo"), "claude-code-ruflo");
+  assert.equal(slugifyImageComponent("codex-2."), "codex-2");
+  assert.equal(slugifyImageComponent("myharness_"), "myharness");
+  assert.equal(slugifyImageComponent("Weird__Name--x"), "weird-name-x");
+});
+
+test("agentImageTag stays a valid Docker reference for unusual-but-valid harness names", () => {
+  // A valid repo path is lowercase alphanumerics joined by single `-`; a
+  // separator run or a boundary separator is what Docker rejects.
+  const validRepoTag = /^[a-z0-9]+(?:-[a-z0-9]+)*:latest$/;
+  for (const name of ["codex", "claude-code-ruflo", "codex-2.", "myharness_", "Weird__Name--x"]) {
+    const tag = agentImageTag(name, "mining-randomx");
+    assert.match(tag, validRepoTag, `${name} -> ${tag}`);
+    assert.ok(tag.endsWith("-mining-randomx:latest"));
+  }
+});
+
+test("judgeImageTag derives metabench-judge-<benchmark> but honors an explicit docker.image", () => {
+  assert.equal(judgeImageTag(undefined, "mining-randomx"), "metabench-judge-mining-randomx:latest");
+  assert.equal(judgeImageTag("acme-bench:v3", "mining-randomx"), "acme-bench:v3");
+});
+
+test("resolveHarnessCliVersion uses the env override, else the locked pin", () => {
+  // Default: the locked pin, resolved through variant names too.
+  assert.equal(resolveHarnessCliVersion("codex", {}), HARNESS_CLI_VERSION.codex);
+  assert.equal(resolveHarnessCliVersion("claude-code-ruflo", {}), HARNESS_CLI_VERSION["claude-code"]);
+  // Env override wins; blank/whitespace override falls back to the pin.
+  assert.equal(
+    resolveHarnessCliVersion("codex", { METABENCH_CODEX_HARNESS_VERSION: "9.9.9" }),
+    "9.9.9",
+  );
+  assert.equal(
+    resolveHarnessCliVersion("opencode", { METABENCH_OPENCODE_HARNESS_VERSION: "   " }),
+    HARNESS_CLI_VERSION.opencode,
+  );
 });

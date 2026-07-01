@@ -44,6 +44,10 @@ export interface DescribeContext {
   // WITH the benchmark toolchain (the trusted grading stages run the same image
   // without the CLI). Absent for trusted/host-path adapters that ignore it.
   agentImage?: DockerImageIdentity;
+  // The benchmark's "<suite>-<task>" slug. A containerized harness names its
+  // composed agent image metabench-agent-<harness>-<benchmarkSlug>, so a matrix
+  // gives each harness one agent image over the single shared judge image.
+  benchmarkSlug?: string;
 }
 
 export interface AdapterRunInput {

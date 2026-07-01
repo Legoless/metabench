@@ -13,7 +13,7 @@ import {
   type ClaudeCodePluginSpec,
 } from "./claude-code-plugins.js";
 import { parseCompletionFromText } from "./completion.js";
-import { ensureComposedAgentImage, probeVersion } from "./harness-images.js";
+import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
 import { copyProfileTemplateToTemp } from "./user-harness.js";
 import type {
@@ -97,10 +97,17 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
             "(DescribeContext.agentImage) to compose the agent image",
         );
       }
-      this.harnessImage = await ensureComposedAgentImage(this.name, ctx.agentImage, process.env);
+      this.harnessImage = await ensureComposedAgentImage(
+        this.name,
+        ctx.agentImage,
+        process.env,
+        ctx.benchmarkSlug ?? "",
+      );
     }
+    // The CLI version is locked (baked into the composed image), so it is known
+    // without a `claude --version` probe container.
     if (!this.version) {
-      this.version = await probeVersion(this.name, this.bin(), containerize ? this.harnessImage : undefined);
+      this.version = resolveHarnessCliVersion(this.name, process.env);
     }
     // The orchestrator times adapter.run externally and calls describe() once
     // before the repeat loop — so the slow plugin install (and, in containerize

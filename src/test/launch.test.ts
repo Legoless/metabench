@@ -8,7 +8,7 @@ import {
   toLaunchNetwork,
   type LaunchSpec,
 } from "../adapters/launch.js";
-import { harnessImageKey, parseVersionLine } from "../adapters/harness-images.js";
+import { harnessImageKey } from "../adapters/harness-images.js";
 
 function flagValues(argv: string[], flag: string): string[] {
   const out: string[] = [];
@@ -148,12 +148,4 @@ test("harnessImageKey maps variants and rejects unknown harnesses", () => {
   assert.equal(harnessImageKey("codex"), "codex");
   assert.equal(harnessImageKey("opencode"), "opencode");
   assert.throws(() => harnessImageKey("echo"), /no harness image/);
-});
-
-test("parseVersionLine matches each harness's --version shape", () => {
-  assert.equal(parseVersionLine("claude-code", "1.2.3 (Claude Code)\n"), "1.2.3 (Claude Code)");
-  assert.equal(parseVersionLine("codex", "codex-cli 0.139.0\n"), "codex-cli 0.139.0");
-  assert.equal(parseVersionLine("opencode", "\n1.17.7\n"), "opencode 1.17.7");
-  assert.equal(parseVersionLine("claude-code", ""), "claude-code-cli (version unknown)");
-  assert.equal(parseVersionLine("opencode", ""), "opencode (version unknown)");
 });

@@ -29,6 +29,7 @@ import { budgetsFromManifest } from "./budgets.js";
 import {
   buildImage,
   ensureDockerAvailable,
+  judgeImageTag,
   runInContainer,
   type DockerImageIdentity,
 } from "./docker.js";
@@ -111,25 +112,20 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   };
   const containerize = !adapter.trusted;
   const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
-  // One benchmark image serves both roles: the agent (Room A, this image + the
-  // harness CLI layer) and the judge (Room B, this image, no CLI). An optional
-  // multi-stage `target` picks which stage to build.
+  // One benchmark image serves both roles: the base the agent image layers its
+  // CLI onto (Room A) and the JUDGE (Room B, this same image, no CLI). It is named
+  // metabench-judge-<benchmark> (unless the manifest pins an explicit docker.image
+  // tag) so a matrix reuses ONE judge image across every harness. An optional
+  // multi-stage `target` still picks which stage to build.
   await ensureDockerAvailable();
-  const stem = `metabench-${manifest.suite}-${manifest.task}`;
-  const image: DockerImageIdentity = dockerCfg.target
-    ? await buildImage(
-        loaded.dir,
-        dockerCfg.dockerfile,
-        sanitizeTag(`${stem}:${dockerCfg.target}`),
-        dockerCfg.build_args,
-        dockerCfg.target,
-      )
-    : await buildImage(
-        loaded.dir,
-        dockerCfg.dockerfile,
-        sanitizeTag(dockerCfg.image ?? `${stem}:latest`),
-        dockerCfg.build_args,
-      );
+  const benchmarkSlug = `${manifest.suite}-${manifest.task}`;
+  const image: DockerImageIdentity = await buildImage(
+    loaded.dir,
+    dockerCfg.dockerfile,
+    judgeImageTag(dockerCfg.image, benchmarkSlug),
+    dockerCfg.build_args,
+    dockerCfg.target,
+  );
 
   const ctx: RunCtx = {
     loaded,
@@ -158,6 +154,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     await adapter.describe({
       network: { mode: netPolicy.mode, sandbox: netPolicy.sandbox },
       agentImage: image,
+      benchmarkSlug,
     })
   ).version;
 
@@ -1039,11 +1036,6 @@ async function gitCommitSha(dir: string): Promise<string | undefined> {
     if (/^[0-9a-f]{40}$/.test(sha)) return sha;
   }
   return undefined;
-}
-
-// Docker tag safety; suite/task are already lowercase slugs, so this is defensive.
-function sanitizeTag(s: string): string {
-  return s.toLowerCase().replace(/[^a-z0-9._:/-]/g, "-");
 }
 
 async function fileSha(path: string): Promise<string> {

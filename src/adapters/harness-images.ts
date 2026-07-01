@@ -9,8 +9,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { buildImage, type DockerImageIdentity } from "../runner/docker.js";
-import { exec } from "../util/exec.js";
+import { agentImageTag, buildImage, type DockerImageIdentity } from "../runner/docker.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
 export type HarnessImageKey = "claude-code" | "codex" | "opencode";
@@ -63,6 +62,24 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
   opencode: "METABENCH_OPENCODE_HARNESS_VERSION",
 };
 
+// Locked CLI versions for the built-in harnesses. Bump these manually to upgrade
+// a bundled harness. The pin is baked into the composed agent image (build-arg
+// CLI_VERSION) AND recorded as the harness version in run provenance — so the
+// version is known without ever running a `<cli> --version` probe container.
+export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
+  "claude-code": "2.1.197",
+  codex: "0.142.5",
+  opencode: "1.17.12",
+};
+
+// The CLI version the composed image is built with and recorded for provenance:
+// the METABENCH_*_HARNESS_VERSION override when set, else the locked pin above.
+export function resolveHarnessCliVersion(harness: string, env: NodeJS.ProcessEnv): string {
+  const key = harnessImageKey(harness);
+  const override = env[VERSION_ENV[key]]?.trim();
+  return override || HARNESS_CLI_VERSION[key];
+}
+
 // Map a harness name (incl. variants like "claude-code-ruflo") to its image key.
 export function harnessImageKey(harness: string): HarnessImageKey {
   const key = harnessImageKeyMaybe(harness);
@@ -86,48 +103,23 @@ export async function ensureComposedAgentImage(
   harness: string,
   baseImage: DockerImageIdentity,
   env: NodeJS.ProcessEnv,
+  benchmarkSlug: string,
 ): Promise<DockerImageIdentity> {
+  if (!benchmarkSlug) {
+    throw new Error("ensureComposedAgentImage requires a benchmark slug for the agent image name");
+  }
   const key = harnessImageKey(harness);
   const dir = join(tmpdir(), `metabench-agent-img-${key}`);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "Dockerfile"), HARNESS_DOCKERFILES[key], "utf8");
-  // BASE_IMAGE is always the benchmark agent-stage image; CLI_VERSION is pinnable.
-  const buildArgs: Record<string, string> = { BASE_IMAGE: baseImage.ref };
-  const version = env[VERSION_ENV[key]]?.trim();
-  if (version) buildArgs.CLI_VERSION = version;
-  // Tag keyed by the base image id so a changed benchmark image rebuilds and
-  // distinct benchmarks never clobber each other's composed tag in a matrix run.
-  const baseTag = baseImage.id.replace(/^sha256:/, "").slice(0, 12);
-  return buildImage(dir, "Dockerfile", `metabench-agent-${key}-${baseTag}:latest`, buildArgs);
-}
-
-// Parse a harness `--version` line. Pure so both the host probe and the in-image
-// probe share it. Mirrors each adapter's existing fallback strings.
-export function parseVersionLine(harness: string, stdout: string): string {
-  const lines = stdout
-    .trim()
-    .split("\n")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  const key = harnessImageKeyMaybe(harness);
-  if (key === "opencode") {
-    const v = lines.length ? lines[lines.length - 1]! : "";
-    return v ? `opencode ${v}` : "opencode (version unknown)";
-  }
-  const v = lines.length ? lines[0]! : "";
-  if (key === "codex") return v || "codex-cli (version unknown)";
-  return v || "claude-code-cli (version unknown)";
-}
-
-// Probe the CLI version, on the host bin (open mode) or inside the image
-// (restricted mode, where the host has no Linux CLI).
-export async function probeVersion(
-  harness: string,
-  bin: string,
-  image?: DockerImageIdentity,
-): Promise<string> {
-  const res = image
-    ? await exec("docker", ["run", "--rm", image.ref, bin, "--version"], { timeoutMs: 120_000 })
-    : await exec(bin, ["--version"], { timeoutMs: 15_000 });
-  return parseVersionLine(harness, res.exitCode === 0 ? res.stdout : "");
+  // BASE_IMAGE is the benchmark judge image; CLI_VERSION is the locked pin (or its
+  // env override) so the composed agent image is reproducible.
+  const buildArgs: Record<string, string> = {
+    BASE_IMAGE: baseImage.ref,
+    CLI_VERSION: resolveHarnessCliVersion(harness, env),
+  };
+  // metabench-agent-<harness>-<benchmark>: one agent image per harness per
+  // benchmark. A matrix run gives each harness its own agent image layered over
+  // the single shared judge image (which never carries a CLI).
+  return buildImage(dir, "Dockerfile", agentImageTag(harness, benchmarkSlug), buildArgs);
 }
