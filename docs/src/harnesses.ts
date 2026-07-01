@@ -74,8 +74,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     chips: [["lang", "codex"], ["", "gpt-5.5"], ["", "xhigh effort"], ["", "CODEX_HOME"]],
     summary:
       "Use this built-in harness when you want the baseline Codex CLI behavior with a declared model and reasoning effort. Metabench creates an isolated CODEX_HOME for the run, seeds auth from explicit environment credentials, and does not add bundled skills, plugins, or instruction files.",
-    commands:
-      "# built in from ./harnesses/codex\nmetabench harness --show codex\nmetabench run --harness codex --benchmark examples/sha256-node",
+    commands: "metabench run --harness codex --benchmark examples/sha256-node",
     bundleRoot: "harnesses/codex",
     files: bundleWithDockerfile("codex"),
     facts: [
@@ -97,8 +96,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     chips: [["lang", "claude-code"], ["", "claude-opus-4-8"], ["", "max effort"], ["", "CLAUDE_CONFIG_DIR"]],
     summary:
       "Use this built-in harness when you want the baseline Claude Code behavior with a declared model and max effort. In Docker runs, Metabench prepares an isolated Claude config directory from explicit auth and does not add bundled plugins, skills, settings, or instruction files.",
-    commands:
-      "# built in from ./harnesses/claude-code\nmetabench harness --show claude-code\nmetabench run --harness claude-code --benchmark examples/sha256-node",
+    commands: "metabench run --harness claude-code --benchmark examples/sha256-node",
     bundleRoot: "harnesses/claude-code",
     files: bundleWithDockerfile("claude-code"),
     facts: [
