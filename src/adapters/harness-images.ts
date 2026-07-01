@@ -5,16 +5,11 @@
 // toolchain) from the judge container (the same agent-stage image, no CLI, runs
 // the grading code). The Dockerfile content is embedded as a string (like the
 // proxy source) so it works under both the node-on-dist and the `bun build
-// --compile` single-binary distributions. Operators can pin/replace the whole
-// image via env, which bypasses composition.
+// --compile` single-binary distributions.
 import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  buildImage,
-  resolveExternalImage,
-  type DockerImageIdentity,
-} from "../runner/docker.js";
+import { buildImage, type DockerImageIdentity } from "../runner/docker.js";
 import { exec } from "../util/exec.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
@@ -54,18 +49,11 @@ function dockerfile(pkg: string): string {
   );
 }
 
-// The npm packages that ship each CLI. Override the whole image via env if a
-// package name/registry differs.
+// The npm packages that ship each CLI.
 export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
   "claude-code": dockerfile("@anthropic-ai/claude-code"),
   codex: dockerfile("@openai/codex"),
   opencode: dockerfile("opencode-ai"),
-};
-
-const IMAGE_ENV: Record<HarnessImageKey, string> = {
-  "claude-code": "METABENCH_CLAUDE_HARNESS_IMAGE",
-  codex: "METABENCH_CODEX_HARNESS_IMAGE",
-  opencode: "METABENCH_OPENCODE_HARNESS_IMAGE",
 };
 
 // Pin the CLI version (build-arg CLI_VERSION) for reproducibility.
@@ -93,19 +81,13 @@ export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefin
 
 // Build the composed agent image — the benchmark's answer-free agent-stage image
 // (`baseImage`) with the harness CLI layered on top (Docker layer cache makes
-// repeats cheap) — or resolve an operator-supplied override that bypasses
-// composition entirely. Returns the resolved identity for provenance.
+// repeats cheap). Returns the resolved identity for provenance.
 export async function ensureComposedAgentImage(
   harness: string,
   baseImage: DockerImageIdentity,
   env: NodeJS.ProcessEnv,
 ): Promise<DockerImageIdentity> {
   const key = harnessImageKey(harness);
-  // An explicit image override is a prebuilt agent image; it is NOT composed from
-  // the benchmark (so it won't carry the benchmark toolchain) — an operator escape
-  // hatch, not the default path.
-  const override = env[IMAGE_ENV[key]]?.trim();
-  if (override) return resolveExternalImage(override);
   const dir = join(tmpdir(), `metabench-agent-img-${key}`);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "Dockerfile"), HARNESS_DOCKERFILES[key], "utf8");

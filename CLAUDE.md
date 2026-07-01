@@ -81,8 +81,7 @@ one layer. The benchmark image build produces two container roles:
   agent-stage image with the harness CLI layered on (`ensureComposedAgentImage`).
   It mounts only `/workspace` (the problem) and solves. Node is bootstrapped into
   the composed layer only when the benchmark image lacks it; a non-apt base image
-  must preinstall Node. `METABENCH_<CLI>_HARNESS_IMAGE` overrides the whole agent
-  image and bypasses composition.
+  must preinstall Node.
 - The **judge container(s)** (`respond`/`judge`/`oracle`) run the benchmark image
   WITHOUT the CLI and get the grading code, fixtures, and reference.
 
