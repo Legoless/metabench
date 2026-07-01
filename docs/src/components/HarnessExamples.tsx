@@ -14,26 +14,15 @@ export function HarnessExamples() {
       <div className="wrap">
         <div className="sec-head">
           <div>
-            <span className="kicker">local harness profiles</span>
+            <span className="kicker">harnesses</span>
             <h2 style={{ marginTop: 14 }}>
-              Benchmark your own harness from your <em>local setup</em>
+              Run a <em>built-in</em> harness
             </h2>
           </div>
           <div className="sec-no">05</div>
         </div>
 
-        <div className="hintro reveal">
-          <p>
-            Snapshot your local configuration for metabench and evaluate it against your own benchmarks. By default,
-            Metabench scans <code>~</code> and creates every supported local harness it finds. Use <code>--from-dir</code>
-            for a specific config directory. Existing profiles are rejected unless <code>--overwrite</code> is set.
-          </p>
-          <div className="hquick" aria-label="local harness creation commands">
-            <code>metabench harness create --from-local</code>
-            <code>metabench harness create --from-dir ~/.claude</code>
-          </div>
-        </div>
-
+        <div className="benchlist-label">defaults · ready to run</div>
         <div className="benchlist harness-list">
           {HARNESS_EXAMPLES.map((card) => (
             <div
@@ -63,6 +52,22 @@ export function HarnessExamples() {
               </div>
             </div>
           ))}
+        </div>
+
+        <div className="hintro reveal" style={{ margin: "40px 0 0" }}>
+          <div className="benchlist-label" style={{ marginBottom: 12 }}>
+            bring your own
+          </div>
+          <p>
+            Point metabench at your local setup and it snapshots the whole harness — model, skills,
+            plugins, and MCP servers — into a reusable profile you can benchmark. By default it scans{" "}
+            <code>~</code> and creates every supported harness it finds; use <code>--from-dir</code> for a
+            specific config dir (<code>--overwrite</code> to replace).
+          </p>
+          <div className="hquick" aria-label="local harness creation commands">
+            <code>metabench harness create --from-local</code>
+            <code>metabench harness create --from-dir ~/.claude</code>
+          </div>
         </div>
       </div>
 
