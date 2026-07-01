@@ -1,5 +1,6 @@
 import type { BenchmarkManifest, Instruction, NetworkMode } from "../benchmarks/manifest.js";
 import type { HarnessPluginProvenance } from "../results/schema.js";
+import type { DockerImageIdentity } from "../runner/docker.js";
 import type { CompletionContract } from "./completion.js";
 
 export type ExitReason =
@@ -38,6 +39,11 @@ export interface AdapterNetwork {
 // dir — outside the measured window. Optional everywhere (echo ignores it).
 export interface DescribeContext {
   network?: { mode: NetworkMode; sandbox?: boolean };
+  // The benchmark's answer-free agent-stage image. A containerized harness layers
+  // its CLI onto this to build the composed "agent" image, so the agent solves
+  // WITH the benchmark toolchain (the trusted grading stages run the same image
+  // without the CLI). Absent for trusted/host-path adapters that ignore it.
+  agentImage?: DockerImageIdentity;
 }
 
 export interface AdapterRunInput {

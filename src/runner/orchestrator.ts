@@ -166,11 +166,15 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const benchmarkCommit = await gitCommitSha(loaded.dir);
   const benchmarkFingerprint = await fingerprintBenchmarkContext(loaded);
   const manifestSha = await fileSha(loaded.manifestPath);
-  // describe() runs once, OUTSIDE the timed loop. Pass the network mode so a
-  // restricted harness builds its container image + synthesizes its config dir
-  // here (not charged to a repeat's measured cost).
+  // describe() runs once, OUTSIDE the timed loop. Pass the network mode plus the
+  // benchmark's agent-stage image so a containerized harness layers its CLI onto
+  // that image (the composed "agent" image) and synthesizes its config dir here —
+  // not charged to a repeat's measured cost. Grading reuses `image` without the CLI.
   const harnessVersion = (
-    await adapter.describe({ network: { mode: netPolicy.mode, sandbox: netPolicy.sandbox } })
+    await adapter.describe({
+      network: { mode: netPolicy.mode, sandbox: netPolicy.sandbox },
+      agentImage: image,
+    })
   ).version;
 
   // Materialize the optional workspace git repo ONCE on the host (clone +

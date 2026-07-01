@@ -18,7 +18,7 @@ import {
   planSkillInstalls,
   type OpencodeSpec,
 } from "./opencode-config.js";
-import { ensureHarnessImage, probeVersion } from "./harness-images.js";
+import { ensureComposedAgentImage, probeVersion } from "./harness-images.js";
 import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
 import { copyProfileTemplateToTemp } from "./user-harness.js";
 import type {
@@ -82,7 +82,13 @@ export class OpencodeAdapter implements HarnessAdapter {
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     if (containerize && !this.harnessImage) {
-      this.harnessImage = await ensureHarnessImage(this.name, process.env);
+      if (!ctx?.agentImage) {
+        throw new Error(
+          "[opencode] containerized run requires the benchmark agent-stage image " +
+            "(DescribeContext.agentImage) to compose the agent image",
+        );
+      }
+      this.harnessImage = await ensureComposedAgentImage(this.name, ctx.agentImage, process.env);
     }
     if (!this.version) {
       this.version = await probeVersion(this.name, this.bin(), containerize ? this.harnessImage : undefined);

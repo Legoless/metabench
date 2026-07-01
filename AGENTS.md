@@ -74,6 +74,22 @@ The runner mounts the workspace at `/workspace`, the benchmark dir at
 `/benchmark`, the suite `_shared/` at `/_shared` where trusted stages need it,
 and the writable output directory at `/out`.
 
+The agent and the grading stages run from the SAME benchmark image, differing by
+one layer. The benchmark image build produces two container roles:
+
+- The **agent container** runs in the *composed agent image* — the benchmark
+  agent-stage image with the harness CLI layered on (`ensureComposedAgentImage`).
+  It mounts only `/workspace` (the problem) and solves. Node is bootstrapped into
+  the composed layer only when the benchmark image lacks it; a non-apt base image
+  must preinstall Node. `METABENCH_<CLI>_HARNESS_IMAGE` overrides the whole agent
+  image and bypasses composition.
+- The **judge container(s)** (`respond`/`judge`/`oracle`) run the benchmark image
+  WITHOUT the CLI and get the grading code, fixtures, and reference.
+
+The agent-stage image is passed to `adapter.describe()` via
+`DescribeContext.agentImage`; composition happens there, once, outside the timed
+loop.
+
 Per-stage timeouts live in `src/runner/stage.ts` and can be overridden with
 `timeouts_seconds` for active stages: `respond`, `judge`, and `oracle`.
 
@@ -81,10 +97,13 @@ Per-stage timeouts live in `src/runner/stage.ts` and can be overridden with
 
 For every configured harness and benchmark:
 
-1. Build the benchmark Docker image.
-2. Create the harness container and install the harness/config into it.
-3. Run the harness inside Docker so it writes generated output.
-4. Create a fresh benchmark container and install the generated output into it.
+1. Build the benchmark Docker image (the answer-free agent-stage image).
+2. Compose the agent image: layer the harness CLI onto that benchmark image and
+   synthesize the harness config home.
+3. Run the agent container (composed image, only `/workspace` mounted) so it
+   writes generated output.
+4. Create a fresh benchmark container from the same benchmark image (no CLI) and
+   install the generated output into it.
 5. Install/run the benchmark grading code in that container.
 6. Write completion, optional score, and cost results.
 
@@ -109,10 +128,14 @@ Mask paths must be benchmark-relative; absolute paths and `..` segments are
 rejected, and answer-like judge files without explicit masks fail validation.
 `runCommand` is unsupported. Harness completion JSON must not include it.
 
-The harness phase is a separate trust boundary. Trusted adapters such as `echo`
-may receive `benchmarkDir`; real agent adapters solve blind. A tamper check
-fingerprints the benchmark dir plus `_shared/` before and after `adapter.run`;
-mismatch skips grading as an agent error.
+The harness phase is a separate trust boundary. The agent solves inside the
+composed agent image (benchmark agent-stage image + CLI) with only `/workspace`
+mounted, so the agent-stage image MUST be answer-free: keep answers in host
+`benchmark/` files (mounted only at trusted stages) or a distinct
+`reference_target`, and never `COPY` them into the agent stage. Trusted adapters
+such as `echo` may receive `benchmarkDir`; real agent adapters solve blind. A
+tamper check fingerprints the benchmark dir plus `_shared/` before and after
+`adapter.run`; mismatch skips grading as an agent error.
 
 ## Workspace Repos
 
@@ -155,6 +178,10 @@ policy.
 - `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env, and runs
   `codex exec`.
 - `opencode` builds isolated config/data homes and runs `opencode run`.
+
+Each real harness runs in the composed agent image — the benchmark's agent-stage
+image with the harness CLI layered on, built once per benchmark in `describe()`
+and captured for provenance. Trusted `echo` is not containerized and runs no CLI.
 
 Bare and augmented harness runs must not silently read host credentials or host
 config unless the user explicitly creates a harness profile from local config.
