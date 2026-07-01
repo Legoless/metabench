@@ -78,6 +78,12 @@ function hostOf(value: string | undefined): string | undefined {
 export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string[] {
   const hosts: string[] = [];
   const profile = loadHarnessProfileSync(harness);
+  // A custom harness declares its own model hosts (it could call any provider);
+  // without them a restricted-network custom run has no default egress.
+  if (profile?.manifest.type === "custom") {
+    hosts.push(...(profile.manifest.custom?.allowHosts ?? []));
+    return hosts;
+  }
   const family = harnessFamily(harness, profile);
   const hasProfileHome = profile ? Boolean(userHarnessHomeDir(profile.manifest)) : false;
   if (family === "claude-code") {
@@ -104,7 +110,8 @@ function harnessFamily(
   harness: string,
   profile?: LoadedUserHarness,
 ): "claude-code" | "codex" | "opencode" | undefined {
-  if (profile) return profile.manifest.type;
+  // custom is handled by the caller (its own allowHosts); it has no CLI family.
+  if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
   if (harness.startsWith("opencode")) return "opencode";

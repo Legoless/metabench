@@ -10,10 +10,34 @@ import { expandHome, metabenchHomes, uniquePaths, userHome } from "../util/metab
 
 export const USER_HARNESS_SCHEMA = "metabench/harness/v1" as const;
 
-export type UserHarnessType = "claude-code" | "codex" | "opencode";
+export type UserHarnessType = "claude-code" | "codex" | "opencode" | "custom";
+
+// A fully custom, self-contained harness. Unlike the CLI-typed harnesses (which
+// layer a known npm CLI onto the benchmark image), a custom harness ships its own
+// Dockerfile: metabench builds the composed agent image FROM that Dockerfile and
+// runs `command` inside it. Grading is unchanged (the benchmark's respond/judge).
+export interface CustomHarnessSpec {
+  // Path to the bundled Dockerfile, relative to the profile dir (default
+  // "Dockerfile"). It MUST declare `ARG BASE_IMAGE` and `FROM ${BASE_IMAGE}` so
+  // the agent image layers on the benchmark's agent-stage image, exactly like the
+  // built-in CLI harnesses (`harness validate` checks this).
+  dockerfile?: string;
+  // The argv run inside the composed agent container (working dir /workspace,
+  // only /workspace mounted). The prompt is piped to the CLI's stdin, or — if any
+  // token equals "{{PROMPT}}" — substituted in place of that token (stdin stays
+  // closed). The CLI must print the metabench completion JSON block to stdout.
+  command: string[];
+  // Env var names forwarded (as secrets) into the agent container, e.g. an API key.
+  authEnv?: string[];
+  // Model hosts to allow for restricted network modes (model-apis/none). Without
+  // these a custom harness has no default egress in restricted modes.
+  allowHosts?: string[];
+}
 
 const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "opencode"]);
-const PORTABLE_HOME_TOP_LEVEL: Record<Exclude<UserHarnessType, "opencode">, Set<string>> = {
+// Keyed only by the CLI harness types that support `--from-local` home copies;
+// opencode uses a different layout and custom harnesses ship their own image.
+const PORTABLE_HOME_TOP_LEVEL: Record<Exclude<UserHarnessType, "opencode" | "custom">, Set<string>> = {
   "claude-code": new Set([
     ".credentials.json",
     "CLAUDE.md",
@@ -89,6 +113,8 @@ export interface UserHarnessManifest {
     spec?: OpencodeSpec;
     extraArgs?: string[];
   };
+  // Present only when type === "custom".
+  custom?: CustomHarnessSpec;
 }
 
 export interface LoadedUserHarness {
@@ -284,6 +310,13 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
   }
   const env = opts.env ?? process.env;
   const type = resolveCreateType(opts);
+  if (type === "custom") {
+    throw new Error(
+      "[metabench] a custom harness is authored as a bundle, not scaffolded: create a directory " +
+        "harnesses/<name>/ (or under a .metabench home) with a harness.json (type \"custom\", a " +
+        "\"custom.command\", and \"custom.dockerfile\") plus the Dockerfile it names. See the docs.",
+    );
+  }
   const profileDir = userHarnessProfileDir(opts.name, env);
   const manifestPath = join(profileDir, "harness.json");
   const homeDir = join(profileDir, "home");
@@ -532,7 +565,41 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   if (!isHarnessType(parsed.type)) {
     throw new Error(`[metabench] user harness manifest ${path} has unsupported type "${String(parsed.type)}"`);
   }
+  if (parsed.type === "custom") validateCustomSpec(parsed.custom, path);
   return parsed as unknown as UserHarnessManifest;
+}
+
+// A custom harness must declare how metabench invokes it: a non-empty `command`
+// argv and an optional Dockerfile path. Validated at load time so a malformed
+// bundle fails fast (before any run) instead of at container launch.
+function validateCustomSpec(custom: unknown, path: string): void {
+  if (!isRecord(custom)) {
+    throw new Error(`[metabench] custom harness manifest ${path} needs a "custom" object with a "command"`);
+  }
+  const command = custom.command;
+  if (!Array.isArray(command) || command.length === 0 || command.some((c) => typeof c !== "string" || !c.trim())) {
+    throw new Error(`[metabench] custom harness manifest ${path} "custom.command" must be a non-empty string[]`);
+  }
+  if (custom.dockerfile !== undefined) {
+    if (typeof custom.dockerfile !== "string" || !custom.dockerfile.trim()) {
+      throw new Error(`[metabench] custom harness manifest ${path} "custom.dockerfile" must be a non-empty string`);
+    }
+    // The composed image is built with the profile dir as the Docker context, so
+    // the Dockerfile must live inside the bundle. Reject absolute/~/.. paths — they
+    // would validate against one location but fail (or escape) at build time.
+    const df = custom.dockerfile;
+    if (isAbsolute(df) || df.startsWith("~") || df.split(/[\\/]/).includes("..")) {
+      throw new Error(
+        `[metabench] custom harness manifest ${path} "custom.dockerfile" must be a bundle-relative path ` +
+          "inside the profile dir (no absolute, ~, or .. paths)",
+      );
+    }
+  }
+  for (const [field, value] of [["authEnv", custom.authEnv], ["allowHosts", custom.allowHosts]] as const) {
+    if (value !== undefined && (!Array.isArray(value) || value.some((v) => typeof v !== "string"))) {
+      throw new Error(`[metabench] custom harness manifest ${path} "custom.${field}" must be a string[]`);
+    }
+  }
 }
 
 function validateHarnessName(name: string): void {
@@ -546,7 +613,7 @@ function isReservedHarnessName(name: string): boolean {
 }
 
 function isHarnessType(v: unknown): v is UserHarnessType {
-  return v === "claude-code" || v === "codex" || v === "opencode";
+  return v === "claude-code" || v === "codex" || v === "opencode" || v === "custom";
 }
 
 function resolveSkills(
@@ -599,7 +666,9 @@ function profileCopyFilter(source: string): boolean {
 function createProfileCopyFilter(type: UserHarnessType, root: string): (source: string) => boolean {
   return (source: string): boolean => {
     if (!profileCopyFilter(source)) return false;
-    if (type === "opencode") return true;
+    // opencode/custom don't use the portable-home allowlist (custom never reaches
+    // here — createUserHarnessProfile rejects it before any copy).
+    if (type === "opencode" || type === "custom") return true;
     const rel = relative(root, source);
     if (!rel) return true;
     const parts = rel.split(sep);

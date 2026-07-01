@@ -1,7 +1,8 @@
 import { Command } from "commander";
-import { cp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { getAdapter, listAdapters } from "./adapters/registry.js";
+import { customDockerfileLayersOnBaseImage } from "./adapters/harness-images.js";
 import {
   builtInHarnessesDir,
   createUserHarnessProfile,
@@ -561,6 +562,21 @@ async function validateHarnessProfile(profile: LoadedUserHarness): Promise<strin
     const abs = resolveProfilePath(profile.profileDir, file);
     if (!(await exists(abs))) issues.push(`resources.files entry does not exist: ${file}`);
   }
+  if (profile.manifest.type === "custom") {
+    const dockerfileRel = profile.manifest.custom?.dockerfile ?? "Dockerfile";
+    const abs = resolveProfilePath(profile.profileDir, dockerfileRel);
+    if (!(await isFile(abs))) {
+      issues.push(`custom.dockerfile is not a file: ${dockerfileRel}`);
+    } else if (!customDockerfileLayersOnBaseImage(await readFile(abs, "utf8"))) {
+      // The composed agent image must layer on the benchmark image, so the
+      // Dockerfile must declare ARG BASE_IMAGE and its FINAL stage must be
+      // FROM ${BASE_IMAGE} (a non-final reference does not become the agent image).
+      issues.push(
+        `custom.dockerfile (${dockerfileRel}) must declare "ARG BASE_IMAGE" and its final stage must be ` +
+          '"FROM ${BASE_IMAGE}" so the agent image layers on the benchmark image',
+      );
+    }
+  }
   return issues;
 }
 
@@ -806,7 +822,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .command("create")
     .description("Create a harness profile")
     .argument("[name]", "Harness profile name")
-    .option("--type <type>", "Base harness type: claude-code, codex, or opencode")
+    .option("--type <type>", "Base harness type: claude-code, codex, or opencode (custom harnesses are hand-authored bundles)")
     .option("--from-local [path]", "Copy a local .claude/.codex/opencode config folder into the profile")
     .option("--from-dir [path]", "Alias for --from-local")
     .option("--model <model>", "Default model for the profile")
@@ -942,7 +958,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
 function parseHarnessType(value: unknown): UserHarnessType | undefined {
   if (value === undefined) return undefined;
-  if (value === "claude-code" || value === "codex" || value === "opencode") return value;
+  if (value === "claude-code" || value === "codex" || value === "opencode" || value === "custom") return value;
   throw new Error(`unsupported harness type "${String(value)}"`);
 }
 

@@ -17,7 +17,7 @@ export function Benchmarks() {
               The <em>benchmarks</em>
             </h2>
           </div>
-          <div className="sec-no">06</div>
+          <div className="sec-no">05</div>
         </div>
 
         <div className="cb-cta">

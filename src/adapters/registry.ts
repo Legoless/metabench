@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { ClaudeCodeAdapter, type ClaudeCodeAdapterOptions } from "./claude-code.js";
 import { parseSkillsEnv, type ClaudeCodePluginSpec } from "./claude-code-plugins.js";
 import { CodexAdapter, type CodexAdapterOptions } from "./codex.js";
+import { CustomAdapter, type CustomAdapterOptions } from "./custom.js";
 import { hasCodexWork, parseCodexConfigEnv, type CodexExtensionSpec } from "./codex-config.js";
 import { OpencodeAdapter, type OpencodeAdapterOptions } from "./opencode.js";
 import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec } from "./opencode-config.js";
@@ -260,6 +261,15 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     const extensions = resolveCodexExtensionSpec(manifest.codex?.extensions, profileDir);
     if (extensions) cOpts.extensions = extensions;
     return new CodexAdapter(cOpts);
+  }
+  if (manifest.type === "custom") {
+    // The manifest loader guarantees a validated custom spec (command present).
+    const custom = manifest.custom!;
+    const cOpts: CustomAdapterOptions = { name: manifest.name, command: custom.command };
+    if (model) cOpts.model = model;
+    if (instructions) cOpts.instructions = instructions;
+    if (custom.authEnv?.length) cOpts.authEnv = custom.authEnv;
+    return new CustomAdapter(cOpts);
   }
   const oOpts: OpencodeAdapterOptions = { name: manifest.name };
   if (model) oOpts.model = model;

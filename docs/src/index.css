@@ -301,98 +301,12 @@
   .gotcha .panel p{color:var(--bone-dim);font-weight:300;max-width:min(100%,86ch);font-size:1.04rem}
   .gotcha .panel p b{color:var(--bone);font-weight:500}
 
-  /* adapters */
-  .adapters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
-  @media(max-width:760px){.adapters{grid-template-columns:1fr}}
-  .adapter{
-    --accent:var(--signal);
-    border:1px solid var(--line);
-    border-radius:6px;
-    padding:24px 26px 22px;
-    background:
-      linear-gradient(135deg,color-mix(in srgb,var(--accent) 9%,transparent),transparent 44%),
-      linear-gradient(180deg,rgba(23,27,31,.88),rgba(16,19,22,.74));
-    min-height:176px;
-    display:flex;
-    flex-direction:column;
-    gap:16px;
-    position:relative;
-    overflow:hidden;
-    transition:transform .24s ease,border-color .24s ease,background .24s ease;
-  }
-  .adapter::after{
-    content:"";
-    position:absolute;
-    left:26px;right:26px;bottom:0;
-    height:1px;
-    background:linear-gradient(90deg,var(--accent),transparent);
-    opacity:.38;
-  }
-  .adapter:hover{
-    transform:translateY(-3px);
-    border-color:color-mix(in srgb,var(--accent) 42%,var(--line));
-    background:
-      linear-gradient(135deg,color-mix(in srgb,var(--accent) 13%,transparent),transparent 46%),
-      linear-gradient(180deg,rgba(23,27,31,.95),rgba(16,19,22,.78));
-  }
-  .adapter-head{display:flex;align-items:center;gap:16px;min-width:0}
-  .adapter-logo{
-    width:48px;height:48px;flex:none;
-    border:1px solid color-mix(in srgb,var(--accent) 44%,var(--line));
-    border-radius:6px;
-    display:flex;align-items:center;justify-content:center;
-    color:var(--accent);
-    background:color-mix(in srgb,var(--accent) 8%,transparent);
-    box-shadow:0 0 0 5px color-mix(in srgb,var(--accent) 4%,transparent);
-  }
-  .adapter-logo svg{width:30px;height:30px;display:block}
-  .adapter-logo path,.adapter-logo circle,.adapter-logo rect{
-    fill:none;
-    stroke:currentColor;
-    stroke-width:2.2;
-    stroke-linecap:round;
-    stroke-linejoin:round;
-  }
-  .adapter-logo--claude circle{fill:currentColor;stroke:none;opacity:.25}
-  .adapter-logo--codex circle{opacity:.34}
-  .adapter-logo--opencode rect{opacity:.44}
-  .adapter-logo--custom path{stroke-width:2}
-  .adapter .an{
-    font-family:var(--mono);
-    font-size:1.02rem;
-    color:var(--accent);
-    line-height:1.2;
-  }
-  .adapter-meta{
-    margin-top:4px;
-    font-family:var(--mono);
-    font-size:.62rem;
-    letter-spacing:.12em;
-    text-transform:uppercase;
-    color:var(--mute);
-  }
-  .adapter p{color:var(--bone-dim);font-weight:300;font-size:.96rem;max-width:58ch}
-  .adapter-command{
-    display:block;
-    width:100%;
-    font-family:var(--mono);
-    font-size:.76rem;
-    color:var(--bone);
-    border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));
-    border-radius:4px;
-    background:rgba(5,6,7,.52);
-    padding:10px 12px;
-    white-space:normal;
-    word-break:break-word;
-  }
-  @media(max-width:560px){
-    .adapter{padding:21px 20px;min-height:0}
-    .adapter-logo{width:42px;height:42px}
-    .adapter-logo svg{width:26px;height:26px}
-  }
-
   /* harness examples + benchmarks */
   .harnesses{background:linear-gradient(180deg,rgba(23,27,31,.34),rgba(10,11,13,0))}
+  .harness-orcreate{font-family:var(--serif);font-weight:400;font-size:clamp(1.5rem,2.8vw,2.1rem);line-height:1.05;letter-spacing:-.01em;margin:48px 0 16px}
+  .harness-orcreate em{font-style:italic;color:var(--signal)}
+  .harness-orcreate-lead{color:var(--bone-dim);font-weight:300;font-size:1rem;max-width:82ch;margin:0 0 20px}
+  .harness-orcreate-lead code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.08em .38em;border-radius:3px}
   .hintro{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:22px 24px;margin:-24px 0 28px}
   .hintro p{color:var(--bone-dim);font-weight:300;font-size:1rem;max-width:82ch}
   .hintro code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.08em .38em;border-radius:3px;white-space:nowrap}

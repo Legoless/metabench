@@ -19,7 +19,7 @@ export function HarnessExamples() {
               Run a <em>built-in</em> harness
             </h2>
           </div>
-          <div className="sec-no">05</div>
+          <div className="sec-no">04</div>
         </div>
 
         <div className="benchlist-label">defaults · ready to run</div>
@@ -54,7 +54,15 @@ export function HarnessExamples() {
           ))}
         </div>
 
-        <div className="hintro reveal" style={{ margin: "40px 0 0" }}>
+        <h3 className="harness-orcreate reveal">
+          Or create your <em>own</em>
+        </h3>
+        <p className="harness-orcreate-lead reveal">
+          <code>claude-code</code>, <code>codex</code>, and <code>opencode</code> run out of the box. Need a
+          different agent? Snapshot a local setup into a profile, or ship an entirely custom harness that
+          brings its own <code>Dockerfile</code> — metabench builds and runs your CLI like any other agent.
+        </p>
+        <div className="hintro reveal" style={{ margin: 0 }}>
           <div className="benchlist-label" style={{ marginBottom: 12 }}>
             bring your own
           </div>
@@ -67,6 +75,23 @@ export function HarnessExamples() {
           <div className="hquick" aria-label="local harness creation commands">
             <code>metabench harness create --from-local</code>
             <code>metabench harness create --from-dir ~/.claude</code>
+          </div>
+        </div>
+        <div className="hintro reveal" style={{ margin: "18px 0 0" }}>
+          <div className="benchlist-label" style={{ marginBottom: 12 }}>
+            custom harness · bring a Dockerfile
+          </div>
+          <p>
+            Author a bundle — a <code>harness.json</code> (<code>type: "custom"</code>, a{" "}
+            <code>command</code>, and a <code>Dockerfile</code> that builds{" "}
+            <code>FROM ${"{"}BASE_IMAGE{"}"}</code>) plus that Dockerfile. Metabench layers your CLI onto the
+            benchmark image, runs your <code>command</code> against the task, and grades the result with the
+            same benchmark used for every other harness.
+          </p>
+          <div className="hquick" aria-label="custom harness bundle files and validation">
+            <code>harnesses/my-agent/harness.json</code>
+            <code>harnesses/my-agent/Dockerfile</code>
+            <code>metabench harness validate my-agent</code>
           </div>
         </div>
       </div>

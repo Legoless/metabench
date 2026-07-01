@@ -1,0 +1,237 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { getAdapter } from "../adapters/registry.js";
+import { createUserHarnessProfile, loadHarnessProfileSync } from "../adapters/user-harness.js";
+import {
+  customDockerfileLayersOnBaseImage,
+  harnessImageKey,
+  harnessImageKeyMaybe,
+  resolveHarnessCliVersion,
+} from "../adapters/harness-images.js";
+import { defaultAllowFor } from "../runner/network-allowlist.js";
+import { CustomAdapter, planCustomInvocation } from "../adapters/custom.js";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const cliPath = join(repoRoot, "bin", "metabench.js");
+
+const VALID_DOCKERFILE = "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN echo custom-agent\n";
+
+function manifest(overrides: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    schema: "metabench/harness/v1",
+    name: "mycli",
+    type: "custom",
+    model: "my-model-1",
+    version: "1.2.3",
+    custom: {
+      dockerfile: "Dockerfile",
+      command: ["my-agent", "run", "--prompt", "{{PROMPT}}"],
+      authEnv: ["MY_API_KEY"],
+      allowHosts: ["api.myprovider.dev"],
+    },
+    ...overrides,
+  });
+}
+
+// Write a hand-authored custom bundle under a temp METABENCH_HOME and run `fn`
+// with that home active; restores env and cleans up afterwards.
+async function withCustomHome(
+  bundle: { name: string; harnessJson: string; dockerfile?: string | null },
+  fn: (home: string) => Promise<void> | void,
+): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "metabench-custom-"));
+  const home = join(root, "home");
+  const prior = process.env.METABENCH_HOME;
+  process.env.METABENCH_HOME = home;
+  try {
+    const dir = join(home, "harnesses", bundle.name);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "harness.json"), bundle.harnessJson, "utf8");
+    if (bundle.dockerfile !== null) {
+      await writeFile(join(dir, "Dockerfile"), bundle.dockerfile ?? VALID_DOCKERFILE, "utf8");
+    }
+    await fn(home);
+  } finally {
+    if (prior === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = prior;
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+interface CliResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
+  return new Promise((resolveRun, rejectRun) => {
+    execFile(process.execPath, [cliPath, ...args], { cwd: repoRoot, env, timeout: 20_000 }, (err, stdout, stderr) => {
+      if (!err) {
+        resolveRun({ exitCode: 0, stdout, stderr });
+        return;
+      }
+      const code = (err as NodeJS.ErrnoException).code;
+      if (typeof code === "number") {
+        resolveRun({ exitCode: code, stdout, stderr });
+        return;
+      }
+      rejectRun(new Error(`CLI did not exit normally: ${err.message}\nstderr:\n${stderr}`));
+    });
+  });
+}
+
+test("planCustomInvocation pipes the prompt to stdin by default", () => {
+  const plan = planCustomInvocation(["my-agent", "run"], "solve it");
+  assert.deepEqual(plan, { bin: "my-agent", args: ["run"], promptInArgv: false });
+});
+
+test("planCustomInvocation substitutes the {{PROMPT}} token in argv and closes stdin", () => {
+  const plan = planCustomInvocation(["my-agent", "--task={{PROMPT}}!", "-v"], "do X");
+  assert.equal(plan.bin, "my-agent");
+  assert.deepEqual(plan.args, ["--task=do X!", "-v"]);
+  assert.equal(plan.promptInArgv, true);
+});
+
+test("planCustomInvocation rejects an empty command", () => {
+  assert.throws(() => planCustomInvocation([], "x"), /non-empty argv/);
+});
+
+test("customDockerfileLayersOnBaseImage requires ARG + a final FROM ${BASE_IMAGE}", () => {
+  // Accepted shapes.
+  assert.equal(customDockerfileLayersOnBaseImage("ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN x\n"), true);
+  assert.equal(customDockerfileLayersOnBaseImage("ARG BASE_IMAGE\nFROM $BASE_IMAGE\n"), true);
+  assert.equal(
+    customDockerfileLayersOnBaseImage("ARG BASE_IMAGE\nFROM node:22 AS build\nFROM ${BASE_IMAGE}\n"),
+    true,
+  );
+  assert.equal(customDockerfileLayersOnBaseImage("ARG BASE_IMAGE\nFROM --platform=linux/amd64 ${BASE_IMAGE}\n"), true);
+  // Rejected shapes.
+  assert.equal(customDockerfileLayersOnBaseImage("FROM ${BASE_IMAGE}\n"), false, "missing ARG");
+  assert.equal(customDockerfileLayersOnBaseImage("ARG BASE_IMAGE\nFROM alpine:3\n"), false, "final stage not base");
+  assert.equal(
+    customDockerfileLayersOnBaseImage("ARG BASE_IMAGE\nFROM ${BASE_IMAGE} AS base\nFROM alpine:3\n"),
+    false,
+    "multi-stage ending on a non-base stage",
+  );
+  assert.equal(
+    customDockerfileLayersOnBaseImage("ARG BASE_IMAGE\n# FROM ${BASE_IMAGE}\nFROM alpine:3\n"),
+    false,
+    "commented FROM must not count",
+  );
+  assert.equal(
+    customDockerfileLayersOnBaseImage("ARG BASE_IMAGE_FOO\nFROM ${BASE_IMAGE_FOO}\n"),
+    false,
+    "BASE_IMAGE_FOO must not prefix-match BASE_IMAGE",
+  );
+});
+
+test("custom harness manifest rejects a non-bundle-relative dockerfile path", async () => {
+  for (const bad of ["/abs/Dockerfile", "~/x/Dockerfile", "../escape/Dockerfile"]) {
+    const json = manifest({
+      custom: { dockerfile: bad, command: ["a"] },
+    });
+    await withCustomHome({ name: "mycli", harnessJson: json }, () => {
+      assert.throws(() => loadHarnessProfileSync("mycli"), /bundle-relative/, `expected rejection for ${bad}`);
+    });
+  }
+});
+
+test("custom harness profile resolves to a CustomAdapter and keys to no CLI image", async () => {
+  await withCustomHome({ name: "mycli", harnessJson: manifest() }, () => {
+    const profile = loadHarnessProfileSync("mycli");
+    assert.ok(profile);
+    assert.equal(profile.manifest.type, "custom");
+    assert.deepEqual(profile.manifest.custom?.command, ["my-agent", "run", "--prompt", "{{PROMPT}}"]);
+
+    const raw = getAdapter("mycli");
+    assert.ok(raw instanceof CustomAdapter);
+    const adapter = raw as unknown as {
+      name: string;
+      opts: { model?: string; command: string[]; authEnv?: string[] };
+    };
+    assert.equal(adapter.name, "mycli");
+    assert.equal(adapter.opts.model, "my-model-1");
+    assert.deepEqual(adapter.opts.command, ["my-agent", "run", "--prompt", "{{PROMPT}}"]);
+    assert.deepEqual(adapter.opts.authEnv, ["MY_API_KEY"]);
+
+    // A custom harness ships its own image, so it maps to no embedded CLI key.
+    assert.equal(harnessImageKeyMaybe("mycli"), undefined);
+    assert.throws(() => harnessImageKey("mycli"), /no harness image is defined/);
+
+    // Version is the profile's declared value; egress hosts come from allowHosts.
+    assert.equal(resolveHarnessCliVersion("mycli", process.env), "1.2.3");
+    assert.deepEqual(defaultAllowFor("mycli", {}), ["api.myprovider.dev"]);
+  });
+});
+
+test("custom harness version defaults to 'custom' when the profile omits it", async () => {
+  const json = manifest();
+  const parsed = JSON.parse(json);
+  delete parsed.version;
+  await withCustomHome({ name: "mycli", harnessJson: JSON.stringify(parsed) }, () => {
+    assert.equal(resolveHarnessCliVersion("mycli", process.env), "custom");
+  });
+});
+
+test("custom harness manifest without a command is rejected at load", async () => {
+  const json = manifest({ custom: { dockerfile: "Dockerfile" } });
+  await withCustomHome({ name: "mycli", harnessJson: json }, () => {
+    assert.throws(() => loadHarnessProfileSync("mycli"), /custom\.command/);
+  });
+});
+
+test("harness create refuses --type custom (bundles are hand-authored)", async () => {
+  await withCustomHome({ name: "unused", harnessJson: manifest() }, async () => {
+    await assert.rejects(
+      createUserHarnessProfile({ name: "scaffolded", type: "custom", env: process.env }),
+      /authored as a bundle/,
+    );
+  });
+});
+
+test("harness validate accepts a well-formed custom bundle", async () => {
+  await withCustomHome({ name: "mycli", harnessJson: manifest() }, async (home) => {
+    const res = await runCli(["--json", "harness", "validate", "mycli"], { ...process.env, METABENCH_HOME: home });
+    assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ name: string; ok: boolean }> };
+    assert.equal(out.ok, true);
+    assert.equal(out.profiles[0]?.ok, true);
+  });
+});
+
+test("harness validate flags a custom Dockerfile that ignores BASE_IMAGE", async () => {
+  await withCustomHome({ name: "mycli", harnessJson: manifest(), dockerfile: "FROM alpine:3\nRUN echo hi\n" }, async (home) => {
+    const res = await runCli(["--json", "harness", "validate", "mycli"], { ...process.env, METABENCH_HOME: home });
+    assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
+    assert.equal(out.ok, false);
+    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /BASE_IMAGE/);
+  });
+});
+
+test("harness validate flags a multi-stage Dockerfile whose final stage is not the base image", async () => {
+  const dockerfile = "ARG BASE_IMAGE\nFROM ${BASE_IMAGE} AS base\nFROM alpine:3\nRUN echo hi\n";
+  await withCustomHome({ name: "mycli", harnessJson: manifest(), dockerfile }, async (home) => {
+    const res = await runCli(["--json", "harness", "validate", "mycli"], { ...process.env, METABENCH_HOME: home });
+    assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
+    assert.equal(out.ok, false);
+    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /final stage/);
+  });
+});
+
+test("harness validate flags a missing custom Dockerfile", async () => {
+  await withCustomHome({ name: "mycli", harnessJson: manifest(), dockerfile: null }, async (home) => {
+    const res = await runCli(["--json", "harness", "validate", "mycli"], { ...process.env, METABENCH_HOME: home });
+    assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
+    assert.equal(out.ok, false);
+    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /custom\.dockerfile is not a file/);
+  });
+});

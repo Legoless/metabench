@@ -78,11 +78,35 @@ export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
 // harness profile's `version` (e.g. harnesses/codex/harness.json), then the locked
 // pin above (the fallback for harnesses without a profile field).
 export function resolveHarnessCliVersion(harness: string, env: NodeJS.ProcessEnv): string {
+  const profile = loadHarnessProfileSync(harness, env);
+  const profileVersion = profile?.manifest.version?.trim();
+  // A custom harness ships its own image, so there is no npm CLI pin to fall back
+  // to — the profile's declared version is the recorded provenance ("custom" if
+  // unset). No METABENCH_*_HARNESS_VERSION override applies.
+  if (profile?.manifest.type === "custom") return profileVersion || "custom";
   const key = harnessImageKey(harness);
   const override = env[VERSION_ENV[key]]?.trim();
   if (override) return override;
-  const profileVersion = loadHarnessProfileSync(harness, env)?.manifest.version?.trim();
   return profileVersion || HARNESS_CLI_VERSION[key];
+}
+
+// Whether a custom harness's bundled Dockerfile actually composes ON the benchmark
+// image: it must declare `ARG BASE_IMAGE` and its FINAL build stage must be
+// `FROM ${BASE_IMAGE}`. `docker build` (no --target) produces the last stage, so a
+// multi-stage Dockerfile that references BASE_IMAGE only in an earlier stage — or
+// ends on some other base — would silently break the "agent image == judge image
+// plus the CLI layer" invariant. Comments are ignored; the `(?=\s|$)` boundary
+// stops `${BASE_IMAGE_FOO}` from matching. Used by `harness validate`.
+export function customDockerfileLayersOnBaseImage(text: string): boolean {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0 && !l.startsWith("#"));
+  const declaresArg = lines.some((l) => /^ARG\s+BASE_IMAGE(?:\s|=|$)/i.test(l));
+  const fromLines = lines.filter((l) => /^FROM\s+/i.test(l));
+  if (!declaresArg || fromLines.length === 0) return false;
+  const finalFrom = fromLines[fromLines.length - 1]!;
+  return /^FROM\s+(?:--platform=\S+\s+)?\$\{?BASE_IMAGE\}?(?=\s|$)/i.test(finalFrom);
 }
 
 // Map a harness name (incl. variants like "claude-code-ruflo") to its image key.
@@ -94,7 +118,9 @@ export function harnessImageKey(harness: string): HarnessImageKey {
 
 export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefined {
   const profile = loadHarnessProfileSync(harness);
-  if (profile) return profile.manifest.type;
+  // A custom harness has no embedded per-CLI Dockerfile — it ships its own — so it
+  // maps to no HarnessImageKey; callers must handle custom before keying on this.
+  if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
   if (harness.startsWith("opencode")) return "opencode";
@@ -112,6 +138,17 @@ export async function ensureComposedAgentImage(
 ): Promise<DockerImageIdentity> {
   if (!benchmarkSlug) {
     throw new Error("ensureComposedAgentImage requires a benchmark slug for the agent image name");
+  }
+  // A custom harness composes FROM its own bundled Dockerfile (build context = the
+  // profile dir, so the Dockerfile can COPY bundled files). BASE_IMAGE is still the
+  // answer-free benchmark image, so the agent image layers on the benchmark
+  // toolchain exactly like the built-in CLIs — the Dockerfile must FROM ${BASE_IMAGE}.
+  const profile = loadHarnessProfileSync(harness, env);
+  if (profile?.manifest.type === "custom") {
+    const dockerfileRel = profile.manifest.custom?.dockerfile ?? "Dockerfile";
+    return buildImage(profile.profileDir, dockerfileRel, agentImageTag(harness, benchmarkSlug), {
+      BASE_IMAGE: baseImage.ref,
+    });
   }
   const key = harnessImageKey(harness);
   const dir = join(tmpdir(), `metabench-agent-img-${key}`);

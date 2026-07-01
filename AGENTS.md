@@ -180,6 +180,14 @@ policy.
 - `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env, and runs
   `codex exec`.
 - `opencode` builds isolated config/data homes and runs `opencode run`.
+- `custom` is a self-contained harness that ships its own `Dockerfile`: metabench
+  composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
+  profile's `custom.command` (prompt piped to stdin, or substituted for a
+  `{{PROMPT}}` token). The CLI must print the completion JSON to stdout; token/USD
+  cost is not machine-readable, so cost is wall-clock only. Custom harnesses are
+  hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
+  `Dockerfile`), not scaffolded by `harness create`; `harness validate` checks the
+  Dockerfile exists and builds `FROM ${BASE_IMAGE}`.
 
 Each real harness runs in the composed agent image — the benchmark's agent-stage
 image with the harness CLI layered on, built once per benchmark in `describe()`
