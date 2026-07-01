@@ -7,7 +7,8 @@ import {
   resolveHarnessCliVersion,
   type HarnessImageKey,
 } from "../adapters/harness-images.js";
-import { agentImageTag, judgeImageTag, slugifyImageComponent } from "../runner/docker.js";
+import { agentImageTag, benchmarkImageTag, slugifyImageComponent } from "../runner/docker.js";
+import { loadHarnessProfileSync } from "../adapters/user-harness.js";
 
 // The composed agent image LAYERS the CLI onto the benchmark's agent-stage image
 // (BASE_IMAGE), so these are the invariants that keep the agent container equal to
@@ -30,7 +31,10 @@ for (const key of Object.keys(PKG) as HarnessImageKey[]) {
       df.includes(`npm i -g ${PKG[key]}@\${CLI_VERSION}`),
       `expected npm global install of ${PKG[key]} pinned to CLI_VERSION`,
     );
-    assert.match(df, /WORKDIR \/workspace/);
+    // The harness layer installs ONLY the CLI. /workspace and the working dir are
+    // metabench's: the launcher mounts the workspace and sets `-w /workspace`.
+    assert.doesNotMatch(df, /WORKDIR/);
+    assert.doesNotMatch(df, /workspace/);
   });
 
   test(`${key} composed Dockerfile bootstraps node only when the base lacks it`, () => {
@@ -82,16 +86,19 @@ test("agentImageTag stays a valid Docker reference for unusual-but-valid harness
   }
 });
 
-test("judgeImageTag derives metabench-judge-<benchmark> but honors an explicit docker.image", () => {
-  assert.equal(judgeImageTag(undefined, "mining-randomx"), "metabench-judge-mining-randomx:latest");
-  assert.equal(judgeImageTag("acme-bench:v3", "mining-randomx"), "acme-bench:v3");
+test("benchmarkImageTag derives metabench-benchmark-<benchmark> but honors an explicit docker.image", () => {
+  assert.equal(benchmarkImageTag(undefined, "mining-randomx"), "metabench-benchmark-mining-randomx:latest");
+  assert.equal(benchmarkImageTag("acme-bench:v3", "mining-randomx"), "acme-bench:v3");
 });
 
-test("resolveHarnessCliVersion uses the env override, else the locked pin", () => {
-  // Default: the locked pin, resolved through variant names too.
-  assert.equal(resolveHarnessCliVersion("codex", {}), HARNESS_CLI_VERSION.codex);
+test("resolveHarnessCliVersion: env override > profile version > locked pin", () => {
+  // The built-in codex bundle declares a version; the resolver reads it.
+  const codexProfile = loadHarnessProfileSync("codex");
+  assert.ok(codexProfile?.manifest.version, "built-in codex bundle declares a version");
+  assert.equal(resolveHarnessCliVersion("codex", {}), codexProfile.manifest.version);
+  // No profile for this variant name → the locked code pin is the fallback.
   assert.equal(resolveHarnessCliVersion("claude-code-ruflo", {}), HARNESS_CLI_VERSION["claude-code"]);
-  // Env override wins; blank/whitespace override falls back to the pin.
+  // Env override wins over profile + pin; blank/whitespace override is ignored.
   assert.equal(
     resolveHarnessCliVersion("codex", { METABENCH_CODEX_HARNESS_VERSION: "9.9.9" }),
     "9.9.9",

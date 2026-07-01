@@ -23,7 +23,7 @@ export interface DockerRunRequest {
 const builtImages = new Map<string, DockerImageIdentity>();
 
 // Docker tag safety; suite/task/harness names are usually already lowercase
-// slugs, so this is defensive. Shared so the judge and agent image names are
+// slugs, so this is defensive. Shared so the benchmark and agent image names are
 // sanitized identically.
 export function sanitizeDockerTag(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9._:/-]/g, "-");
@@ -41,11 +41,12 @@ export function slugifyImageComponent(s: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-// The judge image tag: the manifest's explicit `docker.image` override when set,
-// else the role-derived metabench-judge-<benchmark>. One judge image per
-// benchmark, shared (no CLI) across every harness in a matrix.
-export function judgeImageTag(imageOverride: string | undefined, benchmarkSlug: string): string {
-  return sanitizeDockerTag(imageOverride ?? `metabench-judge-${slugifyImageComponent(benchmarkSlug)}:latest`);
+// The benchmark image tag: the manifest's explicit `docker.image` override when
+// set, else the role-derived metabench-benchmark-<benchmark>. This one answer-free
+// image is the agent image's base AND the container grading (the judge) runs in;
+// one per benchmark, shared across every harness in a matrix.
+export function benchmarkImageTag(imageOverride: string | undefined, benchmarkSlug: string): string {
+  return sanitizeDockerTag(imageOverride ?? `metabench-benchmark-${slugifyImageComponent(benchmarkSlug)}:latest`);
 }
 
 // The composed agent image tag: metabench-agent-<harness>-<benchmark>, one per

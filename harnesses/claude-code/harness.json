@@ -3,6 +3,7 @@
   "name": "claude-code",
   "type": "claude-code",
   "model": "claude-opus-4-8",
+  "version": "2.1.197",
   "claude": {
     "extraArgs": ["--effort", "max"]
   }

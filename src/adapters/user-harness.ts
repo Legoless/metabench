@@ -51,6 +51,10 @@ export interface UserHarnessManifest {
   name: string;
   type: UserHarnessType;
   model?: string;
+  // Locked CLI version for this harness (e.g. "0.142.5"). Baked into the composed
+  // agent image (build-arg CLI_VERSION) and recorded as the harness version. Bump
+  // it here to upgrade a bundled harness. Falls back to HARNESS_CLI_VERSION.
+  version?: string;
   // A copied or hand-authored harness home/config dir, relative to the profile
   // dir by default. Mounted as CLAUDE_CONFIG_DIR / CODEX_HOME / opencode home.
   homeDir?: string;

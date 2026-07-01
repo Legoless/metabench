@@ -27,9 +27,9 @@ import { generateRunId, hostInfo } from "../util/env.js";
 import { exec, type ExecResult } from "../util/exec.js";
 import { budgetsFromManifest } from "./budgets.js";
 import {
+  benchmarkImageTag,
   buildImage,
   ensureDockerAvailable,
-  judgeImageTag,
   runInContainer,
   type DockerImageIdentity,
 } from "./docker.js";
@@ -78,7 +78,7 @@ interface RunCtx {
   instruction: Instruction;
   dockerEnabled: boolean;
   dockerCfg: DockerConfig;
-  image: DockerImageIdentity;          // benchmark image: agent (Room A) + judge (Room B)
+  image: DockerImageIdentity;          // benchmark image: agent-image base (Room A) + grading container (Room B)
   // Agent-phase network policy + the live egress gateway (present only when the
   // policy is restricted; the gateway runs for the whole repeat loop).
   netPolicy: ResolvedNetworkPolicy;
@@ -112,17 +112,18 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   };
   const containerize = !adapter.trusted;
   const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
-  // One benchmark image serves both roles: the base the agent image layers its
-  // CLI onto (Room A) and the JUDGE (Room B, this same image, no CLI). It is named
-  // metabench-judge-<benchmark> (unless the manifest pins an explicit docker.image
-  // tag) so a matrix reuses ONE judge image across every harness. An optional
-  // multi-stage `target` still picks which stage to build.
+  // One answer-free benchmark image serves both roles: the base the agent image
+  // snaps its CLI onto (Room A), and the image grading runs in (Room B, this same
+  // image, no CLI — the judge folder and the agent's output are added at grade
+  // time). It is named metabench-benchmark-<benchmark> (unless the manifest pins an
+  // explicit docker.image tag) so a matrix reuses ONE benchmark image across every
+  // harness. An optional multi-stage `target` still picks which stage to build.
   await ensureDockerAvailable();
   const benchmarkSlug = `${manifest.suite}-${manifest.task}`;
   const image: DockerImageIdentity = await buildImage(
     loaded.dir,
     dockerCfg.dockerfile,
-    judgeImageTag(dockerCfg.image, benchmarkSlug),
+    benchmarkImageTag(dockerCfg.image, benchmarkSlug),
     dockerCfg.build_args,
     dockerCfg.target,
   );

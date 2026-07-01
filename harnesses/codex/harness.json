@@ -3,6 +3,7 @@
   "name": "codex",
   "type": "codex",
   "model": "gpt-5.5",
+  "version": "0.142.5",
   "codex": {
     "extensions": {
       "config": {

@@ -12,11 +12,12 @@ model, `<rand>` is a per-container random suffix. Concrete examples use
 
 Images are named by **role**:
 
-- **`metabench-judge-<benchmark>`** — the answer-free benchmark image. Room B
-  grades with it directly (no CLI), and it is the base the agent image builds on.
+- **`metabench-benchmark-<benchmark>`** — the answer-free benchmark image. It is
+  the base the agent image snaps its CLI onto, and the container Room B grades in
+  (no CLI — the judge folder and the agent's output are added at grade time).
   **One per benchmark**, shared across every harness in a matrix.
-- **`metabench-agent-<harness>-<benchmark>`** — that judge image with the harness
-  CLI layered on. **One per harness per benchmark.** N harnesses ⇒ 1 judge image
+- **`metabench-agent-<harness>-<benchmark>`** — that benchmark image with the harness
+  CLI layered on. **One per harness per benchmark.** N harnesses ⇒ 1 benchmark image
   + N agent images.
 
 Exactly **two containers** do work per repeat: the agent (Room A) and the judge
@@ -31,11 +32,11 @@ Two container **roles** come out of one benchmark image, differing by a single
 CLI layer:
 
 ```
-benchmark Dockerfile ──build──▶ metabench-judge-<benchmark>      ← Room B grades with THIS (no CLI)
+benchmark Dockerfile ──build──▶ metabench-benchmark-<benchmark>      ← Room B grades with THIS (no CLI)
                                         │ build: FROM it + npm i -g <cli>@<locked version>
                                         ▼
                                  metabench-agent-<harness>-<benchmark>   ← Room A agent runs here
-                                 (judge image + one CLI layer; mounts ONLY /workspace)
+                                 (benchmark image + one CLI layer; mounts ONLY /workspace)
 ```
 
 The full per-repeat sequence (one harness × one benchmark):
@@ -43,7 +44,7 @@ The full per-repeat sequence (one harness × one benchmark):
 | # | Step | Docker? | Command family |
 |---|------|---------|----------------|
 | 0 | Preflight | yes | `docker version` |
-| 1 | Build judge image `metabench-judge-<benchmark>` (answer-free) | yes | `docker build … [--target …]` + `docker image inspect` |
+| 1 | Build benchmark image `metabench-benchmark-<benchmark>` (answer-free) | yes | `docker build … [--target …]` + `docker image inspect` |
 | 2 | Compose agent image `metabench-agent-<harness>-<benchmark>` | yes | `docker build … --build-arg BASE_IMAGE=<judge> --build-arg CLI_VERSION=<locked>` + inspect |
 | 3 | **Run agent — Room A** | yes | `docker run -i --rm … <agentImage> <cli> <args>` |
 | 4 | Overlay `expectedOutputs` into grade workspace | **no** | host `fs.copyFile` (not docker) |
@@ -111,7 +112,7 @@ docker run --rm --name metabench-<rand> \
   <judgeImage.ref> /bin/sh -c '<command>'
 ```
 Grading always uses `/bin/sh -c`. The concrete grading run is in §5 (it is
-identical for all harnesses because it uses the judge image **without** the CLI).
+identical for all harnesses because it uses the benchmark image **without** the CLI).
 
 ---
 
@@ -135,9 +136,13 @@ and step 3 runs a different `<bin> <args>` with a different config mount.
 
 In every case the model flag is omitted entirely when no model is resolved, and
 the CLI falls back to its own / its config's default. Non-secret env always
-includes `FORCE_COLOR=0` and `NO_COLOR=1`. The locked versions live in
-`HARNESS_CLI_VERSION` (`harness-images.ts:69`); bump them manually to upgrade a
-bundled harness.
+includes `FORCE_COLOR=0` and `NO_COLOR=1`.
+
+The locked version is resolved (`resolveHarnessCliVersion`) in precedence order:
+`METABENCH_*_HARNESS_VERSION` env override → the bundle's `harness.json`
+`version` (e.g. `harnesses/codex/harness.json`) → the `HARNESS_CLI_VERSION`
+code pin (`harness-images.ts`, the fallback for harnesses without a profile).
+Bump `version` in the harness bundle to upgrade a built-in.
 
 ---
 
@@ -147,7 +152,7 @@ Concrete Room A commands, shown in **open/sandbox** network mode (default
 network; no proxy env), running as a non-root host user (`--user`, `HOME=/tmp`).
 Add the `--network`/proxy block from §2 for restricted modes.
 
-The example judge image is `metabench-judge-mining-randomx:latest`; agent images
+The example benchmark image is `metabench-benchmark-mining-randomx:latest`; agent images
 are `metabench-agent-<harness>-mining-randomx:latest`. `CLI_VERSION` is the
 locked pin (below); a `--target <stage>` on the step-1 build appears only when a
 manifest's `docker` block sets one, which no built-in benchmark does.
@@ -158,7 +163,7 @@ manifest's `docker` block sets one, which no built-in benchmark does.
 ```sh
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-claude-code-mining-randomx:latest \
-  --build-arg BASE_IMAGE=metabench-judge-mining-randomx:latest \
+  --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
   --build-arg CLI_VERSION=2.1.197 <tmp>             # Dockerfile: npm i -g @anthropic-ai/claude-code@2.1.197
 ```
 
@@ -184,7 +189,7 @@ Auth keys forwarded via `--env-file`: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN
 ```sh
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-codex-mining-randomx:latest \
-  --build-arg BASE_IMAGE=metabench-judge-mining-randomx:latest \
+  --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
   --build-arg CLI_VERSION=0.142.5 <tmp>             # Dockerfile: npm i -g @openai/codex@0.142.5
 ```
 
@@ -212,7 +217,7 @@ Refs: `codex.ts:272-286,308-319`, `codex-config.ts:114`.
 ```sh
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-opencode-mining-randomx:latest \
-  --build-arg BASE_IMAGE=metabench-judge-mining-randomx:latest \
+  --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
   --build-arg CLI_VERSION=1.17.12 <tmp>             # Dockerfile: npm i -g opencode-ai@1.17.12
 ```
 
@@ -244,8 +249,8 @@ the benchmark scaffolding, then only the agent's declared `expectedOutputs` are
 overlaid with `fs.copyFile` (`orchestrator.ts:909-923`). This is what stops
 hardcoding — the agent influences grading solely through those declared files.
 
-Step 5 runs the judge image **without the CLI** (`ctx.image`, i.e. the
-`metabench-judge-<benchmark>` image, not the agent image), `--network=none`, one
+Step 5 runs the benchmark image **without the CLI** (`ctx.image`, i.e. the
+`metabench-benchmark-<benchmark>` image, not the agent image), `--network=none`, one
 container for `respond` then `judge`:
 
 ```sh
@@ -259,7 +264,7 @@ docker run --rm --name metabench-<rand> \
   -e METABENCH_WORKSPACE=/workspace \
   -e METABENCH_INPUTS=/inputs/<file> \
   -w /benchmark --network=none \
-  metabench-judge-mining-randomx:latest \
+  metabench-benchmark-mining-randomx:latest \
   /bin/sh -c 'set -e
 export METABENCH_OUT=/out/outputs.json
 <respond_command>
@@ -306,9 +311,10 @@ docker network rm <networkName>                                        # :45  �
 | Concern | File |
 |---|---|
 | `docker version`, `buildImage`, `runInContainer`, `sanitizeDockerTag` | `src/runner/docker.ts` |
-| Agent image compose (embedded Dockerfile, CLI layer), `HARNESS_CLI_VERSION` lock | `src/adapters/harness-images.ts` |
+| Agent image compose (embedded Dockerfile, CLI layer), version resolution + `HARNESS_CLI_VERSION` fallback | `src/adapters/harness-images.ts` |
+| Locked `version` per built-in harness | `harnesses/<harness>/harness.json` |
 | Room A `docker run` argv builder + launch/kill | `src/adapters/launch.ts` |
-| Pipeline order, judge image name, Room B respond+judge assembly | `src/runner/orchestrator.ts` |
+| Pipeline order, benchmark image name, Room B respond+judge assembly | `src/runner/orchestrator.ts` |
 | Stage mounts / env / `--network=none` (pure planner) | `src/runner/stage.ts` |
 | `DescribeContext.benchmarkSlug` (agent image name input) | `src/adapters/types.ts` |
 | `claude-code` bin/args/config/auth | `src/adapters/claude-code.ts`, `claude-code-plugins.ts` |

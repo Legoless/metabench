@@ -22,6 +22,9 @@ export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 // fails the build with an actionable message. `${BASE_IMAGE}` / `${CLI_VERSION}`
 // are literal Docker ARG refs (plain strings, not template literals), pinnable via
 // build-args; CLI_VERSION defaults to latest and is recorded in provenance.
+// The layer installs ONLY the CLI — no WORKDIR/workspace setup. /workspace and the
+// working directory belong to metabench: the launcher bind-mounts the workspace
+// and passes `-w /workspace` on the agent container at run time (see launch.ts).
 function dockerfile(pkg: string): string {
   return (
     [
@@ -42,8 +45,6 @@ function dockerfile(pkg: string): string {
       "  fi; \\",
       "  npm i -g " + pkg + "@${CLI_VERSION}; \\",
       "  rm -rf /var/lib/apt/lists/*",
-      "RUN mkdir -p /workspace",
-      "WORKDIR /workspace",
     ].join("\n") + "\n"
   );
 }
@@ -72,12 +73,16 @@ export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
   opencode: "1.17.12",
 };
 
-// The CLI version the composed image is built with and recorded for provenance:
-// the METABENCH_*_HARNESS_VERSION override when set, else the locked pin above.
+// The CLI version the composed image is built with and recorded for provenance,
+// in precedence order: the METABENCH_*_HARNESS_VERSION env override, then the
+// harness profile's `version` (e.g. harnesses/codex/harness.json), then the locked
+// pin above (the fallback for harnesses without a profile field).
 export function resolveHarnessCliVersion(harness: string, env: NodeJS.ProcessEnv): string {
   const key = harnessImageKey(harness);
   const override = env[VERSION_ENV[key]]?.trim();
-  return override || HARNESS_CLI_VERSION[key];
+  if (override) return override;
+  const profileVersion = loadHarnessProfileSync(harness, env)?.manifest.version?.trim();
+  return profileVersion || HARNESS_CLI_VERSION[key];
 }
 
 // Map a harness name (incl. variants like "claude-code-ruflo") to its image key.
@@ -112,14 +117,14 @@ export async function ensureComposedAgentImage(
   const dir = join(tmpdir(), `metabench-agent-img-${key}`);
   await mkdir(dir, { recursive: true });
   await writeFile(join(dir, "Dockerfile"), HARNESS_DOCKERFILES[key], "utf8");
-  // BASE_IMAGE is the benchmark judge image; CLI_VERSION is the locked pin (or its
-  // env override) so the composed agent image is reproducible.
+  // BASE_IMAGE is the answer-free benchmark image; CLI_VERSION is the locked pin
+  // (or its env override) so the composed agent image is reproducible.
   const buildArgs: Record<string, string> = {
     BASE_IMAGE: baseImage.ref,
     CLI_VERSION: resolveHarnessCliVersion(harness, env),
   };
   // metabench-agent-<harness>-<benchmark>: one agent image per harness per
   // benchmark. A matrix run gives each harness its own agent image layered over
-  // the single shared judge image (which never carries a CLI).
+  // the single shared benchmark image (which never carries a CLI).
   return buildImage(dir, "Dockerfile", agentImageTag(harness, benchmarkSlug), buildArgs);
 }

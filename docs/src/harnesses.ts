@@ -29,6 +29,39 @@ export interface HarnessExample {
   source: string;
 }
 
+// The npm package whose CLI each harness type layers into the agent image.
+const NPM_PKG: Record<string, string> = {
+  codex: "@openai/codex",
+  "claude-code": "@anthropic-ai/claude-code",
+};
+
+// Read the locked version straight out of the rendered harness.json bundle so the
+// composed Dockerfile never drifts from the real profile.
+function bundleCliVersion(key: string): string | null {
+  const f = (bundleFiles[key] ?? []).find((x) => x.path.endsWith("harness.json"));
+  if (!f?.content) return null;
+  try {
+    const v = (JSON.parse(f.content) as { version?: unknown }).version;
+    return typeof v === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// The harness's own layer of the composed agent image: just the CLI install.
+// metabench supplies everything else (the `FROM <benchmark image>` base, the
+// workdir). CLI_VERSION is a reusable build arg, filled from harness.json's version.
+function agentDockerfile(key: string): string {
+  const pkg = NPM_PKG[key] ?? key;
+  return [`ARG CLI_VERSION`, `RUN npm i -g ${pkg}@\${CLI_VERSION}`].join("\n");
+}
+
+// The rendered bundle files plus the composed agent Dockerfile, shown right next
+// to harness.json so the install is visible as a file in the bundle.
+function bundleWithDockerfile(key: string): HarnessFile[] {
+  return [...(bundleFiles[key] ?? []), { path: "Dockerfile", content: agentDockerfile(key) }];
+}
+
 export const HARNESS_EXAMPLES: HarnessExample[] = [
   {
     key: "codex",
@@ -44,10 +77,11 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     commands:
       "# built in from ./harnesses/codex\nmetabench harness --show codex\nmetabench run --harness codex --benchmark examples/sha256-node",
     bundleRoot: "harnesses/codex",
-    files: bundleFiles["codex"] ?? [],
+    files: bundleWithDockerfile("codex"),
     facts: [
       ["model", "gpt-5.5"],
       ["effort", "xhigh"],
+      ["cli version", bundleCliVersion("codex") ?? "locked"],
       ["CLI type", "Codex CLI"],
     ],
     source: "harnesses/codex · src/adapters/registry.ts · src/adapters/codex.ts",
@@ -66,10 +100,11 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     commands:
       "# built in from ./harnesses/claude-code\nmetabench harness --show claude-code\nmetabench run --harness claude-code --benchmark examples/sha256-node",
     bundleRoot: "harnesses/claude-code",
-    files: bundleFiles["claude-code"] ?? [],
+    files: bundleWithDockerfile("claude-code"),
     facts: [
       ["model", "claude-opus-4-8"],
       ["effort", "max"],
+      ["cli version", bundleCliVersion("claude-code") ?? "locked"],
       ["CLI type", "Claude Code CLI"],
     ],
     source: "harnesses/claude-code · src/adapters/registry.ts · src/adapters/claude-code.ts",

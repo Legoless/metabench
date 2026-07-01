@@ -46,7 +46,7 @@ export interface DescribeContext {
   agentImage?: DockerImageIdentity;
   // The benchmark's "<suite>-<task>" slug. A containerized harness names its
   // composed agent image metabench-agent-<harness>-<benchmarkSlug>, so a matrix
-  // gives each harness one agent image over the single shared judge image.
+  // gives each harness one agent image over the single shared benchmark image.
   benchmarkSlug?: string;
 }
 
