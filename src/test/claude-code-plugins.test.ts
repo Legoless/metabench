@@ -77,6 +77,21 @@ test("planPluginSetup: marketplaces, then installs, then MCP — all user scope"
   for (const c of cmds) assert.ok(c.args.includes("user"), `expected user scope: ${c.label}`);
 });
 
+test("planPluginSetup: a #<ref>-pinned marketplace URL passes through verbatim (reproducible install)", () => {
+  // Claude Code pins a marketplace to a tag/commit via `#<ref>` on a full git URL;
+  // metabench passes the source through untouched. This is how the built-in
+  // claude-code-omc harness locks oh-my-claudecode to the v4.15.1 tag.
+  const pinned = "https://github.com/Yeachan-Heo/oh-my-claudecode.git#v4.15.1";
+  const cmds = planPluginSetup({ marketplaces: [pinned], install: ["oh-my-claudecode@omc"] });
+  assert.deepEqual(
+    cmds.map((c) => c.args),
+    [
+      ["plugin", "marketplace", "add", pinned, "--scope", "user"],
+      ["plugin", "install", "oh-my-claudecode@omc", "--scope", "user"],
+    ],
+  );
+});
+
 test("planPluginSetup: stdio MCP places name before the -- command delimiter, env via -e", () => {
   const cmds = planPluginSetup({
     mcpServers: [{ name: "svc", command: "node", args: ["server.js"], env: { API_KEY: "k", DEBUG: "1" } }],

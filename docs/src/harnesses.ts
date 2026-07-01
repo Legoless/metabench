@@ -35,14 +35,44 @@ const NPM_PKG: Record<string, string> = {
   "claude-code": "@anthropic-ai/claude-code",
 };
 
-// Read the locked version straight out of the rendered harness.json bundle so the
-// composed Dockerfile never drifts from the real profile.
-function bundleCliVersion(key: string): string | null {
+// Read a string field (dotted path, e.g. "version") straight out of the rendered
+// harness.json bundle so the landing never drifts from the real profile.
+function bundleField(key: string, path: string): string | null {
   const f = (bundleFiles[key] ?? []).find((x) => x.path.endsWith("harness.json"));
   if (!f?.content) return null;
   try {
-    const v = (JSON.parse(f.content) as { version?: unknown }).version;
+    let v: unknown = JSON.parse(f.content);
+    for (const seg of path.split(".")) {
+      if (v == null || typeof v !== "object") return null;
+      v = (v as Record<string, unknown>)[seg];
+    }
     return typeof v === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+// The locked CLI version from the profile's `version` field.
+function bundleCliVersion(key: string): string | null {
+  return bundleField(key, "version");
+}
+
+// The omc plugin version, read from the semver tag its marketplace is pinned to
+// (…oh-my-claudecode.git#v4.15.1) — no separate field to drift out of sync.
+function bundleOmcVersion(key: string): string | null {
+  const f = (bundleFiles[key] ?? []).find((x) => x.path.endsWith("harness.json"));
+  if (!f?.content) return null;
+  try {
+    const j = JSON.parse(f.content) as { claude?: { plugins?: { marketplaces?: unknown } } };
+    const mkts = j.claude?.plugins?.marketplaces;
+    if (!Array.isArray(mkts)) return null;
+    for (const m of mkts) {
+      if (typeof m !== "string") continue;
+      const ref = m.slice(m.indexOf("#") + 1);
+      const semver = ref.match(/^v?(\d+\.\d+\.\d+)$/);
+      if (m.includes("#") && semver) return semver[1];
+    }
+    return null;
   } catch {
     return null;
   }
@@ -114,5 +144,41 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["CLI type", "Claude Code CLI"],
     ],
     source: "harnesses/claude-code · src/adapters/registry.ts · src/adapters/claude-code.ts",
+  },
+  {
+    key: "claude-code-omc",
+    name: "claude-code-omc",
+    desc:
+      "Claude Code plus the oh-my-claude-code plugin suite — its skills, agents, and commands, pinned.",
+    tags: [
+      { label: "claude-code", kind: "lang" },
+      { label: "CLAUDE OPUS 4.8 - MAX" },
+      { label: `v${bundleCliVersion("claude-code-omc") ?? "?"}` },
+      { label: `omc v${bundleOmcVersion("claude-code-omc") ?? "?"}` },
+    ],
+    slug: "built-in harness / claude-code-omc",
+    title: "Claude Code + oh-my-claude-code",
+    chips: [
+      ["lang", "claude-code"],
+      ["", "claude-opus-4-8"],
+      ["", "max effort"],
+      ["", "oh-my-claude-code"],
+      ["", "CLAUDE_CONFIG_DIR"],
+    ],
+    summary:
+      "The same claude-code harness (Opus, max effort) with the oh-my-claude-code plugin installed into the isolated CLAUDE_CONFIG_DIR — bringing all its skills, agents, and commands. The omc marketplace is pinned to the v4.15.1 tag for reproducible installs. It needs no Dockerfile of its own: the default claude-code image layer (npm i -g @anthropic-ai/claude-code) sets it up exactly as for claude-code, and omc loads from the mounted config dir at run time.",
+    commands: "metabench run --harness claude-code-omc --benchmark examples/sha256-node",
+    bundleRoot: "harnesses/claude-code-omc",
+    files: bundleFiles["claude-code-omc"] ?? [],
+    facts: [
+      ["model", "claude-opus-4-8"],
+      ["effort", "max"],
+      ["cli version", bundleCliVersion("claude-code-omc") ?? "locked"],
+      ["omc version", bundleOmcVersion("claude-code-omc") ?? "4.15.1"],
+      ["plugins", "oh-my-claude-code (pinned @ v4.15.1 tag)"],
+      ["agent image", "default claude-code layer (no Dockerfile)"],
+      ["CLI type", "Claude Code CLI"],
+    ],
+    source: "harnesses/claude-code-omc · src/adapters/registry.ts · src/adapters/claude-code.ts",
   },
 ];
