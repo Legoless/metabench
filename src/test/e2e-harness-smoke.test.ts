@@ -1,0 +1,105 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+// End-to-end smoke-test coverage: spawn the real CLI (bin/metabench.js) to run
+// `harness validate <name> --smoke` against a hand-authored custom bundle. The
+// bundle's Dockerfile just layers FROM ${BASE_IMAGE} (a plain debian smoke base),
+// and its command is a shell one-liner, so this exercises the full build + launch
+// path without needing a real agent CLI or any auth. Docker is required (like the
+// other e2e tests).
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const cliPath = join(repoRoot, "bin", "metabench.js");
+
+// A tiny, quick-to-pull smoke base with a POSIX shell. Kept as a constant so the
+// build is deterministic and does not depend on the host's default.
+const SMOKE_BASE = "debian:bookworm-slim";
+const DOCKERFILE = "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n";
+
+interface CliResult {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+
+function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
+  return new Promise((resolveRun, rejectRun) => {
+    execFile(
+      process.execPath,
+      [cliPath, ...args],
+      { cwd: repoRoot, env, timeout: 300_000, maxBuffer: 32 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolveRun({ exitCode: 0, stdout, stderr });
+          return;
+        }
+        const code = (err as NodeJS.ErrnoException).code;
+        if (typeof code === "number") {
+          resolveRun({ exitCode: code, stdout, stderr });
+          return;
+        }
+        rejectRun(new Error(`CLI did not exit normally: ${err.message}\nstderr:\n${stderr}`));
+      },
+    );
+  });
+}
+
+async function withCustomBundle(
+  command: string[],
+  fn: (env: NodeJS.ProcessEnv) => Promise<void>,
+): Promise<void> {
+  const root = await mkdtemp(join(tmpdir(), "metabench-smoke-e2e-"));
+  try {
+    const home = join(root, "home");
+    const dir = join(home, "harnesses", "smoke-cli");
+    await mkdir(dir, { recursive: true });
+    await writeFile(
+      join(dir, "harness.json"),
+      JSON.stringify({
+        schema: "metabench/harness/v1",
+        name: "smoke-cli",
+        type: "custom",
+        version: "0.0.0",
+        custom: { dockerfile: "Dockerfile", command },
+      }),
+      "utf8",
+    );
+    await writeFile(join(dir, "Dockerfile"), DOCKERFILE, "utf8");
+    await fn({ ...process.env, METABENCH_HOME: home, METABENCH_HARNESS_SMOKE_BASE: SMOKE_BASE });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("harness validate --smoke passes when the harness command launches and exits 0", async () => {
+  await withCustomBundle(["sh", "-lc", "echo hello-from-smoke-harness"], async (env) => {
+    const res = await runCli(["--json", "harness", "validate", "smoke-cli", "--smoke"], env);
+    assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
+    assert.equal(out.ok, true, `expected smoke pass, issues: ${JSON.stringify(out.profiles[0]?.issues)}`);
+    assert.equal(out.profiles[0]?.ok, true);
+  });
+});
+
+test("harness validate --smoke fails when the harness command does not run", async () => {
+  await withCustomBundle(["this-binary-does-not-exist"], async (env) => {
+    const res = await runCli(["--json", "harness", "validate", "smoke-cli", "--smoke"], env);
+    assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
+    assert.equal(out.ok, false);
+    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /smoke test failed/);
+  });
+});
+
+test("harness validate without --smoke stays static (no image build) and passes", async () => {
+  await withCustomBundle(["this-binary-does-not-exist"], async (env) => {
+    const res = await runCli(["--json", "harness", "validate", "smoke-cli"], env);
+    assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean };
+    assert.equal(out.ok, true);
+  });
+});

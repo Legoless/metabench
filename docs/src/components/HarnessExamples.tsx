@@ -58,23 +58,22 @@ export function HarnessExamples() {
           Or create your <em>own</em>
         </h3>
         <p className="harness-orcreate-lead reveal">
-          <code>claude-code</code>, <code>codex</code>, and <code>opencode</code> run out of the box. Need a
-          different agent? Snapshot a local setup into a profile, or ship an entirely custom harness that
-          brings its own <code>Dockerfile</code> — metabench builds and runs your CLI like any other agent.
+          Default <span className="hname">Claude Code</span>, <span className="hname">Codex</span> and{" "}
+          <span className="hname">OpenCode</span> configurations are supported out of the box. Need
+          something custom?
         </p>
         <div className="hintro reveal" style={{ margin: 0 }}>
           <div className="benchlist-label" style={{ marginBottom: 12 }}>
             bring your own
           </div>
           <p>
-            Point metabench at your local setup and it snapshots the whole harness — model, skills,
-            plugins, and MCP servers — into a reusable profile you can benchmark. By default it scans{" "}
-            <code>~</code> and creates every supported harness it finds; use <code>--from-dir</code> for a
-            specific config dir (<code>--overwrite</code> to replace).
+            Snapshot your own configuration for a supported harness. Metabench captures your local{" "}
+            <span className="hname">Claude Code</span>, <span className="hname">Codex</span>, or{" "}
+            <span className="hname">OpenCode</span> setup — model, skills, plugins, and MCP servers — into a
+            reusable profile you can benchmark, so you are testing the exact agent you already run.
           </p>
-          <div className="hquick" aria-label="local harness creation commands">
+          <div className="hquick" aria-label="local harness creation command">
             <code>metabench harness create --from-local</code>
-            <code>metabench harness create --from-dir ~/.claude</code>
           </div>
         </div>
         <div className="hintro reveal" style={{ margin: "18px 0 0" }}>
@@ -86,12 +85,13 @@ export function HarnessExamples() {
             <code>command</code>, and a <code>Dockerfile</code> that builds{" "}
             <code>FROM ${"{"}BASE_IMAGE{"}"}</code>) plus that Dockerfile. Metabench layers your CLI onto the
             benchmark image, runs your <code>command</code> against the task, and grades the result with the
-            same benchmark used for every other harness.
+            same benchmark used for every other harness. Validate with <code>--smoke</code> and metabench
+            builds your harness into an image and says hello to confirm it actually runs — no benchmark needed.
           </p>
           <div className="hquick" aria-label="custom harness bundle files and validation">
             <code>harnesses/my-agent/harness.json</code>
             <code>harnesses/my-agent/Dockerfile</code>
-            <code>metabench harness validate my-agent</code>
+            <code>metabench harness validate my-agent --smoke</code>
           </div>
         </div>
       </div>

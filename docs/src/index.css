@@ -306,7 +306,7 @@
   .harness-orcreate{font-family:var(--serif);font-weight:400;font-size:clamp(1.5rem,2.8vw,2.1rem);line-height:1.05;letter-spacing:-.01em;margin:48px 0 16px}
   .harness-orcreate em{font-style:italic;color:var(--signal)}
   .harness-orcreate-lead{color:var(--bone-dim);font-weight:300;font-size:1rem;max-width:82ch;margin:0 0 20px}
-  .harness-orcreate-lead code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.08em .38em;border-radius:3px}
+  .hname{color:var(--signal)}
   .hintro{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:22px 24px;margin:-24px 0 28px}
   .hintro p{color:var(--bone-dim);font-weight:300;font-size:1rem;max-width:82ch}
   .hintro code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.08em .38em;border-radius:3px;white-space:nowrap}

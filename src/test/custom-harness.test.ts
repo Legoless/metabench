@@ -15,6 +15,7 @@ import {
 } from "../adapters/harness-images.js";
 import { defaultAllowFor } from "../runner/network-allowlist.js";
 import { CustomAdapter, planCustomInvocation } from "../adapters/custom.js";
+import { HARNESS_SMOKE_PROMPT, resolveSmokeBaseImage } from "../adapters/harness-smoke.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "bin", "metabench.js");
@@ -100,6 +101,17 @@ test("planCustomInvocation substitutes the {{PROMPT}} token in argv and closes s
 
 test("planCustomInvocation rejects an empty command", () => {
   assert.throws(() => planCustomInvocation([], "x"), /non-empty argv/);
+});
+
+test("resolveSmokeBaseImage defaults to debian and honors the env override", () => {
+  assert.equal(resolveSmokeBaseImage({}), "debian:bookworm-slim");
+  assert.equal(resolveSmokeBaseImage({ METABENCH_HARNESS_SMOKE_BASE: "node:22-slim" }), "node:22-slim");
+  assert.equal(resolveSmokeBaseImage({ METABENCH_HARNESS_SMOKE_BASE: "   " }), "debian:bookworm-slim");
+});
+
+test("the smoke prompt is a short hello that tells the harness to stop", () => {
+  assert.match(HARNESS_SMOKE_PROMPT, /smoke test/i);
+  assert.match(HARNESS_SMOKE_PROMPT, /greeting/i);
 });
 
 test("customDockerfileLayersOnBaseImage requires ARG + a final FROM ${BASE_IMAGE}", () => {
