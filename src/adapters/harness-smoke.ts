@@ -50,7 +50,7 @@ export async function smokeTestCustomHarness(
   try {
     await ensureDockerAvailable();
   } catch {
-    return { ok: false, detail: "Docker is required for --smoke but is not available" };
+    return { ok: false, detail: "Docker is required for the hello check but is not available" };
   }
 
   const baseRef = resolveSmokeBaseImage(env);

@@ -81,17 +81,14 @@ export function HarnessExamples() {
             custom harness · bring a Dockerfile
           </div>
           <p>
-            Author a bundle — a <code>harness.json</code> (<code>type: "custom"</code>, a{" "}
-            <code>command</code>, and a <code>Dockerfile</code> that builds{" "}
-            <code>FROM ${"{"}BASE_IMAGE{"}"}</code>) plus that Dockerfile. Metabench layers your CLI onto the
-            benchmark image, runs your <code>command</code> against the task, and grades the result with the
-            same benchmark used for every other harness. Validate with <code>--smoke</code> and metabench
-            builds your harness into an image and says hello to confirm it actually runs — no benchmark needed.
+            Running a completely different agent? Create a <code>harness.json</code> and a{" "}
+            <code>Dockerfile</code>. Metabench builds your harness into the image and runs your CLI like any
+            other harness. Validate it — metabench builds it and says hello to confirm it actually runs.
           </p>
           <div className="hquick" aria-label="custom harness bundle files and validation">
             <code>harnesses/my-agent/harness.json</code>
             <code>harnesses/my-agent/Dockerfile</code>
-            <code>metabench harness validate my-agent --smoke</code>
+            <code>metabench harness validate my-agent</code>
           </div>
         </div>
       </div>

@@ -7,7 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // End-to-end smoke-test coverage: spawn the real CLI (bin/metabench.js) to run
-// `harness validate <name> --smoke` against a hand-authored custom bundle. The
+// `harness validate <name>` against a hand-authored custom bundle. The
 // bundle's Dockerfile just layers FROM ${BASE_IMAGE} (a plain debian smoke base),
 // and its command is a shell one-liner, so this exercises the full build + launch
 // path without needing a real agent CLI or any auth. Docker is required (like the
@@ -75,31 +75,34 @@ async function withCustomBundle(
   }
 }
 
-test("harness validate --smoke passes when the harness command launches and exits 0", async () => {
+test("harness validate <name> builds a custom harness and passes when it launches", async () => {
   await withCustomBundle(["sh", "-lc", "echo hello-from-smoke-harness"], async (env) => {
-    const res = await runCli(["--json", "harness", "validate", "smoke-cli", "--smoke"], env);
+    const res = await runCli(["--json", "harness", "validate", "smoke-cli"], env);
     assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
     const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
-    assert.equal(out.ok, true, `expected smoke pass, issues: ${JSON.stringify(out.profiles[0]?.issues)}`);
+    assert.equal(out.ok, true, `expected hello pass, issues: ${JSON.stringify(out.profiles[0]?.issues)}`);
     assert.equal(out.profiles[0]?.ok, true);
   });
 });
 
-test("harness validate --smoke fails when the harness command does not run", async () => {
+test("harness validate <name> fails when the custom harness does not launch", async () => {
   await withCustomBundle(["this-binary-does-not-exist"], async (env) => {
-    const res = await runCli(["--json", "harness", "validate", "smoke-cli", "--smoke"], env);
+    const res = await runCli(["--json", "harness", "validate", "smoke-cli"], env);
     assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
     const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
     assert.equal(out.ok, false);
-    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /smoke test failed/);
+    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /hello check failed/);
   });
 });
 
-test("harness validate without --smoke stays static (no image build) and passes", async () => {
+test("harness validate (all) stays static and does not build custom harnesses", async () => {
   await withCustomBundle(["this-binary-does-not-exist"], async (env) => {
-    const res = await runCli(["--json", "harness", "validate", "smoke-cli"], env);
+    // No name → static sweep only, so the unrunnable command is never launched
+    // and the bundle passes its static checks.
+    const res = await runCli(["--json", "harness", "validate"], env);
     assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-    const out = JSON.parse(res.stdout) as { ok: boolean };
-    assert.equal(out.ok, true);
+    const out = JSON.parse(res.stdout) as { profiles: Array<{ name: string; ok: boolean }> };
+    const smoke = out.profiles.find((p) => p.name === "smoke-cli");
+    assert.equal(smoke?.ok, true, `smoke-cli should statically validate; profiles: ${JSON.stringify(out.profiles)}`);
   });
 });

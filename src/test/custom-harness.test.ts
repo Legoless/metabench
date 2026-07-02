@@ -207,13 +207,15 @@ test("harness create refuses --type custom (bundles are hand-authored)", async (
   });
 });
 
-test("harness validate accepts a well-formed custom bundle", async () => {
+test("harness validate (all) statically accepts a well-formed custom bundle", async () => {
   await withCustomHome({ name: "mycli", harnessJson: manifest() }, async (home) => {
-    const res = await runCli(["--json", "harness", "validate", "mycli"], { ...process.env, METABENCH_HOME: home });
+    // No name → fast static sweep (no image build / hello), so a bundle whose
+    // command is not yet runnable still passes its static checks.
+    const res = await runCli(["--json", "harness", "validate"], { ...process.env, METABENCH_HOME: home });
     assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ name: string; ok: boolean }> };
-    assert.equal(out.ok, true);
-    assert.equal(out.profiles[0]?.ok, true);
+    const out = JSON.parse(res.stdout) as { profiles: Array<{ name: string; ok: boolean }> };
+    const mycli = out.profiles.find((p) => p.name === "mycli");
+    assert.equal(mycli?.ok, true, `mycli should statically validate; profiles: ${JSON.stringify(out.profiles)}`);
   });
 });
 

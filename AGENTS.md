@@ -186,11 +186,11 @@ policy.
   `{{PROMPT}}` token). The CLI must print the completion JSON to stdout; token/USD
   cost is not machine-readable, so cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
-  `Dockerfile`), not scaffolded by `harness create`; `harness validate` checks the
-  Dockerfile exists and builds `FROM ${BASE_IMAGE}`, and `harness validate <name>
-  --smoke` additionally builds the composed image and runs the harness once with a
-  hello prompt (no benchmark) to confirm it launches (Docker + harness auth
-  required).
+  `Dockerfile`), not scaffolded by `harness create`. `harness validate` checks the
+  Dockerfile exists and builds `FROM ${BASE_IMAGE}`; validating a custom harness by
+  name additionally builds the composed image and runs the harness once with a hello
+  prompt (no benchmark) to confirm it launches (Docker + harness auth required),
+  while `harness validate` with no name stays a fast static sweep.
 
 Each real harness runs in the composed agent image — the benchmark's agent-stage
 image with the harness CLI layered on, built once per benchmark in `describe()`

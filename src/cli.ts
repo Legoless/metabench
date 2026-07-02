@@ -467,7 +467,7 @@ async function installSkillCommand(opts: Record<string, unknown>, json: boolean)
   }
 }
 
-async function validateHarnessCommand(name: string | undefined, json: boolean, smoke = false): Promise<void> {
+async function validateHarnessCommand(name: string | undefined, json: boolean): Promise<void> {
   let targets: Array<LoadedUserHarness | undefined>;
   try {
     targets = name ? [loadHarnessProfileSync(name)] : listHarnessProfilesSync();
@@ -518,13 +518,14 @@ async function validateHarnessCommand(name: string | undefined, json: boolean, s
   for (const profile of targets) {
     if (!profile) continue;
     const issues = await validateHarnessProfile(profile);
-    // --smoke: once a custom bundle passes its static checks, build it into an
-    // image and run a hello to confirm the harness actually launches (Docker +
-    // harness auth required). Only custom harnesses are smoke-tested.
-    if (smoke && issues.length === 0 && profile.manifest.type === "custom") {
+    // A named custom harness gets the full check: once its bundle passes the
+    // static checks, build it into an image and run a hello to confirm the CLI
+    // actually launches (Docker + harness auth required). `harness validate`
+    // with no name stays a fast static sweep across every profile.
+    if (name && issues.length === 0 && profile.manifest.type === "custom") {
       const result = await smokeTestCustomHarness(profile, process.env);
-      if (!result.ok) issues.push(`smoke test failed: ${result.detail}`);
-      else if (!json) logMessage(`smoke ok · ${profile.manifest.name}: ${result.detail}`, "success");
+      if (!result.ok) issues.push(`hello check failed: ${result.detail}`);
+      else if (!json) logMessage(`hello ok · ${profile.manifest.name}: ${result.detail}`, "success");
     }
     const ok = issues.length === 0;
     profiles.push({ name: profile.manifest.name, ok, issues });
@@ -876,11 +877,10 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   harnessCommand
     .command("validate")
-    .description("Validate harness profiles")
+    .description("Validate harness profiles (a named custom harness is also built and hello-checked)")
     .argument("[name]", "Harness profile name (default: validate all)")
-    .option("--smoke", "For custom harnesses, build the image and run a hello smoke test (Docker + harness auth required)")
-    .action(async (name, opts) => {
-      await validateHarnessCommand(name, isJson(), opts.smoke === true);
+    .action(async (name) => {
+      await validateHarnessCommand(name, isJson());
     });
 
   const benchmarkCommand = program
