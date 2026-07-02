@@ -121,6 +121,22 @@ test("benchmark install-skill copies the bundled skill into --dest", async () =>
   assert.match(installed, /name:\s*create-benchmark/);
 });
 
+test("harness install-skill copies the bundled create-custom-harness skill into --dest", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-install-harness-skill-"));
+  const dest = join(dir, "skills");
+
+  const res = await runCli(["--json", "harness", "install-skill", "--dest", dest], { ...process.env });
+
+  assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  const output = JSON.parse(res.stdout) as { ok: boolean; skill?: string; dest?: string };
+  assert.equal(output.ok, true);
+  assert.equal(output.skill, "create-custom-harness");
+  assert.equal(output.dest, join(dest, "create-custom-harness"));
+
+  const installed = await readFile(join(dest, "create-custom-harness", "SKILL.md"), "utf8");
+  assert.match(installed, /name:\s*create-custom-harness/);
+});
+
 test("harness create owns creation-only options", async () => {
   const harness = await runCli(["harness", "--help"], { ...process.env });
   const list = await runCli(["harness", "list", "--help"], { ...process.env });

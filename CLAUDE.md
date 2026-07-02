@@ -190,7 +190,8 @@ policy.
   Dockerfile exists and builds `FROM ${BASE_IMAGE}`; validating a custom harness by
   name additionally builds the composed image and runs the harness once with a hello
   prompt (no benchmark) to confirm it launches (Docker + harness auth required),
-  while `harness validate` with no name stays a fast static sweep.
+  while `harness validate` with no name stays a fast static sweep. Author one with
+  the bundled `create-custom-harness` skill (`metabench harness install-skill`).
 
 Each real harness runs in the composed agent image — the benchmark's agent-stage
 image with the harness CLI layered on, built once per benchmark in `describe()`

@@ -83,9 +83,10 @@ interface SkillInstallOutput {
   dest: string;
 }
 
-// The authoring skill installed by `metabench benchmark install-skill`. Lives in
+// The authoring skills installed by `metabench <group> install-skill`. Both live in
 // the bundled top-level `skills/` dir (see builtInSkillsRoot).
 const BENCHMARK_SKILL = "create-benchmark";
+const HARNESS_SKILL = "create-custom-harness";
 
 interface HarnessProfileRecord {
   name: string;
@@ -449,21 +450,26 @@ function skillsDestDir(opts: Record<string, unknown>): string {
   return join(userHome(), ".claude", "skills");
 }
 
-async function installSkillCommand(opts: Record<string, unknown>, json: boolean): Promise<void> {
-  const source = join(builtInSkillsRoot(), BENCHMARK_SKILL);
+async function installSkillCommand(
+  skill: string,
+  commandLabel: string,
+  opts: Record<string, unknown>,
+  json: boolean,
+): Promise<void> {
+  const source = join(builtInSkillsRoot(), skill);
   if (!(await isDirectory(source))) {
-    failCommand(`bundled skill "${BENCHMARK_SKILL}" not found at ${source}`, json, "benchmark install-skill");
+    failCommand(`bundled skill "${skill}" not found at ${source}`, json, commandLabel);
     return;
   }
   const destRoot = skillsDestDir(opts);
-  const dest = join(destRoot, BENCHMARK_SKILL);
+  const dest = join(destRoot, skill);
   await mkdir(destRoot, { recursive: true });
   await rm(dest, { recursive: true, force: true });
   await cp(source, dest, { recursive: true });
   if (json) {
-    printJson({ ok: true, skill: BENCHMARK_SKILL, source, dest } satisfies SkillInstallOutput);
+    printJson({ ok: true, skill, source, dest } satisfies SkillInstallOutput);
   } else {
-    logMessage(`installed ${BENCHMARK_SKILL} skill -> ${dest}`, "success");
+    logMessage(`installed ${skill} skill -> ${dest}`, "success");
   }
 }
 
@@ -883,6 +889,15 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       await validateHarnessCommand(name, isJson());
     });
 
+  harnessCommand
+    .command("install-skill")
+    .description("Install the bundled create-custom-harness authoring skill into a Claude Code skills directory")
+    .option("--project", "Install into <cwd>/.claude/skills instead of ~/.claude/skills")
+    .option("--dest <dir>", "Install into an explicit skills directory")
+    .action(async (opts) => {
+      await installSkillCommand(HARNESS_SKILL, "harness install-skill", opts, isJson());
+    });
+
   const benchmarkCommand = program
     .command("benchmark")
     .description("Manage benchmarks")
@@ -937,7 +952,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--project", "Install into <cwd>/.claude/skills instead of ~/.claude/skills")
     .option("--dest <dir>", "Install into an explicit skills directory")
     .action(async (opts) => {
-      await installSkillCommand(opts, isJson());
+      await installSkillCommand(BENCHMARK_SKILL, "benchmark install-skill", opts, isJson());
     });
 
   try {

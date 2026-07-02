@@ -62,6 +62,15 @@ export function HarnessExamples() {
           <span className="hname">OpenCode</span> configurations are supported out of the box. Need
           something custom?
         </p>
+        <div className="cb-cta reveal">
+          <button className="cb-cta-btn" type="button" data-ch-open aria-haspopup="dialog">
+            <span className="cb-cta-ico">＋</span>
+            <span>
+              <span className="cb-cta-title">Create a custom harness</span>
+              <span className="cb-cta-sub">bring any CLI as a Dockerfile bundle with the create-custom-harness skill</span>
+            </span>
+          </button>
+        </div>
         <div className="hintro reveal" style={{ margin: 0 }}>
           <div className="benchlist-label" style={{ marginBottom: 12 }}>
             bring your own

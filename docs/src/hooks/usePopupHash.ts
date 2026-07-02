@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 // Hash scheme (benchmark/harness keys can contain "/", so they are URL-encoded
 // via URLSearchParams rather than placed in a path):
 //   #create-benchmark              → the "Create a benchmark" modal
+//   #create-harness                → the "Create a custom harness" modal
 //   #benchmark=<key>               → a benchmark detail modal
 //   #benchmark=<key>&report=1      → a benchmark detail modal with its report viewer
 //   #harness=<key>                 → a harness detail modal
@@ -15,11 +16,13 @@ import { useEffect, useState } from "react";
 
 export type PopupRoute =
   | { kind: "create" }
+  | { kind: "create-harness" }
   | { kind: "benchmark"; key: string; report: boolean }
   | { kind: "harness"; key: string }
   | null;
 
 const CREATE_HASH = "create-benchmark";
+const CREATE_HARNESS_HASH = "create-harness";
 // Fired after a programmatic history change so every usePopupRoute() subscriber
 // re-reads the hash (pushState/replaceState do not emit hashchange/popstate).
 const POPUP_EVENT = "metabench:popupnav";
@@ -28,6 +31,7 @@ export function parsePopupHash(hash: string): PopupRoute {
   const raw = hash.startsWith("#") ? hash.slice(1) : hash;
   if (!raw) return null;
   if (raw === CREATE_HASH) return { kind: "create" };
+  if (raw === CREATE_HARNESS_HASH) return { kind: "create-harness" };
   const params = new URLSearchParams(raw);
   const benchmark = params.get("benchmark");
   if (benchmark) return { kind: "benchmark", key: benchmark, report: params.get("report") === "1" };
@@ -39,6 +43,7 @@ export function parsePopupHash(hash: string): PopupRoute {
 export function popupHash(route: PopupRoute): string {
   if (!route) return "";
   if (route.kind === "create") return "#" + CREATE_HASH;
+  if (route.kind === "create-harness") return "#" + CREATE_HARNESS_HASH;
   const params = new URLSearchParams();
   if (route.kind === "benchmark") {
     params.set("benchmark", route.key);

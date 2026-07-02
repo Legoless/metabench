@@ -2,6 +2,7 @@ import staticTop from "./partials/static-top.html?raw";
 import footerHtml from "./partials/footer.html?raw";
 import { Benchmarks } from "./components/Benchmarks";
 import { CreateBenchmarkModal } from "./components/CreateBenchmarkModal";
+import { CreateHarnessModal } from "./components/CreateHarnessModal";
 import { HarnessExamples } from "./components/HarnessExamples";
 import { useRevealAndCount } from "./hooks/useRevealAndCount";
 
@@ -14,6 +15,7 @@ export default function App() {
     <>
       <div dangerouslySetInnerHTML={{ __html: staticTop }} />
       <CreateBenchmarkModal />
+      <CreateHarnessModal />
       <HarnessExamples />
       <Benchmarks />
       <div dangerouslySetInnerHTML={{ __html: footerHtml }} />
