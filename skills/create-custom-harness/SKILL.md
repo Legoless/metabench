@@ -35,7 +35,7 @@ Pick where the harness lives (all three roots are discovered):
 - `<repo>/.metabench/harnesses/<name>/` — project-local.
 
 ```
-mkdir -p harnesses/my-agent
+mkdir -p harnesses/my-harness
 ```
 
 The `<name>` must match `harness.json`'s `name` and cannot collide with a reserved
@@ -46,7 +46,7 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
 ```json
 {
   "schema": "metabench/harness/v1",
-  "name": "my-agent",
+  "name": "my-harness",
   "type": "custom",
   "model": "my-provider/my-model",
   "version": "1.0.0",
@@ -114,7 +114,7 @@ your CLI can be told to end with a specific final message, have it print this bl
 ## 5. Validate
 
 ```
-metabench harness validate my-agent
+metabench harness validate my-harness
 ```
 
 Validating a custom harness by **name** runs the static checks (schema, Dockerfile
@@ -129,7 +129,7 @@ hello base image, `METABENCH_HARNESS_SMOKE_TIMEOUT_MS` (default 180000).
 ## 6. Run it
 
 ```
-metabench run --harness my-agent --benchmark <suite>/<task>
+metabench run --harness my-harness --benchmark <suite>/<task>
 ```
 
 It appears in reports alongside every other harness, compared on the same benchmark.

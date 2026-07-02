@@ -119,7 +119,7 @@ export function CreateHarnessModal() {
               <p className="cb-dl-note">Then prompt the agent:</p>
               <CodeBlock text="Create a custom metabench harness for <your agent CLI> in this project" />
               <p className="cb-dl-note">Validate it — metabench builds it and says hello to confirm it runs:</p>
-              <CodeBlock text="metabench harness validate my-agent" />
+              <CodeBlock text="metabench harness validate my-harness" />
             </div>
           </Section>
         </div>

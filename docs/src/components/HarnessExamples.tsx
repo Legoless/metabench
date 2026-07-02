@@ -86,7 +86,7 @@ export function HarnessExamples() {
             other harness. Validate it — metabench builds it and says hello to confirm it actually runs.
           </p>
           <div className="hquick" aria-label="custom harness validation command">
-            <code>metabench harness validate my-agent</code>
+            <code>metabench harness validate my-harness</code>
           </div>
           <div className="cb-cta" style={{ margin: "18px 0 0" }}>
             <button className="cb-cta-btn" type="button" data-ch-open aria-haspopup="dialog">
