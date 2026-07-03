@@ -115,8 +115,8 @@ test("minimal manifest with respond/judge loads and applies defaults", async () 
     digest: sha256Text(PROMPT),
   });
 
-  // Defaults: budgets.wall_clock_seconds 1800, docker absent is fine.
-  assert.equal(loaded.manifest.budgets.wall_clock_seconds, 1800);
+  // Budgets are optional: with no `budgets` block, wall_clock_seconds is unset (no agent timeout).
+  assert.equal(loaded.manifest.budgets.wall_clock_seconds, undefined);
   assert.equal(loaded.manifest.docker, undefined);
 
   const instruction = loaded.manifest.instructions[0]!;

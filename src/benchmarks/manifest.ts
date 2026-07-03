@@ -158,7 +158,7 @@ const InstructionSchema = z
   });
 
 const BudgetsSchema = z.object({
-  wall_clock_seconds: z.number().positive().default(1800),
+  wall_clock_seconds: z.number().positive().optional(),
   tokens_in: z.number().int().positive().optional(),
   tokens_out: z.number().int().positive().optional(),
   cost_usd: z.number().positive().optional(),
@@ -173,7 +173,7 @@ export const BenchmarkManifestSchema = z
     prompt_file: z.string().min(1).optional(),
     prompt_source: PromptSourceSchema.optional(),
     test_prompt_file: z.string().min(1).optional(),
-    budgets: BudgetsSchema.default({ wall_clock_seconds: 1800 }),
+    budgets: BudgetsSchema.default({}),
     instructions: z.array(InstructionSchema).min(1),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),

@@ -334,14 +334,18 @@ export class CodexAdapter implements HarnessAdapter {
 
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
 
-    const timeoutMs = Math.max(1, Math.floor(input.budgets.wallClockSeconds * 1000));
-    const timeout = setTimeout(() => {
-      timedOut = true;
-      handle.kill("SIGTERM");
-      setTimeout(() => {
-        try { handle.kill("SIGKILL"); } catch { /* already dead */ }
-      }, 5000);
-    }, timeoutMs);
+    // Agent wall-clock budget is optional: with no budget the run is never timed out.
+    const wallClockBudget = input.budgets.wallClockSeconds;
+    const timeout =
+      wallClockBudget === undefined
+        ? undefined
+        : setTimeout(() => {
+            timedOut = true;
+            handle.kill("SIGTERM");
+            setTimeout(() => {
+              try { handle.kill("SIGKILL"); } catch { /* already dead */ }
+            }, 5000);
+          }, Math.max(1, Math.floor(wallClockBudget * 1000)));
 
     const enforceBudget = (): void => {
       if (input.budgets.tokensIn && tokensIn > input.budgets.tokensIn) killedForBudget = true;

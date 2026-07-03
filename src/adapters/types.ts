@@ -11,7 +11,8 @@ export type ExitReason =
   | "crashed";
 
 export interface AdapterBudgets {
-  wallClockSeconds: number;
+  // Optional agent wall-clock budget. When unset, the agent run is not timed out.
+  wallClockSeconds?: number;
   tokensIn?: number;
   tokensOut?: number;
   costUsd?: number;
