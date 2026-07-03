@@ -123,6 +123,14 @@ const InstructionSchema = z
     workspace_template: z.string().min(1).optional(),
     workspace_repo: WorkspaceRepoSchema.optional(),
     expectedOutputs: z.array(z.string().min(1)).min(1),
+    // Room B (grading) workspace assembly:
+    //  - "expected_outputs" (default): clean benchmark scaffolding + ONLY the
+    //    declared expectedOutputs overlaid, so the agent influences grading solely
+    //    through those files (strongest anti-cheat).
+    //  - "agent_workspace": copy the agent's FULL post-run workspace (for multi-file
+    //    solutions). The agent controls the whole build tree, which weakens the
+    //    anti-cheat boundary — opt-in per benchmark.
+    grading_workspace: z.enum(["expected_outputs", "agent_workspace"]).default("expected_outputs"),
     // Legacy manifests used `runCommand` for a combined stage. It remains in the
     // schema only so validation errors can point directly at the migration site.
     // Active benchmarks must use the isolated pair: `respond_command` runs the

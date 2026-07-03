@@ -776,8 +776,13 @@ async function evaluateAgentClaim(
         errors.push(`expected output was not declared in completion outputs: ${output}`);
       }
     }
+    const gradesFullWorkspace = instruction.grading_workspace === "agent_workspace";
     for (const output of contract.outputs) {
-      if (!expected.has(output)) {
+      // In "expected_outputs" grading only files listed in expectedOutputs are
+      // copied to Room B, so declaring anything else is a contract error. In
+      // "agent_workspace" grading the whole workspace is copied, so extra declared
+      // outputs are allowed.
+      if (!expected.has(output) && !gradesFullWorkspace) {
         errors.push(`declared output is not listed in instruction.expectedOutputs: ${output}`);
       }
       let onDisk = false;
@@ -907,17 +912,32 @@ async function runRespondJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestRes
     opts.gradeId,
   );
   try {
-    // Overlay only the agent's declared outputs onto the clean scaffolding.
-    for (const rel of instruction.expectedOutputs) {
-      const src = join(agentWorkspaceDir, rel);
-      try {
-        await stat(src);
-      } catch {
-        continue; // agent did not produce this file; leave the scaffolding stub
+    if (instruction.grading_workspace === "agent_workspace") {
+      // Benchmark opts into grading the agent's FULL post-run workspace (for
+      // multi-file solutions): copy everything the agent left onto the scaffolding,
+      // not just the declared outputs. The agent then controls the whole build tree,
+      // which weakens the anti-cheat boundary — hence opt-in per benchmark. The
+      // committed judge folder + fixtures are still mounted from /benchmark (not the
+      // agent's workspace), so fixtures still cannot be hardcoded.
+      await cp(agentWorkspaceDir, grade.workDir, {
+        recursive: true,
+        force: true,
+        filter: (src) => !shouldIgnore(src.split("/").pop() ?? ""),
+      });
+    } else {
+      // Default "expected_outputs": overlay ONLY the agent's declared outputs onto
+      // the clean scaffolding, so the agent influences grading solely through them.
+      for (const rel of instruction.expectedOutputs) {
+        const src = join(agentWorkspaceDir, rel);
+        try {
+          await stat(src);
+        } catch {
+          continue; // agent did not produce this file; leave the scaffolding stub
+        }
+        const dst = join(grade.workDir, rel);
+        await mkdir(dirname(dst), { recursive: true });
+        await copyFile(src, dst);
       }
-      const dst = join(grade.workDir, rel);
-      await mkdir(dirname(dst), { recursive: true });
-      await copyFile(src, dst);
     }
 
     // Run respond then judge in ONE Room B container over the committed fixtures.

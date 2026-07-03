@@ -121,6 +121,11 @@ test("minimal manifest with respond/judge loads and applies defaults", async () 
 
   const instruction = loaded.manifest.instructions[0]!;
   assert.equal(instruction.enabled, true, "instruction.enabled must default to true");
+  assert.equal(
+    instruction.grading_workspace,
+    "expected_outputs",
+    "grading_workspace must default to expected_outputs",
+  );
   assert.equal(instruction.respond_command, "scripts/respond.sh");
   assert.equal(instruction.judge_command, "scripts/judge.sh");
   assert.equal(instruction.runCommand, undefined);
@@ -462,6 +467,21 @@ test("workspace_repo rejects an unknown history policy", async () => {
     ),
   );
   await assert.rejects(() => loadManifest(manifestPath), /workspace_repo\.history/);
+});
+
+test("instruction accepts grading_workspace agent_workspace", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ instructions: [makeInstruction({ grading_workspace: "agent_workspace" })] })),
+  );
+  const loaded = await loadManifest(manifestPath);
+  assert.equal(loaded.manifest.instructions[0]!.grading_workspace, "agent_workspace");
+});
+
+test("instruction rejects an unknown grading_workspace value", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ instructions: [makeInstruction({ grading_workspace: "everything" })] })),
+  );
+  await assert.rejects(() => loadManifest(manifestPath), /grading_workspace/);
 });
 
 test("invalid JSON rejects with Failed to parse JSON", async () => {

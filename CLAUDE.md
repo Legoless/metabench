@@ -131,6 +131,13 @@ fixtures:
   then `judge_command` run in one `--network=none` container, with the judge
   folder and committed fixtures present.
 
+An instruction's `grading_workspace` picks how Room B is assembled:
+`"expected_outputs"` (default, above) overlays ONLY the declared outputs;
+`"agent_workspace"` copies the agent's FULL post-run workspace (for multi-file
+solutions), letting the agent control the whole build tree — a weaker anti-cheat
+boundary, so it is opt-in per benchmark. Either way the judge folder and fixtures
+come from `/benchmark`, never the agent, so fixtures still cannot be hardcoded.
+
 This stops hardcoding (the agent wrote its output blind); it does not stop an
 agent's output from reading fixtures at runtime while `respond` executes it.
 `runCommand` is unsupported. Harness completion JSON must not include it.

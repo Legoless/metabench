@@ -12,6 +12,7 @@
       "expectedOutputs": [
         "Sources/Solution/RandomX.swift"
       ],
+      "grading_workspace": "expected_outputs",
       "respond_command": "cd {{workspace}} && swift build -c release --product MetabenchHarness >&2 && .build/release/MetabenchHarness \"$METABENCH_INPUTS\" \"$METABENCH_OUT\" randomx",
       "judge_command": "python3 judge/judge.py judge/fixtures.json \"$METABENCH_RESPONSES\""
     }
