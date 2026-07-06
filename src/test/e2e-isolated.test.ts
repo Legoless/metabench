@@ -22,6 +22,7 @@ interface CliResult {
 function runCli(args: string[]): Promise<CliResult> {
   const env = { ...process.env };
   delete env.METABENCH_KEEP_WORKSPACE;
+  env.METABENCH_TEST_ECHO_ADAPTER = "1";
   return new Promise((resolveRun, rejectRun) => {
     execFile(
       process.execPath,

@@ -6,7 +6,6 @@ import { CustomAdapter, type CustomAdapterOptions } from "./custom.js";
 import { hasCodexWork, parseCodexConfigEnv, type CodexExtensionSpec } from "./codex-config.js";
 import { OpencodeAdapter, type OpencodeAdapterOptions } from "./opencode.js";
 import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec } from "./opencode-config.js";
-import { EchoAdapter } from "./echo.js";
 import type { HarnessAdapter } from "./types.js";
 import {
   listHarnessProfilesSync,
@@ -47,7 +46,6 @@ export interface AdapterOptions {
 export type AdapterFactory = (opts: AdapterOptions) => HarnessAdapter;
 
 const registry = new Map<string, AdapterFactory>();
-registry.set("echo", () => new EchoAdapter());
 // Skills configured for ANY claude-code harness via env (a ':'-separated list of
 // SKILL.md directories) — so the bare harness supports skills, not just plugins.
 const envSkills = () => parseSkillsEnv(process.env.METABENCH_CLAUDE_SKILLS);

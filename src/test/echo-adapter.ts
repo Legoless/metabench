@@ -1,7 +1,7 @@
 import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import type { CompletionContract } from "./completion.js";
-import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "./types.js";
+import type { CompletionContract } from "../adapters/completion.js";
+import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "../adapters/types.js";
 
 /**
  * Stub adapter used to validate the benchmark shell contract without paying for

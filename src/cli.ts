@@ -1,7 +1,7 @@
 import { Command } from "commander";
 import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { getAdapter, listAdapters } from "./adapters/registry.js";
+import { getAdapter, listAdapters, registerAdapter } from "./adapters/registry.js";
 import { customDockerfileLayersOnBaseImage } from "./adapters/harness-images.js";
 import { smokeTestCustomHarness } from "./adapters/harness-smoke.js";
 import {
@@ -54,6 +54,15 @@ import {
 } from "./util/metabench-paths.js";
 
 const VERSION = "0.1.0";
+
+// Test-only hook: the "echo" harness (a trusted, no-cost stub adapter used by the
+// e2e test suite to exercise the pipeline without a real agent) lives under
+// src/test/, not src/adapters/, so it never ships as a real user-facing harness.
+// The e2e tests spawn this built CLI as a subprocess and opt in via this env var.
+if (process.env.METABENCH_TEST_ECHO_ADAPTER === "1") {
+  const { EchoAdapter } = await import("./test/echo-adapter.js");
+  registerAdapter("echo", () => new EchoAdapter());
+}
 
 interface BenchmarkValidationTarget {
   slug: string;
