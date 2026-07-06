@@ -1,6 +1,6 @@
 # Task: Iterated SHA-256 — Ruby (example benchmark)
 
-This is a **minimal example benchmark** that demonstrates metabench's per-benchmark
+This is a **minimal example benchmark** that demonstrates Metabench's per-benchmark
 Docker toolchain. The task is intentionally tiny; the point is the pipeline (build
 in a pinned Ruby image → fixture-backed parity judge). You may use the Ruby
 standard library (`digest`).

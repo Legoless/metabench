@@ -83,7 +83,7 @@ export function HarnessExamples() {
           <p>
             Running a completely different agent? Create a <code>harness.json</code> and a{" "}
             <code>Dockerfile</code>. Metabench builds your harness into the image and runs your CLI like any
-            other harness. Validate it — metabench builds it and says hello to confirm it actually runs.
+            other harness. Validate it — Metabench builds it and says hello to confirm it actually runs.
           </p>
           <div className="hquick" aria-label="custom harness validation command">
             <code>metabench harness validate my-harness</code>

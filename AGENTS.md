@@ -1,6 +1,6 @@
 > Maintenance note: `AGENTS.md` and `CLAUDE.md` must stay 1:1 copies of each other. When editing either file, update the other with the exact same change.
 
-# metabench — agent guidance
+# Metabench — agent guidance
 
 Benchmark framework for AI agent harnesses and models. Runs a harness against a
 coding task, captures cost (wall-clock, tokens, dollars), then validates the
@@ -195,7 +195,7 @@ policy.
 - `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env, and runs
   `codex exec`.
 - `opencode` builds isolated config/data homes and runs `opencode run`.
-- `custom` is a self-contained harness that ships its own `Dockerfile`: metabench
+- `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
   composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
   profile's `custom.command` (prompt piped to stdin, or substituted for a
   `{{PROMPT}}` token). The CLI must print the completion JSON to stdout; token/USD

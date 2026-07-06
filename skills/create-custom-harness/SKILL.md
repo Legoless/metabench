@@ -1,7 +1,7 @@
 ---
 name: create-custom-harness
 description: >
-  Author a self-contained custom metabench harness — a hand-authored bundle
+  Author a self-contained custom Metabench harness — a hand-authored bundle
   (harness.json with type "custom" + a Dockerfile) that ships its own image and
   invocation command, so an arbitrary agent CLI (Kilo Code, Cline, an internal
   wrapper, your own runner) can be benchmarked like the built-ins. Use when the
@@ -11,7 +11,7 @@ description: >
   src/adapters/harness-images.ts, src/adapters/custom.ts, and CLAUDE.md (Harnesses).
 ---
 
-# Create a custom metabench harness
+# Create a custom Metabench harness
 
 A **custom harness** runs a completely different agent CLI than the three built-in
 types (`claude-code`, `codex`, `opencode`). It is a **hand-authored bundle**: a
@@ -95,12 +95,12 @@ RUN set -eux; \
     true
 ```
 
-Do **not** set a `WORKDIR` or touch `/workspace` — metabench bind-mounts the workspace
+Do **not** set a `WORKDIR` or touch `/workspace` — Metabench bind-mounts the workspace
 and passes `-w /workspace` at run time.
 
 ## 4. Emit the completion contract
 
-Grading is harness-agnostic. Your CLI must print the metabench **completion JSON block**
+Grading is harness-agnostic. Your CLI must print the Metabench **completion JSON block**
 to **stdout** as its final output (a fenced ```json block or a bare JSON object; the last
 valid one wins):
 

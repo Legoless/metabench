@@ -70,7 +70,7 @@ export function renderViewerHtml(report?: Report): string {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>metabench report</title>
+<title>Metabench report</title>
 <style>
 ${reportViewerCss()}
 </style>
@@ -79,7 +79,7 @@ ${reportViewerCss()}
 <div class="hero-grid"></div>
 <main class="wrap">
   <header class="hero">
-    <span class="kicker">metabench report</span>
+    <span class="kicker">Metabench report</span>
     <h1>Agent results <em>under test</em><span id="hero-summary">no reports loaded</span></h1>
     <div class="readout">
       <div class="meta"><span class="lbl">generated</span><span class="val" id="hero-generated">\u2014</span></div>

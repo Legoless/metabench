@@ -179,7 +179,7 @@ function ReportViewerPopup({ title, html, open, onClose }: { title: string; html
       <div className="report-popup" role="dialog" aria-modal="true" aria-labelledby="outputReportViewerTitle">
         <div className="bmodal-head report-popup-head">
           <div>
-            <span className="hslug">metabench report viewer</span>
+            <span className="hslug">Metabench report viewer</span>
             <div className="htitle" id="outputReportViewerTitle">
               {title}
             </div>

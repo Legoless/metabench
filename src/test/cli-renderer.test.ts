@@ -86,7 +86,7 @@ test("renderTable aligns columns without ANSI width drift", () => {
 test("renderReportSummary renders CLI tables instead of markdown", () => {
   const output = renderReportSummary(buildReport([entryFor(makeSummary())]), { color: false });
 
-  assert.match(output, /^metabench report\n/);
+  assert.match(output, /^Metabench report\n/);
   assert.match(output, /Task\s+Harness\s+Model\s+Repeats\s+Completion\s+Score\s+Cost\s+Wall/);
   assert.match(output, /mining\/randomx\s+echo\s+m1\s+3\s+100\.0%\s+-\s+\$0\.1234\s+12\.3s/);
   assert.doesNotMatch(output, /^#/m);

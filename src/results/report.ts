@@ -88,7 +88,7 @@ async function pushSummary(path: string, out: ReportEntry[]): Promise<void> {
 
 export function renderMarkdown(report: Report): string {
   if (report.entries.length === 0) {
-    return "# metabench report\n\nNo summaries found.\n";
+    return "# Metabench report\n\nNo summaries found.\n";
   }
 
   const tasks = new Map<string, ReportEntry[]>();
@@ -99,7 +99,7 @@ export function renderMarkdown(report: Report): string {
     tasks.set(key, list);
   }
 
-  let md = `# metabench report\n\nGenerated: ${report.generated_at}\n\n`;
+  let md = `# Metabench report\n\nGenerated: ${report.generated_at}\n\n`;
   md += `${report.entries.length} summaries across ${tasks.size} task(s).\n\n`;
   md += renderChartTables(report);
 

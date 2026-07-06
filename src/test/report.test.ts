@@ -218,7 +218,7 @@ test("renderMarkdown renders one table row per entry, grouped and sorted", () =>
 
 test("renderMarkdown with no entries renders the no-summaries message", () => {
   const md = renderMarkdown(buildReport([]));
-  assert.equal(md, "# metabench report\n\nNo summaries found.\n");
+  assert.equal(md, "# Metabench report\n\nNo summaries found.\n");
 });
 
 test("renderViewerHtml returns a static viewer that loads report.json client-side", () => {

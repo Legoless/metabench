@@ -1,7 +1,7 @@
 ---
 name: create-harness-config
 description: >
-  Configure or register a metabench harness variant of a BUILT-IN CLI — the agent's
+  Configure or register a Metabench harness variant of a BUILT-IN CLI — the agent's
   identity: model, plugins, MCP servers, skills, config, and auth. Use when adding a
   named variant (like claude-code-omc or a codex reasoning-effort preset), loading
   skills/plugins into claude-code / codex / opencode, selecting a model, or wiring
@@ -11,7 +11,7 @@ description: >
   codex-config.ts, opencode-config.ts).
 ---
 
-# Configure a metabench harness
+# Configure a Metabench harness
 
 A "harness" is the agent CLI under test plus its loaded extensions. Configuration is
 the agent's **identity** — model, plugins, MCP servers, skills, auth — built into an

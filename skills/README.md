@@ -1,6 +1,6 @@
-# metabench skills
+# Metabench skills
 
-Resharable **Claude Code authoring skills** for working *on* metabench — scaffolding
+Resharable **Claude Code authoring skills** for working *on* Metabench — scaffolding
 new benchmarks and harness configs. They encode the manifest schema, shell contracts,
 isolation model, and consistency knobs so the structure stays correct and current.
 

@@ -116,7 +116,7 @@ export function CreateBenchmarkModal() {
               </p>
               <CodeBlock text="metabench benchmark install-skill" />
               <p className="cb-dl-note">Then prompt the agent:</p>
-              <CodeBlock text="Create a metabench benchmark in this project from the current conversation" />
+              <CodeBlock text="Create a Metabench benchmark in this project from the current conversation" />
             </div>
           </Section>
         </div>

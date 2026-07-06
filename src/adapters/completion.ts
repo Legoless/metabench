@@ -25,7 +25,7 @@ export interface CompletionParse {
 }
 
 /**
- * Extract a metabench completion contract from an agent's final message text.
+ * Extract a Metabench completion contract from an agent's final message text.
  *
  * Tolerant of:
  *   - fenced ```json ... ``` blocks (last one wins)
@@ -83,7 +83,7 @@ export function parseCompletionFromText(text: string): CompletionParse {
     }
   }
 
-  errors.push("no JSON block matched metabench completion contract");
+  errors.push("no JSON block matched Metabench completion contract");
   return { errors };
 }
 

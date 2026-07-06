@@ -1,6 +1,6 @@
 # Task: Iterated SHA-256 — Python (example benchmark)
 
-This is a **minimal example benchmark** that demonstrates metabench's per-benchmark
+This is a **minimal example benchmark** that demonstrates Metabench's per-benchmark
 Docker toolchain. The task is intentionally tiny; the point is the pipeline (build
 in a pinned Python image → fixture-backed parity judge). You may use the Python
 standard library (`hashlib`).

@@ -14,7 +14,7 @@ export type UserHarnessType = "claude-code" | "codex" | "opencode" | "custom";
 
 // A fully custom, self-contained harness. Unlike the CLI-typed harnesses (which
 // layer a known npm CLI onto the benchmark image), a custom harness ships its own
-// Dockerfile: metabench builds the composed agent image FROM that Dockerfile and
+// Dockerfile: Metabench builds the composed agent image FROM that Dockerfile and
 // runs `command` inside it. Grading is unchanged (the benchmark's respond/judge).
 export interface CustomHarnessSpec {
   // Path to the bundled Dockerfile, relative to the profile dir (default
@@ -569,7 +569,7 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   return parsed as unknown as UserHarnessManifest;
 }
 
-// A custom harness must declare how metabench invokes it: a non-empty `command`
+// A custom harness must declare how Metabench invokes it: a non-empty `command`
 // argv and an optional Dockerfile path. Validated at load time so a malformed
 // bundle fails fast (before any run) instead of at container launch.
 function validateCustomSpec(custom: unknown, path: string): void {

@@ -173,7 +173,7 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
 export function renderReportSummary(report: Report, options: CliRenderOptions = {}): string {
   const c = palette(options);
   if (report.entries.length === 0) {
-    return `${c.bold("metabench report")}\nNo summaries found.`;
+    return `${c.bold("Metabench report")}\nNo summaries found.`;
   }
 
   const tasks = new Set(report.entries.map((entry) => `${entry.suite}/${entry.task}`));
@@ -185,7 +185,7 @@ export function renderReportSummary(report: Report, options: CliRenderOptions = 
   const warnings = reportWarningRows(report);
 
   return [
-    c.bold("metabench report"),
+    c.bold("Metabench report"),
     renderKeyValues(
       [
         { label: "Generated", value: report.generated_at },

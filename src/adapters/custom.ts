@@ -48,10 +48,10 @@ export function planCustomInvocation(command: string[], prompt: string): CustomI
   return { bin: bin!, args, promptInArgv };
 }
 
-// A fully custom harness: metabench built the composed agent image FROM the
+// A fully custom harness: Metabench built the composed agent image FROM the
 // profile's own Dockerfile (in describe()) and here runs the profile's `command`
 // inside it. Correctness is graded the same as any harness — the CLI must print
-// the metabench completion JSON block to stdout. Token/dollar usage is not
+// the Metabench completion JSON block to stdout. Token/dollar usage is not
 // machine-readable across arbitrary CLIs, so cost is wall-clock only.
 export class CustomAdapter implements HarnessAdapter {
   readonly name: string;

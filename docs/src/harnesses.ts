@@ -79,7 +79,7 @@ function bundleOmcVersion(key: string): string | null {
 }
 
 // The harness's own layer of the composed agent image: just the CLI install.
-// metabench supplies everything else (the `FROM <benchmark image>` base, the
+// Metabench supplies everything else (the `FROM <benchmark image>` base, the
 // workdir). CLI_VERSION is a reusable build arg, filled from harness.json's version.
 function agentDockerfile(key: string): string {
   const pkg = NPM_PKG[key] ?? key;

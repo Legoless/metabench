@@ -303,7 +303,7 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
     "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-  assert.match(res.stdout, /metabench report/);
+  assert.match(res.stdout, /Metabench report/);
   assert.match(res.stdout, /Task\s+Harness\s+Model/);
   assert.match(res.stderr, /Run summary/);
   assert.match(res.stderr, /Metric\s+Value/);
@@ -335,7 +335,7 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   ]);
   assert.equal(jsonReport.exitCode, 0, `stdout:\n${jsonReport.stdout}\nstderr:\n${jsonReport.stderr}`);
   assert.doesNotMatch(jsonReport.stdout, /\x1B\[/);
-  assert.doesNotMatch(jsonReport.stdout, /metabench report/);
+  assert.doesNotMatch(jsonReport.stdout, /Metabench report/);
   const rendered = JSON.parse(jsonReport.stdout) as { schema: string; entries: unknown[] };
   assert.equal(rendered.schema, "metabench/report/v1");
   assert.equal(rendered.entries.length, 1);

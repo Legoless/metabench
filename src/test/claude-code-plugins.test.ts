@@ -79,7 +79,7 @@ test("planPluginSetup: marketplaces, then installs, then MCP — all user scope"
 
 test("planPluginSetup: a #<ref>-pinned marketplace URL passes through verbatim (reproducible install)", () => {
   // Claude Code pins a marketplace to a tag/commit via `#<ref>` on a full git URL;
-  // metabench passes the source through untouched. This is how the built-in
+  // Metabench passes the source through untouched. This is how the built-in
   // claude-code-omc harness locks oh-my-claudecode to the v4.15.1 tag.
   const pinned = "https://github.com/Yeachan-Heo/oh-my-claudecode.git#v4.15.1";
   const cmds = planPluginSetup({ marketplaces: [pinned], install: ["oh-my-claudecode@omc"] });

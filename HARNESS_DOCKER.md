@@ -1,6 +1,6 @@
 # Harness Docker Commands — Built-in Reference
 
-What `docker` commands metabench actually runs for each built-in harness
+What `docker` commands Metabench actually runs for each built-in harness
 (`claude-code`, `codex`, `opencode`), from building the benchmark image through
 grading. This is a derived reference; the source of truth is the files linked at
 the end. Trusted `echo` runs no CLI and is not containerized, so it is not covered.

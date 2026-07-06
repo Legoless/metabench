@@ -68,7 +68,7 @@ export function CreateHarnessModal() {
               internal wrapper, or your own runner.
             </p>
             <p>
-              You author a small bundle; metabench builds it into the benchmark image, runs your CLI on the
+              You author a small bundle; Metabench builds it into the benchmark image, runs your CLI on the
               task, and grades the result with the same benchmark used for every other harness — so cost and
               completion line up side by side.
             </p>
@@ -83,7 +83,7 @@ export function CreateHarnessModal() {
                 </div>
                 <div className="cb-step-desc">
                   A <code>harness.json</code> with <code>type: "custom"</code> and a <code>command</code> — the
-                  argv metabench runs in the container. The task prompt is piped to your CLI's stdin, or
+                  argv Metabench runs in the container. The task prompt is piped to your CLI's stdin, or
                   substituted for a <code>{"{{PROMPT}}"}</code> token. Optional <code>authEnv</code> forwards
                   your API key; <code>allowHosts</code> opens egress under restricted network modes.
                 </div>
@@ -103,7 +103,7 @@ export function CreateHarnessModal() {
                   <b>Result</b>
                 </div>
                 <div className="cb-step-desc">
-                  Your CLI prints the metabench completion JSON to stdout naming the files it produced. The
+                  Your CLI prints the Metabench completion JSON to stdout naming the files it produced. The
                   benchmark's judge grades those outputs — identical to every other harness.
                 </div>
               </li>
@@ -117,8 +117,8 @@ export function CreateHarnessModal() {
               </p>
               <CodeBlock text="metabench harness install-skill" />
               <p className="cb-dl-note">Then prompt the agent:</p>
-              <CodeBlock text="Create a custom metabench harness for <your agent CLI> in this project" />
-              <p className="cb-dl-note">Validate it — metabench builds it and says hello to confirm it runs:</p>
+              <CodeBlock text="Create a custom Metabench harness for <your agent CLI> in this project" />
+              <p className="cb-dl-note">Validate it — Metabench builds it and says hello to confirm it runs:</p>
               <CodeBlock text="metabench harness validate my-harness" />
             </div>
           </Section>

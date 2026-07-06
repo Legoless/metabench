@@ -1,4 +1,4 @@
-# metabench
+# Metabench
 
 A benchmark framework for AI agent harnesses and the models behind them. Each
 run records three user-facing metrics:
@@ -217,7 +217,7 @@ Each benchmark folder contains:
   `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",
   "snapshot_file": "issue-snapshot.json" }`. When `snapshot_file` is present,
   validation and runs use the committed snapshot without network; otherwise
-  metabench fetches the issue from the GitHub API and records the rendered prompt
+  Metabench fetches the issue from the GitHub API and records the rendered prompt
   digest in each result.
 - `workspace/<instruction>/` or `workspace_repo` — starting workspace. `workspace_repo`
   clones a git URL or local repo, optionally checks out `ref`, and strips `.git`

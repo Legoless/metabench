@@ -1,7 +1,7 @@
 ---
 name: create-benchmark
 description: >
-  Scaffold a new metabench benchmark under benchmarks/<suite>/<task>/. Use when
+  Scaffold a new Metabench benchmark under benchmarks/<suite>/<task>/. Use when
   adding a benchmark/task, wiring a correctness + perf harness for a coding kernel,
   or porting a task to a new toolchain. Covers the manifest schema, the
   single judge shell contract, the Docker isolation model,
@@ -9,7 +9,7 @@ description: >
   and CLAUDE.md (Shell contracts / Isolation).
 ---
 
-# Create a metabench benchmark
+# Create a Metabench benchmark
 
 A benchmark runs a harness against a coding task, then **independently** grades
 **correctness** (the agent's output over fixtures, byte-for-byte) and
@@ -40,7 +40,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 - `benchmark.json` — the manifest (see §3).
 - `prompt.md` or `prompt_source` — the task the agent solves. Local prompts should
   specify the exact CLI/contract the agent's `solve` implements. Do **not** copy
-  runtime completion-contract boilerplate into authored prompts; metabench appends
+  runtime completion-contract boilerplate into authored prompts; Metabench appends
   it at run time.
 - `Dockerfile` — any base image; installs the toolchain + `python3` (runs the
   shared drivers). `RUN mkdir -p /workspace /benchmark /_shared /out`.
@@ -117,7 +117,7 @@ Prompt source:
   `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",
   "snapshot_file": "issue-snapshot.json" }`.
   With `snapshot_file`, validation/runs use the committed rendered issue prompt
-  without network. Without it, metabench fetches the issue through the GitHub API
+  without network. Without it, Metabench fetches the issue through the GitHub API
   at manifest load and records the rendered prompt digest in results.
 
 Workspace source:
