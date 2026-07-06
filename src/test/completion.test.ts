@@ -144,7 +144,7 @@ test("completionPromptSection forbids runCommand and embeds the contract", () =>
 });
 
 test("completionContractExample never includes runCommand", () => {
-  const example = completionContractExample(["hello.txt"], true);
+  const example = completionContractExample(["hello.txt"]);
   const section = completionPromptSection(example);
 
   assert.ok(section.includes("Do not include `runCommand`"));
@@ -154,7 +154,7 @@ test("completionContractExample never includes runCommand", () => {
 
 test("composeHarnessPrompt appends the completion contract outside the authored prompt", () => {
   const authoredPrompt = "# Demo task\n\nWrite `hello.txt`.";
-  const example = completionContractExample(["hello.txt"], false);
+  const example = completionContractExample(["hello.txt"]);
   const composed = composeHarnessPrompt(authoredPrompt, example, "judge/run.sh {{workspace}}");
 
   assert.ok(composed.startsWith(authoredPrompt + "\n\n"));
@@ -171,7 +171,7 @@ test("composeHarnessPrompt preserves authored prompt trailing whitespace", () =>
   const authoredPrompt = "# Demo task\n\nKeep these bytes.  \n";
   const composed = composeHarnessPrompt(
     authoredPrompt,
-    completionContractExample(["hello.txt"], false),
+    completionContractExample(["hello.txt"]),
     "judge/run.sh {{workspace}}",
   );
 

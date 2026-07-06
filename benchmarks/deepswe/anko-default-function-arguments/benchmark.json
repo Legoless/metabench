@@ -15,13 +15,18 @@
         "source": "https://github.com/mattn/anko.git",
         "ref": "9d2d84bb1564e9513287998c56ccf16c01c19008"
       },
-      "expectedOutputs": [
-        "core/core.go",
-        "parser/default_args.go",
-        "parser/lexer.go"
-      ],
-      "respond_command": "python3 judge/respond.py core/core.go parser/default_args.go parser/lexer.go",
-      "judge_command": "judge/run.sh"
+      "output": {
+        "files": [
+          "core/core.go",
+          "parser/default_args.go",
+          "parser/lexer.go"
+        ],
+        "includeWorkspace": false
+      },
+      "judge": {
+        "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; python3 judge/respond.py core/core.go parser/default_args.go parser/lexer.go ) && ( set -e; judge/run.sh )",
+        "sandbox": true
+      }
     }
   ]
 }

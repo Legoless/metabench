@@ -7,9 +7,9 @@ import type { ExecResult } from "../util/exec.js";
 // Per-stage timeouts (ms). An instruction can override any of these via the optional
 // `timeouts_seconds` manifest field; absent keys keep these defaults.
 export const STAGE_TIMEOUTS_MS = {
-  test: 30 * 60_000,
-  respond: 30 * 60_000,
-  judge: 10 * 60_000,
+  // The single judge stage builds/runs the agent's output AND grades it, so it
+  // carries the whole grading budget.
+  judge: 30 * 60_000,
 } as const;
 
 export type StageName = keyof typeof STAGE_TIMEOUTS_MS;

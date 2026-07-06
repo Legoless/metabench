@@ -9,11 +9,16 @@
       "id": "node",
       "language": "javascript",
       "workspace_template": "workspace/node",
-      "expectedOutputs": [
-        "build.sh"
-      ],
-      "respond_command": "cd {{workspace}} && echo \"[build] bash build.sh\" >&2 && bash build.sh >&2 && test -x ./solve && python3 /benchmark/judge/respond.py \"$(pwd)/solve\"",
-      "judge_command": "python3 judge/judge.py judge/fixtures.json \"$METABENCH_RESPONSES\""
+      "output": {
+        "files": [
+          "build.sh"
+        ],
+        "includeWorkspace": false
+      },
+      "judge": {
+        "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; cd {{workspace}} && echo \"[build] bash build.sh\" >&2 && bash build.sh >&2 && test -x ./solve && python3 /benchmark/judge/respond.py \"$(pwd)/solve\" ) && ( set -e; python3 judge/judge.py judge/fixtures.json \"$METABENCH_RESPONSES\" )",
+        "sandbox": true
+      }
     }
   ]
 }

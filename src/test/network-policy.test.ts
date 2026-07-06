@@ -16,9 +16,8 @@ function makeInstruction(overrides: Record<string, unknown> = {}): Record<string
     id: "swift",
     language: "swift",
     workspace_template: "workspace",
-    expectedOutputs: ["build.sh"],
-    respond_command: "scripts/respond.sh",
-    judge_command: "scripts/judge.sh",
+    output: { files: ["build.sh"] },
+    judge: { command: "scripts/judge.sh" },
     ...overrides,
   };
 }

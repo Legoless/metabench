@@ -31,12 +31,9 @@ import terminalBenchAstropyDockerfile from "../../benchmarks/terminal-bench/swe-
 interface Instruction {
   id: string;
   language?: string;
-  expectedOutputs?: string[];
-  answer_masks?: string[];
+  output?: { files?: string[]; includeWorkspace?: boolean };
   workspace_repo?: { source?: string; ref?: string; history?: "strip" | "squash" | "keep" };
-  respond_command?: string;
-  judge_command?: string;
-  reference?: unknown;
+  judge?: { command?: string; sandbox?: boolean };
 }
 interface Manifest {
   suite: string;
@@ -121,7 +118,7 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   const facts: [string, string][] = [];
   if (t?.language) facts.push(["language", t.language]);
   if (image) facts.push(["image", image]);
-  if (t?.expectedOutputs?.length) facts.push(["agent produces", t.expectedOutputs.join(" · ")]);
+  if (t?.output?.files?.length) facts.push(["agent produces", t.output.files.join(" · ")]);
   if (t?.workspace_repo?.source) {
     const repo = t.workspace_repo;
     const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");

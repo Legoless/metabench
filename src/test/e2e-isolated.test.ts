@@ -114,9 +114,11 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
             id: "text",
             language: "text",
             workspace_template: "workspace",
-            expectedOutputs: ["answer.txt"],
-            respond_command: "node judge/respond.js",
-            judge_command: "node judge/judge.js",
+            output: { files: ["answer.txt"] },
+            judge: {
+              command:
+                'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
+            },
           },
         ],
       },
@@ -152,9 +154,11 @@ async function writeBrokenDockerBenchmark(root: string): Promise<void> {
             id: "text",
             language: "text",
             workspace_template: "workspace",
-            expectedOutputs: ["answer.txt"],
-            respond_command: "node judge/respond.js",
-            judge_command: "node judge/judge.js",
+            output: { files: ["answer.txt"] },
+            judge: {
+              command:
+                'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
+            },
           },
         ],
       },

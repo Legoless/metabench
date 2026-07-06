@@ -60,13 +60,15 @@ Completion defaults to `passed / total * 100`; score is included only when the
 benchmark has a meaningful deterministic scalar.
 
 The agent phase (Room A) runs the agent's CLI and is scored separately. Grading
-runs in Room B (the benchmark image, no CLI): the agent's declared outputs are
-copied into clean scaffolding, then `respond_command` and `judge_command` run in
-ONE container. A non-zero exit there scores completion zero (the agent's output
-failed to build/run/grade). A trusted stage that dies on infrastructure (e.g. the
-judge emits invalid JSON) records `exit_reason: "infra_error"`, writes
-`error.json`, preserves its workspace, and the run continues; infra repeats are
-excluded from summary stat blocks.
+runs in Room B (the benchmark image, no CLI): the agent's declared `output.files`
+are copied into clean scaffolding, then the single `judge.command` runs in ONE
+container — it builds/runs the agent's output AND grades it, writing the test
+result to `$METABENCH_OUT` while reading fixtures from `$METABENCH_INPUTS`. A
+non-zero exit there scores completion zero (the agent's output failed to
+build/run/grade). A trusted stage that dies on infrastructure (e.g. the judge
+emits invalid JSON) records `exit_reason: "infra_error"`, writes `error.json`,
+preserves its workspace, and the run continues; infra repeats are excluded from
+summary stat blocks.
 
 ## Docker Execution
 
@@ -87,15 +89,16 @@ one layer. The benchmark image build produces two container roles:
   must preinstall Node.
 - The **judge container** (Room B) runs the benchmark image WITHOUT the CLI. It
   gets a clean grading workspace (fresh scaffolding + the agent's copied
-  `expectedOutputs`) plus the judge folder, and runs `respond_command` then
-  `judge_command` in one container.
+  `output.files`, or the whole workspace when `output.includeWorkspace` is set)
+  plus the judge folder, and runs the single `judge.command` — which builds/runs
+  the agent's output AND grades it — in one container.
 
 The agent-stage image is passed to `adapter.describe()` via
 `DescribeContext.agentImage`; composition happens there, once, outside the timed
 loop.
 
 Per-stage timeouts live in `src/runner/stage.ts` and can be overridden with
-`timeouts_seconds` for active stages: `respond` and `judge`.
+`timeouts_seconds` for the single active stage: `judge`.
 
 ## Pipeline
 
@@ -106,10 +109,13 @@ For every configured harness and benchmark:
    synthesize the harness config home.
 3. Run the agent container (composed image, only `/workspace` mounted) so it
    writes generated output.
-4. Copy only the agent's declared `expectedOutputs` into a fresh copy of the
-   benchmark scaffolding (the Room B grading workspace).
-5. In a fresh benchmark container (no CLI), run the benchmark's respond + judge
-   over that grading workspace and the judge folder.
+4. Copy only the agent's declared `output.files` (or the whole workspace when
+   `output.includeWorkspace` is set) into a fresh copy of the benchmark
+   scaffolding (the Room B grading workspace).
+5. In a fresh benchmark container (no CLI), run the single `judge.command` — which
+   builds/runs the agent's output AND grades it — over that grading workspace and
+   the judge folder, reading fixtures from `$METABENCH_INPUTS` and writing the
+   test result to `$METABENCH_OUT`.
 6. Write completion, optional score, and cost results.
 
 Matrix runs then write `report.json` and `report.md` with cost-vs-completion and
@@ -117,29 +123,31 @@ cost-vs-score chart data.
 
 ## Isolation
 
-Correctness uses the benchmark's `respond_command` + `judge_command`. The anti-
-cheat is that the agent never sees the judge folder, so it cannot hardcode
-fixtures:
+Correctness uses the benchmark's single `judge.command`. The anti-cheat is that
+the agent never sees the judge folder, so it cannot hardcode fixtures:
 
 - The **agent** (Room A) solves inside the composed agent image with only
   `/workspace` mounted. It never mounts `/benchmark`, so it never sees the judge
   folder, fixtures, or answers.
 - **Grading** (Room B) runs the benchmark image WITHOUT the CLI. A clean grading
   workspace is assembled from the benchmark scaffolding with ONLY the agent's
-  declared `expectedOutputs` overlaid — so the agent can influence grading solely
-  through those files, never the harness/build scaffolding. `respond_command`
-  then `judge_command` run in one `--network=none` container, with the judge
-  folder and committed fixtures present.
+  declared `output.files` overlaid — so the agent can influence grading solely
+  through those files, never the harness/build scaffolding. The single
+  `judge.command` then runs over that workspace, building/running the agent's
+  output AND grading it, with the judge folder and committed fixtures from
+  `/benchmark` present (fixtures at `$METABENCH_INPUTS`, test result to
+  `$METABENCH_OUT`). `judge.sandbox` (default true) runs it in a `--network=none`
+  container.
 
-An instruction's `grading_workspace` picks how Room B is assembled:
-`"expected_outputs"` (default, above) overlays ONLY the declared outputs;
-`"agent_workspace"` copies the agent's FULL post-run workspace (for multi-file
-solutions), letting the agent control the whole build tree — a weaker anti-cheat
-boundary, so it is opt-in per benchmark. Either way the judge folder and fixtures
-come from `/benchmark`, never the agent, so fixtures still cannot be hardcoded.
+An instruction's `output.includeWorkspace` picks how Room B is assembled: false
+(default, above) overlays ONLY the declared `output.files`; true copies the
+agent's FULL post-run workspace (for multi-file solutions), letting the agent
+control the whole build tree — a weaker anti-cheat boundary, so it is opt-in per
+benchmark. Either way the judge folder and fixtures come from `/benchmark`, never
+the agent, so fixtures still cannot be hardcoded.
 
 This stops hardcoding (the agent wrote its output blind); it does not stop an
-agent's output from reading fixtures at runtime while `respond` executes it.
+agent's output from reading fixtures at runtime while `judge.command` executes it.
 `runCommand` is unsupported. Harness completion JSON must not include it.
 
 The harness phase is a separate trust boundary. Trusted adapters such as `echo`

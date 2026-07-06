@@ -15,11 +15,16 @@
         "source": "https://github.com/astropy/astropy.git",
         "ref": "d16bfe05a744909de4b27f5875fe0d4ed41ce607"
       },
-      "expectedOutputs": [
-        "astropy/modeling/separable.py"
-      ],
-      "respond_command": "python3 judge/respond.py astropy/modeling/separable.py",
-      "judge_command": "judge/run.sh"
+      "output": {
+        "files": [
+          "astropy/modeling/separable.py"
+        ],
+        "includeWorkspace": false
+      },
+      "judge": {
+        "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; python3 judge/respond.py astropy/modeling/separable.py ) && ( set -e; judge/run.sh )",
+        "sandbox": true
+      }
     }
   ]
 }

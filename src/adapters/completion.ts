@@ -118,13 +118,10 @@ export function completionPromptSection(example: CompletionContract, _benchmarkR
   return lines.join("\n");
 }
 
-export function completionContractExample(
-  expectedOutputs: string[],
-  _includeRunCommand = false,
-): CompletionContract {
+export function completionContractExample(outputFiles: string[]): CompletionContract {
   return {
     success: true,
-    outputs: expectedOutputs,
+    outputs: outputFiles,
   };
 }
 

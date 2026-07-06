@@ -210,7 +210,7 @@ test("relative extraMounts hosts are resolved against the benchmark dir; absolut
 // ---------------------------------------------------------------------------
 
 test("assertStageExit returns on a clean exit", () => {
-  assertStageExit("respond", execResult({ exitCode: 0, timedOut: false }));
+  assertStageExit("judge", execResult({ exitCode: 0, timedOut: false }));
 });
 
 test("assertStageExit throws a StageError naming the label on a non-zero exit", () => {
@@ -229,10 +229,10 @@ test("assertStageExit throws a StageError naming the label on a non-zero exit", 
 
 test("assertStageExit throws on timeout even when exitCode is 0", () => {
   assert.throws(
-    () => assertStageExit("respond", execResult({ exitCode: 0, timedOut: true })),
+    () => assertStageExit("judge", execResult({ exitCode: 0, timedOut: true })),
     (err: unknown) => {
       assert.ok(err instanceof StageError);
-      assert.equal(err.label, "respond");
+      assert.equal(err.label, "judge");
       assert.ok(err.message.includes("timed out"));
       return true;
     },
@@ -300,15 +300,12 @@ test("parseOutput resolves valid JSON and applies zod defaults", async () => {
 
 test("stageTimeoutMs falls back to STAGE_TIMEOUTS_MS when the instruction has no override", () => {
   const instruction = {} as unknown as Instruction;
-  assert.equal(stageTimeoutMs(instruction, "respond"), STAGE_TIMEOUTS_MS.respond);
   assert.equal(stageTimeoutMs(instruction, "judge"), STAGE_TIMEOUTS_MS.judge);
 });
 
 test("stageTimeoutMs converts a per-instruction timeouts_seconds override to milliseconds", () => {
   const instruction = { timeouts_seconds: { judge: 5 } } as unknown as Instruction;
   assert.equal(stageTimeoutMs(instruction, "judge"), 5000);
-  // Other stages keep the framework default.
-  assert.equal(stageTimeoutMs(instruction, "respond"), STAGE_TIMEOUTS_MS.respond);
 });
 
 // ---------------------------------------------------------------------------

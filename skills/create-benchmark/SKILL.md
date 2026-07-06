@@ -4,7 +4,7 @@ description: >
   Scaffold a new metabench benchmark under benchmarks/<suite>/<task>/. Use when
   adding a benchmark/task, wiring a correctness + perf harness for a coding kernel,
   or porting a task to a new toolchain. Covers the manifest schema, the
-  respond/judge(/oracle) + perf shell contracts, the Docker isolation model,
+  single judge shell contract, the Docker isolation model,
   network/sandbox policy, and validation. Source of truth: src/benchmarks/manifest.ts
   and CLAUDE.md (Shell contracts / Isolation).
 ---
@@ -12,7 +12,7 @@ description: >
 # Create a metabench benchmark
 
 A benchmark runs a harness against a coding task, then **independently** grades
-**correctness** (the agent's `solve` over fixtures/oracle, byte-for-byte) and
+**correctness** (the agent's output over fixtures, byte-for-byte) and
 **performance** (throughput vs a reference impl). The agent's code must never run
 where it can read the answers — that's enforced by the Docker isolation split.
 
@@ -48,7 +48,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   the agent replaces). It must produce an executable `./solve`.
 - `reference/<instruction>/solution/build.sh` — a correct, **self-contained** reference
   (perf baseline + the `echo` adapter's known-good copy).
-- `tests/respond.sh` + `tests/judge.sh` (+ `tests/oracle.sh` for oracle mode).
+- `tests/judge.sh` — the single judge script: builds/runs the agent output and grades it.
 - `perf/run-perf.sh` + `perf/run-reference-perf.sh` (+ a frozen `perf.py` driver).
 - `<suite>/_shared/parity-fixtures.json` — curated input→`expected_hex` vectors,
   grouped by key. Shared across the suite's tasks.
@@ -63,13 +63,13 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   "instructions": [{
     "id": "<instruction>", "language": "node",
     "workspace_template": "workspace/<instruction>", // or workspace_repo (see §7)
-    "expectedOutputs": ["solve" /* or the source file(s) */],
-    "answer_masks": ["judge/expected.json" /* omit when judge/fixtures.json is transformed */],
-    "respond_command": "tests/respond.sh {{workspace}}",
-    "judge_command": "tests/judge.sh",
-    "perf_command": "perf/run-perf.sh {{workspace}}",
-    "reference": {
-      "perf_command": "perf/run-reference-perf.sh {{reference_workspace}}"
+    "output": {
+      "files": ["solve" /* the file(s) the agent produces that are graded */],
+      "includeWorkspace": false                    // true → grade the whole agent workspace
+    },
+    "judge": {
+      "command": "tests/judge.sh",                 // builds/runs the agent output AND grades it
+      "sandbox": true                              // default true → --network=none
     }
   }]
 }
@@ -83,35 +83,31 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 
 ## 4. Shell contracts (enforced: exit 0 = clean; else the stage fails)
 
-Each script writes JSON to `$METABENCH_OUT`:
-- **Test/judge JSON:** `{passed, failed, total, failures:[{name,expected,actual}], duration_seconds}`
-- **Perf JSON:** `{hashes_per_second, wall_clock_seconds, threads, duration_seconds, samples?}`
+The `judge.command` writes the test JSON to `$METABENCH_OUT`:
+- **Test JSON:** `{passed, failed, total, failures:[{name,expected,actual}], duration_seconds, completion?, score?, score_label?}`
 
-Env handed to stages (see the copied scripts): `METABENCH_OUT`, `METABENCH_WORKSPACE`,
-`METABENCH_INPUTS` (respond: inputs-only fixtures, every `expected_*` stripped),
-`METABENCH_RESPONSES` (judge: respond outputs), `METABENCH_TRUTH` (oracle), and
-`{{workspace}}` / `{{reference_workspace}}` placeholders in the command. Keep the
-copied scripts' structure; just change the build/compare specifics.
+Env handed to the judge (see the copied scripts): `METABENCH_OUT` (write the test JSON
+here), `METABENCH_WORKSPACE` / `{{workspace}}` (the assembled grading workspace at
+`/workspace`), and `METABENCH_INPUTS` (the committed fixtures). The judge folder is at
+`/benchmark` (the working dir); the suite `_shared/` at `/_shared`. There is **no separate
+respond stage** — the single `judge.command` builds/runs the agent's output AND grades it.
 
 ## 5. Isolation (the anti-cheat invariants — do not break)
 
-- **respond** runs the agent's `build.sh`→`solve` in a sandbox: workspace + inputs-only
-  fixtures mounted; `/_shared` NOT mounted; `/benchmark/reference` masked; `--network=none`.
-- **judge** is trusted: fixtures present, **workspace absent**, `--network=none`.
-- Agent perf runs in the same sandbox; **reference** perf runs where the agent's code
-  never executes. If the Dockerfile bakes a reference, make it **multi-stage** and set
-  `docker.target` (agent, no reference) + `docker.reference_target` (reference). The
-  reference build must happen in a **temp dir**, not the mounted reference dir (keeps
-  its fingerprint stable) — see `perf/run-reference-perf.sh`.
+- The **agent** solves blind: it never sees `/benchmark`, so it cannot hardcode fixtures.
+- **Grading** copies ONLY the agent's declared `output.files` into clean benchmark
+  scaffolding (or the whole agent workspace when `output.includeWorkspace` is true), then
+  runs the single `judge.command` over it. `judge.sandbox` (default true) runs the judge
+  with `--network=none`. The judge folder + committed fixtures come from `/benchmark`
+  (never the agent), so fixtures still cannot be hardcoded — but the judge DOES execute
+  the agent's (untrusted) output, so keep `sandbox: true` unless grading needs egress.
 
-## 6. Correctness mode — fixtures vs oracle
+## 6. Correctness — fixtures-compare
 
-- **fixtures-compare** (default): judge compares respond outputs to committed
-  `expected_hex`. Simple; fine when memorizing the canonical vectors isn't a concern.
-- **oracle** (`reference.oracle_command`): inputs are **seeded per-run-random**
-  (curated edge vectors + fuzz), the trusted reference computes `truth.json` over the
-  SAME inputs, judge compares by position. Use this when a hardcoded lookup table or
-  memorized vectors could cheat. Requires `respond_command` + `judge_command`.
+The `judge.command` builds/runs the agent's `output.files` over the committed
+`$METABENCH_INPUTS` fixtures and compares the results to the expected values, emitting
+the test JSON. Because the agent solved blind (it never saw the judge folder or the
+fixtures), it cannot hardcode them.
 
 ## 7. Prompt and workspace sources (optional)
 
@@ -130,7 +126,7 @@ Workspace source:
 - `workspace_repo`: clone a git repo, checkout `ref`, **erase history** (`strip`
   default / `squash` / `keep`). Template overlays on top (template wins). For repos
   whose upstream history holds the answer, clone from a **local mirror** with a pinned
-  `ref`, or grade via `oracle_command`. Example: `benchmarks/saystack/pluralize`.
+  `ref`. Example: `benchmarks/saystack/pluralize`.
 
 ## 8. Network / sandbox (optional)
 

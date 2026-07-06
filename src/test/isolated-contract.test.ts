@@ -37,7 +37,6 @@ class CompletionAdapter implements HarnessAdapter {
 
 async function writeBenchmark(
   opts: {
-    legacyRunCommand?: boolean;
     noFixtures?: boolean;
   } = {},
 ): Promise<string> {
@@ -86,11 +85,12 @@ async function writeBenchmark(
     id: "text",
     language: "text",
     workspace_template: "workspace",
-    expectedOutputs: ["answer.txt"],
-    respond_command: "node judge/respond.js",
-    judge_command: "node judge/judge.js",
+    output: { files: ["answer.txt"] },
+    judge: {
+      command:
+        'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
+    },
   };
-  if (opts.legacyRunCommand) instruction.runCommand = "judge/run.sh {{workspace}}";
 
   await writeFile(
     join(dir, "benchmark.json"),
@@ -125,14 +125,6 @@ async function runFixture(
     repeat: 1,
   });
 }
-
-test("manifest-owned runCommand is rejected at load time", async () => {
-  const manifestPath = await writeBenchmark({ legacyRunCommand: true });
-  await assert.rejects(
-    () => loadManifest(manifestPath),
-    /runCommand is no longer supported; use respond_command and judge_command/,
-  );
-});
 
 test("harness-returned runCommand is an invalid completion contract", async (t) => {
   if (!(await hasDockerFixtureImage())) {

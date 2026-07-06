@@ -25,7 +25,7 @@ export class EchoAdapter implements HarnessAdapter {
     }
     const solutionDir = join(input.benchmarkDir, "reference", input.instruction.id, "solution");
     if (await isDir(solutionDir)) {
-      for (const rel of input.instruction.expectedOutputs) {
+      for (const rel of input.instruction.output.files) {
         const src = join(solutionDir, rel);
         const dst = join(input.workspaceDir, rel);
         await mkdir(dirname(dst), { recursive: true });
@@ -38,7 +38,7 @@ export class EchoAdapter implements HarnessAdapter {
     const wallClockSeconds = Number((process.hrtime.bigint() - start) / 1_000_000n) / 1000;
     const completion: CompletionContract = {
       success: true,
-      outputs: input.instruction.expectedOutputs,
+      outputs: input.instruction.output.files,
     };
     return {
       exitReason: "success",
@@ -58,7 +58,7 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
   if (!input.benchmarkDir) {
     throw new Error("echo adapter requires benchmarkDir (only provided to trusted adapters)");
   }
-  if (input.instruction.language !== "text" || input.instruction.expectedOutputs.length !== 1) {
+  if (input.instruction.language !== "text" || input.instruction.output.files.length !== 1) {
     throw new Error(
       "echo adapter requires legacy reference/<instruction>/solution or a single text output with judge/fixtures.json.expected_hex",
     );
@@ -76,7 +76,7 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
       "echo adapter requires legacy reference/<instruction>/solution or judge/fixtures.json.expected_hex",
     );
   }
-  const rel = input.instruction.expectedOutputs[0]!;
+  const rel = input.instruction.output.files[0]!;
   const dst = join(input.workspaceDir, rel);
   await mkdir(dirname(dst), { recursive: true });
   await writeFile(dst, Buffer.from(expectedHex, "hex").toString("utf8"), "utf8");

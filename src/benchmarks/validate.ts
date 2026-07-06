@@ -215,28 +215,12 @@ async function buildAudit(
 function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scriptChecks: ScriptCheck[]): AuditFinding[] {
   const findings: AuditFinding[] = [];
 
-  if (instruction.respond_command && instruction.judge_command) {
-    findings.push({
-      level: "pass",
-      code: "isolation.respond_judge_split",
-      instruction: instruction.id,
-      message: "correctness uses isolated respond_command plus trusted judge_command",
-    });
-  } else if (instruction.runCommand) {
-    findings.push({
-      level: "error",
-      code: "isolation.runCommand_unsupported",
-      instruction: instruction.id,
-      message: "runCommand is unsupported; use respond_command plus judge_command",
-    });
-  } else {
-    findings.push({
-      level: "error",
-      code: "isolation.respond_judge_required",
-      instruction: instruction.id,
-      message: "instruction must define both respond_command and judge_command",
-    });
-  }
+  findings.push({
+    level: "pass",
+    code: "isolation.judge",
+    instruction: instruction.id,
+    message: `grading uses a single judge command (sandbox=${instruction.judge.sandbox})`,
+  });
 
   const network = resolveNetworkPolicy(loaded.manifest, instruction);
   findings.push({
@@ -246,12 +230,19 @@ function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scri
     message: `real harnesses are containerized by runner policy (network=${network.mode})`,
   });
 
-  if (instruction.expectedOutputs.length > 0) {
+  if (instruction.output.files.length > 0) {
     findings.push({
       level: "pass",
       code: "noop.required_outputs_declared",
       instruction: instruction.id,
-      message: `expectedOutputs declares ${instruction.expectedOutputs.length} required output path(s)`,
+      message: `output.files declares ${instruction.output.files.length} required output path(s)`,
+    });
+  } else if (instruction.output.includeWorkspace) {
+    findings.push({
+      level: "pass",
+      code: "noop.include_workspace",
+      instruction: instruction.id,
+      message: "output.includeWorkspace grades the whole agent workspace",
     });
   }
 
@@ -372,14 +363,7 @@ async function resolveReferencedScript(root: string, instruction: Instruction, r
 
 function collectInstructionScripts(instruction: Instruction): string[] {
   const expanded = (cmd: string): string => cmd.replace(/\{\{\w+\}\}/g, "<placeholder>");
-  const cmds = [
-    instruction.runCommand,
-    instruction.respond_command,
-    instruction.judge_command,
-  ]
-    .filter((c): c is string => !!c)
-    .map(expanded);
-  return collectScripts(...cmds);
+  return collectScripts(expanded(instruction.judge.command));
 }
 
 function collectScripts(...cmds: string[]): string[] {

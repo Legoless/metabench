@@ -20,9 +20,8 @@ function makeInstruction(overrides: Record<string, unknown> = {}): Record<string
     id: "swift",
     language: "swift",
     workspace_template: "workspace",
-    expectedOutputs: ["build.sh"],
-    respond_command: "scripts/respond.sh",
-    judge_command: "scripts/judge.sh",
+    output: { files: ["build.sh"] },
+    judge: { command: "scripts/judge.sh" },
     ...overrides,
   };
 }
@@ -100,7 +99,7 @@ async function writeBenchmark(
   return manifestPath;
 }
 
-test("minimal manifest with respond/judge loads and applies defaults", async () => {
+test("minimal manifest with a judge command loads and applies defaults", async () => {
   const manifestPath = await writeBenchmark(JSON.stringify(makeManifest()));
   const loaded = await loadManifest(manifestPath);
 
@@ -121,14 +120,9 @@ test("minimal manifest with respond/judge loads and applies defaults", async () 
 
   const instruction = loaded.manifest.instructions[0]!;
   assert.equal(instruction.enabled, true, "instruction.enabled must default to true");
-  assert.equal(
-    instruction.grading_workspace,
-    "expected_outputs",
-    "grading_workspace must default to expected_outputs",
-  );
-  assert.equal(instruction.respond_command, "scripts/respond.sh");
-  assert.equal(instruction.judge_command, "scripts/judge.sh");
-  assert.equal(instruction.runCommand, undefined);
+  assert.deepEqual(instruction.output, { files: ["build.sh"], includeWorkspace: false });
+  assert.equal(instruction.judge.command, "scripts/judge.sh");
+  assert.equal(instruction.judge.sandbox, true, "judge.sandbox must default to true");
 });
 
 test("prompt_source github_issue loads from snapshot without fetching", async () => {
@@ -317,55 +311,38 @@ test("prompt_source rejects snapshot source binding mismatch", async () => {
   await assert.rejects(() => loadManifest(manifestPath), /prompt snapshot source\.url mismatch/);
 });
 
-test("instruction with respond_command + judge_command and no runCommand loads", async () => {
+test("instruction without a judge.command rejects", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ instructions: [makeInstruction({ judge: {} })] })),
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /instructions\.0\.judge\.command/,
+    "a missing required judge.command must reject with the offending path",
+  );
+});
+
+test("instruction with empty output.files and includeWorkspace false rejects", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ instructions: [makeInstruction({ output: { files: [] } })] })),
+  );
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /output must list at least one file, or set includeWorkspace/,
+  );
+});
+
+test("instruction accepts an empty output.files when includeWorkspace is true", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        instructions: [
-          makeInstruction({
-            runCommand: undefined,
-            respond_command: "scripts/respond.sh",
-            judge_command: "scripts/judge.sh",
-          }),
-        ],
+        instructions: [makeInstruction({ output: { files: [], includeWorkspace: true } })],
       }),
     ),
   );
   const loaded = await loadManifest(manifestPath);
   const instruction = loaded.manifest.instructions[0]!;
-  assert.equal(instruction.runCommand, undefined);
-  assert.equal(instruction.respond_command, "scripts/respond.sh");
-  assert.equal(instruction.judge_command, "scripts/judge.sh");
-});
-
-
-test("instruction rejects runCommand", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ runCommand: "scripts/test.sh" })] })),
-  );
-  await assert.rejects(
-    () => loadManifest(manifestPath),
-    /runCommand is no longer supported; use respond_command and judge_command/,
-  );
-});
-
-test("instruction without respond/judge pair rejects", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(
-      makeManifest({
-        instructions: [
-          makeInstruction({
-            respond_command: undefined,
-            judge_command: undefined,
-          }),
-        ],
-      }),
-    ),
-  );
-  await assert.rejects(
-    () => loadManifest(manifestPath),
-    /instruction must define both respond_command and judge_command/,
-  );
+  assert.deepEqual(instruction.output, { files: [], includeWorkspace: true });
 });
 
 test("timeouts_seconds partial override loads", async () => {
@@ -388,11 +365,11 @@ test("timeouts_seconds rejects negative and zero values", async () => {
   );
 
   const zeroPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ timeouts_seconds: { respond: 0 } })] })),
+    JSON.stringify(makeManifest({ instructions: [makeInstruction({ timeouts_seconds: { judge: 0 } })] })),
   );
   await assert.rejects(
     () => loadManifest(zeroPath),
-    /instructions\.0\.timeouts_seconds\.respond/,
+    /instructions\.0\.timeouts_seconds\.judge/,
     "zero timeout must reject with the offending path",
   );
 });
@@ -467,21 +444,6 @@ test("workspace_repo rejects an unknown history policy", async () => {
     ),
   );
   await assert.rejects(() => loadManifest(manifestPath), /workspace_repo\.history/);
-});
-
-test("instruction accepts grading_workspace agent_workspace", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ grading_workspace: "agent_workspace" })] })),
-  );
-  const loaded = await loadManifest(manifestPath);
-  assert.equal(loaded.manifest.instructions[0]!.grading_workspace, "agent_workspace");
-});
-
-test("instruction rejects an unknown grading_workspace value", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ grading_workspace: "everything" })] })),
-  );
-  await assert.rejects(() => loadManifest(manifestPath), /grading_workspace/);
 });
 
 test("invalid JSON rejects with Failed to parse JSON", async () => {

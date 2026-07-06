@@ -16,11 +16,16 @@
         "source": "https://github.com/Wellinator/tyracraft.git",
         "ref": "04cc36fc9304f92dde55199a86e4b1a6bdab9bc9"
       },
-      "expectedOutputs": [
-        "README.md"
-      ],
-      "respond_command": "python3 judge/respond.py README.md",
-      "judge_command": "judge/run.sh"
+      "output": {
+        "files": [
+          "README.md"
+        ],
+        "includeWorkspace": false
+      },
+      "judge": {
+        "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; python3 judge/respond.py README.md ) && ( set -e; judge/run.sh )",
+        "sandbox": true
+      }
     }
   ]
 }

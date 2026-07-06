@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import {
@@ -35,7 +35,6 @@ import {
 } from "./docker.js";
 import {
   assertStageExit,
-  CONTAINER_PATHS,
   parseOutput,
   planStage,
   StageError,
@@ -325,7 +324,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact);
     const harnessPrompt = composeHarnessPrompt(
       prompt,
-      completionContractExample(instruction.expectedOutputs),
+      completionContractExample(instruction.output.files),
     );
 
     const adapterStart = process.hrtime.bigint();
@@ -376,7 +375,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     await writeFile(join(repeatDir, "workspace-diff.json"), JSON.stringify(diff, null, 2), "utf8");
 
     const missingOnDisk: string[] = [];
-    for (const rel of instruction.expectedOutputs) {
+    for (const rel of instruction.output.files) {
       try {
         await stat(join(workspace.workDir, rel));
       } catch {
@@ -397,7 +396,9 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       ? join(repeatDir, "completion.json")
       : undefined;
 
-    const allMissing = missingOnDisk.length === instruction.expectedOutputs.length;
+    // Only a "no outputs at all" guard when specific files are required; with
+    // includeWorkspace the whole workspace is graded so an empty files list is fine.
+    const allMissing = instruction.output.files.length > 0 && missingOnDisk.length === instruction.output.files.length;
     const isolated = true;
     const skipReason = !fingerprintOk
       ? "benchmark directory modified during the agent run (tamper check failed)"
@@ -406,14 +407,14 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         : !agentClaim.success
           ? `harness reported failure: ${agentClaim.error ?? "success=false"}`
         : allMissing
-          ? "no expectedOutputs files exist after run"
+          ? "no output.files exist after run"
           : undefined;
 
     let testJson: TestResultJson;
     if (skipReason) {
       testJson = await writeSkippedTest(testRawPath, skipReason);
     } else {
-      testJson = await runRespondJudge(ctx, {
+      testJson = await runJudge(ctx, {
         agentWorkspaceDir: workspace.workDir,
         repeatDir,
         testOutPath: testRawPath,
@@ -674,7 +675,9 @@ function infraErrorResult(params: {
   error: string;
 }): RunResult {
   const { ctx } = params;
-  const isolated = !!(ctx.instruction.respond_command && ctx.instruction.judge_command);
+  // Grading always runs the agent's output in an isolated judge container now.
+  const isolated = true;
+  void ctx;
   return {
     schema: "metabench/result/v1",
     run_id: params.runId,
@@ -763,27 +766,26 @@ async function evaluateAgentClaim(
 
   const contract = adapterResult.completion;
   if (contract.runCommand) {
-    errors.push("runCommand is no longer supported; benchmarks use isolated respond_command and judge_command");
+    errors.push("runCommand is no longer supported; benchmarks use a single judge.command");
   }
 
   const writtenSet = new Set([...diff.added, ...diff.modified]);
   const unverified = new Set<string>();
   if (contract.success) {
-    const expected = new Set(instruction.expectedOutputs);
+    const expected = new Set(instruction.output.files);
     const declared = new Set(contract.outputs);
-    for (const output of instruction.expectedOutputs) {
+    for (const output of instruction.output.files) {
       if (!declared.has(output)) {
         errors.push(`expected output was not declared in completion outputs: ${output}`);
       }
     }
-    const gradesFullWorkspace = instruction.grading_workspace === "agent_workspace";
+    const gradesFullWorkspace = instruction.output.includeWorkspace;
     for (const output of contract.outputs) {
-      // In "expected_outputs" grading only files listed in expectedOutputs are
-      // copied to Room B, so declaring anything else is a contract error. In
-      // "agent_workspace" grading the whole workspace is copied, so extra declared
-      // outputs are allowed.
+      // Without includeWorkspace only files listed in output.files are copied to
+      // Room B, so declaring anything else is a contract error. With includeWorkspace
+      // the whole workspace is copied, so extra declared outputs are allowed.
       if (!expected.has(output) && !gradesFullWorkspace) {
-        errors.push(`declared output is not listed in instruction.expectedOutputs: ${output}`);
+        errors.push(`declared output is not listed in instruction.output.files: ${output}`);
       }
       let onDisk = false;
       try {
@@ -802,7 +804,7 @@ async function evaluateAgentClaim(
       }
     }
 
-    for (const output of instruction.expectedOutputs) {
+    for (const output of instruction.output.files) {
       let onDisk = false;
       try {
         onDisk = (await stat(join(workspaceDir, output))).isFile();
@@ -892,13 +894,14 @@ interface GradeOptions {
 
 // Grade in Room B — the benchmark image with NO CLI. Assemble a fresh grading
 // workspace from the same scaffolding the agent started with and overlay ONLY the
-// agent's declared expectedOutputs, so the agent can influence grading solely
-// through those files (never the harness/build scaffolding). Then run the
-// benchmark's respond + judge in ONE container over the committed fixtures. The
-// agent never saw the judge folder, so it cannot hardcode fixtures; the combined
-// stage runs the agent's output alongside the fixtures (accepted: this stops
-// hardcoding, not runtime reads). A non-zero exit scores completion 0.
-async function runRespondJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson> {
+// agent's declared output.files (or the whole workspace when output.includeWorkspace
+// is set), so the agent can influence grading solely through those files (never the
+// harness/build scaffolding) unless it opts into the whole tree. Then run the
+// benchmark's single judge command over the committed fixtures — it builds/runs the
+// agent's (untrusted) output AND grades it, sandboxed (no network) by default. The
+// agent never saw the judge folder, so it cannot hardcode fixtures (accepted: this
+// stops hardcoding, not runtime reads). A non-zero exit scores completion 0.
+async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson> {
   const { loaded, instruction } = ctx;
   const { agentWorkspaceDir, testOutPath } = opts;
 
@@ -912,22 +915,22 @@ async function runRespondJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestRes
     opts.gradeId,
   );
   try {
-    if (instruction.grading_workspace === "agent_workspace") {
-      // Benchmark opts into grading the agent's FULL post-run workspace (for
-      // multi-file solutions): copy everything the agent left onto the scaffolding,
-      // not just the declared outputs. The agent then controls the whole build tree,
-      // which weakens the anti-cheat boundary — hence opt-in per benchmark. The
-      // committed judge folder + fixtures are still mounted from /benchmark (not the
-      // agent's workspace), so fixtures still cannot be hardcoded.
+    if (instruction.output.includeWorkspace) {
+      // Grade the agent's FULL post-run workspace (for multi-file solutions): copy
+      // everything the agent left onto the scaffolding, not just output.files. The
+      // agent then controls the whole build tree, which weakens the anti-cheat
+      // boundary — hence opt-in per benchmark. The committed judge folder + fixtures
+      // are still mounted from /benchmark (not the agent's workspace), so fixtures
+      // still cannot be hardcoded.
       await cp(agentWorkspaceDir, grade.workDir, {
         recursive: true,
         force: true,
         filter: (src) => !shouldIgnore(src.split("/").pop() ?? ""),
       });
     } else {
-      // Default "expected_outputs": overlay ONLY the agent's declared outputs onto
-      // the clean scaffolding, so the agent influences grading solely through them.
-      for (const rel of instruction.expectedOutputs) {
+      // Overlay ONLY the agent's declared output files onto the clean scaffolding,
+      // so the agent influences grading solely through them.
+      for (const rel of instruction.output.files) {
         const src = join(agentWorkspaceDir, rel);
         try {
           await stat(src);
@@ -940,30 +943,21 @@ async function runRespondJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestRes
       }
     }
 
-    // Run respond then judge in ONE Room B container over the committed fixtures.
+    // One grading step: build/run the agent's output AND grade it, over the committed
+    // fixtures. `{{workspace}}` → /workspace, working dir /benchmark, and the stage
+    // provides $METABENCH_OUT (test-result) + $METABENCH_INPUTS (fixtures). sandbox
+    // (default true) adds --network=none.
     const fixturesPath = await resolveFixturesPath(loaded);
-    const respOut = join(CONTAINER_PATHS.outDir, "outputs.json");
-    const judgeOut = join(CONTAINER_PATHS.outDir, basename(testOutPath));
-    const command = [
-      "set -e",
-      `export METABENCH_OUT='${respOut}'`,
-      instruction.respond_command!,
-      `export METABENCH_RESPONSES='${respOut}'`,
-      `export METABENCH_OUT='${judgeOut}'`,
-      `cd '${CONTAINER_PATHS.benchmark}'`,
-      instruction.judge_command!,
-    ].join("\n");
-
     let res: ExecResult;
     try {
       res = await execStage(ctx, {
         label: "judge",
         image: ctx.image,
         hostWorkspaceDir: grade.workDir,
-        command,
+        command: instruction.judge.command,
         outPath: testOutPath,
         timeoutMs: stageTimeoutMs(instruction, "judge"),
-        isolation: { mountWorkspace: true, mountShared: true, networkNone: true },
+        isolation: { mountWorkspace: true, mountShared: true, networkNone: instruction.judge.sandbox },
         ...(fixturesPath ? { inputsFile: fixturesPath } : {}),
       });
     } catch (err) {

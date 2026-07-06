@@ -106,11 +106,36 @@ const DockerConfigSchema = z.object({
 // framework defaults in src/runner/stage.ts (STAGE_TIMEOUTS_MS).
 const StageTimeoutsSchema = z
   .object({
-    test: z.number().positive(),
-    respond: z.number().positive(),
     judge: z.number().positive(),
   })
   .partial();
+
+// What the agent produces, and how much of its workspace crosses into grading.
+const OutputSchema = z.object({
+  // Files the agent produces that are copied into the isolated judge workspace and
+  // graded. With includeWorkspace false (default) ONLY these files cross into
+  // grading (strongest anti-cheat); the agent's completion contract must declare
+  // exactly this set. With includeWorkspace true these are the required declared
+  // outputs and may be empty.
+  files: z.array(z.string().min(1)).default([]),
+  // Copy the agent's FULL post-run workspace into the judge workspace (multi-file
+  // solutions) instead of only `files`. The agent then controls the whole build
+  // tree, which weakens the anti-cheat boundary — opt-in.
+  includeWorkspace: z.boolean().default(false),
+});
+
+// The single grading step. It runs in the isolated judge container over the
+// assembled workspace and builds/runs the agent's (untrusted) output AND grades it.
+const JudgeSchema = z.object({
+  // The grading command. Runs with the assembled workspace at /workspace, the
+  // benchmark judge folder at /benchmark (RO, and the working dir), the suite
+  // _shared/ at /_shared, the fixtures at $METABENCH_INPUTS, and writes the
+  // test-result JSON to $METABENCH_OUT. `{{workspace}}` is substituted to /workspace.
+  command: z.string().min(1),
+  // Sandbox the judge container: default true adds --network=none (no egress).
+  // Set false only when grading legitimately needs network.
+  sandbox: z.boolean().default(true),
+});
 
 const InstructionSchema = z
   .object({
@@ -122,25 +147,8 @@ const InstructionSchema = z
     // template overlays on top). At least one is required — enforced by .refine().
     workspace_template: z.string().min(1).optional(),
     workspace_repo: WorkspaceRepoSchema.optional(),
-    expectedOutputs: z.array(z.string().min(1)).min(1),
-    // Room B (grading) workspace assembly:
-    //  - "expected_outputs" (default): clean benchmark scaffolding + ONLY the
-    //    declared expectedOutputs overlaid, so the agent influences grading solely
-    //    through those files (strongest anti-cheat).
-    //  - "agent_workspace": copy the agent's FULL post-run workspace (for multi-file
-    //    solutions). The agent controls the whole build tree, which weakens the
-    //    anti-cheat boundary — opt-in per benchmark.
-    grading_workspace: z.enum(["expected_outputs", "agent_workspace"]).default("expected_outputs"),
-    // Legacy manifests used `runCommand` for a combined stage. It remains in the
-    // schema only so validation errors can point directly at the migration site.
-    // Active benchmarks must use the isolated pair: `respond_command` runs the
-    // agent's code in a sandbox and emits raw outputs; `judge_command` compares
-    // those outputs to trusted fixtures.
-    runCommand: z.string().min(1).optional(),
-    respond_command: z.string().min(1).optional(),
-    judge_command: z.string().min(1).optional(),
-    // Legacy perf_command is accepted for old manifests but ignored.
-    perf_command: z.string().min(1).optional(),
+    output: OutputSchema,
+    judge: JudgeSchema,
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
     timeouts_seconds: StageTimeoutsSchema.optional(),
@@ -148,21 +156,9 @@ const InstructionSchema = z
   .refine((t) => !!t.workspace_template || !!t.workspace_repo, {
     message: "instruction must define workspace_template, workspace_repo, or both",
   })
-  .superRefine((t, ctx) => {
-    if (t.runCommand) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["runCommand"],
-        message: "runCommand is no longer supported; use respond_command and judge_command",
-      });
-    }
-    if (!t.respond_command || !t.judge_command) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["respond_command"],
-        message: "instruction must define both respond_command and judge_command",
-      });
-    }
+  .refine((t) => t.output.includeWorkspace || t.output.files.length > 0, {
+    message: "instruction.output must list at least one file, or set includeWorkspace: true",
+    path: ["output"],
   });
 
 const BudgetsSchema = z.object({

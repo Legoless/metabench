@@ -28,11 +28,16 @@
       "timeouts_seconds": {
         "test": 60
       },
-      "expectedOutputs": [
-        "paths.json"
-      ],
-      "respond_command": "cp {{workspace}}/paths.json \"$METABENCH_OUT\"",
-      "judge_command": "python3 judge/judge.py judge/expected-paths.json \"$METABENCH_RESPONSES\""
+      "output": {
+        "files": [
+          "paths.json"
+        ],
+        "includeWorkspace": false
+      },
+      "judge": {
+        "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; cp {{workspace}}/paths.json \"$METABENCH_OUT\" ) && ( set -e; python3 judge/judge.py judge/expected-paths.json \"$METABENCH_RESPONSES\" )",
+        "sandbox": true
+      }
     }
   ]
 }
