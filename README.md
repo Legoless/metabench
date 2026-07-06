@@ -29,9 +29,12 @@ metabench run --harness claude-code --benchmark coingen/cn1 \
   --model sonnet --repeat 3
 metabench run --all --harness codex \
   --repeat 1 --report-dir results/report
-metabench report results/
+metabench report results/ --out results/report
 metabench harness create codex-local --type codex --from-local ~/.codex
 metabench harness validate
+metabench harness install-skill
+metabench benchmark validate coingen/cn1 --deep --audit-out audit.json
+metabench benchmark install-skill
 ```
 
 Pass `--json` before the command to disable human formatting and print
@@ -41,11 +44,12 @@ small `{ ok, ... }` envelopes.
 
 ## Adapters
 
-- `echo` — trusted smoke adapter for framework tests; it can synthesize simple
-  diagnostic outputs from judge fixtures without paying for a real agent run.
 - `claude-code` — invokes Claude Code and captures token/cost/transcript data.
 - `codex` — invokes `codex exec` from an isolated `CODEX_HOME`.
 - `opencode` — invokes `opencode run` from an isolated config/data home.
+- `custom` — a hand-authored bundle (`harness.json` with `type: "custom"` + its
+  own `Dockerfile`) so an arbitrary agent CLI can be benchmarked. Author one with
+  `metabench harness install-skill` (installs the `create-custom-harness` skill).
 
 Built-in harness profiles live under `./harnesses/<name>/` and load by default.
 User-defined profiles live under `./.metabench/harnesses/<name>/` for
@@ -63,17 +67,21 @@ marketplaces, config, and instruction files.
 
 For every configured harness and benchmark:
 
-1. Build the benchmark Docker image.
-2. Create the harness container and install the harness/config into it.
-3. Run the harness in Docker so it writes generated output in the workspace.
-4. Run `respond_command` in an isolated benchmark container with only the
-   workspace and input-only fixtures.
-5. Run `judge_command` in a trusted benchmark container with fixtures and no
-   workspace.
+1. Build the benchmark Docker image (the answer-free agent-stage image).
+2. Compose the agent image: layer the harness CLI onto that benchmark image.
+3. Run the harness in the composed image, mounting only `/workspace`, so it
+   writes generated output blind (it never sees the judge folder or fixtures).
+4. Copy the agent's declared `output.files` (or the whole workspace when
+   `output.includeWorkspace` is set) into a fresh copy of the benchmark
+   scaffolding — the isolated judge workspace.
+5. In a fresh benchmark container (no CLI), run the single `judge.command`,
+   which builds/runs the agent's output AND grades it, reading fixtures from
+   `$METABENCH_INPUTS` and writing test JSON to `$METABENCH_OUT`.
 6. Write `completion`, optional deterministic `score`, and `cost`.
 
 After a matrix run, `metabench report` emits chart data for cost vs completion
-and cost vs score. Score charts contain only score-bearing benchmarks.
+and cost vs score, plus an interactive `report.html` viewer. Score charts
+contain only score-bearing benchmarks.
 
 ## Docker Execution
 
@@ -94,29 +102,35 @@ code.
 
 ## Stage Contracts
 
-Benchmarks must split agent-code execution from trusted judging:
+Correctness uses a single judge stage. The anti-cheat is that the agent never
+sees the judge folder — grading runs in a fresh container over a workspace
+assembled from the benchmark scaffolding plus only the agent's declared output:
 
 ```json
-"respond_command": "python3 judge/respond.py",
-"judge_command": "python3 judge/judge.py judge/fixtures.json \"$METABENCH_RESPONSES\""
+"output": { "files": ["solution.py"] },
+"judge": { "command": "python3 judge/judge.py judge/fixtures.json" }
 ```
 
-`respond_command` runs the generated code and writes raw outputs to
-`$METABENCH_OUT`. `judge_command` reads those raw outputs through
-`$METABENCH_RESPONSES`, compares against trusted fixtures, and writes test JSON to
-`$METABENCH_OUT`.
+`judge.command` runs with the assembled workspace at `/workspace`, the
+benchmark judge folder at `/benchmark` (read-only, and the working dir), the
+suite `_shared/` at `/_shared`, fixtures at `$METABENCH_INPUTS`, and writes test
+JSON to `$METABENCH_OUT`. It both builds/runs the agent's (untrusted) output and
+grades it — the agent never gets a container that also has fixtures.
 
-For trusted answer files outside `judge/fixtures.json`, declare `answer_masks`
-with benchmark-relative paths. Absolute paths and `..` segments are rejected, and
-answer-like judge files without an explicit mask fail validation. The respond
-stage overlays those paths with empty files or directories so agent code cannot
-read the answer key.
+`output.includeWorkspace` (default `false`) picks how the judge workspace is
+assembled: `false` overlays ONLY the declared `output.files` (strongest
+anti-cheat); `true` copies the agent's full post-run workspace instead, for
+multi-file solutions — the agent then controls the whole build tree, so it's
+opt-in per benchmark. Either way the judge folder and fixtures always come from
+`/benchmark`, never the agent.
+
+`judge.sandbox` defaults to `true`, adding `--network=none` to the judge
+container; set it `false` only when grading legitimately needs network.
 
 | Stage | Toolchain image | Mounts | Network | Output |
 |---|---|---|---|---|
-| `respond` | agent | `/workspace` rw, `/benchmark` ro with answers masked, `/inputs` ro, `/out` rw | none | raw benchmark outputs |
-| `judge` | trusted judge | `/benchmark` ro, `/out` rw, no workspace | none | test JSON |
-| `oracle` | reference | reference workspace rw, `/benchmark` ro, `/inputs` ro, `/out` rw | none | truth JSON |
+| agent | composed agent (benchmark image + harness CLI) | `/workspace` rw only | per `network` policy | agent's `output.files` |
+| judge | benchmark image, no CLI | assembled workspace rw, `/benchmark` ro, `/_shared` ro, `/out` rw | none by default (`judge.sandbox`) | test JSON |
 
 Test JSON:
 
@@ -138,10 +152,10 @@ from `passed / total * 100`. Current benchmarks emit `completion` as a float and
 `score` as an integer. `score` and `score_label` are optional and should be
 emitted only when the benchmark has a meaningful deterministic scalar.
 
-If `respond` exits non-zero or times out, the repeat is scored as `agent_error`
-with completion zero. If `judge` or `oracle` fails, the repeat is recorded as
-`infra_error`; other repeats continue, and infra repeats are excluded from
-summary stat blocks.
+If the agent stage exits non-zero or times out, the repeat is scored as
+`agent_error` with completion zero. If the judge stage fails (e.g. emits invalid
+JSON), the repeat is recorded as `infra_error`; other repeats continue, and
+infra repeats are excluded from summary stat blocks.
 
 ## Agent Network Control
 
@@ -194,9 +208,10 @@ The built-in repo tree still uses `benchmarks/<suite>/<task>/`, and home-level
 reusable benchmarks can live under `~/.metabench/benchmarks/<suite>/<task>/`.
 Each benchmark folder contains:
 
-- `benchmark.json` — manifest declaring instructions, expected outputs,
-  `respond_command`, and `judge_command`. Docker is required; add a `docker`
-  block only for non-default image, target, mount, or run-arg behavior.
+- `benchmark.json` — manifest declaring instructions, each with an `output`
+  (declared files and/or `includeWorkspace`) and a `judge.command`. Docker is
+  required; add a `docker` block only for non-default image, target, mount, or
+  run-arg behavior.
 - `prompt.md` or `prompt_source` — task prompt handed to the solver agent.
   `prompt_source` currently supports GitHub issues:
   `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",
@@ -207,10 +222,10 @@ Each benchmark folder contains:
 - `workspace/<instruction>/` or `workspace_repo` — starting workspace. `workspace_repo`
   clones a git URL or local repo, optionally checks out `ref`, and strips `.git`
   history by default before copying it into each repeat's workspace.
-- `judge/respond.*` — runs generated code against inputs and writes raw outputs.
-- `judge/judge.*` — grades raw outputs and writes test JSON.
-- `judge/` fixtures — any files needed by the trusted judge.
-- `Dockerfile` — per-benchmark image used for grading.
+- `judge/judge.*` — the single grading script; builds/runs the agent's output
+  AND grades it, writing test JSON.
+- `judge/` fixtures — any files needed by the judge, read via `$METABENCH_INPUTS`.
+- `Dockerfile` — per-benchmark image used for both the agent and grading stages.
 
 Run `metabench benchmark validate <suite>/<task>` to sanity-check.
 
