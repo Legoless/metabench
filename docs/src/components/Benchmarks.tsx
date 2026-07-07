@@ -1,11 +1,18 @@
-import { BENCH_CARDS } from "../benchmarks";
+import { useEffect } from "react";
+import { BENCH_CARDS, canonicalBenchmarkId } from "../benchmarks";
 import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
 import { BenchmarkModal } from "./BenchmarkModal";
 
 export function Benchmarks() {
   const route = usePopupRoute();
-  const openKey = route?.kind === "benchmark" ? route.key : null;
+  const openKey = route?.kind === "benchmark" ? canonicalBenchmarkId(route.key) : null;
   const openBenchmark = (key: string) => navigatePopup({ kind: "benchmark", key, report: false }, "push");
+
+  useEffect(() => {
+    if (route?.kind !== "benchmark") return;
+    const key = canonicalBenchmarkId(route.key);
+    if (key !== route.key) navigatePopup({ kind: "benchmark", key, report: route.report }, "replace");
+  }, [route]);
 
   return (
     <section id="benchmarks">
@@ -35,16 +42,16 @@ export function Benchmarks() {
         <div className="benchlist">
           {BENCH_CARDS.map((card) => (
             <div
-              key={card.key}
+              key={card.id}
               className={"bench reveal" + (card.featured ? " bench--feature" : "")}
               role="button"
               tabIndex={0}
               aria-haspopup="dialog"
-              onClick={() => openBenchmark(card.key)}
+              onClick={() => openBenchmark(card.id)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" || e.key === " ") {
                   e.preventDefault();
-                  openBenchmark(card.key);
+                  openBenchmark(card.id);
                 }
               }}
             >

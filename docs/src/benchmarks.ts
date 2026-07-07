@@ -53,7 +53,7 @@ export interface Tag {
   kind?: "lang";
 }
 export interface BenchCard {
-  key: string;
+  id: string;
   name: string;
   featured?: boolean;
   desc: string;
@@ -99,6 +99,39 @@ export interface OutputExample {
 
 const M = (x: unknown) => x as Manifest;
 const filesFor = (key: string): BenchFile[] => benchFiles[key] ?? [];
+const benchId = (manifest: unknown) => M(manifest).id;
+const benchPath = (manifest: unknown) => {
+  const m = M(manifest);
+  return `${m.suite}/${m.id}`;
+};
+
+const RANDOMX_ID = benchId(randomxManifest);
+const RANDOMX_PATH = benchPath(randomxManifest);
+const SHA256_NODE_ID = benchId(sha256Manifest);
+const SHA256_NODE_PATH = benchPath(sha256Manifest);
+const CN1_ID = benchId(cnManifest);
+const CN1_PATH = benchPath(cnManifest);
+const KINGDOMSLASHERS_ID = benchId(kingdomSlashersManifest);
+const KINGDOMSLASHERS_PATH = benchPath(kingdomSlashersManifest);
+const DEEPSWE_ANKO_ID = benchId(deepsweAnkoManifest);
+const DEEPSWE_ANKO_PATH = benchPath(deepsweAnkoManifest);
+const TERMINAL_BENCH_ASTROPY_ID = benchId(terminalBenchAstropyManifest);
+const TERMINAL_BENCH_ASTROPY_PATH = benchPath(terminalBenchAstropyManifest);
+
+const BENCHMARK_ROUTE_ALIASES: Record<string, string> = {
+  [RANDOMX_PATH]: RANDOMX_ID,
+  examples: SHA256_NODE_ID,
+  [SHA256_NODE_PATH]: SHA256_NODE_ID,
+  coingen: CN1_ID,
+  [CN1_PATH]: CN1_ID,
+  [KINGDOMSLASHERS_PATH]: KINGDOMSLASHERS_ID,
+  [DEEPSWE_ANKO_PATH]: DEEPSWE_ANKO_ID,
+  [TERMINAL_BENCH_ASTROPY_PATH]: TERMINAL_BENCH_ASTROPY_ID,
+};
+
+export function canonicalBenchmarkId(key: string): string {
+  return BENCHMARK_ROUTE_ALIASES[key] ?? key;
+}
 
 // ── derive facts straight from the manifest + Dockerfile ───────────────────
 function deriveDockerfile(df?: string) {
@@ -137,38 +170,38 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
 // ── the registry: cards (presentation) + details (live data) ───────────────
 export const BENCH_CARDS: BenchCard[] = [
   {
-    key: "mining/randomx",
+    id: RANDOMX_ID,
     name: "mining/randomx",
     featured: true,
     desc: "RandomX — Monero's CPU proof-of-work. The agent implements the full VM (256 MiB Argon2d cache, AES generators, eight 256-instruction programs, IEEE-754 float ops) and is checked byte-for-byte against canonical fixtures.",
     tags: [{ label: "swift", kind: "lang" }],
   },
   {
-    key: "examples",
+    id: SHA256_NODE_ID,
     name: "examples/sha256-node",
     desc: "A minimal iterated-SHA-256 Node benchmark — the copy-paste template for bringing a pinned language toolchain via Docker.",
     tags: [{ label: "node", kind: "lang" }],
   },
   {
-    key: "coingen",
+    id: CN1_ID,
     name: "coingen/cn0 · coingen/cn1",
     desc: "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1).",
     tags: [{ label: "swift", kind: "lang" }],
   },
   {
-    key: "kingdomslashers/pathways",
+    id: KINGDOMSLASHERS_ID,
     name: "kingdomslashers/pathways",
     desc: "Trace enemy path centerlines from five KingdomSlashers map backgrounds. The judge scores each generated polyline against human-approved routes by geometric closeness and path count.",
     tags: [{ label: "json", kind: "lang" }],
   },
   {
-    key: "deepswe/anko-default-function-arguments",
+    id: DEEPSWE_ANKO_ID,
     name: "deepswe/anko-default-function-arguments",
     desc: "A DeepSWE-derived Anko task: clone a pinned upstream Go repo, strip git history, then add default function-argument support without regenerating parser artifacts.",
     tags: [{ label: "go", kind: "lang" }],
   },
   {
-    key: "terminal-bench/swe-bench-astropy-separability",
+    id: TERMINAL_BENCH_ASTROPY_ID,
     name: "terminal-bench/swe-bench-astropy-separability",
     desc: "A Terminal-Bench-derived Astropy debugging task: clone the pinned Astropy repo, strip git history, and fix nested CompoundModel separability.",
     tags: [{ label: "python", kind: "lang" }],
@@ -176,17 +209,17 @@ export const BENCH_CARDS: BenchCard[] = [
 ];
 
 export const BENCH_DETAIL: Record<string, BenchDetail> = {
-  "mining/randomx": {
+  [RANDOMX_ID]: {
     slug: "mining / randomx · sample",
     title: M(randomxManifest).title,
     chips: [["lang", "swift"]],
     summary: M(randomxManifest).description ??
       "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against canonical fixtures. Floating-point divergence anywhere in the VM produces a wrong digest, so completion drops instead of receiving partial credit.",
-    run: "metabench run --harness claude-code --benchmark mining/randomx",
+    run: `metabench run --harness claude-code --benchmark ${RANDOMX_PATH}`,
     facts: factsFromManifest(randomxManifest, randomxDockerfile),
-    filesKey: "mining/randomx",
-    files: filesFor("mining/randomx"),
-    source: "benchmarks/mining/randomx/",
+    filesKey: RANDOMX_PATH,
+    files: filesFor(RANDOMX_PATH),
+    source: `benchmarks/${RANDOMX_PATH}/`,
     outputExample: {
       date: "2026-06-28",
       rows: [
@@ -196,17 +229,17 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       testResult: { passed: 8, failed: 0, total: 8, completion: 100, failures: [] },
     },
   },
-  examples: {
+  [SHA256_NODE_ID]: {
     slug: "examples / sha256-node",
     title: "Iterated SHA-256 — Node",
     chips: [["lang", "node"]],
     summary: M(sha256Manifest).description ??
       "A minimal iterated SHA-256 kernel for Node in a pinned Docker image. The agent's build.sh emits an executable solve, the same build.sh → solve contract the Swift and C++ benchmarks use.",
-    run: "metabench run --harness codex --benchmark examples/sha256-node",
+    run: `metabench run --harness codex --benchmark ${SHA256_NODE_PATH}`,
     facts: factsFromManifest(sha256Manifest, sha256NodeDockerfile),
-    filesKey: "examples/sha256-node",
-    files: filesFor("examples/sha256-node"),
-    source: "benchmarks/examples/sha256-node/",
+    filesKey: SHA256_NODE_PATH,
+    files: filesFor(SHA256_NODE_PATH),
+    source: `benchmarks/${SHA256_NODE_PATH}/`,
     outputExample: {
       date: "2026-06-11",
       rows: [
@@ -216,16 +249,16 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     },
   },
-  coingen: {
+  [CN1_ID]: {
     slug: "coingen / cn0 · cn1",
     title: "CryptoNight v0 / v1 — Swift",
     chips: [["lang", "swift"]],
     summary: M(cnManifest).description ??
       "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1). The files below are the cn/1 variant.",
-    run: "metabench run --harness codex --benchmark coingen/cn1",
+    run: `metabench run --harness codex --benchmark ${CN1_PATH}`,
     facts: factsFromManifest(cnManifest, cnDockerfile),
-    filesKey: "coingen/cn1",
-    files: filesFor("coingen/cn1"),
+    filesKey: CN1_PATH,
+    files: filesFor(CN1_PATH),
     source: "benchmarks/coingen/{cn0,cn1}/",
     outputExample: {
       date: "2026-06-19",
@@ -236,17 +269,17 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       testResult: { passed: 6, failed: 0, total: 6, completion: 100, failures: [] },
     },
   },
-  "kingdomslashers/pathways": {
+  [KINGDOMSLASHERS_ID]: {
     slug: "kingdomslashers / pathways",
     title: M(kingdomSlashersManifest).title,
     chips: [["lang", "json"]],
     summary: M(kingdomSlashersManifest).description ??
       "A visual path-tracing benchmark built from KingdomSlashers levels. The agent sees five 1536x1024 background images plus level metadata, writes paths.json with route polylines, and the judge compares those paths to human-approved fixtures using sampled geometric distance and path-count similarity.",
-    run: "metabench run --harness codex --benchmark kingdomslashers/pathways",
+    run: `metabench run --harness codex --benchmark ${KINGDOMSLASHERS_PATH}`,
     facts: factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
-    filesKey: "kingdomslashers/pathways",
-    files: filesFor("kingdomslashers/pathways"),
-    source: "benchmarks/kingdomslashers/pathways/",
+    filesKey: KINGDOMSLASHERS_PATH,
+    files: filesFor(KINGDOMSLASHERS_PATH),
+    source: `benchmarks/${KINGDOMSLASHERS_PATH}/`,
     outputExample: {
       date: "2026-06-23",
       rows: [
@@ -256,17 +289,17 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       testResult: { passed: 3, failed: 2, total: 5, completion: 70.6, score: 71, scoreLabel: "path geometry", failures: ["map 3: path count mismatch (2 vs 3)", "map 5: polyline distance 41.2% off"] },
     },
   },
-  "deepswe/anko-default-function-arguments": {
+  [DEEPSWE_ANKO_ID]: {
     slug: "deepswe / anko-default-function-arguments",
     title: M(deepsweAnkoManifest).title,
     chips: [["lang", "go"]],
     summary: M(deepsweAnkoManifest).description ??
       "A compact DeepSWE adaptation that starts from a pinned `mattn/anko` Git checkout. Metabench materializes the repo once, removes `.git`, then asks the agent to add default function argument support while the judge checks the solved files and history-stripping contract.",
-    run: "metabench run --harness codex --benchmark deepswe/anko-default-function-arguments",
+    run: `metabench run --harness codex --benchmark ${DEEPSWE_ANKO_PATH}`,
     facts: factsFromManifest(deepsweAnkoManifest, deepsweAnkoDockerfile),
-    filesKey: "deepswe/anko-default-function-arguments",
-    files: filesFor("deepswe/anko-default-function-arguments"),
-    source: "benchmarks/deepswe/anko-default-function-arguments/",
+    filesKey: DEEPSWE_ANKO_PATH,
+    files: filesFor(DEEPSWE_ANKO_PATH),
+    source: `benchmarks/${DEEPSWE_ANKO_PATH}/`,
     outputExample: {
       date: "2026-06-25",
       rows: [
@@ -276,17 +309,17 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     },
   },
-  "terminal-bench/swe-bench-astropy-separability": {
+  [TERMINAL_BENCH_ASTROPY_ID]: {
     slug: "terminal-bench / swe-bench-astropy-separability",
     title: M(terminalBenchAstropyManifest).title,
     chips: [["lang", "python"]],
     summary: M(terminalBenchAstropyManifest).description ??
       "A Terminal-Bench adaptation of the Astropy nested CompoundModel separability bug. The workspace comes from a pinned `astropy/astropy` checkout with history stripped; the judge verifies the specific matrix-preservation fix and the absence of `.git`.",
-    run: "metabench run --harness codex --benchmark terminal-bench/swe-bench-astropy-separability",
+    run: `metabench run --harness codex --benchmark ${TERMINAL_BENCH_ASTROPY_PATH}`,
     facts: factsFromManifest(terminalBenchAstropyManifest, terminalBenchAstropyDockerfile),
-    filesKey: "terminal-bench/swe-bench-astropy-separability",
-    files: filesFor("terminal-bench/swe-bench-astropy-separability"),
-    source: "benchmarks/terminal-bench/swe-bench-astropy-separability/",
+    filesKey: TERMINAL_BENCH_ASTROPY_PATH,
+    files: filesFor(TERMINAL_BENCH_ASTROPY_PATH),
+    source: `benchmarks/${TERMINAL_BENCH_ASTROPY_PATH}/`,
     outputExample: {
       date: "2026-06-26",
       rows: [
