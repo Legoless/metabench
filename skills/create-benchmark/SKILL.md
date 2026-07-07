@@ -42,13 +42,13 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   specify the exact CLI/contract the agent's `solve` implements. Do **not** copy
   runtime completion-contract boilerplate into authored prompts; Metabench appends
   it at run time.
-- `Dockerfile` — any base image; installs the toolchain + `python3` (runs the
-  shared drivers). `RUN mkdir -p /workspace /benchmark /_shared /out`.
+- `Dockerfile` — any base image; installs the toolchain needed by `judge/run.sh`.
+  `RUN mkdir -p /workspace /benchmark /_shared /out`.
 - `workspace/<instruction>/build.sh` — the agent's **starting** workspace (a STUB that
   the agent replaces). It must produce an executable `./solve`.
 - `reference/<instruction>/solution/build.sh` — a correct, **self-contained** reference
   (perf baseline + the `echo` adapter's known-good copy).
-- `tests/judge.sh` — the single judge script: builds/runs the agent output and grades it.
+- `judge/run.sh` — mandatory single judge script: builds/runs the agent output and grades it.
 - `perf/run-perf.sh` + `perf/run-reference-perf.sh` (+ a frozen `perf.py` driver).
 - `<suite>/_shared/parity-fixtures.json` — curated input→`expected_hex` vectors,
   grouped by key. Shared across the suite's tasks.
@@ -68,7 +68,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
       "includeWorkspace": false                    // true → grade the whole agent workspace
     },
     "judge": {
-      "command": "tests/judge.sh",                 // builds/runs the agent output AND grades it
+      "command": "judge/run.sh {{workspace}}",     // builds/runs the agent output AND grades it
       "sandbox": true                              // default true → --network=none
     }
   }]
@@ -85,6 +85,8 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 
 The `judge.command` writes the test JSON to `$METABENCH_OUT`:
 - **Test JSON:** `{passed, failed, total, failures:[{name,expected,actual}], duration_seconds, completion?, score?, score_label?}`
+- Every benchmark must include an executable `judge/run.sh`; `metabench validate`
+  fails without it.
 
 Env handed to the judge (see the copied scripts): `METABENCH_OUT` (write the test JSON
 here), `METABENCH_WORKSPACE` / `{{workspace}}` (the assembled grading workspace at
@@ -139,6 +141,7 @@ filesystem isolation independent of egress. Both require docker. See AGENTS.md
 
 ```
 npm run build
+test -x benchmarks/<suite>/<task>/judge/run.sh
 ./bin/metabench validate <suite>/<task>          # schema + structure checks
 ./bin/metabench run --harness echo --benchmark <suite>/<task> --repeat 1
 ```

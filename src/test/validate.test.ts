@@ -32,6 +32,7 @@ async function writeBenchmark(
     testPrompt?: string;
     guidance?: string;
     omitDockerfile?: boolean;
+    omitJudgeRun?: boolean;
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-validate-"));
@@ -48,10 +49,12 @@ async function writeBenchmarkAt(
     testPrompt?: string;
     guidance?: string;
     omitDockerfile?: boolean;
+    omitJudgeRun?: boolean;
   } = {},
 ): Promise<string> {
   await mkdir(join(dir, "workspace"), { recursive: true });
   await mkdir(join(dir, "scripts"), { recursive: true });
+  await mkdir(join(dir, "judge"), { recursive: true });
 
   const scripts = [
     "respond.sh",
@@ -60,6 +63,11 @@ async function writeBenchmarkAt(
   ];
   for (const script of scripts) {
     const path = join(dir, "scripts", script);
+    await writeFile(path, "#!/bin/sh\nexit 0\n", "utf8");
+    await chmod(path, 0o755);
+  }
+  if (!extras.omitJudgeRun) {
+    const path = join(dir, "judge", "run.sh");
     await writeFile(path, "#!/bin/sh\nexit 0\n", "utf8");
     await chmod(path, 0o755);
   }
@@ -72,7 +80,7 @@ async function writeBenchmarkAt(
     language: "javascript",
     workspace_template: "workspace",
     output: { files: ["solve.js"] },
-    judge: { command: "scripts/respond.sh {{workspace}} && scripts/judge.sh" },
+    judge: { command: "judge/run.sh {{workspace}}" },
     ...instructionOverrides,
   };
 
@@ -183,7 +191,7 @@ test("validation accepts authored prompts without completion-contract boilerplat
 
 test("validation resolves referenced scripts from the workspace template", async () => {
   const manifestPath = await writeBenchmark({
-    judge: { command: "cd {{workspace}} && bash build.sh" },
+    judge: { command: "cd {{workspace}} && bash build.sh && judge/run.sh {{workspace}}" },
   });
   const buildPath = join(dirname(manifestPath), "workspace", "build.sh");
   await writeFile(buildPath, "#!/bin/sh\nexit 0\n", "utf8");
@@ -204,6 +212,26 @@ test("validation checks the default Dockerfile even without an explicit docker b
 
   assert.equal(result.ok, false);
   assert.ok(result.issues.some((issue) => issue.message.includes("docker.dockerfile not found: Dockerfile")));
+});
+
+test("validation requires judge/run.sh in every benchmark", async () => {
+  const manifestPath = await writeBenchmark({}, { omitJudgeRun: true });
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(result.issues.some((issue) => issue.message === "judge/run.sh is required"));
+});
+
+test("validation requires judge.command to invoke judge/run.sh", async () => {
+  const manifestPath = await writeBenchmark({
+    judge: { command: "scripts/respond.sh {{workspace}} && scripts/judge.sh" },
+  });
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some((issue) => issue.message === "instruction js: judge.command must invoke judge/run.sh"),
+  );
 });
 
 test("deep validation records split correctness evidence", async () => {

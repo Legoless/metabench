@@ -45,7 +45,7 @@ test("mining/randomx judge is Swift, not Python", async () => {
   const runScript = await readFile(join(benchmarkDir, "judge", "run.sh"), "utf8");
   const dockerfile = await readFile(join(benchmarkDir, "Dockerfile"), "utf8");
 
-  assert.match(command, /\bswift\s+judge\/judge\.swift\b/);
+  assert.match(command, /\bjudge\/run\.sh\b/);
   assert.doesNotMatch(command, /\bpython3?\b|judge\.py/);
   assert.match(runScript, /\bswift\s+"\$\{SCRIPT_DIR\}\/judge\.swift"/);
   assert.doesNotMatch(runScript, /\bpython3?\b|judge\.py/);

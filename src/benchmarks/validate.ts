@@ -83,6 +83,13 @@ export async function validateBenchmark(
   }
 
   const scriptChecksByInstruction = new Map<Instruction, ScriptCheck[]>();
+  const judgeRunRel = "judge/run.sh";
+  const judgeRunPath = join(loaded.dir, judgeRunRel);
+  if (!(await isFile(judgeRunPath))) {
+    issues.push({ level: "error", message: `${judgeRunRel} is required` });
+  } else if (!(await isExecutable(judgeRunPath))) {
+    issues.push({ level: "warning", message: `${judgeRunRel} is not executable` });
+  }
 
   if (loaded.manifest.test_prompt_file) {
     const testPromptPath = join(loaded.dir, loaded.manifest.test_prompt_file);
@@ -93,6 +100,10 @@ export async function validateBenchmark(
 
   for (const instruction of loaded.manifest.instructions) {
     if (instruction.enabled === false) continue;
+
+    if (!instruction.judge.command.includes(judgeRunRel)) {
+      issues.push({ level: "error", message: `instruction ${instruction.id}: judge.command must invoke ${judgeRunRel}` });
+    }
 
     if (instruction.workspace_template) {
       const workspace = join(loaded.dir, instruction.workspace_template);

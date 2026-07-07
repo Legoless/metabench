@@ -16,7 +16,7 @@
         "includeWorkspace": false
       },
       "judge": {
-        "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; cd {{workspace}} && swift build -c release --product MetabenchHarness >&2 && .build/release/MetabenchHarness \"$METABENCH_INPUTS\" \"$METABENCH_OUT\" randomx ) && ( set -e; swift judge/judge.swift judge/fixtures.json \"$METABENCH_RESPONSES\" )",
+        "command": "judge/run.sh {{workspace}}",
         "sandbox": true
       }
     }
