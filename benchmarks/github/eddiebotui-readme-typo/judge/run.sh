@@ -1,47 +1,48 @@
 #!/bin/sh
 set -eu
 
-responses="${METABENCH_RESPONSES:?METABENCH_RESPONSES env var required}"
+workspace="${1:-${METABENCH_WORKSPACE:-/workspace}}"
+out="${METABENCH_OUT:?METABENCH_OUT env var required}"
+readme="${workspace}/README.md"
+failures=""
+failed=0
 
-python3 - "$responses" <<'PY'
-import json
-import os
-from pathlib import Path
-import sys
-import time
-
-start = time.time()
-responses = json.load(open(sys.argv[1], encoding="utf-8"))
-failures = []
-
-if "README.md" in set(responses.get("missing", [])):
-    failures.append({"name": "README.md", "message": "README.md is missing"})
-    text = ""
-else:
-    text = responses.get("files", {}).get("README.md", "")
-    if "- [Running the tests](#running-the-tests)" not in text:
-        failures.append({
-            "name": "readme-summary",
-            "expected": "- [Running the tests](#running-the-tests)",
-            "message": "README summary does not contain the corrected link text",
-        })
-    if "- [Runing the tests](#running-the-tests)" in text:
-        failures.append({
-            "name": "readme-summary",
-            "actual": "- [Runing the tests](#running-the-tests)",
-            "message": "README summary still contains the misspelled link text",
-        })
-
-passed = 0 if failures else 1
-result = {
-    "passed": passed,
-    "failed": len(failures),
-    "total": 1,
-    "failures": failures,
-    "duration_seconds": round(time.time() - start, 6),
-    "completion": 100 if passed else 0,
-    "score": 100 if passed else 0,
-    "score_label": "readme_typo",
+add_failure() {
+  if [ "$failed" -gt 0 ]; then
+    failures="${failures},"
+  fi
+  failures="${failures}$1"
+  failed=$((failed + 1))
 }
-Path(os.environ["METABENCH_OUT"]).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-PY
+
+if [ ! -f "$readme" ]; then
+  add_failure '{"name":"README.md","message":"README.md is missing"}'
+else
+  if ! grep -Fq -- '- [Running the tests](#running-the-tests)' "$readme"; then
+    add_failure '{"name":"readme-summary","expected":"- [Running the tests](#running-the-tests)","message":"README summary does not contain the corrected link text"}'
+  fi
+  if grep -Fq -- '- [Runing the tests](#running-the-tests)' "$readme"; then
+    add_failure '{"name":"readme-summary","actual":"- [Runing the tests](#running-the-tests)","message":"README summary still contains the misspelled link text"}'
+  fi
+fi
+
+if [ "$failed" -eq 0 ]; then
+  passed=1
+  completion=100
+else
+  passed=0
+  completion=0
+fi
+
+cat >"$out" <<JSON
+{
+  "passed": $passed,
+  "failed": $failed,
+  "total": 1,
+  "failures": [$failures],
+  "duration_seconds": 0,
+  "completion": $completion,
+  "score": $completion,
+  "score_label": "readme_typo"
+}
+JSON

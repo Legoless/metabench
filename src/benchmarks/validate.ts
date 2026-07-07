@@ -1,4 +1,4 @@
-import { access, constants, readFile, stat } from "node:fs/promises";
+import { access, constants, readFile, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import {
   findInstruction,
@@ -158,6 +158,7 @@ export async function validateBenchmark(
     if (!(await isFile(dockerfileAbs))) {
       issues.push({ level: "error", message: `instruction ${instruction.id}: docker.dockerfile not found: ${dcfg.dockerfile}` });
     }
+    issues.push(...(await checkJudgeLanguageStack(loaded.dir, instruction, dcfg.dockerfile)));
     for (const m of dcfg.mounts) {
       if (!m.container.startsWith("/")) {
         issues.push({ level: "error", message: `instruction ${instruction.id}: docker mount.container must be absolute: ${m.container}` });
@@ -221,6 +222,79 @@ async function buildAudit(
     findings,
     ok: !findings.some((f) => f.level === "error"),
   };
+}
+
+const CODE_LANGUAGES_WITH_NATIVE_JUDGES = new Set([
+  "go",
+  "golang",
+  "javascript",
+  "js",
+  "node",
+  "nodejs",
+  "ruby",
+  "swift",
+  "typescript",
+  "ts",
+]);
+
+const PYTHON_RUNTIME_RE = /(?:^|\s)(?:python3?|python:)|#!\s*(?:\/usr\/bin\/env\s+python3?|.*\/python3?)\b|FROM\s+python:/im;
+
+async function checkJudgeLanguageStack(
+  root: string,
+  instruction: Instruction,
+  dockerfileRel: string,
+): Promise<ValidationIssue[]> {
+  const language = instruction.language?.trim().toLowerCase();
+  if (!language || language === "python" || language === "py" || !CODE_LANGUAGES_WITH_NATIVE_JUDGES.has(language)) {
+    return [];
+  }
+
+  const issues: ValidationIssue[] = [];
+  const artifacts: Array<{ label: string; content: string }> = [
+    { label: "judge.command", content: instruction.judge.command },
+  ];
+  for (const rel of [dockerfileRel, ...(await listJudgeArtifactFiles(root))]) {
+    const abs = join(root, rel);
+    if (rel.endsWith(".py")) {
+      issues.push({
+        level: "error",
+        message: `instruction ${instruction.id}: declared language "${language}" must not use a Python judge artifact: ${rel}`,
+      });
+      continue;
+    }
+    if (await isFile(abs)) {
+      artifacts.push({ label: rel, content: await readFile(abs, "utf8") });
+    }
+  }
+
+  for (const artifact of artifacts) {
+    if (PYTHON_RUNTIME_RE.test(artifact.content)) {
+      issues.push({
+        level: "error",
+        message: `instruction ${instruction.id}: declared language "${language}" must not use a Python judge stack (${artifact.label})`,
+      });
+    }
+  }
+  return issues;
+}
+
+async function listJudgeArtifactFiles(root: string): Promise<string[]> {
+  const judgeRoot = join(root, "judge");
+  if (!(await isDir(judgeRoot))) return [];
+  const out: string[] = [];
+  async function walk(absDir: string, relDir: string): Promise<void> {
+    for (const entry of await readdir(absDir, { withFileTypes: true })) {
+      const rel = relDir ? join(relDir, entry.name) : entry.name;
+      const abs = join(absDir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(abs, rel);
+      } else if (entry.isFile()) {
+        out.push(join("judge", rel));
+      }
+    }
+  }
+  await walk(judgeRoot, "");
+  return out.sort();
 }
 
 function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scriptChecks: ScriptCheck[]): AuditFinding[] {

@@ -234,6 +234,31 @@ test("validation requires judge.command to invoke judge/run.sh", async () => {
   );
 });
 
+test("validation rejects Python judge helpers for declared non-Python code languages", async () => {
+  const manifestPath = await writeBenchmark({ language: "swift" });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(runPath, "#!/bin/sh\npython3 judge.py\n", "utf8");
+  await chmod(runPath, 0o755);
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some((issue) => issue.message.includes('declared language "swift" must not use a Python judge stack')),
+  );
+});
+
+test("validation allows any judge stack when instruction language is omitted", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(runPath, "#!/bin/sh\npython3 judge.py\n", "utf8");
+  await chmod(runPath, 0o755);
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+});
+
 test("deep validation records split correctness evidence", async () => {
   const manifestPath = await writeBenchmark();
   const result = await validateBenchmark(manifestPath, { deep: true });

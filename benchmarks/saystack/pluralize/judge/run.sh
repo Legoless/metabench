@@ -19,4 +19,4 @@ cd "${BUILD}"
 swift build -c release --product MetabenchHarness >&2
 .build/release/MetabenchHarness respond "${SCRIPT_DIR}/fixtures.json" "${RESPONSES}" pluralize
 
-METABENCH_OUT="${OUT}" python3 "${SCRIPT_DIR}/judge.py" "${SCRIPT_DIR}/fixtures.json" "${RESPONSES}"
+METABENCH_OUT="${OUT}" swift "${SCRIPT_DIR}/judge.swift" "${SCRIPT_DIR}/fixtures.json" "${RESPONSES}"

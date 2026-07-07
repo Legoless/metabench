@@ -140,7 +140,7 @@ const JudgeSchema = z.object({
 const InstructionSchema = z
   .object({
     id: z.string().min(1),
-    language: z.string().min(1),
+    language: z.string().min(1).optional(),
     enabled: z.boolean().default(true),
     // The agent's starting workspace. Define a static template dir, a git repo
     // (workspace_repo) to clone with history erased, or both (repo is the base,

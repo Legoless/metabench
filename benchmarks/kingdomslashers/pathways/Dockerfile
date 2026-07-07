@@ -1,3 +1,3 @@
-FROM python:3.12-slim
+FROM node:22-slim
 
 WORKDIR /benchmark

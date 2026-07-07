@@ -1,1 +1,4 @@
-FROM python:3.12-slim
+FROM golang:1.23-bookworm
+
+RUN mkdir -p /workspace /benchmark /out
+WORKDIR /benchmark

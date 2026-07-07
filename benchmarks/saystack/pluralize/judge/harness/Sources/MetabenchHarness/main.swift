@@ -53,7 +53,7 @@ private func die(_ msg: String) -> Never {
     exit(2)
 }
 
-// MARK: - JSON shapes (match the groups/hex parity-fixtures schema + judge.py)
+// MARK: - JSON shapes (match the groups/hex parity-fixtures schema)
 
 struct Vector: Decodable {
     let name: String

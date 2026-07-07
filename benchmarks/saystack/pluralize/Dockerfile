@@ -4,7 +4,7 @@
 FROM swift:6.1-jammy
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates python3 \
+ && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 RUN mkdir -p /workspace /benchmark /out /pkgcache

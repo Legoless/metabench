@@ -87,6 +87,10 @@ The `judge.command` writes the test JSON to `$METABENCH_OUT`:
 - **Test JSON:** `{passed, failed, total, failures:[{name,expected,actual}], duration_seconds, completion?, score?, score_label?}`
 - Every benchmark must include an executable `judge/run.sh`; `metabench validate`
   fails without it.
+- If an instruction sets `language` to a concrete code stack (Swift, Go, Ruby,
+  Node/JavaScript, etc.), keep judge helper code in that stack. `metabench validate`
+  rejects obvious Python judge helpers for those non-Python code stacks. Omit
+  `language` for stack-neutral tasks where any judge implementation is acceptable.
 
 Env handed to the judge (see the copied scripts): `METABENCH_OUT` (write the test JSON
 here), `METABENCH_WORKSPACE` / `{{workspace}}` (the assembled grading workspace at

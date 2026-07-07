@@ -18,6 +18,6 @@ fi
 
 METABENCH_INPUTS="${SCRIPT_DIR}/fixtures.json" \
 METABENCH_OUT="${RESPONSES}" \
-python3 "${SCRIPT_DIR}/respond.py" "$(pwd)/solve"
+node "${SCRIPT_DIR}/respond.cjs" "$(pwd)/solve"
 
-METABENCH_OUT="${OUT}" python3 "${SCRIPT_DIR}/judge.py" "${SCRIPT_DIR}/fixtures.json" "${RESPONSES}"
+METABENCH_OUT="${OUT}" node "${SCRIPT_DIR}/judge.cjs" "${SCRIPT_DIR}/fixtures.json" "${RESPONSES}"
