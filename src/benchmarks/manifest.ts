@@ -27,7 +27,7 @@ export function normalizeBenchmarkRelativePath(path: string): string {
 }
 
 // OPTIONAL: source the agent's workspace from a git repo instead of (or layered
-// under) a static workspace_template. The runner clones it on the host BEFORE the
+// under) a static workspace template. The runner clones it on the host BEFORE the
 // agent runs, materializes `ref`, and erases history per `history` so the agent
 // gets full code access but cannot mine prior commits for the answer. The repo is
 // the BASE layer; workspace_template (when also set) is copied ON TOP (overlay
@@ -137,30 +137,6 @@ const JudgeSchema = z.object({
   sandbox: z.boolean().default(true),
 });
 
-const InstructionSchema = z
-  .object({
-    id: z.string().min(1),
-    language: z.string().min(1).optional(),
-    enabled: z.boolean().default(true),
-    // The agent's starting workspace. Define a static template dir, a git repo
-    // (workspace_repo) to clone with history erased, or both (repo is the base,
-    // template overlays on top). At least one is required — enforced by .refine().
-    workspace_template: z.string().min(1).optional(),
-    workspace_repo: WorkspaceRepoSchema.optional(),
-    output: OutputSchema,
-    judge: JudgeSchema,
-    docker: DockerConfigSchema.optional(),
-    network: NetworkPolicySchema.optional(),
-    timeouts_seconds: StageTimeoutsSchema.optional(),
-  })
-  .refine((t) => !!t.workspace_template || !!t.workspace_repo, {
-    message: "instruction must define workspace_template, workspace_repo, or both",
-  })
-  .refine((t) => t.output.includeWorkspace || t.output.files.length > 0, {
-    message: "instruction.output must list at least one file, or set includeWorkspace: true",
-    path: ["output"],
-  });
-
 const BudgetsSchema = z.object({
   wall_clock_seconds: z.number().positive().optional(),
   tokens_in: z.number().int().positive().optional(),
@@ -172,28 +148,59 @@ export const BenchmarkManifestSchema = z
   .object({
     schema: z.literal("metabench/benchmark/v1"),
     suite: z.string().min(1),
-    task: z.string().min(1),
+    id: z.string().min(1),
     title: z.string().min(1),
-    prompt_file: z.string().min(1).optional(),
+    description: z.string().min(1).optional(),
+    prompt: z.string().min(1).optional(),
     prompt_source: PromptSourceSchema.optional(),
     test_prompt_file: z.string().min(1).optional(),
     budgets: BudgetsSchema.default({}),
-    instructions: z.array(InstructionSchema).min(1),
+    language: z.string().min(1).optional(),
+    // The agent's starting workspace. Define a static template dir, a git repo
+    // (workspace_repo) to clone with history erased, or both (repo is the base,
+    // template overlays on top). Static benchmarks default to "workspace".
+    workspace_template: z.string().min(1).optional(),
+    workspace_repo: WorkspaceRepoSchema.optional(),
+    output: OutputSchema,
+    judge: JudgeSchema,
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
+    timeouts_seconds: StageTimeoutsSchema.optional(),
   })
-  .refine((m) => !!m.prompt_file !== !!m.prompt_source, {
-    message: "manifest must define exactly one of prompt_file or prompt_source",
+  .refine((m) => !(m.prompt && m.prompt_source), {
+    message: "manifest must not define both prompt and prompt_source",
+  })
+  .transform((m) => ({
+    ...m,
+    prompt: m.prompt_source ? undefined : (m.prompt ?? "prompt.md"),
+    workspace_template: m.workspace_template ?? (m.workspace_repo ? undefined : "workspace"),
+  }))
+  .refine((m) => !!m.workspace_template || !!m.workspace_repo, {
+    message: "manifest must define workspace_template, workspace_repo, or use the default workspace",
+  })
+  .refine((m) => m.output.includeWorkspace || m.output.files.length > 0, {
+    message: "output must list at least one file, or set includeWorkspace: true",
+    path: ["output"],
   });
 
 export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
-export type Instruction = z.infer<typeof InstructionSchema>;
 export type WorkspaceRepo = z.infer<typeof WorkspaceRepoSchema>;
 export type PromptSource = z.infer<typeof PromptSourceSchema>;
 export type DockerConfig = z.infer<typeof DockerConfigSchema>;
 export type DockerMount = z.infer<typeof DockerMountSchema>;
 export type NetworkPolicy = z.infer<typeof NetworkPolicySchema>;
 export type NetworkMode = NetworkPolicy["mode"];
+
+export interface Instruction {
+  id: string;
+  language?: string;
+  enabled: true;
+  workspace_template?: string;
+  workspace_repo?: WorkspaceRepo;
+  output: BenchmarkManifest["output"];
+  judge: BenchmarkManifest["judge"];
+  timeouts_seconds?: BenchmarkManifest["timeouts_seconds"];
+}
 
 export const DEFAULT_DOCKER_CONFIG: DockerConfig = {
   enabled: true,
@@ -249,12 +256,12 @@ export async function loadManifest(
   const dir = dirname(absPath);
   const promptArtifact = await loadPrompt({
     dir,
-    ...(manifest.prompt_file ? { promptFile: manifest.prompt_file } : {}),
+    ...(manifest.prompt ? { promptFile: manifest.prompt } : {}),
     ...(manifest.prompt_source ? { promptSource: manifest.prompt_source } : {}),
     ...(options.fetchIssue ? { fetchIssue: options.fetchIssue } : {}),
     ...(options.env ? { env: options.env } : {}),
   });
-  const promptPath = manifest.prompt_file ? join(dir, manifest.prompt_file) : undefined;
+  const promptPath = manifest.prompt ? join(dir, manifest.prompt) : undefined;
   return {
     manifest,
     dir,
@@ -266,35 +273,36 @@ export async function loadManifest(
 }
 
 export function findInstruction(manifest: BenchmarkManifest, instructionId?: string): Instruction {
-  const enabled = manifest.instructions.filter((instruction) => instruction.enabled);
-  if (enabled.length === 0) {
-    throw new Error(`No enabled instructions in benchmark ${manifest.suite}/${manifest.task}`);
-  }
-  if (!instructionId) return enabled[0]!;
-  const instruction = enabled.find((i) => i.id === instructionId);
-  if (!instruction) {
-    const ids = enabled.map((i) => i.id).join(", ");
-    throw new Error(`Instruction "${instructionId}" not found. Available: ${ids}`);
+  const instruction: Instruction = {
+    id: manifest.language ?? manifest.id,
+    language: manifest.language,
+    enabled: true,
+    workspace_template: manifest.workspace_template,
+    workspace_repo: manifest.workspace_repo,
+    output: manifest.output,
+    judge: manifest.judge,
+    timeouts_seconds: manifest.timeouts_seconds,
+  };
+  if (instructionId && instructionId !== instruction.id && instructionId !== manifest.id) {
+    throw new Error(`Instruction "${instructionId}" not found. Available: ${instruction.id}`);
   }
   return instruction;
 }
 
 export function resolveDockerConfig(
   manifest: BenchmarkManifest,
-  instruction: Instruction,
+  _instruction: Instruction,
 ): DockerConfig {
-  const cfg = instruction.docker ?? manifest.docker;
-  return cfg ?? { ...DEFAULT_DOCKER_CONFIG, run_args: [], mounts: [] };
+  return manifest.docker ?? { ...DEFAULT_DOCKER_CONFIG, run_args: [], mounts: [] };
 }
 
-// Resolve the agent-phase network policy: instruction wins over manifest
-// (mirrors resolveDockerConfig). "open" means unrestricted egress, not host
+// Resolve the agent-phase network policy. "open" means unrestricted egress, not host
 // execution; non-trusted harnesses are still containerized by the orchestrator.
 export function resolveNetworkPolicy(
   manifest: BenchmarkManifest,
-  instruction: Instruction,
+  _instruction: Instruction,
 ): ResolvedNetworkPolicy {
-  const p = instruction.network ?? manifest.network;
+  const p = manifest.network;
   return {
     mode: p?.mode ?? "open",
     allow: p?.allow ?? [],

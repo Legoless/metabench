@@ -1,24 +1,16 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "mining",
-  "task": "randomx",
+  "id": "randomx",
   "title": "Implement RandomX hashing in Swift",
-  "prompt_file": "prompt.md",
-  "instructions": [
-    {
-      "id": "swift",
-      "language": "swift",
-      "workspace_template": "workspace/swift",
-      "output": {
-        "files": [
-          "Sources/Solution/RandomX.swift"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "judge/run.sh {{workspace}}",
-        "sandbox": true
-      }
-    }
-  ]
+  "description": "Implements RandomX hashing in pure Swift and checks canonical proof-of-work fixtures byte-for-byte.",
+  "language": "swift",
+  "output": {
+    "files": [
+      "Sources/Solution/RandomX.swift"
+    ]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"
+  }
 }

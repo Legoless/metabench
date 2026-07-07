@@ -1,24 +1,16 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "saystack",
-  "task": "pluralize",
+  "id": "pluralize",
   "title": "Improve Saystack's Pluralize behavior-preserving implementation",
-  "prompt_file": "prompt.md",
-  "instructions": [
-    {
-      "id": "swift",
-      "language": "swift",
-      "workspace_template": "workspace/swift",
-      "output": {
-        "files": [
-          "Code/Extensions/Core/Pluralize.swift"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "judge/run.sh {{workspace}}",
-        "sandbox": true
-      }
-    }
-  ]
+  "description": "Improves Saystack pluralization behavior in Swift while preserving the surrounding package contract.",
+  "language": "swift",
+  "output": {
+    "files": [
+      "Code/Extensions/Core/Pluralize.swift"
+    ]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"
+  }
 }

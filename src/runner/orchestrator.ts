@@ -93,7 +93,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const instruction = findInstruction(manifest, opts.instructionId);
   const runId = generateRunId();
 
-  const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.task);
+  const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.id);
   await mkdir(resultDir, { recursive: true });
 
   // Determine docker state once and build the image up front (memoized in
@@ -118,7 +118,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // explicit docker.image tag) so a matrix reuses ONE benchmark image across every
   // harness. An optional multi-stage `target` still picks which stage to build.
   await ensureDockerAvailable();
-  const benchmarkSlug = `${manifest.suite}-${manifest.task}`;
+  const benchmarkSlug = `${manifest.suite}-${manifest.id}`;
   const image: DockerImageIdentity = await buildImage(
     loaded.dir,
     dockerCfg.dockerfile,
@@ -461,7 +461,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       host: hostInfo(),
       benchmark: {
         suite: manifest.suite,
-        task: manifest.task,
+        task: manifest.id,
         instruction: instruction.id,
         manifest_sha: opts.manifestSha,
         content_sha: contentSha(
@@ -690,7 +690,7 @@ function infraErrorResult(params: {
     host: hostInfo(),
     benchmark: {
       suite: ctx.loaded.manifest.suite,
-      task: ctx.loaded.manifest.task,
+      task: ctx.loaded.manifest.id,
       instruction: ctx.instruction.id,
       manifest_sha: params.manifestSha,
       content_sha: contentSha(

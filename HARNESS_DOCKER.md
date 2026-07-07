@@ -5,8 +5,8 @@ What `docker` commands Metabench actually runs for each built-in harness
 grading. This is a derived reference; the source of truth is the files linked at
 the end. Trusted `echo` runs no CLI and is not containerized, so it is not covered.
 
-Placeholders: `<benchmarkDir>` = the benchmark folder, `<suite>`/`<task>` come
-from the manifest (`<benchmark>` = `<suite>-<task>`), `<model>` is the pinned
+Placeholders: `<benchmarkDir>` = the benchmark folder, `<suite>`/`<task>` are
+the benchmark directory slug (`<task>` is manifest `id`; `<benchmark>` = `<suite>-<task>`), `<model>` is the pinned
 model, `<rand>` is a per-container random suffix. Concrete examples use
 `<suite>=mining`, `<task>=randomx` (so `<benchmark>=mining-randomx`).
 
@@ -177,7 +177,7 @@ docker run -i --rm --name metabench-harness-<rand> --user 501:20 -e HOME=/tmp \
   --env-file <tmp 0600 env> \                        # ANTHROPIC_API_KEY / OAuth / base-url, when present
   metabench-agent-claude-code-mining-randomx:latest \
   claude -p --output-format stream-json --verbose --dangerously-skip-permissions --model <model>
-# prompt (instructions + "\n\n" + task) is written to STDIN, not argv
+# prompt is written to STDIN, not argv
 ```
 Auth keys forwarded via `--env-file`: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`,

@@ -1,24 +1,16 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "coingen",
-  "task": "cn0",
+  "id": "cn0",
   "title": "Implement CryptoNight v0 hashing in Swift",
-  "prompt_file": "prompt.md",
-  "instructions": [
-    {
-      "id": "swift",
-      "language": "swift",
-      "workspace_template": "workspace/swift",
-      "output": {
-        "files": [
-          "Sources/Solution/CryptoNightV0.swift"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "judge/run.sh {{workspace}}",
-        "sandbox": true
-      }
-    }
-  ]
+  "description": "Implements CryptoNight v0 hashing in Swift and checks outputs byte-for-byte against Monero fixtures.",
+  "language": "swift",
+  "output": {
+    "files": [
+      "Sources/Solution/CryptoNightV0.swift"
+    ]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"
+  }
 }

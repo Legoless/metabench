@@ -21,7 +21,7 @@ function shortSha(input: string): string {
   return createHash("sha256").update(input).digest("hex").slice(0, 16);
 }
 
-test("contentSha preserves legacy fingerprint for prompt_file benchmarks", () => {
+test("contentSha preserves fingerprint for local prompt benchmarks", () => {
   assert.equal(contentSha("benchfingerprint", undefined, undefined), "benchfingerprint");
 });
 

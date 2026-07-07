@@ -81,10 +81,8 @@ async function writeBenchmark(
   await chmod(join(dir, "judge", "respond.js"), 0o755);
   await chmod(join(dir, "judge", "judge.js"), 0o755);
 
-  const instruction: Record<string, unknown> = {
-    id: "text",
+  const rootFields: Record<string, unknown> = {
     language: "text",
-    workspace_template: "workspace",
     output: { files: ["answer.txt"] },
     judge: {
       command:
@@ -98,10 +96,9 @@ async function writeBenchmark(
       {
         schema: "metabench/benchmark/v1",
         suite: "contract",
-        task: "isolated",
+        id: "isolated",
         title: "Isolated contract",
-        prompt_file: "prompt.md",
-        instructions: [instruction],
+        ...rootFields,
       },
       null,
       2,

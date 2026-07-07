@@ -160,7 +160,7 @@ infra repeats are excluded from summary stat blocks.
 ## Agent Network Control
 
 A benchmark can restrict what the agent may reach while it solves, via an
-optional `network` block on the manifest or instruction:
+optional `network` block on the manifest:
 
 ```jsonc
 "network": { "mode": "model-apis", "allow": ["internal.host"], "deny": ["claude.ai"] }
@@ -208,20 +208,22 @@ The built-in repo tree still uses `benchmarks/<suite>/<task>/`, and home-level
 reusable benchmarks can live under `~/.metabench/benchmarks/<suite>/<task>/`.
 Each benchmark folder contains:
 
-- `benchmark.json` — manifest declaring instructions, each with an `output`
-  (declared files and/or `includeWorkspace`) and a `judge.command`. Docker is
-  required; add a `docker` block only for non-default image, target, mount, or
-  run-arg behavior.
-- `prompt.md` or `prompt_source` — task prompt handed to the solver agent.
+- `benchmark.json` — manifest declaring the benchmark `id`, optional
+  `description`, root `language`, `output` (declared files and/or
+  `includeWorkspace`), and `judge.command`. Docker is required; add a `docker`
+  block only for non-default image, target, mount, or run-arg behavior.
+- `prompt.md` by default, `prompt`, or `prompt_source` — task prompt handed to
+  the solver agent.
   `prompt_source` currently supports GitHub issues:
   `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",
   "snapshot_file": "issue-snapshot.json" }`. When `snapshot_file` is present,
   validation and runs use the committed snapshot without network; otherwise
   Metabench fetches the issue from the GitHub API and records the rendered prompt
   digest in each result.
-- `workspace/<instruction>/` or `workspace_repo` — starting workspace. `workspace_repo`
-  clones a git URL or local repo, optionally checks out `ref`, and strips `.git`
-  history by default before copying it into each repeat's workspace.
+- `workspace/` by default or `workspace_repo` — starting workspace.
+  `workspace_repo` clones a git URL or local repo, optionally checks out `ref`,
+  and strips `.git` history by default before copying it into each repeat's
+  workspace.
 - `judge/judge.*` — the single grading script; builds/runs the agent's output
   AND grades it, writing test JSON.
 - `judge/` fixtures — any files needed by the judge, read via `$METABENCH_INPUTS`.

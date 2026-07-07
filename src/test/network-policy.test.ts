@@ -11,24 +11,15 @@ import {
   PACKAGE_REGISTRY_HOSTS,
 } from "../runner/network-allowlist.js";
 
-function makeInstruction(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    id: "swift",
-    language: "swift",
-    workspace_template: "workspace",
-    output: { files: ["build.sh"] },
-    judge: { command: "scripts/judge.sh" },
-    ...overrides,
-  };
-}
 function makeManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     schema: "metabench/benchmark/v1",
     suite: "examples",
-    task: "demo",
+    id: "demo",
     title: "Demo",
-    prompt_file: "prompt.md",
-    instructions: [makeInstruction()],
+    language: "swift",
+    output: { files: ["build.sh"] },
+    judge: { command: "scripts/judge.sh" },
     ...overrides,
   };
 }
@@ -48,38 +39,18 @@ test("resolveNetworkPolicy defaults to open when neither level defines network",
 
 test("resolveNetworkPolicy carries the sandbox flag", async () => {
   const { manifest } = await load(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ network: { mode: "open", sandbox: true } })] })),
+    JSON.stringify(makeManifest({ network: { mode: "open", sandbox: true } })),
   );
   const p = resolveNetworkPolicy(manifest, findInstruction(manifest));
   assert.equal(p.sandbox, true);
   assert.equal(p.mode, "open");
 });
 
-test("resolveNetworkPolicy prefers instruction.network over manifest.network", async () => {
-  const { manifest } = await load(
-    JSON.stringify(
-      makeManifest({
-        network: { mode: "model-apis" },
-        instructions: [
-          makeInstruction({ id: "restricted", network: { mode: "none" } }),
-          makeInstruction({ id: "inherits" }),
-        ],
-      }),
-    ),
-  );
-  assert.equal(resolveNetworkPolicy(manifest, findInstruction(manifest, "restricted")).mode, "none");
-  assert.equal(
-    resolveNetworkPolicy(manifest, findInstruction(manifest, "inherits")).mode,
-    "model-apis",
-    "a instruction without network falls back to the manifest-level policy",
-  );
-});
-
 test("resolveNetworkPolicy carries allow/deny lists through", async () => {
   const { manifest } = await load(
     JSON.stringify(
       makeManifest({
-        instructions: [makeInstruction({ network: { mode: "model-apis", allow: ["x.test"], deny: ["api.openai.com"] } })],
+        network: { mode: "model-apis", allow: ["x.test"], deny: ["api.openai.com"] },
       }),
     ),
   );

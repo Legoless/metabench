@@ -82,7 +82,7 @@ export async function validateBenchmark(
     };
   }
 
-  const scriptChecksByInstruction = new Map<Instruction, ScriptCheck[]>();
+  const scriptChecksByInstruction = new Map<string, ScriptCheck[]>();
   const judgeRunRel = "judge/run.sh";
   const judgeRunPath = join(loaded.dir, judgeRunRel);
   if (!(await isFile(judgeRunPath))) {
@@ -98,82 +98,74 @@ export async function validateBenchmark(
     }
   }
 
-  for (const instruction of loaded.manifest.instructions) {
-    if (instruction.enabled === false) continue;
+  const instruction = findInstruction(loaded.manifest);
 
-    if (!instruction.judge.command.includes(judgeRunRel)) {
-      issues.push({ level: "error", message: `instruction ${instruction.id}: judge.command must invoke ${judgeRunRel}` });
+  if (!instruction.judge.command.includes(judgeRunRel)) {
+    issues.push({ level: "error", message: `judge.command must invoke ${judgeRunRel}` });
+  }
+
+  if (instruction.workspace_template) {
+    const workspace = join(loaded.dir, instruction.workspace_template);
+    if (!(await isDir(workspace))) {
+      issues.push({ level: "error", message: `workspace_template missing: ${workspace}` });
     }
+  } else if (!instruction.workspace_repo) {
+    // The schema .refine() already guarantees one is present; defensive only.
+    issues.push({ level: "error", message: "must define workspace_template or workspace_repo" });
+  }
 
-    if (instruction.workspace_template) {
-      const workspace = join(loaded.dir, instruction.workspace_template);
-      if (!(await isDir(workspace))) {
-        issues.push({ level: "error", message: `instruction ${instruction.id}: workspace_template missing: ${workspace}` });
-      }
-    } else if (!instruction.workspace_repo) {
-      // The schema .refine() already guarantees one is present; defensive only.
-      issues.push({ level: "error", message: `instruction ${instruction.id}: must define workspace_template or workspace_repo` });
+  if (instruction.workspace_repo) {
+    const repo = instruction.workspace_repo;
+    if (!repo.ref) {
+      issues.push({
+        level: "warning",
+        message: "workspace_repo.ref is unset — runs use the source's default-branch HEAD and are not reproducible; pin a commit or tag",
+      });
     }
-
-    if (instruction.workspace_repo) {
-      const repo = instruction.workspace_repo;
-      if (!repo.ref) {
+    if (repo.history === "keep") {
+      issues.push({
+        level: "warning",
+        message: 'workspace_repo.history="keep" exposes full git history to the agent (defeats anti-cheat) — use "strip" or "squash"',
+      });
+    }
+    // Best-effort existence check for a local source; remote URLs are skipped.
+    if (!isRemoteUrl(repo.source)) {
+      const abs = isAbsolute(repo.source) ? repo.source : resolve(loaded.dir, repo.source);
+      if (!(await isDir(abs)) && !(await isFile(abs))) {
         issues.push({
           level: "warning",
-          message: `instruction ${instruction.id}: workspace_repo.ref is unset — runs use the source's default-branch HEAD and are not reproducible; pin a commit or tag`,
+          message: `workspace_repo.source local path not found (may be provisioned externally): ${repo.source}`,
         });
-      }
-      if (repo.history === "keep") {
-        issues.push({
-          level: "warning",
-          message: `instruction ${instruction.id}: workspace_repo.history="keep" exposes full git history to the agent (defeats anti-cheat) — use "strip" or "squash"`,
-        });
-      }
-      // Best-effort existence check for a local source; remote URLs are skipped.
-      if (!isRemoteUrl(repo.source)) {
-        const abs = isAbsolute(repo.source) ? repo.source : resolve(loaded.dir, repo.source);
-        if (!(await isDir(abs)) && !(await isFile(abs))) {
-          issues.push({
-            level: "warning",
-            message: `instruction ${instruction.id}: workspace_repo.source local path not found (may be provisioned externally): ${repo.source}`,
-          });
-        }
-      }
-    }
-
-    const scriptChecks = await checkInstructionScripts(loaded.dir, instruction);
-    scriptChecksByInstruction.set(instruction, scriptChecks);
-    for (const check of scriptChecks) {
-      if (!check.exists) {
-        issues.push({ level: "error", message: `instruction ${instruction.id}: script not found: ${check.rel}` });
-        continue;
-      }
-      if (!check.executable) {
-        issues.push({ level: "warning", message: `instruction ${instruction.id}: script not executable: ${check.rel}` });
-      }
-    }
-
-    const dcfg = resolveDockerConfig(loaded.manifest, instruction);
-    const dockerfileAbs = join(loaded.dir, dcfg.dockerfile);
-    if (!(await isFile(dockerfileAbs))) {
-      issues.push({ level: "error", message: `instruction ${instruction.id}: docker.dockerfile not found: ${dcfg.dockerfile}` });
-    }
-    issues.push(...(await checkJudgeLanguageStack(loaded.dir, instruction, dcfg.dockerfile)));
-    for (const m of dcfg.mounts) {
-      if (!m.container.startsWith("/")) {
-        issues.push({ level: "error", message: `instruction ${instruction.id}: docker mount.container must be absolute: ${m.container}` });
-      }
-      const hostAbs = m.host.startsWith("/") ? m.host : join(loaded.dir, m.host);
-      if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
-        issues.push({ level: "warning", message: `instruction ${instruction.id}: docker mount host path missing (may be external): ${m.host}` });
       }
     }
   }
 
-  try {
-    findInstruction(loaded.manifest);
-  } catch (err) {
-    issues.push({ level: "error", message: (err as Error).message });
+  const scriptChecks = await checkInstructionScripts(loaded.dir, instruction);
+  scriptChecksByInstruction.set(instruction.id, scriptChecks);
+  for (const check of scriptChecks) {
+    if (!check.exists) {
+      issues.push({ level: "error", message: `script not found: ${check.rel}` });
+      continue;
+    }
+    if (!check.executable) {
+      issues.push({ level: "warning", message: `script not executable: ${check.rel}` });
+    }
+  }
+
+  const dcfg = resolveDockerConfig(loaded.manifest, instruction);
+  const dockerfileAbs = join(loaded.dir, dcfg.dockerfile);
+  if (!(await isFile(dockerfileAbs))) {
+    issues.push({ level: "error", message: `docker.dockerfile not found: ${dcfg.dockerfile}` });
+  }
+  issues.push(...(await checkJudgeLanguageStack(loaded.dir, instruction, dcfg.dockerfile)));
+  for (const m of dcfg.mounts) {
+    if (!m.container.startsWith("/")) {
+      issues.push({ level: "error", message: `docker mount.container must be absolute: ${m.container}` });
+    }
+    const hostAbs = m.host.startsWith("/") ? m.host : join(loaded.dir, m.host);
+    if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
+      issues.push({ level: "warning", message: `docker mount host path missing (may be external): ${m.host}` });
+    }
   }
 
   const ok = !issues.some((i) => i.level === "error");
@@ -198,7 +190,7 @@ export function buildAuditReport(audits: BenchmarkAudit[]): AuditReport {
 async function buildAudit(
   loaded: LoadedManifest,
   issues: ValidationIssue[],
-  scriptChecksByInstruction: Map<Instruction, ScriptCheck[]>,
+  scriptChecksByInstruction: Map<string, ScriptCheck[]>,
 ): Promise<BenchmarkAudit> {
   const findings: AuditFinding[] = issues.map((issue) => ({
     level: issue.level,
@@ -206,10 +198,8 @@ async function buildAudit(
     message: issue.message,
   }));
 
-  for (const instruction of loaded.manifest.instructions) {
-    if (instruction.enabled === false) continue;
-    findings.push(...auditInstruction(loaded, instruction, scriptChecksByInstruction.get(instruction) ?? []));
-  }
+  const instruction = findInstruction(loaded.manifest);
+  findings.push(...auditInstruction(loaded, instruction, scriptChecksByInstruction.get(instruction.id) ?? []));
 
   findings.push(...(await auditPromptAndGuidance(loaded)));
 
@@ -218,7 +208,7 @@ async function buildAudit(
     generated_at: new Date().toISOString(),
     manifestPath: loaded.manifestPath,
     suite: loaded.manifest.suite,
-    task: loaded.manifest.task,
+    task: loaded.manifest.id,
     findings,
     ok: !findings.some((f) => f.level === "error"),
   };
@@ -258,7 +248,7 @@ async function checkJudgeLanguageStack(
     if (rel.endsWith(".py")) {
       issues.push({
         level: "error",
-        message: `instruction ${instruction.id}: declared language "${language}" must not use a Python judge artifact: ${rel}`,
+        message: `declared language "${language}" must not use a Python judge artifact: ${rel}`,
       });
       continue;
     }
@@ -271,7 +261,7 @@ async function checkJudgeLanguageStack(
     if (PYTHON_RUNTIME_RE.test(artifact.content)) {
       issues.push({
         level: "error",
-        message: `instruction ${instruction.id}: declared language "${language}" must not use a Python judge stack (${artifact.label})`,
+        message: `declared language "${language}" must not use a Python judge stack (${artifact.label})`,
       });
     }
   }

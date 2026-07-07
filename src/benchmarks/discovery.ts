@@ -121,18 +121,18 @@ export async function resolveBenchmark(root: string | string[], slug: string): P
     const manifestPath = join(oneRoot, suite, task, "benchmark.json");
     if (!(await isFile(manifestPath))) continue;
     const loaded = await loadManifest(manifestPath);
-    if (loaded.manifest.suite !== suite || loaded.manifest.task !== task) {
+    if (loaded.manifest.suite !== suite || loaded.manifest.id !== task) {
       throw new Error(
-        `Manifest suite/task mismatch: directory says ${suite}/${task}, manifest says ${loaded.manifest.suite}/${loaded.manifest.task}`,
+        `Manifest suite/id mismatch: directory says ${suite}/${task}, manifest says ${loaded.manifest.suite}/${loaded.manifest.id}`,
       );
     }
     return loaded;
   }
   const manifestPath = join(roots[0] ?? ".", suite, task, "benchmark.json");
   const loaded = await loadManifest(manifestPath);
-  if (loaded.manifest.suite !== suite || loaded.manifest.task !== task) {
+  if (loaded.manifest.suite !== suite || loaded.manifest.id !== task) {
     throw new Error(
-      `Manifest suite/task mismatch: directory says ${suite}/${task}, manifest says ${loaded.manifest.suite}/${loaded.manifest.task}`,
+      `Manifest suite/id mismatch: directory says ${suite}/${task}, manifest says ${loaded.manifest.suite}/${loaded.manifest.id}`,
     );
   }
   return loaded;

@@ -44,9 +44,9 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   it at run time.
 - `Dockerfile` — any base image; installs the toolchain needed by `judge/run.sh`.
   `RUN mkdir -p /workspace /benchmark /_shared /out`.
-- `workspace/<instruction>/build.sh` — the agent's **starting** workspace (a STUB that
+- `workspace/build.sh` — the agent's **starting** workspace (a STUB that
   the agent replaces). It must produce an executable `./solve`.
-- `reference/<instruction>/solution/build.sh` — a correct, **self-contained** reference
+- `reference/<language>/solution/build.sh` — a correct, **self-contained** reference
   (perf baseline + the `echo` adapter's known-good copy).
 - `judge/run.sh` — mandatory single judge script: builds/runs the agent output and grades it.
 - `perf/run-perf.sh` + `perf/run-reference-perf.sh` (+ a frozen `perf.py` driver).
@@ -58,27 +58,28 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 ```jsonc
 {
   "schema": "metabench/benchmark/v1",
-  "suite": "<suite>", "task": "<task>", "title": "...",
-  "prompt_file": "prompt.md",                    // OR prompt_source (§7)
-  "instructions": [{
-    "id": "<instruction>", "language": "node",
-    "workspace_template": "workspace/<instruction>", // or workspace_repo (see §7)
-    "output": {
-      "files": ["solve" /* the file(s) the agent produces that are graded */],
-      "includeWorkspace": false                    // true → grade the whole agent workspace
-    },
-    "judge": {
-      "command": "judge/run.sh {{workspace}}",     // builds/runs the agent output AND grades it
-      "sandbox": true                              // default true → --network=none
-    }
-  }]
+  "suite": "<suite>",
+  "id": "<task>",
+  "title": "...",
+  "description": "What this benchmark tests.",
+  "language": "node",
+  "output": {
+    "files": ["solve" /* the file(s) the agent produces that are graded */]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"     // builds/runs the agent output AND grades it
+  }
 }
 ```
 - Docker is required and uses `Dockerfile`; add `docker` only for non-default
   image, target, mount, or run-arg behavior.
-- `docker`/`network` may live on the **manifest or per-instruction** (`instruction.x ?? manifest.x`).
-- Optional: `timeouts_seconds` (per-stage overrides), `network`/`sandbox` (§8),
-  `workspace_repo` (§7). All optional fields and defaults are in
+- Omit `prompt` when the prompt file is `prompt.md`; set `prompt` only for a
+  non-default local prompt file, or use `prompt_source` (§7).
+- Omit `workspace_template` when the starting workspace is `workspace/`; set it
+  only for a non-default template, or use `workspace_repo` (§7).
+- Optional: `timeouts_seconds` (per-stage overrides), `network` (§8),
+  `workspace_repo` (§7), `output.includeWorkspace`, and `judge.sandbox: false`
+  when grading legitimately needs egress. All optional fields and defaults are in
   `src/benchmarks/manifest.ts` — read it rather than guessing.
 
 ## 4. Shell contracts (enforced: exit 0 = clean; else the stage fails)
@@ -87,7 +88,7 @@ The `judge.command` writes the test JSON to `$METABENCH_OUT`:
 - **Test JSON:** `{passed, failed, total, failures:[{name,expected,actual}], duration_seconds, completion?, score?, score_label?}`
 - Every benchmark must include an executable `judge/run.sh`; `metabench validate`
   fails without it.
-- If an instruction sets `language` to a concrete code stack (Swift, Go, Ruby,
+- If `language` is set to a concrete code stack (Swift, Go, Ruby,
   Node/JavaScript, etc.), keep judge helper code in that stack. `metabench validate`
   rejects obvious Python judge helpers for those non-Python code stacks. Omit
   `language` for stack-neutral tasks where any judge implementation is acceptable.
@@ -106,7 +107,7 @@ respond stage** — the single `judge.command` builds/runs the agent's output AN
   runs the single `judge.command` over it. `judge.sandbox` (default true) runs the judge
   with `--network=none`. The judge folder + committed fixtures come from `/benchmark`
   (never the agent), so fixtures still cannot be hardcoded — but the judge DOES execute
-  the agent's (untrusted) output, so keep `sandbox: true` unless grading needs egress.
+  the agent's (untrusted) output, so keep the default sandbox unless grading needs egress.
 
 ## 6. Correctness — fixtures-compare
 
@@ -118,7 +119,8 @@ fixtures), it cannot hardcode them.
 ## 7. Prompt and workspace sources (optional)
 
 Prompt source:
-- `prompt_file`: a committed Markdown prompt in the benchmark dir.
+- `prompt` defaults to `prompt.md`; set it only for a different committed
+  Markdown prompt in the benchmark dir.
 - `prompt_source`: currently supports GitHub issues:
   `{ "type": "github_issue", "url": "https://github.com/owner/repo/issues/123",
   "snapshot_file": "issue-snapshot.json" }`.
@@ -128,7 +130,7 @@ Prompt source:
 
 Workspace source:
 
-- `workspace_template`: a static starting dir (the common case).
+- `workspace_template`: a static starting dir; defaults to `workspace`.
 - `workspace_repo`: clone a git repo, checkout `ref`, **erase history** (`strip`
   default / `squash` / `keep`). Template overlays on top (template wins). For repos
   whose upstream history holds the answer, clone from a **local mirror** with a pinned
@@ -137,8 +139,7 @@ Workspace source:
 ## 8. Network / sandbox (optional)
 
 `network` controls the AGENT's egress (`open` default / `model-apis` / `none`) via an
-airtight container gateway; `network.sandbox: true` containerizes the agent for
-filesystem isolation independent of egress. Both require docker. See AGENTS.md
+airtight container gateway. Real harnesses are containerized regardless. See AGENTS.md
 **Agent network control**. Most benchmarks omit `network` (host-spawn, full network).
 
 ## 9. Validate (always do this)

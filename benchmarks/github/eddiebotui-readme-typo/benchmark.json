@@ -1,31 +1,25 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "github",
-  "task": "eddiebotui-readme-typo",
+  "id": "eddiebotui-readme-typo",
   "title": "EddieBotUI README typo from GitHub issue",
+  "description": "Applies a small README typo fix from a snapshotted GitHub issue to a pinned repository checkout.",
   "prompt_source": {
     "type": "github_issue",
     "url": "https://github.com/EddieHubCommunity/EddieBotUI/issues/18",
     "snapshot_file": "issue-snapshot.json"
   },
-  "instructions": [
-    {
-      "id": "text",
-      "language": "markdown",
-      "workspace_repo": {
-        "source": "https://github.com/EddieHubCommunity/EddieBotUI.git",
-        "ref": "5e89e9a9955f1408766785903f20905044387b0a"
-      },
-      "output": {
-        "files": [
-          "README.md"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "judge/run.sh {{workspace}}",
-        "sandbox": true
-      }
-    }
-  ]
+  "language": "markdown",
+  "workspace_repo": {
+    "source": "https://github.com/EddieHubCommunity/EddieBotUI.git",
+    "ref": "5e89e9a9955f1408766785903f20905044387b0a"
+  },
+  "output": {
+    "files": [
+      "README.md"
+    ]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"
+  }
 }

@@ -75,10 +75,8 @@ async function writeBenchmarkAt(
     await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\nRUN mkdir -p /workspace /benchmark /out\n", "utf8");
   }
 
-  const instruction = {
-    id: "js",
+  const rootFields = {
     language: "javascript",
-    workspace_template: "workspace",
     output: { files: ["solve.js"] },
     judge: { command: "judge/run.sh {{workspace}}" },
     ...instructionOverrides,
@@ -87,11 +85,11 @@ async function writeBenchmarkAt(
   const manifest = {
     schema: "metabench/benchmark/v1",
     suite: "examples",
-    task: "demo",
+    id: "demo",
     title: "Demo benchmark",
-    ...(extras.promptSource ? { prompt_source: extras.promptSource } : { prompt_file: "prompt.md" }),
+    ...(extras.promptSource ? { prompt_source: extras.promptSource } : {}),
     test_prompt_file: extras.testPrompt ? "test-prompt.md" : undefined,
-    instructions: [instruction],
+    ...rootFields,
   };
 
   await writeFile(join(dir, "benchmark.json"), JSON.stringify(manifest), "utf8");
@@ -230,7 +228,7 @@ test("validation requires judge.command to invoke judge/run.sh", async () => {
 
   assert.equal(result.ok, false);
   assert.ok(
-    result.issues.some((issue) => issue.message === "instruction js: judge.command must invoke judge/run.sh"),
+    result.issues.some((issue) => issue.message === "judge.command must invoke judge/run.sh"),
   );
 });
 

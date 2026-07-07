@@ -155,7 +155,7 @@ export async function loadPrompt(options: LoadPromptOptions): Promise<LoadedProm
     };
   }
   if (!options.promptSource) {
-    throw new Error("manifest must define exactly one of prompt_file or prompt_source");
+    throw new Error("manifest must define prompt or prompt_source");
   }
   if (options.promptSource.type !== "github_issue") {
     throw new Error(`Unsupported prompt_source type: ${options.promptSource.type}`);

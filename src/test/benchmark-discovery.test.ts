@@ -20,18 +20,11 @@ async function writeBenchmark(root: string, suite: string, task: string, prompt:
       {
         schema: "metabench/benchmark/v1",
         suite,
-        task,
+        id: task,
         title: `${suite}/${task}`,
-        prompt_file: "prompt.md",
-        instructions: [
-          {
-            id: "node",
-            language: "node",
-            workspace_template: "workspace",
-            output: { files: ["solve.js"] },
-            judge: { command: "node judge.js" },
-          },
-        ],
+        language: "node",
+        output: { files: ["solve.js"] },
+        judge: { command: "node judge.js" },
       },
       null,
       2,

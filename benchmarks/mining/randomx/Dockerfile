@@ -10,7 +10,7 @@ RUN apt-get update \
 RUN mkdir -p /opt/dep-warm/Sources/Solution /opt/dep-warm/Sources/MetabenchHarness \
  && : > /opt/dep-warm/Sources/Solution/empty.swift \
  && printf 'print("")\n' > /opt/dep-warm/Sources/MetabenchHarness/main.swift
-COPY workspace/swift/Package.swift workspace/swift/Package.resolved /opt/dep-warm/
+COPY workspace/Package.swift workspace/Package.resolved /opt/dep-warm/
 RUN cd /opt/dep-warm && swift package resolve && rm -rf .build .swiftpm
 
 RUN mkdir -p /workspace /benchmark /out /pkgcache

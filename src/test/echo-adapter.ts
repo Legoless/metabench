@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CompletionContract } from "../adapters/completion.js";
 import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "../adapters/types.js";
@@ -23,7 +23,7 @@ export class EchoAdapter implements HarnessAdapter {
     if (!input.benchmarkDir) {
       throw new Error("echo adapter requires benchmarkDir (only provided to trusted adapters)");
     }
-    const solutionDir = join(input.benchmarkDir, "reference", input.instruction.id, "solution");
+    const solutionDir = await findReferenceSolutionDir(input.benchmarkDir, input.instruction.id);
     if (await isDir(solutionDir)) {
       for (const rel of input.instruction.output.files) {
         const src = join(solutionDir, rel);
@@ -80,6 +80,24 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
   const dst = join(input.workspaceDir, rel);
   await mkdir(dirname(dst), { recursive: true });
   await writeFile(dst, Buffer.from(expectedHex, "hex").toString("utf8"), "utf8");
+}
+
+async function findReferenceSolutionDir(benchmarkDir: string, id: string): Promise<string> {
+  const direct = join(benchmarkDir, "reference", id, "solution");
+  if (await isDir(direct)) return direct;
+  const referenceDir = join(benchmarkDir, "reference");
+  try {
+    const matches = [];
+    for (const entry of await readdir(referenceDir, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const solution = join(referenceDir, entry.name, "solution");
+      if (await isDir(solution)) matches.push(solution);
+    }
+    if (matches.length === 1) return matches[0]!;
+  } catch {
+    // fall through to the direct path so the caller can synthesize or fail.
+  }
+  return direct;
 }
 
 async function isDir(path: string): Promise<boolean> {

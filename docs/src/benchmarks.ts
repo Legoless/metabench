@@ -28,20 +28,17 @@ import terminalBenchAstropyManifest from "../../benchmarks/terminal-bench/swe-be
 import terminalBenchAstropyDockerfile from "../../benchmarks/terminal-bench/swe-bench-astropy-separability/Dockerfile?raw";
 
 // ── types ────────────────────────────────────────────────────────────────
-interface Instruction {
+interface Manifest {
+  suite: string;
   id: string;
+  title: string;
+  description?: string;
   language?: string;
   output?: { files?: string[]; includeWorkspace?: boolean };
   workspace_repo?: { source?: string; ref?: string; history?: "strip" | "squash" | "keep" };
   judge?: { command?: string; sandbox?: boolean };
-}
-interface Manifest {
-  suite: string;
-  task: string;
-  title: string;
   budgets?: { wall_clock_seconds?: number; tokens_in?: number; tokens_out?: number; cost_usd?: number };
   network?: { mode?: "open" | "model-apis" | "none"; sandbox?: boolean };
-  instructions?: Instruction[];
   docker?: { enabled?: boolean; target?: string; reference_target?: string; run_args?: string[] };
 }
 export interface BenchFile {
@@ -113,14 +110,13 @@ function deriveDockerfile(df?: string) {
 
 function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   const m = M(manifest);
-  const t = m.instructions?.[0];
   const { image, refTag } = deriveDockerfile(df);
   const facts: [string, string][] = [];
-  if (t?.language) facts.push(["language", t.language]);
+  if (m.language) facts.push(["language", m.language]);
   if (image) facts.push(["image", image]);
-  if (t?.output?.files?.length) facts.push(["agent produces", t.output.files.join(" · ")]);
-  if (t?.workspace_repo?.source) {
-    const repo = t.workspace_repo;
+  if (m.output?.files?.length) facts.push(["agent produces", m.output.files.join(" · ")]);
+  if (m.workspace_repo?.source) {
+    const repo = m.workspace_repo;
     const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");
     const ref = repo.ref ? `@${repo.ref.slice(0, 12)}` : "@default HEAD";
     facts.push(["workspace repo", `${source}${ref} · history=${repo.history ?? "strip"}`]);
@@ -184,7 +180,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     slug: "mining / randomx · sample",
     title: M(randomxManifest).title,
     chips: [["lang", "swift"]],
-    summary:
+    summary: M(randomxManifest).description ??
       "RandomX is Monero's CPU proof-of-work, live since network upgrade v12 (Nov 2019). The agent implements the full VM in pure Swift — a 256 MiB Argon2d-derived cache, AES round generators, eight 256-instruction programs run 2048× each, and IEEE-754 float ops — then is checked byte-for-byte against canonical fixtures. Floating-point divergence anywhere in the VM produces a wrong digest, so completion drops instead of receiving partial credit.",
     run: "metabench run --harness claude-code --benchmark mining/randomx",
     facts: factsFromManifest(randomxManifest, randomxDockerfile),
@@ -204,7 +200,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     slug: "examples / sha256-node",
     title: "Iterated SHA-256 — Node",
     chips: [["lang", "node"]],
-    summary:
+    summary: M(sha256Manifest).description ??
       "A minimal iterated SHA-256 kernel for Node in a pinned Docker image. The agent's build.sh emits an executable solve, the same build.sh → solve contract the Swift and C++ benchmarks use.",
     run: "metabench run --harness codex --benchmark examples/sha256-node",
     facts: factsFromManifest(sha256Manifest, sha256NodeDockerfile),
@@ -224,7 +220,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     slug: "coingen / cn0 · cn1",
     title: "CryptoNight v0 / v1 — Swift",
     chips: [["lang", "swift"]],
-    summary:
+    summary: M(cnManifest).description ??
       "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1). The files below are the cn/1 variant.",
     run: "metabench run --harness codex --benchmark coingen/cn1",
     facts: factsFromManifest(cnManifest, cnDockerfile),
@@ -244,7 +240,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     slug: "kingdomslashers / pathways",
     title: M(kingdomSlashersManifest).title,
     chips: [["lang", "json"]],
-    summary:
+    summary: M(kingdomSlashersManifest).description ??
       "A visual path-tracing benchmark built from KingdomSlashers levels. The agent sees five 1536x1024 background images plus level metadata, writes paths.json with route polylines, and the judge compares those paths to human-approved fixtures using sampled geometric distance and path-count similarity.",
     run: "metabench run --harness codex --benchmark kingdomslashers/pathways",
     facts: factsFromManifest(kingdomSlashersManifest, kingdomSlashersDockerfile),
@@ -264,7 +260,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     slug: "deepswe / anko-default-function-arguments",
     title: M(deepsweAnkoManifest).title,
     chips: [["lang", "go"]],
-    summary:
+    summary: M(deepsweAnkoManifest).description ??
       "A compact DeepSWE adaptation that starts from a pinned `mattn/anko` Git checkout. Metabench materializes the repo once, removes `.git`, then asks the agent to add default function argument support while the judge checks the solved files and history-stripping contract.",
     run: "metabench run --harness codex --benchmark deepswe/anko-default-function-arguments",
     facts: factsFromManifest(deepsweAnkoManifest, deepsweAnkoDockerfile),
@@ -284,7 +280,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     slug: "terminal-bench / swe-bench-astropy-separability",
     title: M(terminalBenchAstropyManifest).title,
     chips: [["lang", "python"]],
-    summary:
+    summary: M(terminalBenchAstropyManifest).description ??
       "A Terminal-Bench adaptation of the Astropy nested CompoundModel separability bug. The workspace comes from a pinned `astropy/astropy` checkout with history stripped; the judge verifies the specific matrix-preservation fix and the absence of `.git`.",
     run: "metabench run --harness codex --benchmark terminal-bench/swe-bench-astropy-separability",
     facts: factsFromManifest(terminalBenchAstropyManifest, terminalBenchAstropyDockerfile),

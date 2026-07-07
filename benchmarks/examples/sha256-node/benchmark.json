@@ -1,24 +1,16 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "examples",
-  "task": "sha256-node",
+  "id": "sha256-node",
   "title": "Iterated SHA-256 — Node.js (example)",
-  "prompt_file": "prompt.md",
-  "instructions": [
-    {
-      "id": "node",
-      "language": "javascript",
-      "workspace_template": "workspace/node",
-      "output": {
-        "files": [
-          "build.sh"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "judge/run.sh {{workspace}}",
-        "sandbox": true
-      }
-    }
-  ]
+  "description": "Builds a minimal Node.js iterated SHA-256 solver against the standard build.sh and solve contract.",
+  "language": "javascript",
+  "output": {
+    "files": [
+      "build.sh"
+    ]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"
+  }
 }

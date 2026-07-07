@@ -303,7 +303,7 @@ test("stageTimeoutMs falls back to STAGE_TIMEOUTS_MS when the instruction has no
   assert.equal(stageTimeoutMs(instruction, "judge"), STAGE_TIMEOUTS_MS.judge);
 });
 
-test("stageTimeoutMs converts a per-instruction timeouts_seconds override to milliseconds", () => {
+test("stageTimeoutMs converts a timeouts_seconds override to milliseconds", () => {
   const instruction = { timeouts_seconds: { judge: 5 } } as unknown as Instruction;
   assert.equal(stageTimeoutMs(instruction, "judge"), 5000);
 });

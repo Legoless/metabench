@@ -39,9 +39,9 @@ async function canRunSwift(): Promise<boolean> {
 
 test("mining/randomx judge is Swift, not Python", async () => {
   const manifest = JSON.parse(await readFile(join(benchmarkDir, "benchmark.json"), "utf8")) as {
-    instructions: Array<{ judge: { command: string } }>;
+    judge: { command: string };
   };
-  const command = manifest.instructions[0]!.judge.command;
+  const command = manifest.judge.command;
   const runScript = await readFile(join(benchmarkDir, "judge", "run.sh"), "utf8");
   const dockerfile = await readFile(join(benchmarkDir, "Dockerfile"), "utf8");
 

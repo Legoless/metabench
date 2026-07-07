@@ -1,30 +1,20 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "terminal-bench",
-  "task": "swe-bench-astropy-separability",
+  "id": "swe-bench-astropy-separability",
   "title": "Terminal-Bench Astropy separability fix",
-  "prompt_file": "prompt.md",
-  "network": {
-    "sandbox": true
+  "description": "Fixes Astropy CompoundModel separability in a pinned upstream checkout using a Terminal-Bench-derived task.",
+  "language": "python",
+  "workspace_repo": {
+    "source": "https://github.com/astropy/astropy.git",
+    "ref": "d16bfe05a744909de4b27f5875fe0d4ed41ce607"
   },
-  "instructions": [
-    {
-      "id": "python",
-      "language": "python",
-      "workspace_repo": {
-        "source": "https://github.com/astropy/astropy.git",
-        "ref": "d16bfe05a744909de4b27f5875fe0d4ed41ce607"
-      },
-      "output": {
-        "files": [
-          "astropy/modeling/separable.py"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; python3 judge/respond.py astropy/modeling/separable.py ) && ( set -e; judge/run.sh )",
-        "sandbox": true
-      }
-    }
-  ]
+  "output": {
+    "files": [
+      "astropy/modeling/separable.py"
+    ]
+  },
+  "judge": {
+    "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; python3 judge/respond.py astropy/modeling/separable.py ) && ( set -e; judge/run.sh )"
+  }
 }

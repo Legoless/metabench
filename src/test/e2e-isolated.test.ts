@@ -107,21 +107,14 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
       {
         schema: "metabench/benchmark/v1",
         suite: "smoke",
-        task: "isolated",
+        id: "isolated",
         title: "Isolated smoke benchmark",
-        prompt_file: "prompt.md",
-        instructions: [
-          {
-            id: "text",
-            language: "text",
-            workspace_template: "workspace",
-            output: { files: ["answer.txt"] },
-            judge: {
-              command:
-                'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
-            },
-          },
-        ],
+        language: "text",
+        output: { files: ["answer.txt"] },
+        judge: {
+          command:
+            'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
+        },
       },
       null,
       2,
@@ -147,21 +140,14 @@ async function writeBrokenDockerBenchmark(root: string): Promise<void> {
       {
         schema: "metabench/benchmark/v1",
         suite: "broken",
-        task: "dockerfile",
+        id: "dockerfile",
         title: "Broken Dockerfile benchmark",
-        prompt_file: "prompt.md",
-        instructions: [
-          {
-            id: "text",
-            language: "text",
-            workspace_template: "workspace",
-            output: { files: ["answer.txt"] },
-            judge: {
-              command:
-                'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
-            },
-          },
-        ],
+        language: "text",
+        output: { files: ["answer.txt"] },
+        judge: {
+          command:
+            'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
+        },
       },
       null,
       2,

@@ -1,9 +1,18 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "kingdomslashers",
-  "task": "pathways",
+  "id": "pathways",
   "title": "KingdomSlashers enemy pathway tracing",
-  "prompt_file": "prompt.md",
+  "description": "Traces enemy path centerlines from KingdomSlashers map backgrounds and scores generated polylines by geometric closeness.",
+  "language": "json",
+  "output": {
+    "files": [
+      "paths.json"
+    ]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"
+  },
   "network": {
     "mode": "model-apis",
     "deny": [
@@ -17,27 +26,6 @@
       "raw.githubusercontent.com",
       "registry.npmjs.org",
       "static.crates.io"
-    ],
-    "sandbox": true
-  },
-  "instructions": [
-    {
-      "id": "pathways",
-      "language": "json",
-      "workspace_template": "workspace/pathways",
-      "timeouts_seconds": {
-        "test": 60
-      },
-      "output": {
-        "files": [
-          "paths.json"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "judge/run.sh {{workspace}}",
-        "sandbox": true
-      }
-    }
-  ]
+    ]
+  }
 }

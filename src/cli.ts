@@ -681,7 +681,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--harness <name>", "Harness adapter name (repeatable; --all defaults to every adapter)", collectOption, [])
     .option("--benchmark <slug>", 'Benchmark slug as "suite/task" (repeatable; --all defaults to every benchmark)', collectOption, [])
     .option("--all", "Run every selected harness against every selected benchmark")
-    .option("--instruction <id>", "Instruction id (default: first enabled instruction)")
     .option("--model <model>", "Model alias to pass to the adapter")
     .option("--repeat <n>", "Number of agent runs to execute (default 3)", (v) => parseInt(v, 10), 3)
     .option("--results-dir <path>", "Results output directory", "results")
@@ -708,13 +707,12 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
         if (!isJson()) {
           logMessage(
-            `harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} repeat=${repeat} docker=true`,
+            `harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.id} repeat=${repeat} docker=true`,
           );
         }
         const { summary, resultDir } = await runBenchmark({
           loaded,
           adapter,
-          instructionId: opts.instruction,
           resultsRoot,
           metabenchVersion: VERSION,
           rebenchReference: opts.rebenchReference === true,
@@ -747,14 +745,13 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           const adapter = getAdapter(harness, { model: opts.model });
           if (!isJson()) {
             logMessage(
-              `matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.task} docker=true`,
+              `matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.id} docker=true`,
             );
           }
           try {
             const { summary, resultDir } = await runBenchmark({
               loaded,
               adapter,
-              instructionId: opts.instruction,
               resultsRoot,
               metabenchVersion: VERSION,
               rebenchReference: opts.rebenchReference === true,

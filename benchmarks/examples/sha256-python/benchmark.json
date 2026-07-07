@@ -1,24 +1,16 @@
 {
   "schema": "metabench/benchmark/v1",
   "suite": "examples",
-  "task": "sha256-python",
+  "id": "sha256-python",
   "title": "Iterated SHA-256 — Python (example)",
-  "prompt_file": "prompt.md",
-  "instructions": [
-    {
-      "id": "python",
-      "language": "python",
-      "workspace_template": "workspace/python",
-      "output": {
-        "files": [
-          "build.sh"
-        ],
-        "includeWorkspace": false
-      },
-      "judge": {
-        "command": "judge/run.sh {{workspace}}",
-        "sandbox": true
-      }
-    }
-  ]
+  "description": "Builds a minimal Python iterated SHA-256 solver against the standard build.sh and solve contract.",
+  "language": "python",
+  "output": {
+    "files": [
+      "build.sh"
+    ]
+  },
+  "judge": {
+    "command": "judge/run.sh {{workspace}}"
+  }
 }

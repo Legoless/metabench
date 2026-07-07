@@ -13,13 +13,10 @@ import {
 
 const PROMPT = "# Demo task\n\nWrite the marker file.\n";
 
-// Build a minimal valid instruction; `overrides` replaces top-level keys (a key set to
-// undefined is dropped by JSON.stringify, which is how tests omit optional fields).
-function makeInstruction(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+// Build minimal root manifest fields; `overrides` replaces top-level keys.
+function makeRootFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    id: "swift",
     language: "swift",
-    workspace_template: "workspace",
     output: { files: ["build.sh"] },
     judge: { command: "scripts/judge.sh" },
     ...overrides,
@@ -30,10 +27,9 @@ function makeManifest(overrides: Record<string, unknown> = {}): Record<string, u
   return {
     schema: "metabench/benchmark/v1",
     suite: "examples",
-    task: "demo",
+    id: "demo",
     title: "Demo benchmark",
-    prompt_file: "prompt.md",
-    instructions: [makeInstruction()],
+    ...makeRootFields(),
     ...overrides,
   };
 }
@@ -118,7 +114,11 @@ test("minimal manifest with a judge command loads and applies defaults", async (
   assert.equal(loaded.manifest.budgets.wall_clock_seconds, undefined);
   assert.equal(loaded.manifest.docker, undefined);
 
-  const instruction = loaded.manifest.instructions[0]!;
+  assert.equal(loaded.manifest.id, "demo");
+  assert.equal(loaded.manifest.prompt, "prompt.md");
+  assert.equal(loaded.manifest.workspace_template, "workspace");
+
+  const instruction = findInstruction(loaded.manifest);
   assert.equal(instruction.enabled, true, "instruction.enabled must default to true");
   assert.deepEqual(instruction.output, { files: ["build.sh"], includeWorkspace: false });
   assert.equal(instruction.judge.command, "scripts/judge.sh");
@@ -128,9 +128,7 @@ test("minimal manifest with a judge command loads and applies defaults", async (
 test("prompt_source github_issue loads from snapshot without fetching", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
-      makeManifest({
-        prompt_file: undefined,
-        prompt_source: {
+      makeManifest({        prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/issues/7",
           snapshot_file: "issue-snapshot.json",
@@ -163,9 +161,7 @@ test("prompt_source github_issue loads from snapshot without fetching", async ()
 test("prompt_source github_issue can load from an injected live fetcher", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
-      makeManifest({
-        prompt_file: undefined,
-        prompt_source: {
+      makeManifest({        prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/issues/7",
         },
@@ -186,10 +182,11 @@ test("prompt_source github_issue can load from an injected live fetcher", async 
   assert.equal(loaded.promptArtifact.source.type, "github_issue");
 });
 
-test("manifest rejects both prompt_file and prompt_source", async () => {
+test("manifest rejects both prompt and prompt_source", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
+        prompt: "prompt.md",
         prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/issues/7",
@@ -199,27 +196,23 @@ test("manifest rejects both prompt_file and prompt_source", async () => {
   );
   await assert.rejects(
     () => loadManifest(manifestPath),
-    /manifest must define exactly one of prompt_file or prompt_source/,
+    /manifest must not define both prompt and prompt_source/,
   );
 });
 
-test("manifest rejects neither prompt_file nor prompt_source", async () => {
+test("manifest defaults prompt to prompt.md", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ prompt_file: undefined })),
-    { withPrompt: false },
+    JSON.stringify(makeManifest()),
   );
-  await assert.rejects(
-    () => loadManifest(manifestPath),
-    /manifest must define exactly one of prompt_file or prompt_source/,
-  );
+  const loaded = await loadManifest(manifestPath);
+  assert.equal(loaded.manifest.prompt, "prompt.md");
+  assert.equal(loaded.promptPath, join(loaded.dir, "prompt.md"));
 });
 
 test("prompt_source rejects unsupported GitHub URL shapes", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
-      makeManifest({
-        prompt_file: undefined,
-        prompt_source: {
+      makeManifest({        prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/pull/7",
         },
@@ -233,9 +226,7 @@ test("prompt_source rejects unsupported GitHub URL shapes", async () => {
 test("prompt_source reports live fetch failures clearly", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
-      makeManifest({
-        prompt_file: undefined,
-        prompt_source: {
+      makeManifest({        prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/issues/7",
         },
@@ -252,9 +243,7 @@ test("prompt_source reports live fetch failures clearly", async () => {
 test("prompt_source rejects GitHub pull request payloads", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
-      makeManifest({
-        prompt_file: undefined,
-        prompt_source: {
+      makeManifest({        prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/issues/7",
         },
@@ -274,9 +263,7 @@ test("prompt_source rejects GitHub pull request payloads", async () => {
 test("prompt_source rejects snapshot digest mismatch", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
-      makeManifest({
-        prompt_file: undefined,
-        prompt_source: {
+      makeManifest({        prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/issues/7",
           snapshot_file: "issue-snapshot.json",
@@ -295,9 +282,7 @@ test("prompt_source rejects snapshot digest mismatch", async () => {
 test("prompt_source rejects snapshot source binding mismatch", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
-      makeManifest({
-        prompt_file: undefined,
-        prompt_source: {
+      makeManifest({        prompt_source: {
           type: "github_issue",
           url: "https://github.com/acme/widgets/issues/7",
           snapshot_file: "issue-snapshot.json",
@@ -311,20 +296,20 @@ test("prompt_source rejects snapshot source binding mismatch", async () => {
   await assert.rejects(() => loadManifest(manifestPath), /prompt snapshot source\.url mismatch/);
 });
 
-test("instruction without a judge.command rejects", async () => {
+test("manifest without a judge.command rejects", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ judge: {} })] })),
+    JSON.stringify(makeManifest({ judge: {} })),
   );
   await assert.rejects(
     () => loadManifest(manifestPath),
-    /instructions\.0\.judge\.command/,
+    /judge\.command/,
     "a missing required judge.command must reject with the offending path",
   );
 });
 
-test("instruction with empty output.files and includeWorkspace false rejects", async () => {
+test("manifest with empty output.files and includeWorkspace false rejects", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ output: { files: [] } })] })),
+    JSON.stringify(makeManifest({ output: { files: [] } })),
   );
   await assert.rejects(
     () => loadManifest(manifestPath),
@@ -332,44 +317,40 @@ test("instruction with empty output.files and includeWorkspace false rejects", a
   );
 });
 
-test("instruction accepts an empty output.files when includeWorkspace is true", async () => {
+test("manifest accepts an empty output.files when includeWorkspace is true", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(
-      makeManifest({
-        instructions: [makeInstruction({ output: { files: [], includeWorkspace: true } })],
-      }),
-    ),
+    JSON.stringify(makeManifest({ output: { files: [], includeWorkspace: true } })),
   );
   const loaded = await loadManifest(manifestPath);
-  const instruction = loaded.manifest.instructions[0]!;
+  const instruction = findInstruction(loaded.manifest);
   assert.deepEqual(instruction.output, { files: [], includeWorkspace: true });
 });
 
 test("timeouts_seconds partial override loads", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ timeouts_seconds: { judge: 60 } })] })),
+    JSON.stringify(makeManifest({ timeouts_seconds: { judge: 60 } })),
   );
   const loaded = await loadManifest(manifestPath);
-  const instruction = loaded.manifest.instructions[0]!;
+  const instruction = findInstruction(loaded.manifest);
   assert.deepEqual(instruction.timeouts_seconds, { judge: 60 });
 });
 
 test("timeouts_seconds rejects negative and zero values", async () => {
   const negativePath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ timeouts_seconds: { judge: -5 } })] })),
+    JSON.stringify(makeManifest({ timeouts_seconds: { judge: -5 } })),
   );
   await assert.rejects(
     () => loadManifest(negativePath),
-    /instructions\.0\.timeouts_seconds\.judge/,
+    /timeouts_seconds\.judge/,
     "negative timeout must reject with the offending path",
   );
 
   const zeroPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ timeouts_seconds: { judge: 0 } })] })),
+    JSON.stringify(makeManifest({ timeouts_seconds: { judge: 0 } })),
   );
   await assert.rejects(
     () => loadManifest(zeroPath),
-    /instructions\.0\.timeouts_seconds\.judge/,
+    /timeouts_seconds\.judge/,
     "zero timeout must reject with the offending path",
   );
 });
@@ -378,16 +359,13 @@ test("workspace_repo loads and defaults history to strip", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        instructions: [
-          makeInstruction({
-            workspace_repo: { source: "https://example.com/acme/widget.git", ref: "v1.4.0" },
-          }),
-        ],
+        workspace_template: "workspace",
+        workspace_repo: { source: "https://example.com/acme/widget.git", ref: "v1.4.0" },
       }),
     ),
   );
   const loaded = await loadManifest(manifestPath);
-  const instruction = loaded.manifest.instructions[0]!;
+  const instruction = findInstruction(loaded.manifest);
   assert.equal(instruction.workspace_repo?.source, "https://example.com/acme/widget.git");
   assert.equal(instruction.workspace_repo?.ref, "v1.4.0");
   assert.equal(instruction.workspace_repo?.history, "strip", "history must default to strip");
@@ -400,12 +378,12 @@ test("workspace_repo accepts squash and keep history policies", async () => {
     const manifestPath = await writeBenchmark(
       JSON.stringify(
         makeManifest({
-          instructions: [makeInstruction({ workspace_repo: { source: "./vendor/widget", history } })],
+          workspace_repo: { source: "./vendor/widget", history },
         }),
       ),
     );
     const loaded = await loadManifest(manifestPath);
-    assert.equal(loaded.manifest.instructions[0]!.workspace_repo?.history, history);
+    assert.equal(findInstruction(loaded.manifest).workspace_repo?.history, history);
   }
 });
 
@@ -413,33 +391,28 @@ test("workspace_template optional when workspace_repo is present", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        instructions: [
-          makeInstruction({ workspace_template: undefined, workspace_repo: { source: "./vendor/widget" } }),
-        ],
+        workspace_template: undefined,
+        workspace_repo: { source: "./vendor/widget" },
       }),
     ),
   );
   const loaded = await loadManifest(manifestPath);
-  const instruction = loaded.manifest.instructions[0]!;
+  const instruction = findInstruction(loaded.manifest);
   assert.equal(instruction.workspace_template, undefined);
   assert.equal(instruction.workspace_repo?.source, "./vendor/widget");
 });
 
-test("instruction with neither workspace_template nor workspace_repo rejects", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ workspace_template: undefined })] })),
-  );
-  await assert.rejects(
-    () => loadManifest(manifestPath),
-    /instruction must define workspace_template, workspace_repo, or both/,
-  );
+test("workspace_template defaults to workspace without workspace_repo", async () => {
+  const manifestPath = await writeBenchmark(JSON.stringify(makeManifest({ workspace_template: undefined })));
+  const loaded = await loadManifest(manifestPath);
+  assert.equal(findInstruction(loaded.manifest).workspace_template, "workspace");
 });
 
 test("workspace_repo rejects an unknown history policy", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        instructions: [makeInstruction({ workspace_repo: { source: "./vendor/widget", history: "rewrite" } })],
+        workspace_repo: { source: "./vendor/widget", history: "rewrite" },
       }),
     ),
   );
@@ -458,62 +431,27 @@ test("missing prompt file rejects", async () => {
   await assert.rejects(() => loadManifest(manifestPath), /ENOENT/);
 });
 
-test("findInstruction returns first enabled instruction and supports named lookup", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(
-      makeManifest({
-        instructions: [
-          makeInstruction({ id: "disabled-first", enabled: false }),
-          makeInstruction({ id: "first-enabled" }),
-          makeInstruction({ id: "second-enabled" }),
-        ],
-      }),
-    ),
-  );
+test("findInstruction returns the root benchmark execution config", async () => {
+  const manifestPath = await writeBenchmark(JSON.stringify(makeManifest({ id: "demo", language: "swift" })));
   const { manifest } = await loadManifest(manifestPath);
 
-  assert.equal(findInstruction(manifest).id, "first-enabled", "must skip disabled instructions");
-  assert.equal(findInstruction(manifest, "second-enabled").id, "second-enabled");
+  assert.equal(findInstruction(manifest).id, "swift");
+  assert.equal(findInstruction(manifest, "swift").id, "swift");
+  assert.equal(findInstruction(manifest, "demo").id, "swift");
 
   assert.throws(() => findInstruction(manifest, "nope"), /Instruction "nope" not found/);
-  assert.throws(
-    () => findInstruction(manifest, "disabled-first"),
-    /Instruction "disabled-first" not found/,
-    "disabled instructions must not be reachable by name",
-  );
 });
 
-test("findInstruction throws when every instruction is disabled", async () => {
-  const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ instructions: [makeInstruction({ enabled: false })] })),
-  );
-  const { manifest } = await loadManifest(manifestPath);
-  assert.throws(() => findInstruction(manifest), /No enabled instructions/);
-});
-
-test("resolveDockerConfig prefers instruction.docker over manifest.docker", async () => {
+test("resolveDockerConfig uses root docker config", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
         docker: { image: "manifest-image:latest" },
-        instructions: [
-          makeInstruction({ id: "with-docker", docker: { image: "instruction-image:latest" } }),
-          makeInstruction({ id: "without-docker" }),
-        ],
       }),
     ),
   );
   const { manifest } = await loadManifest(manifestPath);
-
-  const withDocker = findInstruction(manifest, "with-docker");
-  assert.equal(resolveDockerConfig(manifest, withDocker)?.image, "instruction-image:latest");
-
-  const withoutDocker = findInstruction(manifest, "without-docker");
-  assert.equal(
-    resolveDockerConfig(manifest, withoutDocker)?.image,
-    "manifest-image:latest",
-    "instruction without docker must fall back to the manifest-level config",
-  );
+  assert.equal(resolveDockerConfig(manifest, findInstruction(manifest))?.image, "manifest-image:latest");
 });
 
 test("resolveDockerConfig defaults docker on when neither level defines docker", async () => {
