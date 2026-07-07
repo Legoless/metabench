@@ -88,7 +88,7 @@ async function git(
 // Clone the configured repo into destDir, materialize `ref`, then erase history
 // per policy. Runs entirely on the host before the agent runs; the resulting
 // working tree (with .git removed/re-initialized) is what later gets copied into
-// each repeat's workspace and mounted into the sandbox.
+// each repeat's workspace and then into the runtime images.
 export async function materializeRepo(opts: MaterializeRepoOptions): Promise<MaterializedRepo> {
   await ensureGitAvailable();
   const { resolvedSource, remote } = resolveSource(opts.source, opts.benchmarkDir);

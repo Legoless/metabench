@@ -267,7 +267,7 @@ export class OpencodeAdapter implements HarnessAdapter {
       Object.assign(env, this.ocEnv);
     }
 
-    const handle = launchHarness({
+    const handle = await launchHarness({
       bin: launchBin,
       args,
       env,

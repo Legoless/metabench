@@ -95,8 +95,8 @@ RUN set -eux; \
     true
 ```
 
-Do **not** set a `WORKDIR` or touch `/workspace` — Metabench bind-mounts the workspace
-and passes `-w /workspace` at run time.
+Do **not** set a `WORKDIR` or touch `/workspace` — Metabench copies the workspace
+into the runtime image and passes `-w /workspace` at run time.
 
 ## 4. Emit the completion contract
 

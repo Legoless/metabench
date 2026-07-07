@@ -104,10 +104,11 @@ stage** — the single `judge.command` builds/runs the agent's output AND grades
 - The **agent** solves blind: it never sees `/benchmark`, so it cannot hardcode fixtures.
 - **Grading** copies ONLY the agent's declared `output.files` into clean benchmark
   scaffolding (or the whole agent workspace when `output.includeWorkspace` is true), then
-  runs the single `judge.command` over it. `judge.sandbox` (default true) runs the judge
-  with `--network=none`. The judge folder + committed fixtures come from `/benchmark`
-  (never the agent), so fixtures still cannot be hardcoded — but the judge DOES execute
-  the agent's (untrusted) output, so keep the default sandbox unless grading needs egress.
+  copies that workspace into the judge image and runs the single `judge.command` over it.
+  `judge.sandbox` (default true) runs the judge with `--network=none`. The judge folder +
+  committed fixtures come from `/benchmark` (never the agent), so fixtures still cannot be
+  hardcoded — but the judge DOES execute the agent's (untrusted) output, so keep the default
+  sandbox unless grading needs egress.
 
 ## 6. Correctness — fixtures-compare
 

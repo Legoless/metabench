@@ -37,16 +37,18 @@ function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanReques
   };
 }
 
-// The grading profile: workspace mounted (assembled scaffolding + agent outputs),
-// no _shared, offline. There is no masking — the agent never runs here.
+// The grading profile: workspace copied into the image, no _shared, offline.
+// There is no masking — the agent never runs here.
 const RESPOND_ISOLATION: StageIsolation = {
-  mountWorkspace: true,
+  mountWorkspace: false,
+  workspaceInImage: true,
   mountShared: false,
   networkNone: true,
 };
 
 const JUDGE_ISOLATION: StageIsolation = {
   mountWorkspace: false,
+  workspaceInImage: true,
   mountShared: true,
   networkNone: true,
 };
@@ -86,14 +88,12 @@ test("respond profile adds --network=none", () => {
   assert.ok(plan.runArgs.includes("--network=none"));
 });
 
-test("respond profile mounts /benchmark readonly and the workspace RW at /workspace", () => {
+test("respond profile mounts /benchmark readonly and uses image workspace", () => {
   const plan = planStage(makeRequest({ isolation: RESPOND_ISOLATION }));
   const benchmark = findMount(plan, "/benchmark");
   assert.equal(benchmark.host, BENCHMARK_DIR);
   assert.equal(benchmark.readonly, true);
-  const workspace = findMount(plan, "/workspace");
-  assert.equal(workspace.host, WORKSPACE_DIR);
-  assert.equal(workspace.readonly, false);
+  assert.equal(plan.mounts.find((m) => m.container === "/workspace"), undefined);
   assert.equal(plan.env.METABENCH_WORKSPACE, "/workspace");
 });
 
@@ -131,13 +131,13 @@ test("respond profile leaks no host workspace path into the container env", () =
 // (2) judge profile — trusted step, fixtures present, agent workspace absent.
 // ---------------------------------------------------------------------------
 
-test("judge profile mounts no workspace and sets no METABENCH_WORKSPACE", () => {
+test("judge profile mounts no workspace but exposes image workspace env", () => {
   const plan = planStage(makeRequest({ isolation: JUDGE_ISOLATION }));
   assert.equal(
     plan.mounts.find((m) => m.container === "/workspace"),
     undefined,
   );
-  assert.ok(!("METABENCH_WORKSPACE" in plan.env));
+  assert.equal(plan.env.METABENCH_WORKSPACE, "/workspace");
 });
 
 test("judge profile mounts the suite _shared readonly and runs network-none", () => {
@@ -159,12 +159,13 @@ test("judge profile rewrites METABENCH_RESPONSES to /out/<basename>", () => {
 });
 
 // ---------------------------------------------------------------------------
-// (3) default/legacy profile — permissive: everything mounted, network on.
+// (3) default profile — no workspace mount unless requested, network on.
 // ---------------------------------------------------------------------------
 
-test("default profile mounts workspace, /_shared, and /benchmark with no mask and no --network=none", () => {
+test("default profile mounts /_shared and /benchmark with no workspace and no --network=none", () => {
   const plan = planStage(makeRequest({ isolation: {} }));
-  assert.equal(findMount(plan, "/workspace").host, WORKSPACE_DIR);
+  assert.equal(plan.mounts.find((m) => m.container === "/workspace"), undefined);
+  assert.ok(!("METABENCH_WORKSPACE" in plan.env));
   assert.equal(findMount(plan, "/_shared").host, "/host/benchmarks/suite/_shared");
   assert.equal(findMount(plan, "/benchmark").host, BENCHMARK_DIR);
   assert.equal(

@@ -62,4 +62,4 @@ The XMRig source files this is ported from:
 
 ## Verifying locally
 
-Run `swift build` to compile. The test harness will be invoked by the metabench runner; you do not need to run tests manually. The graded build runs in-container on Linux against the bind-mounted package, so local macOS compilation is a convenience only.
+Run `swift build` to compile. The test harness will be invoked by the metabench runner; you do not need to run tests manually. The graded build runs in-container on Linux against the copied image workspace, so local macOS compilation is a convenience only.

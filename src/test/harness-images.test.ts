@@ -32,7 +32,7 @@ for (const key of Object.keys(PKG) as HarnessImageKey[]) {
       `expected npm global install of ${PKG[key]} pinned to CLI_VERSION`,
     );
     // The harness layer installs ONLY the CLI. /workspace and the working dir are
-    // Metabench's: the launcher mounts the workspace and sets `-w /workspace`.
+    // Metabench's: the launcher copies the workspace into a runtime image and sets `-w /workspace`.
     assert.doesNotMatch(df, /WORKDIR/);
     assert.doesNotMatch(df, /workspace/);
   });

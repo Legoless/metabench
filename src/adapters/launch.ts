@@ -7,12 +7,17 @@
 // boundary moves. The arg/env builders are pure and unit-tested without docker.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { exec } from "../util/exec.js";
-import type { DockerImageIdentity } from "../runner/docker.js";
+import {
+  createWorkspaceImage,
+  ephemeralImageTag,
+  removeImage,
+  type DockerImageIdentity,
+} from "../runner/docker.js";
 import { harnessImageKey } from "./harness-images.js";
 import { OPENCODE_PROVIDER_ENV } from "./opencode-config.js";
 import type { AdapterNetwork } from "./types.js";
@@ -128,13 +133,13 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile
     throw new Error("containerized launch with secretEnv requires a docker env-file path");
   }
   const net = spec.network;
-  const args = ["run", "-i", "--rm", "--name", name];
+  const args = ["run", "-i", "--name", name];
   const user = currentDockerUser();
   if (user) args.push("--user", user);
   // Egress gateway (restricted): attach to the internal network and point the
   // proxy env at the allowlisting proxy. Without it (sandbox-only) the container
   // uses the default network (full internet) — the win there is filesystem
-  // isolation (only /workspace is mounted), not egress control.
+  // isolation (the workspace is copied into the runtime image), not egress control.
   if (net.dockerNetwork) args.push("--network", net.dockerNetwork);
   // Optional DNS hardening (off unless the orchestrator set it): only the proxy
   // resolves real hosts, so a black-hole resolver on the agent kills DNS-exfil
@@ -146,7 +151,6 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile
     args.push("-e", "NO_PROXY=", "-e", "no_proxy=", "-e", "NODE_USE_ENV_PROXY=1");
   }
   if (user) args.push("-e", "HOME=/tmp");
-  args.push("-v", `${spec.workspaceDir}:/workspace`);
   for (const m of spec.configMounts ?? []) args.push("-v", `${m.hostDir}:${m.containerDir}`);
   args.push("-w", "/workspace");
   for (const [k, v] of Object.entries(spec.env)) args.push("-e", `${k}=${v}`);
@@ -181,17 +185,18 @@ export function collectAuthEnv(harness: string, env: NodeJS.ProcessEnv): Record<
 function wrapChild(
   child: ChildProcess,
   onKill?: (signal: NodeJS.Signals) => void,
-  onDone?: () => void,
+  finalize?: () => Promise<void> | void,
 ): LaunchHandle {
-  if (onDone) {
-    let done = false;
-    const cleanup = () => {
-      if (done) return;
-      done = true;
-      onDone();
-    };
-    child.once("close", cleanup);
-    child.once("error", cleanup);
+  let finalizing: Promise<void> | undefined;
+  const finish = (): Promise<void> => {
+    finalizing ??= Promise.resolve().then(async () => {
+      if (finalize) await finalize();
+    });
+    return finalizing;
+  };
+  if (finalize) {
+    child.once("close", () => { void finish(); });
+    child.once("error", () => { void finish(); });
   }
   return {
     stdin: child.stdin!,
@@ -206,7 +211,12 @@ function wrapChild(
       if (onKill) onKill(signal);
     },
     onClose: (cb) => {
-      child.on("close", (code) => cb(code));
+      child.on("close", (code) => {
+        void finish().then(
+          () => cb(code),
+          () => cb(null),
+        );
+      });
     },
     onError: (cb) => {
       child.on("error", cb);
@@ -217,7 +227,7 @@ function wrapChild(
 // Launch the CLI. Host path = direct spawn; container path = `docker run -i`
 // with the same stdio, plus a container-aware kill (SIGTERM to the docker client
 // does not stop the container — reap it like runInContainer does).
-export function launchHarness(spec: LaunchSpec): LaunchHandle {
+export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
   if (spec.network.mode === "open") {
     const child = spawn(spec.bin, spec.args, {
       cwd: spec.workspaceDir,
@@ -228,14 +238,42 @@ export function launchHarness(spec: LaunchSpec): LaunchHandle {
   }
   const name = spec.containerName ?? `metabench-harness-${randomBytes(6).toString("hex")}`;
   const secretFile = writeSecretEnvFile(spec.secretEnv ?? {});
-  const argv = buildDockerRunArgs(spec, name, secretFile?.path);
+  if (!spec.image) throw new Error("containerized launch requires a harness image");
+  const owner = currentDockerUser();
+  const runtimeImage = await createWorkspaceImage(
+    spec.image,
+    spec.workspaceDir,
+    ephemeralImageTag("agent-workspace"),
+    owner,
+  );
+  let killed = false;
+  const runSpec: LaunchSpec = { ...spec, image: runtimeImage };
+  const argv = buildDockerRunArgs(runSpec, name, secretFile?.path);
   const child = spawn("docker", argv, {
     cwd: spec.workspaceDir,
     stdio: ["pipe", "pipe", "pipe"],
   });
   const handle = wrapChild(child, () => {
+    killed = true;
     void exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 }).catch(() => {});
-  }, secretFile?.cleanup);
+  }, async () => {
+    try {
+      if (!killed) await copyWorkspaceBack(name, spec.workspaceDir);
+    } finally {
+      await exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 }).catch(() => {});
+      await removeImage(runtimeImage.ref).catch(() => {});
+      secretFile?.cleanup();
+    }
+  });
   handle.containerImage = spec.image;
   return handle;
+}
+
+async function copyWorkspaceBack(containerName: string, workspaceDir: string): Promise<void> {
+  rmSync(workspaceDir, { recursive: true, force: true });
+  mkdirSync(workspaceDir, { recursive: true });
+  const res = await exec("docker", ["cp", `${containerName}:/workspace/.`, workspaceDir], { timeoutMs: 10 * 60_000 });
+  if (res.exitCode !== 0 || res.timedOut) {
+    throw new Error(`docker cp ${containerName}:/workspace/. failed.\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  }
 }

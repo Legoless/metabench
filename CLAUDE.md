@@ -75,23 +75,27 @@ summary stat blocks.
 Docker is required. A benchmark uses its `Dockerfile` even when the manifest
 omits a `docker` block. There is no supported host-execution mode.
 
-The runner mounts the workspace at `/workspace`, the benchmark dir at
-`/benchmark`, the suite `_shared/` at `/_shared` where trusted stages need it,
-and the writable output directory at `/out`.
+The runner copies the active workspace into the container image at `/workspace`,
+mounts the benchmark dir at `/benchmark`, mounts the suite `_shared/` at
+`/_shared` where trusted stages need it, and mounts the writable output
+directory at `/out`.
 
-The agent and the grading stages run from the SAME benchmark image, differing by
-one layer. The benchmark image build produces two container roles:
+The agent and the grading stages derive from the SAME benchmark image, then
+Metabench adds the per-role runtime layers. The benchmark image build produces
+two container roles:
 
 - The **agent container** runs in the *composed agent image* — the benchmark
   agent-stage image with the harness CLI layered on (`ensureComposedAgentImage`).
-  It mounts only `/workspace` (the problem) and solves. Node is bootstrapped into
-  the composed layer only when the benchmark image lacks it; a non-apt base image
+  Metabench copies the Room A workspace into a per-repeat runtime image at
+  `/workspace`, then the agent solves there. Node is bootstrapped into the
+  composed layer only when the benchmark image lacks it; a non-apt base image
   must preinstall Node.
 - The **judge container** (Room B) runs the benchmark image WITHOUT the CLI. It
-  gets a clean grading workspace (fresh scaffolding + the agent's copied
-  `output.files`, or the whole workspace when `output.includeWorkspace` is set)
-  plus the judge folder, and runs the single `judge.command` — which builds/runs
-  the agent's output AND grades it — in one container.
+  gets a clean grading workspace copied into a per-repeat runtime image (fresh
+  scaffolding + the agent's copied `output.files`, or the whole workspace when
+  `output.includeWorkspace` is set) plus the judge folder, and runs the single
+  `judge.command` — which builds/runs the agent's output AND grades it — in one
+  container.
 
 The agent-stage image is passed to `adapter.describe()` via
 `DescribeContext.agentImage`; composition happens there, once, outside the timed
@@ -107,15 +111,16 @@ For every configured harness and benchmark:
 1. Build the benchmark Docker image (the answer-free agent-stage image).
 2. Compose the agent image: layer the harness CLI onto that benchmark image and
    synthesize the harness config home.
-3. Run the agent container (composed image, only `/workspace` mounted) so it
-   writes generated output.
+3. Copy the Room A workspace into a per-repeat agent runtime image, run the
+   agent container there, then copy `/workspace` back out after the container
+   exits.
 4. Copy only the agent's declared `output.files` (or the whole workspace when
    `output.includeWorkspace` is set) into a fresh copy of the benchmark
    scaffolding (the Room B grading workspace).
-5. In a fresh benchmark container (no CLI), run the single `judge.command` — which
-   builds/runs the agent's output AND grades it — over that grading workspace and
-   the judge folder, reading fixtures from `$METABENCH_INPUTS` and writing the
-   test result to `$METABENCH_OUT`.
+5. Copy the Room B grading workspace into a per-repeat judge runtime image, then
+   run the single `judge.command` — which builds/runs the agent's output AND
+   grades it — over that image workspace and the judge folder, reading fixtures
+   from `$METABENCH_INPUTS` and writing the test result to `$METABENCH_OUT`.
 6. Write completion, optional score, and cost results.
 
 Matrix runs then write `report.json` and `report.md` with cost-vs-completion and
@@ -126,18 +131,18 @@ cost-vs-score chart data.
 Correctness uses the benchmark's single `judge.command`. The anti-cheat is that
 the agent never sees the judge folder, so it cannot hardcode fixtures:
 
-- The **agent** (Room A) solves inside the composed agent image with only
-  `/workspace` mounted. It never mounts `/benchmark`, so it never sees the judge
-  folder, fixtures, or answers.
+- The **agent** (Room A) solves inside a per-repeat image with the workspace
+  physically copied to `/workspace`. It never mounts `/benchmark`, so it never
+  sees the judge folder, fixtures, or answers.
 - **Grading** (Room B) runs the benchmark image WITHOUT the CLI. A clean grading
   workspace is assembled from the benchmark scaffolding with ONLY the agent's
-  declared `output.files` overlaid — so the agent can influence grading solely
-  through those files, never the harness/build scaffolding. The single
-  `judge.command` then runs over that workspace, building/running the agent's
-  output AND grading it, with the judge folder and committed fixtures from
-  `/benchmark` present (fixtures at `$METABENCH_INPUTS`, test result to
-  `$METABENCH_OUT`). `judge.sandbox` (default true) runs it in a `--network=none`
-  container.
+  declared `output.files` overlaid, then copied into a per-repeat judge image —
+  so the agent can influence grading solely through those files, never the
+  harness/build scaffolding. The single `judge.command` then runs over that
+  image workspace, building/running the agent's output AND grading it, with the
+  judge folder and committed fixtures from `/benchmark` present (fixtures at
+  `$METABENCH_INPUTS`, test result to `$METABENCH_OUT`). `judge.sandbox`
+  (default true) runs it in a `--network=none` container.
 
 An instruction's `output.includeWorkspace` picks how Room B is assembled: false
 (default, above) overlays ONLY the declared `output.files`; true copies the
@@ -175,8 +180,9 @@ A benchmark can define `network` on the manifest or instruction:
 - `model-apis` — containerized harness with egress through an allowlisting proxy.
 - `none` — containerized harness with no egress.
 
-Real harnesses are always containerized with only `/workspace` mounted. The
-`network.sandbox` flag is retained for provenance and trusted/manual paths.
+Real harnesses are always containerized with the workspace copied into their
+runtime image. The `network.sandbox` flag is retained for provenance and
+trusted/manual paths.
 
 ## Cost And Comparability
 

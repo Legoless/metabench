@@ -33,7 +33,7 @@ function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
 test("buildDockerRunArgs emits the airtight docker run flags", () => {
   const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed", "/tmp/metabench-secrets.env");
 
-  assert.deepEqual(argv.slice(0, 5), ["run", "-i", "--rm", "--name", "metabench-harness-fixed"]);
+  assert.deepEqual(argv.slice(0, 4), ["run", "-i", "--name", "metabench-harness-fixed"]);
   assert.equal(flagValues(argv, "--network")[0], "metabench-net-abc");
   if (typeof process.getuid === "function" && typeof process.getgid === "function" && process.getuid() !== 0) {
     assert.equal(flagValues(argv, "--user")[0], `${process.getuid()}:${process.getgid()}`);
@@ -54,7 +54,7 @@ test("buildDockerRunArgs emits the airtight docker run flags", () => {
   }
 
   const vVals = flagValues(argv, "-v");
-  assert.ok(vVals.includes("/host/ws:/workspace"));
+  assert.ok(!vVals.some((v) => v.includes(":/workspace")), "workspace must be baked into the runtime image");
   assert.ok(vVals.includes("/host/cfg:/harness-config"));
   assert.equal(flagValues(argv, "-w")[0], "/workspace");
 
@@ -84,8 +84,10 @@ test("buildDockerRunArgs sandbox-only (no gateway) uses the default network and 
   assert.ok(!argv.includes("--network"), "no --network => default bridge (internet)");
   const eVals = flagValues(argv, "-e");
   assert.ok(!eVals.some((v) => v.startsWith("HTTPS_PROXY=")), "no proxy env without a gateway");
-  // The workspace mount is still the only thing the agent sees (FS isolation).
-  assert.ok(flagValues(argv, "-v").includes("/host/ws:/workspace"));
+  assert.ok(
+    !flagValues(argv, "-v").some((v) => v.includes(":/workspace")),
+    "sandbox-only launches still use an image workspace",
+  );
 });
 
 test("buildDockerRunArgs refuses an open network or a missing image", () => {

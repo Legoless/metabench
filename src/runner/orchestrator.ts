@@ -29,7 +29,10 @@ import { budgetsFromManifest } from "./budgets.js";
 import {
   benchmarkImageTag,
   buildImage,
+  createWorkspaceImage,
   ensureDockerAvailable,
+  ephemeralImageTag,
+  removeImage,
   runInContainer,
   type DockerImageIdentity,
 } from "./docker.js";
@@ -596,8 +599,8 @@ function buildExecution(
     docker_enabled: ctx.dockerEnabled,
     // The benchmark-stage sandbox guarantee is Docker-only.
     isolated: isolated && ctx.dockerEnabled,
-    // The agent CLI ran in a container (only /workspace mounted — it could not
-    // read the benchmark reference/fixtures). Orthogonal to the network policy.
+    // The agent CLI ran in a container with only its copied /workspace available —
+    // it could not read the benchmark reference/fixtures. Orthogonal to the network policy.
     harness_sandboxed: ctx.containerize,
     ...(network ? { network } : {}),
     ...(fingerprintOk === undefined ? {} : { benchmark_fingerprint_ok: fingerprintOk }),
@@ -944,26 +947,36 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     }
 
     // One grading step: build/run the agent's output AND grade it, over the committed
-    // fixtures. The stage provides $METABENCH_WORKSPACE (/workspace),
-    // $METABENCH_OUT (test-result), and $METABENCH_INPUTS (fixtures). sandbox
-    // (default true) adds --network=none.
+    // fixtures. The assembled Room B workspace is copied into a throwaway image,
+    // so the judge reads /workspace from its container filesystem, not a host mount.
+    // The stage provides $METABENCH_WORKSPACE (/workspace), $METABENCH_OUT
+    // (test-result), and $METABENCH_INPUTS (fixtures). sandbox (default true) adds
+    // --network=none.
     const fixturesPath = await resolveFixturesPath(loaded);
+    const judgeImage = await createWorkspaceImage(ctx.image, grade.workDir, ephemeralImageTag("judge-workspace"));
     let res: ExecResult;
     try {
       res = await execStage(ctx, {
         label: "judge",
-        image: ctx.image,
+        image: judgeImage,
         hostWorkspaceDir: grade.workDir,
         command: instruction.judge.command,
         outPath: testOutPath,
         timeoutMs: stageTimeoutMs(instruction, "judge"),
-        isolation: { mountWorkspace: true, mountShared: true, networkNone: instruction.judge.sandbox },
+        isolation: {
+          mountWorkspace: false,
+          workspaceInImage: true,
+          mountShared: true,
+          networkNone: instruction.judge.sandbox,
+        },
         ...(fixturesPath ? { inputsFile: fixturesPath } : {}),
       });
     } catch (err) {
       if (!(err instanceof StageError)) throw err;
       // Non-zero exit: the agent's output failed to build/run/grade. Score 0.
       return writeSkippedTest(testOutPath, `grading failed: ${err.message}`);
+    } finally {
+      await removeImage(judgeImage.ref).catch(() => {});
     }
     return parseOutput(testOutPath, res, TestResultSchema, "judge");
   } finally {

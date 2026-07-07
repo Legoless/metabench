@@ -30,8 +30,8 @@ import type {
 import type { DockerImageIdentity } from "../runner/docker.js";
 
 // Where the host-built CODEX_HOME (incl. seeded auth.json) is mounted in the
-// agent container, and where the codex last-message lands (under the mounted
-// workspace, so the host can read it back).
+// agent container, and where the codex last-message lands (under the copied
+// workspace, so Metabench can copy it back out).
 const CONTAINER_CODEX_HOME = "/harness-codex-home";
 const CONTAINER_LAST_MESSAGE = "/workspace/.codex-last-message.txt";
 
@@ -260,7 +260,7 @@ export class CodexAdapter implements HarnessAdapter {
     await this.ensureSetup();
 
     // In container mode run the image's `codex` (a host METABENCH_CODEX_BIN path
-    // would not exist inside the container), cd to the mounted /workspace, and
+    // would not exist inside the container), cd to the copied /workspace, and
     // write the last message under the workspace so the host can read it back.
     const launchBin = containerize ? "codex" : this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CODEX_MODEL;
@@ -274,7 +274,7 @@ export class CodexAdapter implements HarnessAdapter {
       "--json",
       "--color", "never",
       "--skip-git-repo-check",
-      // In container mode the agent sees only /workspace. Restricted network modes
+      // In container mode the agent sees only its copied /workspace. Restricted network modes
       // add the egress gateway; open mode keeps default internet egress.
       "--dangerously-bypass-approvals-and-sandbox",
       "-C", workdirArg,
@@ -318,7 +318,7 @@ export class CodexAdapter implements HarnessAdapter {
       env.CODEX_HOME = this.codexHome;
     }
 
-    const handle = launchHarness({
+    const handle = await launchHarness({
       bin: launchBin,
       args,
       env,

@@ -104,7 +104,7 @@ export class CustomAdapter implements HarnessAdapter {
     const start = process.hrtime.bigint();
     let timedOut = false;
 
-    const handle = launchHarness({
+    const handle = await launchHarness({
       bin,
       args,
       env,

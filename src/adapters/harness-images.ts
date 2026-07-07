@@ -22,9 +22,9 @@ export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 // fails the build with an actionable message. `${BASE_IMAGE}` / `${CLI_VERSION}`
 // are literal Docker ARG refs (plain strings, not template literals), pinnable via
 // build-args; CLI_VERSION defaults to latest and is recorded in provenance.
-// The layer installs ONLY the CLI — no WORKDIR/workspace setup. /workspace and the
-// working directory belong to Metabench: the launcher bind-mounts the workspace
-// and passes `-w /workspace` on the agent container at run time (see launch.ts).
+// The layer installs ONLY the CLI — no WORKDIR/workspace setup. Metabench copies
+// the per-repeat workspace into a throwaway runtime image and runs the CLI at
+// /workspace (see launch.ts).
 function dockerfile(pkg: string): string {
   return (
     [

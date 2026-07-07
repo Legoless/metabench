@@ -69,8 +69,8 @@ For every configured harness and benchmark:
 
 1. Build the benchmark Docker image (the answer-free agent-stage image).
 2. Compose the agent image: layer the harness CLI onto that benchmark image.
-3. Run the harness in the composed image, mounting only `/workspace`, so it
-   writes generated output blind (it never sees the judge folder or fixtures).
+3. Copy the Room A workspace into a per-repeat agent runtime image, run the
+   harness there, then copy `/workspace` back out after the container exits.
 4. Copy the agent's declared `output.files` (or the whole workspace when
    `output.includeWorkspace` is set) into a fresh copy of the benchmark
    scaffolding — the isolated judge workspace.
@@ -90,11 +90,11 @@ Docker is required. Omitting a manifest `docker` block still uses the benchmark'
 required by the benchmark (`swift:6.1-jammy`, `node:22-slim`, `ruby:3.3-slim`,
 `python:3.12-slim`, etc.).
 
-For Dockerized grading, the runner mounts:
+For Dockerized execution, the runner provides:
 
-- workspace at `/workspace`
-- benchmark dir at `/benchmark`
-- writable output dir at `/out`
+- active workspace copied into the runtime image at `/workspace`
+- benchmark dir mounted at `/benchmark`
+- writable output dir mounted at `/out`
 
 `$METABENCH_OUT` is the in-container path each script must write. Exit code 0
 means the stage ran cleanly; benchmark failures belong in JSON, not in the exit
@@ -130,8 +130,8 @@ container; set it `false` only when grading legitimately needs network.
 
 | Stage | Toolchain image | Mounts | Network | Output |
 |---|---|---|---|---|
-| agent | composed agent (benchmark image + harness CLI) | `/workspace` rw only | per `network` policy | agent's `output.files` |
-| judge | benchmark image, no CLI | assembled workspace rw, `/benchmark` ro, `/_shared` ro, `/out` rw | none by default (`judge.sandbox`) | test JSON |
+| agent | composed agent (benchmark image + harness CLI) | image `/workspace`, config mounts only | per `network` policy | agent's `output.files` |
+| judge | benchmark image, no CLI | image `/workspace`, `/benchmark` ro, `/_shared` ro, `/out` rw | none by default (`judge.sandbox`) | test JSON |
 
 Test JSON:
 
@@ -172,8 +172,9 @@ optional `network` block on the manifest:
   proxy for the harness profile's model/auth APIs plus explicit `allow` hosts.
 - `"none"` — same container boundary with no egress.
 
-Real harnesses are always containerized with only `/workspace` mounted. The
-`network.sandbox` flag is retained for provenance and trusted/manual paths.
+Real harnesses are always containerized with the workspace copied into their
+runtime image. The `network.sandbox` flag is retained for provenance and
+trusted/manual paths.
 
 ## Cost And Stats
 

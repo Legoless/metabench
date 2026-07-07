@@ -58,6 +58,10 @@ export function agentImageTag(harness: string, benchmarkSlug: string): string {
   );
 }
 
+export function ephemeralImageTag(prefix: string, id = randomBytes(6).toString("hex")): string {
+  return sanitizeDockerTag(`metabench-${prefix}-${id}:latest`);
+}
+
 export async function ensureDockerAvailable(): Promise<void> {
   const res = await exec("docker", ["version"], { timeoutMs: 30_000 });
   if (res.exitCode !== 0) {
@@ -93,6 +97,12 @@ export async function buildImage(
     );
   }
 
+  const identity = await inspectImage(ref);
+  builtImages.set(key, identity);
+  return identity;
+}
+
+export async function inspectImage(ref: string): Promise<DockerImageIdentity> {
   const inspect = await exec(
     "docker",
     ["image", "inspect", "--format", "{{.Id}}", ref],
@@ -103,9 +113,43 @@ export async function buildImage(
       `docker image inspect failed for ${ref} (exit ${inspect.exitCode}).\nstderr:\n${inspect.stderr}`,
     );
   }
-  const identity: DockerImageIdentity = { ref, id: inspect.stdout.trim() };
-  builtImages.set(key, identity);
-  return identity;
+  return { ref, id: inspect.stdout.trim() };
+}
+
+export async function removeImage(ref: string): Promise<void> {
+  await exec("docker", ["rmi", "-f", ref], { timeoutMs: 60_000 });
+}
+
+export async function createWorkspaceImage(
+  baseImage: DockerImageIdentity,
+  workspaceDir: string,
+  ref: string,
+  owner?: string,
+): Promise<DockerImageIdentity> {
+  const name = `metabench-image-${randomBytes(6).toString("hex")}`;
+  try {
+    await checkedDocker(["create", "--name", name, "--user", "root", baseImage.ref, "/bin/sh", "-c", "sleep 2147483647"]);
+    await checkedDocker(["start", name]);
+    await checkedDocker(["exec", name, "mkdir", "-p", "/workspace"]);
+    await checkedDocker(["cp", `${workspaceDir}/.`, `${name}:/workspace`]);
+    if (owner) await checkedDocker(["exec", name, "chown", "-R", owner, "/workspace"]);
+    await checkedDocker(["stop", name]);
+    await checkedDocker(["commit", name, ref], 10 * 60_000);
+    return inspectImage(ref);
+  } finally {
+    await exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 });
+  }
+}
+
+async function checkedDocker(argv: string[], timeoutMs = 60_000): Promise<ExecResult> {
+  const res = await exec("docker", argv, { timeoutMs });
+  if (res.exitCode !== 0 || res.timedOut) {
+    throw new Error(
+      `docker ${argv.join(" ")} failed` +
+        ` (exit ${res.exitCode ?? "signal"}, timedOut=${res.timedOut}).\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`,
+    );
+  }
+  return res;
 }
 
 export async function runInContainer(

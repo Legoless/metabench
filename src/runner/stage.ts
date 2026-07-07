@@ -34,7 +34,8 @@ export const CONTAINER_PATHS = {
 // runs here, so no reference/answer masking is needed. networkNone keeps grading
 // offline.
 export interface StageIsolation {
-  mountWorkspace?: boolean; // mount the workspace at /workspace (default true)
+  mountWorkspace?: boolean; // mount the workspace at /workspace (default false)
+  workspaceInImage?: boolean; // /workspace already exists in the image; expose env without a host mount
   mountShared?: boolean;    // mount the suite _shared/ (incl. fixtures) at /_shared (default true)
   networkNone?: boolean;    // add --network=none (default false)
 }
@@ -63,7 +64,7 @@ export interface StagePlan {
 // side-effect free is what makes the isolation invariants unit-testable —
 // docker/exec never run here.
 export function planStage(req: StagePlanRequest): StagePlan {
-  const mountWorkspace = req.isolation.mountWorkspace ?? true;
+  const mountWorkspace = req.isolation.mountWorkspace ?? false;
   const mountShared = req.isolation.mountShared ?? true;
   const networkNone = req.isolation.networkNone ?? false;
 
@@ -89,7 +90,7 @@ export function planStage(req: StagePlanRequest): StagePlan {
   const env: Record<string, string> = {
     METABENCH_OUT: join(CONTAINER_PATHS.outDir, basename(req.outPath)),
   };
-  if (mountWorkspace) env.METABENCH_WORKSPACE = CONTAINER_PATHS.workspace;
+  if (mountWorkspace || req.isolation.workspaceInImage) env.METABENCH_WORKSPACE = CONTAINER_PATHS.workspace;
   if (req.inputsFile) {
     const inPath = join(CONTAINER_PATHS.inputsDir, basename(req.inputsFile));
     mounts.push({ host: req.inputsFile, container: inPath, readonly: true });

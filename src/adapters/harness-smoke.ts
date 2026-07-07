@@ -66,7 +66,7 @@ export async function smokeTestCustomHarness(
       if (value) secretEnv[key] = value;
     }
 
-    const handle = launchHarness({
+    const handle = await launchHarness({
       bin,
       args,
       env: { FORCE_COLOR: "0", NO_COLOR: "1" },

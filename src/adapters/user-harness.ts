@@ -42,7 +42,7 @@ export interface CustomHarnessSpec {
   // built-in CLI harnesses (`harness validate` checks this).
   dockerfile?: string;
   // The argv run inside the composed agent container (working dir /workspace,
-  // only /workspace mounted). The prompt is piped to the CLI's stdin, or — if any
+  // with the workspace copied into the runtime image). The prompt is piped to the CLI's stdin, or — if any
   // token equals "{{PROMPT}}" — substituted in place of that token (stdin stays
   // closed). The CLI must print the metabench completion JSON block to stdout.
   command: string[];

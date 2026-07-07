@@ -303,7 +303,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       env.CLAUDE_CONFIG_DIR = this.pluginConfigDir;
     }
 
-    const handle = launchHarness({
+    const handle = await launchHarness({
       bin,
       args,
       env,
