@@ -89,6 +89,7 @@ function langOf(p: string): string {
   if (/\.(png|jpe?g|webp|gif)$/i.test(p)) return "image";
   if (p.endsWith(".md")) return "markdown";
   if (p.endsWith(".json") || p.endsWith(".resolved")) return "json";
+  if (p.endsWith(".js") || p.endsWith(".cjs")) return "javascript";
   if (p.endsWith(".sh")) return "shell";
   if (p.endsWith(".py")) return "python";
   if (p.endsWith(".swift")) return "swift";
