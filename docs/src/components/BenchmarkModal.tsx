@@ -97,6 +97,7 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
   const viewerOpen = route?.kind === "benchmark" && route.key === benchmarkKey && route.report;
   const viewerHtml = useMemo(() => renderViewerHtml(buildReport(outputExampleToEntries(detail, ex))), [detail, ex]);
   const reportRow = useMemo(() => outputExampleReportRow(ex), [ex]);
+  const hasScores = reportRow.scoreRows > 0;
   const openViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: true }, "push");
   const closeViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: false }, "replace");
   const onOpenKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
@@ -119,7 +120,7 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
                 <th>date</th>
                 <th>harnesses</th>
                 <th>completion</th>
-                <th>score rows</th>
+                {hasScores && <th>score rows</th>}
                 <th>cost</th>
               </tr>
             </thead>
@@ -141,7 +142,7 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
                     {formatPercent(reportRow.bestCompletion)}
                   </span>
                 </td>
-                <td>{reportRow.scoreRows}</td>
+                {hasScores && <td>{reportRow.scoreRows}</td>}
                 <td>{formatCost(reportRow.totalCost)}</td>
               </tr>
             </tbody>
