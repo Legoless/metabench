@@ -4,12 +4,7 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findInstruction, loadManifest, resolveNetworkPolicy } from "../benchmarks/manifest.js";
-import {
-  buildAllowlist,
-  defaultAllowFor,
-  MODEL_API_HOSTS,
-  PACKAGE_REGISTRY_HOSTS,
-} from "../runner/network-allowlist.js";
+import { buildAllowlist, defaultAllowFor } from "../runner/network-allowlist.js";
 
 function makeManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -66,10 +61,11 @@ test("manifest rejects an unknown network mode", async () => {
   );
 });
 
-test("buildAllowlist model-apis is the permissive superset (model + registries)", () => {
-  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [], sandbox: false }, "claude-code", {});
-  for (const h of MODEL_API_HOSTS) assert.ok(allow.includes(h), `missing model host ${h}`);
-  for (const h of PACKAGE_REGISTRY_HOSTS) assert.ok(allow.includes(h), `missing registry ${h}`);
+test("buildAllowlist model-apis uses harness API hosts and excludes package registries", () => {
+  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [], sandbox: false }, "codex", {});
+  assert.deepEqual(allow, ["api.openai.com", "auth.openai.com", "chatgpt.com"]);
+  assert.ok(!allow.includes("registry.npmjs.org"));
+  assert.ok(!allow.includes("api.anthropic.com"));
 });
 
 test("buildAllowlist none allows only explicit hosts", () => {
@@ -80,14 +76,14 @@ test("buildAllowlist none allows only explicit hosts", () => {
 test("buildAllowlist deny removes a host even from the model-apis baseline", () => {
   const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: ["api.openai.com"], sandbox: false }, "codex", {});
   assert.ok(!allow.includes("api.openai.com"));
-  assert.ok(allow.includes("api.anthropic.com"));
+  assert.ok(allow.includes("chatgpt.com"));
 });
 
-test("defaultAllowFor selects the right model host per codex auth mode", () => {
+test("defaultAllowFor gets codex model/auth hosts from harness config", () => {
   assert.ok(defaultAllowFor("codex", { OPENAI_API_KEY: "x" }).includes("api.openai.com"));
   const chatgpt = defaultAllowFor("codex", { CODEX_ACCESS_TOKEN: "x" });
   assert.ok(chatgpt.includes("chatgpt.com"), "ChatGPT-plan token routes to chatgpt.com");
-  assert.ok(!chatgpt.includes("api.openai.com"));
+  assert.ok(chatgpt.includes("auth.openai.com"));
 });
 
 test("defaultAllowFor honors a custom ANTHROPIC_BASE_URL for claude", () => {

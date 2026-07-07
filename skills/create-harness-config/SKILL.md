@@ -115,6 +115,7 @@ config into the profile), `--agent <name>` (opencode default agent), `--claude-m
   "type": "codex",
   "model": "gpt-5.5",
   "version": "0.142.5",
+  "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
   "codex": { "extensions": { "config": { "model_reasoning_effort": "xhigh" } } }
 }
 ```
@@ -124,7 +125,7 @@ Per-type manifest blocks (read the interfaces in `src/adapters/{claude-code-plug
 - `claude.plugins` → `marketplaces`, `install` (`plugin@marketplace`), `mcpServers`, `skills`; plus `claude.extraArgs`.
 - `codex.extensions` → `marketplaces`, `plugins`, `mcpServers`, `skills`, `config` (TOML overrides like `{ "model_reasoning_effort": "high" }`); plus `codex.extraArgs`.
 - `opencode.spec` → `config` (arbitrary `opencode.json`: `model`, `mcp`, `agent`, `plugin`, `instructions`, `permissions`, providers…), `skills`, `plugins`, `agent`; plus `opencode.extraArgs`.
-- Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), `homeDir` (a hand-authored config home), `instructions.{claudeMd,agentsMd}`.
+- Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), `allowHosts` (model/auth egress for `network: model-apis`), `homeDir` (a hand-authored config home), `instructions.{claudeMd,agentsMd}`.
 - Prefer **pinning** plugin/CLI versions (via the manifest `version` or `METABENCH_RUFLO_PLUGIN`-style env) for reproducibility.
 
 > Legacy note: the built-in adapters (`echo`, `claude-code`, `claude-code-ruflo`, `codex`,

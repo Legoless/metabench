@@ -2,48 +2,12 @@
 // the concrete egress allowlist handed to the proxy container. Kept side-effect
 // free so the host-selection logic is unit-tested without docker.
 import type { ResolvedNetworkPolicy } from "../benchmarks/manifest.js";
-import { loadHarnessProfileSync, userHarnessHomeDir, type LoadedUserHarness } from "../adapters/user-harness.js";
-
-// Model / auth API hosts the supported harnesses contact. A "model-apis" run
-// allows all of these (cheap superset) so the common path works without
-// inspecting which provider is configured.
-export const MODEL_API_HOSTS: readonly string[] = [
-  // Anthropic (Claude Code): Messages API + OAuth/console identity path.
-  "api.anthropic.com",
-  "platform.claude.com",
-  "claude.ai",
-  // OpenAI / Codex: API-billing host + ChatGPT-plan host + OAuth.
-  "api.openai.com",
-  "chatgpt.com",
-  "auth.openai.com",
-  // opencode providers.
-  "openrouter.ai",
-  "generativelanguage.googleapis.com",
-  "models.dev", // opencode model catalog, fetched at startup
-  "api.groq.com",
-  "api.x.ai",
-  "api.mistral.ai",
-  "api.deepseek.com",
-  "api.cerebras.ai",
-  "api.together.xyz",
-  "api.fireworks.ai",
-];
-
-// Package registries a task's build may fetch from during the (networked) agent
-// phase. Included in "model-apis" by the PERMISSIVE default, since the grading
-// sandbox is --network=none so any dependency must be pulled here or prebaked.
-export const PACKAGE_REGISTRY_HOSTS: readonly string[] = [
-  "registry.npmjs.org",
-  "pypi.org",
-  "files.pythonhosted.org",
-  "crates.io",
-  "static.crates.io",
-  "github.com",
-  "codeload.github.com",
-  "objects.githubusercontent.com",
-  "raw.githubusercontent.com",
-  "proxy.golang.org",
-];
+import {
+  DEFAULT_ALLOW_HOSTS_BY_HARNESS,
+  loadHarnessProfileSync,
+  userHarnessHomeDir,
+  type LoadedUserHarness,
+} from "../adapters/user-harness.js";
 
 // opencode provider env var -> the host its model API uses.
 const OPENCODE_PROVIDER_HOST: Record<string, string> = {
@@ -73,18 +37,30 @@ function hostOf(value: string | undefined): string | undefined {
 }
 
 // The model host(s) the configured harness actually calls, given its detected
-// auth mode. This is the safety net for "none" + explicit allow, and a small
-// extra union for "model-apis" (covers a custom base-URL host not in the baseline).
+// auth mode. Harness profile allowHosts are the default for network:model-apis;
+// env-derived hosts cover custom base URLs and legacy profiles without allowHosts.
 export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string[] {
   const hosts: string[] = [];
-  const profile = loadHarnessProfileSync(harness);
+  const profile = loadHarnessProfileSync(harness, { ...process.env, ...env });
+  hosts.push(...(profile?.manifest.allowHosts ?? []));
   // A custom harness declares its own model hosts (it could call any provider);
   // without them a restricted-network custom run has no default egress.
   if (profile?.manifest.type === "custom") {
     hosts.push(...(profile.manifest.custom?.allowHosts ?? []));
-    return hosts;
+    return cleanHosts(hosts);
   }
   const family = harnessFamily(harness, profile);
+  if (hosts.length > 0) {
+    if (family === "claude-code" || family === "opencode") {
+      const anthropicBase = hostOf(env.ANTHROPIC_BASE_URL);
+      if (anthropicBase) hosts.push(anthropicBase);
+    }
+    if (family === "codex" || family === "opencode") {
+      const openaiBase = hostOf(env.OPENAI_BASE_URL);
+      if (openaiBase) hosts.push(openaiBase);
+    }
+    return cleanHosts(hosts);
+  }
   const hasProfileHome = profile ? Boolean(userHarnessHomeDir(profile.manifest)) : false;
   if (family === "claude-code") {
     hosts.push(hostOf(env.ANTHROPIC_BASE_URL) ?? "api.anthropic.com");
@@ -98,12 +74,12 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     for (const [key, host] of Object.entries(OPENCODE_PROVIDER_HOST)) {
       if (env[key]) hosts.push(host);
     }
-    if (hasProfileHome && hosts.length === 0) hosts.push(...MODEL_API_HOSTS);
+    if (hasProfileHome && hosts.length === 0) hosts.push(...OPENCODE_MODEL_API_HOSTS);
     hosts.push("models.dev");
     const base = hostOf(env.OPENAI_BASE_URL) ?? hostOf(env.ANTHROPIC_BASE_URL);
     if (base) hosts.push(base);
   }
-  return hosts;
+  return cleanHosts(hosts);
 }
 
 function harnessFamily(
@@ -118,8 +94,14 @@ function harnessFamily(
   return undefined;
 }
 
+const OPENCODE_MODEL_API_HOSTS = DEFAULT_ALLOW_HOSTS_BY_HARNESS.opencode;
+
+function cleanHosts(hosts: string[]): string[] {
+  return [...new Set(hosts.map((h) => h.trim().toLowerCase()).filter(Boolean))];
+}
+
 // Build the concrete allowlist for a restricted run. "model-apis" is the
-// permissive superset (model + registries + harness defaults + policy.allow);
+// harness model/auth hosts plus policy.allow;
 // "none" allows only what the policy explicitly lists. policy.deny always wins.
 export function buildAllowlist(
   policy: ResolvedNetworkPolicy,
@@ -128,8 +110,6 @@ export function buildAllowlist(
 ): string[] {
   const set = new Set<string>();
   if (policy.mode === "model-apis") {
-    for (const h of MODEL_API_HOSTS) set.add(h);
-    for (const h of PACKAGE_REGISTRY_HOSTS) set.add(h);
     for (const h of defaultAllowFor(harness, env)) set.add(h);
   }
   for (const h of policy.allow) set.add(h.trim().toLowerCase());

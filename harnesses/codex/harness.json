@@ -3,6 +3,7 @@
   "name": "codex",
   "type": "codex",
   "model": "gpt-5.5",
+  "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
   "version": "0.142.5",
   "codex": {
     "extensions": {

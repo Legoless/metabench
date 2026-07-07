@@ -277,7 +277,7 @@ so it wins over any manifest `run_args`.
 ## 6. Restricted network — the egress gateway (`src/runner/docker-network.ts`)
 
 Modes: `open` (no gateway — default network, full egress), `model-apis`
-(only allowlisted hosts), `none` (empty allowlist). For the restricted modes the
+(harness model/auth hosts plus explicit allowlist), `none` (empty allowlist). For the restricted modes the
 runner stands up a proxy gateway **once for the whole repeat loop** (one extra
 container beyond the agent + judge), and step 3 attaches the agent to it via the
 `--network`/proxy-env block in §2.

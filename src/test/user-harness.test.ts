@@ -347,7 +347,7 @@ test("user harness profile: exact manifest type wins over built-in name prefixes
       type: "claude-code",
     });
     assert.equal(harnessImageKey("codex-claude"), "claude-code");
-    assert.deepEqual(defaultAllowFor("codex-claude", {}), ["api.anthropic.com"]);
+    assert.deepEqual(defaultAllowFor("codex-claude", {}), ["api.anthropic.com", "platform.claude.com", "claude.ai"]);
     assert.deepEqual(collectAuthEnv("codex-claude", { ANTHROPIC_API_KEY: "a", OPENAI_API_KEY: "o" }), {
       ANTHROPIC_API_KEY: "a",
     });

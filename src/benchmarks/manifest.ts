@@ -58,8 +58,8 @@ const WorkspaceRepoSchema = z.object({
 //                            filesystem-isolated container; trusted adapters may
 //                            remain host-side because they do not execute agents.
 //   "model-apis"           — the agent runs INSIDE a container whose only egress
-//                            is an allowlisting proxy (model/auth APIs + package
-//                            registries + any `allow` hosts). Airtight: raw
+//                            is an allowlisting proxy (the harness profile's
+//                            model/auth APIs + any `allow` hosts). Airtight: raw
 //                            sockets / unset-env / hard-coded IPs cannot escape.
 //   "none"                 — same airtight container, but an EMPTY allowlist (no
 //                            egress at all). Blocks the model API too, so it is

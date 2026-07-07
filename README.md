@@ -169,7 +169,7 @@ optional `network` block on the manifest:
 
 - `"open"` (default) — containerized harness with unrestricted egress.
 - `"model-apis"` — containerized harness with egress through an allowlisting
-  proxy for model/auth APIs plus package registries.
+  proxy for the harness profile's model/auth APIs plus explicit `allow` hosts.
 - `"none"` — same container boundary with no egress.
 
 Real harnesses are always containerized with only `/workspace` mounted. The

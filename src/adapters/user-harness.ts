@@ -12,6 +12,25 @@ export const USER_HARNESS_SCHEMA = "metabench/harness/v1" as const;
 
 export type UserHarnessType = "claude-code" | "codex" | "opencode" | "custom";
 
+export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
+  "claude-code": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
+  codex: ["api.openai.com", "chatgpt.com", "auth.openai.com"],
+  opencode: [
+    "api.openai.com",
+    "api.anthropic.com",
+    "openrouter.ai",
+    "generativelanguage.googleapis.com",
+    "models.dev",
+    "api.groq.com",
+    "api.x.ai",
+    "api.mistral.ai",
+    "api.deepseek.com",
+    "api.cerebras.ai",
+    "api.together.xyz",
+    "api.fireworks.ai",
+  ],
+};
+
 // A fully custom, self-contained harness. Unlike the CLI-typed harnesses (which
 // layer a known npm CLI onto the benchmark image), a custom harness ships its own
 // Dockerfile: Metabench builds the composed agent image FROM that Dockerfile and
@@ -75,6 +94,8 @@ export interface UserHarnessManifest {
   name: string;
   type: UserHarnessType;
   model?: string;
+  // Model/auth hosts allowed by default when a benchmark uses network:model-apis.
+  allowHosts?: string[];
   // Locked CLI version for this harness (e.g. "0.142.5"). Baked into the composed
   // agent image (build-arg CLI_VERSION) and recorded as the harness version. Bump
   // it here to upgrade a bundled harness. Falls back to HARNESS_CLI_VERSION.
@@ -398,6 +419,7 @@ function buildManifest(
     name: opts.name,
     type: opts.type,
   };
+  if (opts.type !== "custom") base.allowHosts = [...DEFAULT_ALLOW_HOSTS_BY_HARNESS[opts.type]];
   if (opts.model) base.model = opts.model;
   if (opts.homeDir) base.homeDir = opts.homeDir;
   if (opts.source) base.source = opts.source;
@@ -564,6 +586,12 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   validateHarnessName(parsed.name);
   if (!isHarnessType(parsed.type)) {
     throw new Error(`[metabench] user harness manifest ${path} has unsupported type "${String(parsed.type)}"`);
+  }
+  if (
+    parsed.allowHosts !== undefined &&
+    (!Array.isArray(parsed.allowHosts) || parsed.allowHosts.some((v) => typeof v !== "string"))
+  ) {
+    throw new Error(`[metabench] user harness manifest ${path} "allowHosts" must be a string[]`);
   }
   if (parsed.type === "custom") validateCustomSpec(parsed.custom, path);
   return parsed as unknown as UserHarnessManifest;

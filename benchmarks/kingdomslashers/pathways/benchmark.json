@@ -11,18 +11,6 @@
     ]
   },
   "network": {
-    "mode": "model-apis",
-    "deny": [
-      "codeload.github.com",
-      "crates.io",
-      "files.pythonhosted.org",
-      "github.com",
-      "objects.githubusercontent.com",
-      "proxy.golang.org",
-      "pypi.org",
-      "raw.githubusercontent.com",
-      "registry.npmjs.org",
-      "static.crates.io"
-    ]
+    "mode": "model-apis"
   }
 }
