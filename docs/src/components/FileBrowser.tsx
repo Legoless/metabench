@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { CheckIcon, CopyIcon } from "./DetailModalParts";
@@ -19,6 +19,64 @@ interface Row {
   viewable?: boolean;
   held?: boolean;
   role?: string;
+}
+
+type CodeHighlighter = {
+  loadLanguage: (...langs: any[]) => Promise<void>;
+  codeToHtml: (code: string, options: { lang: string; theme: string }) => string;
+};
+let codeHighlighter: Promise<CodeHighlighter> | undefined;
+const loadedLangs = new Set<string>();
+const loadingLangs = new Map<string, Promise<void>>();
+const LANG_LOADERS: Record<string, () => Promise<unknown>> = {
+  bash: () => import("@shikijs/langs/bash").then((m) => m.default),
+  c: () => import("@shikijs/langs/c").then((m) => m.default),
+  cpp: () => import("@shikijs/langs/cpp").then((m) => m.default),
+  css: () => import("@shikijs/langs/css").then((m) => m.default),
+  dockerfile: () => import("@shikijs/langs/dockerfile").then((m) => m.default),
+  go: () => import("@shikijs/langs/go").then((m) => m.default),
+  html: () => import("@shikijs/langs/html").then((m) => m.default),
+  ini: () => import("@shikijs/langs/ini").then((m) => m.default),
+  javascript: () => import("@shikijs/langs/javascript").then((m) => m.default),
+  json: () => import("@shikijs/langs/json").then((m) => m.default),
+  jsx: () => import("@shikijs/langs/jsx").then((m) => m.default),
+  make: () => import("@shikijs/langs/make").then((m) => m.default),
+  python: () => import("@shikijs/langs/python").then((m) => m.default),
+  ruby: () => import("@shikijs/langs/ruby").then((m) => m.default),
+  swift: () => import("@shikijs/langs/swift").then((m) => m.default),
+  toml: () => import("@shikijs/langs/toml").then((m) => m.default),
+  tsx: () => import("@shikijs/langs/tsx").then((m) => m.default),
+  typescript: () => import("@shikijs/langs/typescript").then((m) => m.default),
+  yaml: () => import("@shikijs/langs/yaml").then((m) => m.default),
+};
+
+async function getHighlighter(): Promise<CodeHighlighter> {
+  if (!codeHighlighter) {
+    const { createHighlighterCore } = await import("shiki/core");
+    codeHighlighter = createHighlighterCore({
+      themes: [(await import("@shikijs/themes/github-dark")).default],
+      langs: [],
+      engine: (await import("shiki/engine/javascript")).createJavaScriptRegexEngine(),
+    });
+  }
+  return codeHighlighter!;
+}
+
+async function ensureLanguage(highlighter: CodeHighlighter, lang: string): Promise<void> {
+  if (loadedLangs.has(lang)) return;
+  const load = LANG_LOADERS[lang];
+  if (!load) throw new Error(`Unsupported preview language: ${lang}`);
+  let loading = loadingLangs.get(lang);
+  if (!loading) {
+    loading = load()
+      .then((grammar) => highlighter.loadLanguage(grammar))
+      .then(() => {
+        loadedLangs.add(lang);
+        loadingLangs.delete(lang);
+      });
+    loadingLangs.set(lang, loading);
+  }
+  await loading;
 }
 
 function roleFor(p: string, isDir: boolean): string | undefined {
@@ -90,12 +148,67 @@ function langOf(p: string): string {
   if (p.endsWith(".md")) return "markdown";
   if (p.endsWith(".json") || p.endsWith(".resolved")) return "json";
   if (p.endsWith(".js") || p.endsWith(".cjs")) return "javascript";
+  if (p.endsWith(".ts")) return "typescript";
+  if (p.endsWith(".tsx")) return "tsx";
+  if (p.endsWith(".jsx")) return "jsx";
+  if (p.endsWith(".mjs")) return "javascript";
   if (p.endsWith(".sh")) return "shell";
   if (p.endsWith(".py")) return "python";
   if (p.endsWith(".swift")) return "swift";
-  if (p.endsWith(".cpp") || p.endsWith(".h") || p.endsWith(".hpp") || p.endsWith(".c")) return "c++";
+  if (p.endsWith(".cpp") || p.endsWith(".h") || p.endsWith(".hpp")) return "c++";
+  if (p.endsWith(".c")) return "c";
+  if (p.endsWith(".go")) return "go";
+  if (p.endsWith(".rb")) return "ruby";
+  if (p.endsWith(".html")) return "html";
+  if (p.endsWith(".css")) return "css";
+  if (p.endsWith(".yml") || p.endsWith(".yaml")) return "yaml";
+  if (p.endsWith(".toml")) return "toml";
+  if (p.endsWith(".cfg")) return "ini";
+  if (p === "Makefile") return "makefile";
   if (p === "Dockerfile") return "dockerfile";
   return "text";
+}
+
+function shikiLangOf(p: string): string {
+  const lang = langOf(p);
+  if (lang === "shell") return "bash";
+  if (lang === "c++") return "cpp";
+  if (lang === "makefile") return "make";
+  return lang;
+}
+
+function HighlightedCode({ path, content }: { path: string; content: string }) {
+  const lang = shikiLangOf(path);
+  const [html, setHtml] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHtml(null);
+    if (!LANG_LOADERS[lang]) return () => {
+      cancelled = true;
+    };
+    getHighlighter()
+      .then(async (highlighter) => {
+        await ensureLanguage(highlighter, lang);
+        return highlighter.codeToHtml(content, { lang, theme: "github-dark" });
+      })
+      .then((next) => {
+        if (!cancelled) setHtml(next);
+      })
+      .catch(() => {
+        if (!cancelled) setHtml(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, lang]);
+
+  if (html) return <div className="fcode fcode-highlight" dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <pre className="fcode">
+      <code>{content}</code>
+    </pre>
+  );
 }
 
 export function FileBrowser({ files }: { files: BrowserFile[] }) {
@@ -193,9 +306,7 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>{current.content}</ReactMarkdown>
               </div>
             ) : (
-              <pre className="fcode">
-                <code>{current.content}</code>
-              </pre>
+              <HighlightedCode key={current.path} path={current.path} content={current.content} />
             )}
           </>
         )}

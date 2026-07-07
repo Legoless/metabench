@@ -458,6 +458,10 @@
   .fview .fhead .copy.copied{color:var(--correct);border-color:var(--correct)}
   .fcode{margin:0;padding:14px 16px;font-family:var(--mono);font-size:.75rem;line-height:1.65;color:var(--bone);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;max-width:100%}
   .fcode code{font-family:inherit;color:inherit;background:none;padding:0;white-space:pre-wrap;overflow-wrap:anywhere}
+  .fcode-highlight{padding:0;white-space:normal;overflow-wrap:normal}
+  .fcode-highlight .shiki{margin:0;padding:14px 16px;background:transparent!important;font-family:var(--mono);font-size:.75rem;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere}
+  .fcode-highlight .shiki code{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+  .fcode-highlight .line{white-space:pre-wrap;overflow-wrap:anywhere}
   .fimage{display:flex;align-items:center;justify-content:center;min-height:320px;padding:18px;background:var(--ink);overflow:auto}
   .fimage img{display:block;max-width:100%;max-height:70vh;object-fit:contain;border:1px solid var(--line);border-radius:4px;background:#050607}
   .fmd{padding:8px 18px 16px}

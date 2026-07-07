@@ -11,7 +11,9 @@ const IGNORE = new Set([
   ".build", ".swiftpm", "node_modules", "target", "__pycache__", ".venv", ".bundle", ".git", "dist", ".DS_Store",
 ]);
 const TEXT_EXT = new Set([
-  ".json", ".md", ".sh", ".py", ".swift", ".cpp", ".cc", ".h", ".hpp", ".c", ".txt", ".resolved", ".yml", ".yaml", ".toml", ".cfg", ".ts", ".js", ".cjs",
+  ".json", ".md", ".sh", ".py", ".swift", ".cpp", ".cc", ".h", ".hpp", ".c", ".txt", ".resolved",
+  ".yml", ".yaml", ".toml", ".cfg", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rb",
+  ".html", ".css",
 ]);
 const TEXT_NAME = new Set(["Dockerfile", ".dockerignore", ".gitignore", "Makefile"]);
 const MAX_BYTES = 200 * 1024;
