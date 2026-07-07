@@ -10,9 +10,6 @@
       "paths.json"
     ]
   },
-  "judge": {
-    "command": "judge/run.sh {{workspace}}"
-  },
   "network": {
     "mode": "model-apis",
     "deny": [

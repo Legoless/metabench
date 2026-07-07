@@ -251,7 +251,7 @@ hardcoding — the agent influences grading solely through those declared files.
 
 Step 5 runs the benchmark image **without the CLI** (`ctx.image`, i.e. the
 `metabench-benchmark-<benchmark>` image, not the agent image), `--network=none`, one
-container for `respond` then `judge`:
+container for the benchmark's judge command:
 
 ```sh
 docker run --rm --name metabench-<rand> \
@@ -265,16 +265,10 @@ docker run --rm --name metabench-<rand> \
   -e METABENCH_INPUTS=/inputs/<file> \
   -w /benchmark --network=none \
   metabench-benchmark-mining-randomx:latest \
-  /bin/sh -c 'set -e
-export METABENCH_OUT=/out/outputs.json
-<respond_command>
-export METABENCH_RESPONSES=/out/outputs.json
-export METABENCH_OUT=/out/test-result.json
-cd /benchmark
-<judge_command>'
+  /bin/sh -c '<judge_command>'
 ```
-Mount order and env come from `planStage` (`stage.ts:65-124`); the combined
-script from `orchestrator.ts:925-937`. A non-zero exit here scores completion 0
+Mount order and env come from `planStage` (`stage.ts:65-124`); the judge command
+comes from the loaded manifest defaults. A non-zero exit here scores completion 0
 (the agent's output failed to build/run/grade). `--network=none` is appended last
 so it wins over any manifest `run_args`.
 

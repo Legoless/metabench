@@ -9,8 +9,5 @@
     "files": [
       "Sources/Solution/CryptoNightV0.swift"
     ]
-  },
-  "judge": {
-    "command": "judge/run.sh {{workspace}}"
   }
 }

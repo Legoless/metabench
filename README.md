@@ -107,15 +107,16 @@ sees the judge folder — grading runs in a fresh container over a workspace
 assembled from the benchmark scaffolding plus only the agent's declared output:
 
 ```json
-"output": { "files": ["solution.py"] },
-"judge": { "command": "python3 judge/judge.py judge/fixtures.json" }
+"output": { "files": ["solution.py"] }
 ```
 
-`judge.command` runs with the assembled workspace at `/workspace`, the
-benchmark judge folder at `/benchmark` (read-only, and the working dir), the
-suite `_shared/` at `/_shared`, fixtures at `$METABENCH_INPUTS`, and writes test
-JSON to `$METABENCH_OUT`. It both builds/runs the agent's (untrusted) output and
-grades it — the agent never gets a container that also has fixtures.
+By default, Metabench runs `judge/run.sh`. The command receives the assembled
+workspace as `$METABENCH_WORKSPACE` (`/workspace`), the benchmark judge folder at
+`/benchmark` (read-only, and the working dir), the suite `_shared/` at
+`/_shared`, fixtures at `$METABENCH_INPUTS`, and writes test JSON to
+`$METABENCH_OUT`. Set `judge.command` only for a wrapper command; it must still
+invoke `judge/run.sh`. The judge both builds/runs the agent's (untrusted) output
+and grades it — the agent never gets a container that also has fixtures.
 
 `output.includeWorkspace` (default `false`) picks how the judge workspace is
 assembled: `false` overlays ONLY the declared `output.files` (strongest
@@ -210,8 +211,9 @@ Each benchmark folder contains:
 
 - `benchmark.json` — manifest declaring the benchmark `id`, optional
   `description`, root `language`, `output` (declared files and/or
-  `includeWorkspace`), and `judge.command`. Docker is required; add a `docker`
-  block only for non-default image, target, mount, or run-arg behavior.
+  `includeWorkspace`). Docker is required; add `judge.command` only for a
+  non-default wrapper around `judge/run.sh`, and add a `docker` block only for
+  non-default image, target, mount, or run-arg behavior.
 - `prompt.md` by default, `prompt`, or `prompt_source` — task prompt handed to
   the solver agent.
   `prompt_source` currently supports GitHub issues:

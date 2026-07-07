@@ -42,7 +42,7 @@ export interface StageIsolation {
 export interface StagePlanRequest {
   benchmarkDir: string;       // host benchmark dir, mounted RO at /benchmark (judge folder)
   hostWorkspaceDir: string;   // assembled grading workspace (scaffolding + agent outputs)
-  commandTemplate: string;    // manifest command with {{workspace}} placeholders
+  commandTemplate: string;    // manifest command; {{workspace}} placeholders are supported for custom commands
   outPath: string;            // host out file; its dirname is mounted RW at /out
   extraEnv: Record<string, string>;
   isolation: StageIsolation;

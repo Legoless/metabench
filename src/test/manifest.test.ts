@@ -95,7 +95,7 @@ async function writeBenchmark(
   return manifestPath;
 }
 
-test("minimal manifest with a judge command loads and applies defaults", async () => {
+test("minimal manifest with a custom judge command loads and applies defaults", async () => {
   const manifestPath = await writeBenchmark(JSON.stringify(makeManifest()));
   const loaded = await loadManifest(manifestPath);
 
@@ -123,6 +123,17 @@ test("minimal manifest with a judge command loads and applies defaults", async (
   assert.deepEqual(instruction.output, { files: ["build.sh"], includeWorkspace: false });
   assert.equal(instruction.judge.command, "scripts/judge.sh");
   assert.equal(instruction.judge.sandbox, true, "judge.sandbox must default to true");
+});
+
+test("manifest defaults judge to judge/run.sh", async () => {
+  for (const judge of [undefined, {}]) {
+    const manifestPath = await writeBenchmark(JSON.stringify(makeManifest({ judge })));
+    const loaded = await loadManifest(manifestPath);
+    const instruction = findInstruction(loaded.manifest);
+
+    assert.equal(instruction.judge.command, "judge/run.sh");
+    assert.equal(instruction.judge.sandbox, true);
+  }
 });
 
 test("prompt_source github_issue loads from snapshot without fetching", async () => {
@@ -296,14 +307,14 @@ test("prompt_source rejects snapshot source binding mismatch", async () => {
   await assert.rejects(() => loadManifest(manifestPath), /prompt snapshot source\.url mismatch/);
 });
 
-test("manifest without a judge.command rejects", async () => {
+test("manifest with empty judge.command rejects", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ judge: {} })),
+    JSON.stringify(makeManifest({ judge: { command: "" } })),
   );
   await assert.rejects(
     () => loadManifest(manifestPath),
     /judge\.command/,
-    "a missing required judge.command must reject with the offending path",
+    "an explicitly empty judge.command must reject with the offending path",
   );
 });
 

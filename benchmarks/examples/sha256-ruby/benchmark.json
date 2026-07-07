@@ -9,8 +9,5 @@
     "files": [
       "build.sh"
     ]
-  },
-  "judge": {
-    "command": "judge/run.sh {{workspace}}"
   }
 }

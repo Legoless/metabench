@@ -65,9 +65,6 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   "language": "node",
   "output": {
     "files": ["solve" /* the file(s) the agent produces that are graded */]
-  },
-  "judge": {
-    "command": "judge/run.sh {{workspace}}"     // builds/runs the agent output AND grades it
   }
 }
 ```
@@ -77,9 +74,12 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   non-default local prompt file, or use `prompt_source` (§7).
 - Omit `workspace_template` when the starting workspace is `workspace/`; set it
   only for a non-default template, or use `workspace_repo` (§7).
+- Omit `judge` when the judge command is the default `judge/run.sh`; it receives
+  the assembled grading workspace as `$METABENCH_WORKSPACE`.
 - Optional: `timeouts_seconds` (per-stage overrides), `network` (§8),
-  `workspace_repo` (§7), `output.includeWorkspace`, and `judge.sandbox: false`
-  when grading legitimately needs egress. All optional fields and defaults are in
+  `workspace_repo` (§7), `output.includeWorkspace`, custom `judge.command`
+  wrappers that still invoke `judge/run.sh`, and `judge.sandbox: false` when
+  grading legitimately needs egress. All optional fields and defaults are in
   `src/benchmarks/manifest.ts` — read it rather than guessing.
 
 ## 4. Shell contracts (enforced: exit 0 = clean; else the stage fails)
@@ -94,10 +94,10 @@ The `judge.command` writes the test JSON to `$METABENCH_OUT`:
   `language` for stack-neutral tasks where any judge implementation is acceptable.
 
 Env handed to the judge (see the copied scripts): `METABENCH_OUT` (write the test JSON
-here), `METABENCH_WORKSPACE` / `{{workspace}}` (the assembled grading workspace at
-`/workspace`), and `METABENCH_INPUTS` (the committed fixtures). The judge folder is at
-`/benchmark` (the working dir); the suite `_shared/` at `/_shared`. There is **no separate
-respond stage** — the single `judge.command` builds/runs the agent's output AND grades it.
+here), `METABENCH_WORKSPACE` (the assembled grading workspace at `/workspace`), and
+`METABENCH_INPUTS` (the committed fixtures). The judge folder is at `/benchmark` (the
+working dir); the suite `_shared/` at `/_shared`. There is **no separate respond
+stage** — the single `judge.command` builds/runs the agent's output AND grades it.
 
 ## 5. Isolation (the anti-cheat invariants — do not break)
 

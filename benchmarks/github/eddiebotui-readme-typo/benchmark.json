@@ -18,8 +18,5 @@
     "files": [
       "README.md"
     ]
-  },
-  "judge": {
-    "command": "judge/run.sh {{workspace}}"
   }
 }

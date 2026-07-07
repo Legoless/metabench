@@ -133,7 +133,7 @@ test("harness-returned runCommand is an invalid completion contract", async (t) 
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
   const { runs } = await runFixture(
     manifestPath,
-    { success: true, outputs: ["answer.txt"], runCommand: "judge/run.sh {{workspace}}" },
+    { success: true, outputs: ["answer.txt"], runCommand: "judge/run.sh" },
     resultsRoot,
   );
 

@@ -9,8 +9,5 @@
     "files": [
       "Code/Extensions/Core/Pluralize.swift"
     ]
-  },
-  "judge": {
-    "command": "judge/run.sh {{workspace}}"
   }
 }

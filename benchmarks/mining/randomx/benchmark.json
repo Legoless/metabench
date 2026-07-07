@@ -9,8 +9,5 @@
     "files": [
       "Sources/Solution/RandomX.swift"
     ]
-  },
-  "judge": {
-    "command": "judge/run.sh {{workspace}}"
   }
 }

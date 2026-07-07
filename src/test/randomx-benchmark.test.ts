@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findInstruction, loadManifest } from "../benchmarks/manifest.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const benchmarkDir = join(repoRoot, "benchmarks", "mining", "randomx");
@@ -38,10 +39,8 @@ async function canRunSwift(): Promise<boolean> {
 }
 
 test("mining/randomx judge is Swift, not Python", async () => {
-  const manifest = JSON.parse(await readFile(join(benchmarkDir, "benchmark.json"), "utf8")) as {
-    judge: { command: string };
-  };
-  const command = manifest.judge.command;
+  const loaded = await loadManifest(join(benchmarkDir, "benchmark.json"));
+  const command = findInstruction(loaded.manifest).judge.command;
   const runScript = await readFile(join(benchmarkDir, "judge", "run.sh"), "utf8");
   const dockerfile = await readFile(join(benchmarkDir, "Dockerfile"), "utf8");
 

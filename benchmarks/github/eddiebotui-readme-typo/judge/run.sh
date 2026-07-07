@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-workspace="${1:-${METABENCH_WORKSPACE:-/workspace}}"
+workspace="${METABENCH_WORKSPACE:?METABENCH_WORKSPACE env var required}"
 out="${METABENCH_OUT:?METABENCH_OUT env var required}"
 readme="${workspace}/README.md"
 failures=""

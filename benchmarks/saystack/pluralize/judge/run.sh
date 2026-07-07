@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-WORKSPACE="${1:?workspace path required}"
+WORKSPACE="${METABENCH_WORKSPACE:?METABENCH_WORKSPACE env var required}"
 OUT="${METABENCH_OUT:?METABENCH_OUT env var required}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HARNESS="${SCRIPT_DIR}/harness"

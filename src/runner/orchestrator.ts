@@ -944,8 +944,8 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     }
 
     // One grading step: build/run the agent's output AND grade it, over the committed
-    // fixtures. `{{workspace}}` → /workspace, working dir /benchmark, and the stage
-    // provides $METABENCH_OUT (test-result) + $METABENCH_INPUTS (fixtures). sandbox
+    // fixtures. The stage provides $METABENCH_WORKSPACE (/workspace),
+    // $METABENCH_OUT (test-result), and $METABENCH_INPUTS (fixtures). sandbox
     // (default true) adds --network=none.
     const fixturesPath = await resolveFixturesPath(loaded);
     let res: ExecResult;

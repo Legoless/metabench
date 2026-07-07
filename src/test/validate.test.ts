@@ -78,7 +78,6 @@ async function writeBenchmarkAt(
   const rootFields = {
     language: "javascript",
     output: { files: ["solve.js"] },
-    judge: { command: "judge/run.sh {{workspace}}" },
     ...instructionOverrides,
   };
 
@@ -189,7 +188,7 @@ test("validation accepts authored prompts without completion-contract boilerplat
 
 test("validation resolves referenced scripts from the workspace template", async () => {
   const manifestPath = await writeBenchmark({
-    judge: { command: "cd {{workspace}} && bash build.sh && judge/run.sh {{workspace}}" },
+    judge: { command: "cd \"$METABENCH_WORKSPACE\" && bash build.sh && judge/run.sh" },
   });
   const buildPath = join(dirname(manifestPath), "workspace", "build.sh");
   await writeFile(buildPath, "#!/bin/sh\nexit 0\n", "utf8");
@@ -222,7 +221,7 @@ test("validation requires judge/run.sh in every benchmark", async () => {
 
 test("validation requires judge.command to invoke judge/run.sh", async () => {
   const manifestPath = await writeBenchmark({
-    judge: { command: "scripts/respond.sh {{workspace}} && scripts/judge.sh" },
+    judge: { command: "scripts/respond.sh && scripts/judge.sh" },
   });
   const result = await validateBenchmark(manifestPath);
 
@@ -268,11 +267,9 @@ test("deep validation records split correctness evidence", async () => {
   assert.ok(result.audit?.findings.some((f) => f.code === "noop.required_outputs_declared"));
 });
 
-test("CLI benchmark validate --deep --audit-out exits non-zero on a manifest missing judge", async () => {
+test("CLI benchmark validate --deep --audit-out exits non-zero on a missing default judge script", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-"));
-  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
-    judge: undefined,
-  });
+  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {}, { omitJudgeRun: true });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-")), "audit.json");
 
   const res = await runCli([
@@ -286,7 +283,7 @@ test("CLI benchmark validate --deep --audit-out exits non-zero on a manifest mis
 
   assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   assert.match(res.stdout, /\[FAIL\] examples\/demo/);
-  assert.match(res.stdout, /judge/i);
+  assert.match(res.stdout, /judge\/run\.sh is required/);
 
   const report = JSON.parse(await readFile(outPath, "utf8")) as {
     schema: string;
@@ -297,14 +294,13 @@ test("CLI benchmark validate --deep --audit-out exits non-zero on a manifest mis
   assert.equal(report.ok, false);
   assert.equal(report.audits.length, 1);
   assert.equal(report.audits[0]!.schema, "metabench/audit/v1");
-  assert.ok(report.audits[0]!.findings.some((f) => f.code === "baseline.manifest_load_failed"));
+  assert.ok(report.audits[0]!.findings.some((f) => f.code === "baseline.validation_error"));
+  assert.ok(report.audits[0]!.findings.some((f) => f.code === "script.missing"));
 });
 
 test("CLI benchmark validate emits parseable JSON with --json", async () => {
   const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-json-"));
-  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
-    judge: undefined,
-  });
+  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {}, { omitJudgeRun: true });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-json-")), "audit.json");
 
   const res = await runCli([
@@ -328,7 +324,7 @@ test("CLI benchmark validate emits parseable JSON with --json", async () => {
   assert.equal(output.targets.length, 1);
   assert.equal(output.targets[0]!.slug, "examples/demo");
   assert.equal(output.targets[0]!.ok, false);
-  assert.ok(output.targets[0]!.issues.some((issue) => issue.message.toLowerCase().includes("judge")));
+  assert.ok(output.targets[0]!.issues.some((issue) => issue.message === "judge/run.sh is required"));
   assert.equal(output.audit_report.ok, false);
   assert.ok(JSON.parse(await readFile(outPath, "utf8")));
 });

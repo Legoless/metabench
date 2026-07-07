@@ -124,14 +124,18 @@ const OutputSchema = z.object({
   includeWorkspace: z.boolean().default(false),
 });
 
+const DEFAULT_JUDGE_COMMAND = "judge/run.sh";
+
 // The single grading step. It runs in the isolated judge container over the
 // assembled workspace and builds/runs the agent's (untrusted) output AND grades it.
 const JudgeSchema = z.object({
-  // The grading command. Runs with the assembled workspace at /workspace, the
-  // benchmark judge folder at /benchmark (RO, and the working dir), the suite
-  // _shared/ at /_shared, the fixtures at $METABENCH_INPUTS, and writes the
-  // test-result JSON to $METABENCH_OUT. `{{workspace}}` is substituted to /workspace.
-  command: z.string().min(1),
+  // The grading command. Defaults to judge/run.sh, with the assembled workspace
+  // exposed through $METABENCH_WORKSPACE (/workspace). The benchmark judge folder
+  // is mounted at /benchmark (RO, and the working dir), the suite _shared/ at
+  // /_shared, fixtures at $METABENCH_INPUTS, and test-result JSON at
+  // $METABENCH_OUT. `{{workspace}}` is still substituted to /workspace for custom
+  // commands that need it.
+  command: z.string().min(1).default(DEFAULT_JUDGE_COMMAND),
   // Sandbox the judge container: default true adds --network=none (no egress).
   // Set false only when grading legitimately needs network.
   sandbox: z.boolean().default(true),
@@ -162,7 +166,7 @@ export const BenchmarkManifestSchema = z
     workspace_template: z.string().min(1).optional(),
     workspace_repo: WorkspaceRepoSchema.optional(),
     output: OutputSchema,
-    judge: JudgeSchema,
+    judge: JudgeSchema.default({ command: DEFAULT_JUDGE_COMMAND, sandbox: true }),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
     timeouts_seconds: StageTimeoutsSchema.optional(),

@@ -10,7 +10,7 @@ export interface DockerImageIdentity {
 
 export interface DockerRunRequest {
   benchmarkDir: string;                 // exec cwd for the docker client (build context root)
-  command: string;                      // shell command to run INSIDE the container (already expanded with /workspace)
+  command: string;                      // shell command to run INSIDE the container
   mounts: DockerMount[];                // fully-resolved bind mounts (host abs -> container abs)
   env: Record<string, string>;          // in-container env (METABENCH_OUT, METABENCH_WORKSPACE, ...)
   workdir?: string;                     // container cwd (default /benchmark)
