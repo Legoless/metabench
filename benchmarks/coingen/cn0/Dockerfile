@@ -1,4 +1,3 @@
+# syntax=docker/dockerfile:1
 FROM swift:6.1-jammy
-
-COPY workspace/Package.swift workspace/Package.resolved /opt/dep-warm/
-RUN cd /opt/dep-warm && swift package resolve && rm -rf /opt/dep-warm
+RUN --mount=type=bind,source=workspace,target=/workspace,ro cd /workspace && swift package resolve --scratch-path /tmp/swiftpm-build && rm -rf /tmp/swiftpm-build
