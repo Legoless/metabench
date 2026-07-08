@@ -7,17 +7,27 @@ type ReferenceSlug =
   | "commands"
   | "benchmark-json"
   | "harness-json"
-  | "judge-json"
-  | "troubleshooting";
-type Page = "overview" | "tutorials" | "reference" | ReferenceSlug;
+  | "result-json";
+type TutorialSlug =
+  | "tutorial-compare"
+  | "tutorial-benchmark"
+  | "tutorial-judge"
+  | "tutorial-harness";
+type Page = "overview" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
 
 // Each reference topic is its own page under /docs/reference/<slug>/.
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string }> = [
   { slug: "commands", label: "Commands" },
   { slug: "benchmark-json", label: "benchmark.json" },
   { slug: "harness-json", label: "harness.json" },
-  { slug: "judge-json", label: "Judge JSON" },
-  { slug: "troubleshooting", label: "Troubleshooting" },
+  { slug: "result-json", label: "result.json" },
+];
+
+const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string }> = [
+  { slug: "tutorial-compare", id: "compare", label: "Compare harnesses" },
+  { slug: "tutorial-benchmark", id: "benchmark", label: "Create a benchmark" },
+  { slug: "tutorial-judge", id: "judge", label: "Write a judge" },
+  { slug: "tutorial-harness", id: "harness", label: "Pin a harness" },
 ];
 
 // Directory of each page relative to the docs root (/docs/); reference topics
@@ -25,12 +35,16 @@ const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string }> = [
 const PAGE_DIR: Record<Page, string> = {
   overview: "",
   tutorials: "tutorials",
+  troubleshooting: "troubleshooting",
+  "tutorial-compare": "tutorials/compare",
+  "tutorial-benchmark": "tutorials/benchmark",
+  "tutorial-judge": "tutorials/judge",
+  "tutorial-harness": "tutorials/harness",
   reference: "reference",
   commands: "reference/commands",
   "benchmark-json": "reference/benchmark-json",
   "harness-json": "reference/harness-json",
-  "judge-json": "reference/judge-json",
-  troubleshooting: "reference/troubleshooting",
+  "result-json": "reference/result-json",
 };
 
 const page = readPage();
@@ -89,7 +103,10 @@ function docsToc(): TocGroup[] {
   return [
     {
       title: "Start",
-      links: [{ href: link("overview", "quick-start"), label: "Install", page: "overview" }],
+      links: [
+        { href: link("overview", "quick-start"), label: "Install", page: "overview" },
+        { href: link("troubleshooting", "troubleshooting"), label: "Troubleshooting", page: "troubleshooting" },
+      ],
     },
     {
       title: "Reference",
@@ -97,12 +114,7 @@ function docsToc(): TocGroup[] {
     },
     {
       title: "Tutorials",
-      links: [
-        { href: link("tutorials", "compare"), label: "Compare harnesses", page: "tutorials" },
-        { href: link("tutorials", "benchmark"), label: "Create a benchmark", page: "tutorials" },
-        { href: link("tutorials", "judge"), label: "Write a judge", page: "tutorials" },
-        { href: link("tutorials", "harness"), label: "Pin a harness", page: "tutorials" },
-      ],
+      links: TUTORIAL_TOPICS.map((t) => ({ href: link(t.slug, t.id), label: t.label, page: t.slug })),
     },
   ];
 }
@@ -246,15 +258,47 @@ metabench run --harness codex --benchmark examples/sha256-node`}</CodeBlock>
   );
 }
 
-function TutorialsPage() {
+function tutorialTitle(slug: TutorialSlug): string {
+  return TUTORIAL_TOPICS.find((t) => t.slug === slug)?.label ?? "Tutorial";
+}
+
+function TutorialsIndexPage() {
   return (
     <DocsShell>
       <PageIntro
         kicker="tutorials"
-        title="Four workflows cover most Metabench use."
+        title="Tutorials"
         text="Start with one harness and one benchmark. Add matrix runs, new benchmarks, judges, and harness profiles only when the simple run works."
       />
 
+      <section className="doc-section">
+        <ul className="doc-list">
+          {TUTORIAL_TOPICS.map((t) => (
+            <li key={t.slug}>
+              <a href={hrefTo(t.slug)}>{t.label}</a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </DocsShell>
+  );
+}
+
+function TutorialPage() {
+  if (
+    page !== "tutorial-compare" &&
+    page !== "tutorial-benchmark" &&
+    page !== "tutorial-judge" &&
+    page !== "tutorial-harness"
+  ) {
+    return <TutorialsIndexPage />;
+  }
+
+  return (
+    <DocsShell>
+      <PageIntro kicker="tutorials" title={tutorialTitle(page)} />
+
+      {page === "tutorial-compare" && (
       <section id="compare" className="doc-section">
         <h2>Compare Harnesses</h2>
         <p>Run the same benchmark against each harness, then build a report from the saved results.</p>
@@ -266,7 +310,9 @@ metabench report merge results --out results/report`}</CodeBlock>
           score-bearing benchmarks.
         </p>
       </section>
+      )}
 
+      {page === "tutorial-benchmark" && (
       <section id="benchmark" className="doc-section">
         <h2>Create A Benchmark</h2>
         <p>
@@ -292,7 +338,9 @@ metabench report merge results --out results/report`}</CodeBlock>
           <code>metabench benchmark validate examples/sha256-node</code>.
         </p>
       </section>
+      )}
 
+      {page === "tutorial-judge" && (
       <section id="judge" className="doc-section">
         <h2>Write The Judge</h2>
         <p>
@@ -313,7 +361,9 @@ metabench report merge results --out results/report`}</CodeBlock>
           Read fixtures from <code>$METABENCH_INPUTS</code>. The solver never sees that folder in Room A.
         </p>
       </section>
+      )}
 
+      {page === "tutorial-harness" && (
       <section id="harness" className="doc-section">
         <h2>Pin A Harness Profile</h2>
         <p>
@@ -324,6 +374,7 @@ metabench report merge results --out results/report`}</CodeBlock>
 metabench harness validate codex-local
 metabench run --harness codex-local --benchmark examples/sha256-node`}</CodeBlock>
       </section>
+      )}
     </DocsShell>
   );
 }
@@ -988,12 +1039,12 @@ function ReferencePage() {
       </section>
       )}
 
-      {page === "judge-json" && (
-      <section id="judge-json" className="doc-section">
-        <h2>Judge JSON</h2>
+      {page === "result-json" && (
+      <section id="result-json" className="doc-section">
+        <h2>result.json</h2>
         <p>
-          The judge writes this shape to <code>$METABENCH_OUT</code>. <code>completion</code>,{" "}
-          <code>score</code>, and <code>score_label</code> are optional.
+          The judge writes this JSON shape to <code>$METABENCH_OUT</code>. Metabench reads it as the
+          benchmark result for the repeat.
         </p>
         <CodeBlock>{`{
   "passed": 1,
@@ -1005,27 +1056,93 @@ function ReferencePage() {
   "score": 77.5,
   "score_label": "geometry"
 }`}</CodeBlock>
-      </section>
-      )}
-
-      {page === "troubleshooting" && (
-      <section id="troubleshooting" className="doc-section">
-        <h2>Troubleshooting</h2>
-        <ul className="doc-list">
-          <li>Docker must be running. Metabench does not support host-only benchmark execution.</li>
-          <li>Missing declared output files become agent errors. Check <code>output.files</code>.</li>
-          <li>Invalid judge JSON is an infra error. Failed answers belong in the JSON, not the exit code.</li>
-          <li>Mixed benchmark content, network policy, or model identity makes report rows less comparable.</li>
-        </ul>
+        <FieldTable
+          rows={[
+            {
+              field: "passed",
+              need: "required",
+              defaultValue: "none",
+              children: <>Non-negative integer count of checks that passed.</>,
+            },
+            {
+              field: "failed",
+              need: "required",
+              defaultValue: "none",
+              children: <>Non-negative integer count of checks that failed.</>,
+            },
+            {
+              field: "total",
+              need: "required",
+              defaultValue: "none",
+              children: <>Total checks considered by the judge. Completion defaults to <code>passed / total * 100</code>.</>,
+            },
+            {
+              field: "failures",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Failure details. Each item may include <code>name</code>, <code>expected</code>, <code>actual</code>, and <code>message</code>.</>,
+            },
+            {
+              field: "duration_seconds",
+              need: "optional",
+              defaultValue: "0",
+              children: <>Judge-measured duration for the checks, in seconds.</>,
+            },
+            {
+              field: "completion",
+              need: "optional",
+              defaultValue: "passed / total * 100",
+              children: <>Normalized 0-100 completion percentage. Set this when pass count is not the right completion metric.</>,
+            },
+            {
+              field: "score",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Benchmark-specific deterministic scalar. Only include it when the task has a meaningful extra metric.</>,
+            },
+            {
+              field: "score_label",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Human-readable label for <code>score</code>, such as <code>geometry</code> or <code>quality</code>.</>,
+            },
+          ]}
+        />
       </section>
       )}
     </DocsShell>
   );
 }
 
+function TroubleshootingPage() {
+  return (
+    <DocsShell>
+      <PageIntro kicker="docs" title="Troubleshooting" />
+      <section id="troubleshooting" className="doc-section">
+        <h2>Troubleshooting</h2>
+        <ul className="doc-list">
+          <li>Docker must be running. Metabench does not support host-only benchmark execution.</li>
+          <li>Missing declared output files become agent errors. Check <code>output.files</code>.</li>
+          <li>Invalid <code>result.json</code> from the judge is an infra error. Failed answers belong in the JSON, not the exit code.</li>
+          <li>Mixed benchmark content, network policy, or model identity makes report rows less comparable.</li>
+        </ul>
+      </section>
+    </DocsShell>
+  );
+}
+
 function App() {
-  if (page === "tutorials") return <TutorialsPage />;
+  if (page === "tutorials") return <TutorialsIndexPage />;
+  if (
+    page === "tutorial-compare" ||
+    page === "tutorial-benchmark" ||
+    page === "tutorial-judge" ||
+    page === "tutorial-harness"
+  ) {
+    return <TutorialPage />;
+  }
   if (page === "overview") return <OverviewPage />;
+  if (page === "troubleshooting") return <TroubleshootingPage />;
   if (page === "reference") return <ReferenceIndexPage />;
   return <ReferencePage />;
 }
