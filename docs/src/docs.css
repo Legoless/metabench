@@ -39,6 +39,8 @@
 .doc-table div{display:grid;grid-template-columns:180px minmax(0,1fr);gap:14px;align-items:center}
 .doc-table b{font-size:.92rem;color:var(--bone);font-weight:500}
 .doc-table code{word-break:break-word}
+.doc-command-stack{display:grid;gap:6px;min-width:0}
+.doc-command-stack code{width:max-content;max-width:100%}
 .doc-field-list{display:grid;gap:10px;margin:18px 0 28px}
 .doc-field-row{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:18px;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:16px}
 .doc-field-key{display:grid;align-content:start;gap:8px}

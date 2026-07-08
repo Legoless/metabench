@@ -355,12 +355,11 @@ function ReferencePage() {
             <code>metabench run --all --results-dir results</code>
           </div>
           <div>
-            <b>Build report</b>
-            <code>metabench report merge results --out results/report</code>
-          </div>
-          <div>
-            <b>View report</b>
-            <code>metabench report view results/report</code>
+            <b>Reports</b>
+            <span className="doc-command-stack">
+              <code>metabench report merge results --out results/report</code>
+              <code>metabench report view results/report</code>
+            </span>
           </div>
         </div>
 
@@ -390,35 +389,23 @@ function ReferencePage() {
           ]}
         />
 
-        <h3>metabench report merge</h3>
+        <h3>metabench report</h3>
         <p>
-          Aggregate saved benchmark results into a cross-harness report. Use this after separate
-          single-case runs, to rebuild a report from saved results, or to combine direct
-          <code> report.json</code> files.
+          Merge saved benchmark results into a cross-harness report, then serve that report in the
+          local viewer.
         </p>
-        <CodeBlock>{`metabench report merge results --out results/report`}</CodeBlock>
+        <CodeBlock>{`metabench report merge results --out results/report
+metabench report view results/report`}</CodeBlock>
         <p>
-          The command writes <code>report.json</code> for tooling, <code>report.md</code> for text
-          review, and no standalone HTML. For interactive viewing, use <code>metabench report view</code> on
-          the output directory.
+          <code>merge</code> writes the <code>report.json</code> consumed by the viewer.
+          <code>view</code> takes a directory containing saved results or <code>report.json</code> files,
+          prints a local URL, and keeps running until stopped.
         </p>
         <FieldTable
           rows={[
-            { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for <code>result.json</code> files, or direct <code>report.json</code> files.</> },
-            { field: "--out <dir>", need: "optional", defaultValue: ".", children: <>Output directory for <code>report.json</code> and <code>report.md</code>.</> },
-          ]}
-        />
-
-        <h3>metabench report view</h3>
-        <p>
-          Serve an interactive viewer for a directory containing saved results or
-          <code> report.json</code> files. The command prints a local URL and keeps running until
-          stopped.
-        </p>
-        <CodeBlock>{`metabench report view results/report`}</CodeBlock>
-        <FieldTable
-          rows={[
-            { field: "<dir>", need: "required", defaultValue: "—", children: <>Directory to scan. If it contains <code>report.json</code> files, those are loaded; otherwise Metabench scans for saved result files.</> },
+            { field: "merge <paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for <code>result.json</code> files, or direct <code>report.json</code> files.</> },
+            { field: "merge --out <dir>", need: "optional", defaultValue: ".", children: <>Output directory for <code>report.json</code>.</> },
+            { field: "view <dir>", need: "required", defaultValue: "—", children: <>Directory to scan. If it contains <code>report.json</code> files, those are loaded; otherwise Metabench scans for saved result files.</> },
           ]}
         />
 

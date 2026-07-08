@@ -304,9 +304,7 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   assert.equal(report.charts.cost_vs_score.length, 1);
   assert.equal(report.charts.cost_vs_score[0]!.score, 100);
 
-  const md = await readFile(join(reportDir, "report.md"), "utf8");
-  assert.ok(md.includes("## Chart data"));
-  assert.ok(md.includes("### Cost vs completion"));
+  await assert.rejects(stat(join(reportDir, "report.md")), "report.md should not be written");
 
   const jsonReport = await runCli([
     "--json",

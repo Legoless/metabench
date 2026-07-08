@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadReportSources, loadSummaries, buildReport, renderViewerHtml, renderMarkdown } from "../results/report.js";
+import { loadReportSources, loadSummaries, buildReport, renderViewerHtml } from "../results/report.js";
 import type { ReportEntry } from "../results/report.js";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 import type { RunResult } from "../results/schema.js";
@@ -267,49 +267,6 @@ test("loadSummaries skips malformed JSON without throwing", async () => {
   assert.deepEqual(await loadSummaries([badPath]), []);
 });
 
-// (e) renderMarkdown: one row per entry, grouped by task; empty report message.
-test("renderMarkdown renders one table row per entry, grouped and sorted", () => {
-  const a = entryFor(makeSummary({ model: "m1" }));
-  const b = entryFor(makeSummary({ harness: "zeta", model: "m2", repeats: 2 }));
-  const c = entryFor(makeSummary({ suite: "coingen", task: "cn1", model: "m3" }));
-
-  const report = buildReport([b, c, a]); // deliberately unsorted input
-  assert.equal(report.schema, "metabench/report/v1");
-  assert.equal(report.entries.length, 3);
-  assert.equal(report.charts.cost_vs_completion.length, 3);
-  assert.equal(report.charts.cost_vs_score.length, 0);
-
-  const md = renderMarkdown(report);
-  assert.ok(md.includes(`Generated: ${report.generated_at}`));
-  assert.ok(md.includes("3 summaries across 2 task(s)."));
-  assert.ok(md.includes("## Chart data"));
-  assert.ok(md.includes("### Cost vs completion"));
-  assert.ok(md.includes("### Cost vs score"));
-  assert.ok(md.includes("## coingen/cn1"));
-  assert.ok(md.includes("## mining/randomx"));
-  assert.ok(md.indexOf("## coingen/cn1") < md.indexOf("## mining/randomx"), "task sections must be sorted");
-
-  // Exactly one data row per entry (exclude header and separator rows).
-  const taskTables = md.slice(md.indexOf("## coingen/cn1"));
-  const dataRows = taskTables
-    .split("\n")
-    .filter((l) => l.startsWith("|") && !l.startsWith("|---") && !l.includes("Harness · Model"));
-  assert.equal(dataRows.length, 3, `expected 3 data rows, got:\n${md}`);
-
-  // Rows within a task are sorted by harness/model.
-  const miningSection = md.slice(md.indexOf("## mining/randomx"));
-  const echoIdx = miningSection.indexOf("| echo · m1 |");
-  const zetaIdx = miningSection.indexOf("| zeta · m2 |");
-  assert.notEqual(echoIdx, -1, "echo · m1 row must be present");
-  assert.notEqual(zetaIdx, -1, "zeta · m2 row must be present");
-  assert.ok(echoIdx < zetaIdx, "rows must be sorted by harness/model");
-});
-
-test("renderMarkdown with no entries renders the no-summaries message", () => {
-  const md = renderMarkdown(buildReport([]));
-  assert.equal(md, "# Metabench report\n\nNo summaries found.\n");
-});
-
 test("renderViewerHtml returns a static viewer that loads report.json client-side", () => {
   const html = renderViewerHtml();
 
@@ -336,38 +293,6 @@ test("renderViewerHtml returns a static viewer that loads report.json client-sid
   assert.ok(!html.includes("echo . m1"), "viewer must not contain baked harness labels");
   assert.ok(!html.includes("77.500"), "viewer must not contain baked score values");
   assert.ok(!html.includes("codex . gpt-5"), "viewer must not contain baked harness/model labels");
-});
-
-// (f) fmt behavior, observed through renderMarkdown.
-test("fmt via renderMarkdown: stddev 0 renders the bare mean with no ±", () => {
-  const summary = makeSummary({
-    model: "m1",
-    completion: stat(95, 0, 3),
-    score: stat(77.5, 0, 3),
-    costUsd: stat(0.1234, 0, 3),
-    wallClockSeconds: stat(12.34, 0, 3),
-  });
-  const md = renderMarkdown(buildReport([entryFor(summary)]));
-  assert.ok(
-    md.includes("| echo · m1 | 3 | 95.0 | 77.500 | 0.1234 | 12.3 |"),
-    `expected bare-mean row in:\n${md}`,
-  );
-  assert.ok(!md.includes("±"), "stddev 0 must not render ±");
-});
-
-test("fmt via renderMarkdown: nonzero stddev renders mean ± stddev; n=0 renders —; n=1 renders bare mean", () => {
-  const summary = makeSummary({
-    model: "m1",
-    completion: { mean: 0, median: 0, stddev: 0, mad: 0, cv: 0, min: 0, max: 0, n: 0 }, // n=0 → em dash
-    score: { mean: 2.08, median: 2.08, stddev: 0.5, mad: 0, cv: 0, min: 1.5, max: 2.6, n: 3 }, // ± rendered
-    costUsd: stat(0.1234, 0, 3),
-    wallClockSeconds: stat(12.34, 0, 3),
-  });
-  const md = renderMarkdown(buildReport([entryFor(summary)]));
-  assert.ok(
-    md.includes("| echo · m1 | 3 | — | 2.080 ± 0.500 | 0.1234 | 12.3 |"),
-    `expected n=0/±/n=1 row in:\n${md}`,
-  );
 });
 
 test("buildReport exposes chart points for completion and explicit scores", () => {
@@ -397,8 +322,4 @@ test("buildReport exposes chart points for completion and explicit scores", () =
     },
   ]);
   assert.deepEqual(report.charts.cost_vs_score, report.charts.cost_vs_completion);
-
-  const md = renderMarkdown(report);
-  assert.ok(md.includes("| kingdomslashers/pathways | echo · m1 | 0.2500 | 82.0 |"));
-  assert.ok(md.includes("| kingdomslashers/pathways | echo · m1 | 0.2500 | 77.500 | geometry |"));
 });

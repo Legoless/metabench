@@ -1,7 +1,6 @@
 import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { summarize, type RunSummary, type StatBlock } from "./aggregate.js";
-import { preferredCost } from "./cost.js";
+import { summarize, type RunSummary } from "./aggregate.js";
 import type { RunResult } from "./schema.js";
 import {
   buildReport as buildReportFromViewer,
@@ -147,67 +146,6 @@ function entriesForResults(results: Array<{ path: string; result: RunResult }>):
   });
 }
 
-export function renderMarkdown(report: Report): string {
-  if (report.entries.length === 0) {
-    return "# Metabench report\n\nNo summaries found.\n";
-  }
-
-  const tasks = new Map<string, ReportEntry[]>();
-  for (const e of report.entries) {
-    const key = `${e.suite}/${e.task}`;
-    const list = tasks.get(key) ?? [];
-    list.push(e);
-    tasks.set(key, list);
-  }
-
-  let md = `# Metabench report\n\nGenerated: ${report.generated_at}\n\n`;
-  md += `${report.entries.length} summaries across ${tasks.size} task(s).\n\n`;
-  md += renderChartTables(report);
-
-  for (const [task, list] of [...tasks.entries()].sort()) {
-    md += `## ${task}\n\n`;
-    const warnings = comparabilityWarnings(list);
-    if (warnings.length > 0) {
-      md += `> ⚠ **Comparability:** ${warnings.join("; ")}.\n\n`;
-    }
-    md += "| Harness · Model | Repeats | Completion (%) | Score | Cost ($) | Wall (s) |\n";
-    md += "|---|---:|---:|---:|---:|---:|\n";
-    const rows = [...list].sort((a, b) => `${a.harness}/${a.model}`.localeCompare(`${b.harness}/${b.model}`));
-    for (const e of rows) {
-      const s = e.summary;
-      const completion = s.correctness.completion;
-      const score = s.correctness.score;
-      const cost = preferredCost(s);
-      const wall = s.run_cost.wall_clock_seconds;
-      md += `| ${e.harness} · ${e.model} | ${s.repeats} | ${fmt(completion, 1)} | ${fmt(score)} | ${fmt(cost, 4)} | ${fmt(wall, 1)} |\n`;
-    }
-    md += "\n";
-  }
-  return md;
-}
-
-function renderChartTables(report: Report): string {
-  let md = "## Chart data\n\n";
-  md += "### Cost vs completion\n\n";
-  md += "| Task | Harness · Model | Cost ($) | Completion (%) |\n";
-  md += "|---|---|---:|---:|\n";
-  for (const p of report.charts.cost_vs_completion) {
-    md += `| ${p.suite}/${p.task} | ${p.harness} · ${p.model} | ${p.cost_usd.toFixed(4)} | ${p.completion.toFixed(1)} |\n`;
-  }
-  md += "\n### Cost vs score\n\n";
-  if (report.charts.cost_vs_score.length === 0) {
-    md += "No score-bearing summaries found.\n\n";
-    return md;
-  }
-  md += "| Task | Harness · Model | Cost ($) | Score | Label |\n";
-  md += "|---|---:|---:|---:|---|\n";
-  for (const p of report.charts.cost_vs_score) {
-    md += `| ${p.suite}/${p.task} | ${p.harness} · ${p.model} | ${p.cost_usd.toFixed(4)} | ${p.score!.toFixed(3)} | ${p.score_label ?? "score"} |\n`;
-  }
-  md += "\n";
-  return md;
-}
-
 export function comparabilityWarnings(list: ReportEntry[]): string[] {
   const out: string[] = [];
   const distinct = <T>(fn: (s: RunSummary) => T): Set<string> =>
@@ -228,18 +166,7 @@ export function comparabilityWarnings(list: ReportEntry[]): string[] {
   return out;
 }
 
-function fmt(stat: StatBlock, digits = 3): string {
-  if (stat.n === 0) return "—";
-  if (stat.n === 1 || stat.stddev === 0) return stat.mean.toFixed(digits);
-  return `${stat.mean.toFixed(digits)} ± ${stat.stddev.toFixed(digits)}`;
-}
-
-export async function writeReport(
-  outDir: string,
-  report: Report,
-  markdown: string,
-): Promise<void> {
+export async function writeReport(outDir: string, report: Report): Promise<void> {
   await mkdir(outDir, { recursive: true });
   await writeFile(join(outDir, "report.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
-  await writeFile(join(outDir, "report.md"), markdown, "utf8");
 }

@@ -30,7 +30,6 @@ import {
   buildReport,
   loadReportSources,
   renderViewerHtml,
-  renderMarkdown,
   writeReport,
   type ReportEntry,
 } from "./results/report.js";
@@ -781,9 +780,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       }
 
       const report = buildReport(entries);
-      const markdown = renderMarkdown(report);
       const outDir = join(resultsRoot, "report");
-      await writeReport(outDir, report, markdown);
+      await writeReport(outDir, report);
       if (failures.length > 0) {
         if (!isJson()) logMessage(`matrix completed with ${failures.length} failed combination(s)`, "error");
         process.exitCode = 1;
@@ -800,7 +798,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           printJson(report);
         }
       } else {
-        logMessage(`matrix report written to ${outDir}/report.json and ${outDir}/report.md`, "success");
+        logMessage(`matrix report written to ${outDir}/report.json`, "success");
         console.log(renderReportSummary(report));
       }
     });
@@ -821,17 +819,16 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .command("merge")
     .description("Create report.json from result files")
     .argument("<paths...>", "Paths to scan for result.json files, or direct report.json files")
-    .option("--out <dir>", "Output directory for report.json and report.md", ".")
+    .option("--out <dir>", "Output directory for report.json", ".")
     .action(async (paths, opts) => {
       const entries = await loadReportSources(paths.map((p: string) => resolve(p)));
       const report = buildReport(entries);
-      const markdown = renderMarkdown(report);
       const outDir = resolve(opts.out);
-      await writeReport(outDir, report, markdown);
+      await writeReport(outDir, report);
       if (isJson()) {
         printJson(report);
       } else {
-        logMessage(`wrote ${outDir}/report.json and ${outDir}/report.md`, "success");
+        logMessage(`wrote ${outDir}/report.json`, "success");
         console.log(renderReportSummary(report));
       }
     });
