@@ -29,7 +29,8 @@ metabench run --harness claude-code --benchmark coingen/cn1 \
   --model sonnet
 metabench run --all --harness codex \
   --results-dir results
-metabench report results/ --out results/report
+metabench report merge results/ --out results/report
+metabench report view results/report
 metabench harness create codex-local --type codex --from-local ~/.codex
 metabench harness validate
 metabench harness install-skill
@@ -79,9 +80,10 @@ For every configured harness and benchmark:
    `$METABENCH_INPUTS` and writing test JSON to `$METABENCH_OUT`.
 6. Write `completion`, optional deterministic `score`, and `cost`.
 
-After a matrix run, `metabench report` emits chart data for cost vs completion
-and cost vs score, plus an interactive `report.html` viewer. Score charts
-contain only score-bearing benchmarks.
+After a matrix run, `metabench report merge` emits chart data for cost vs
+completion and cost vs score. Score charts contain only score-bearing benchmarks.
+Use `metabench report view <dir>` to serve an interactive viewer for a directory
+containing results or `report.json` files.
 
 ## Docker Execution
 

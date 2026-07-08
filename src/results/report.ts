@@ -1,7 +1,8 @@
 import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import type { RunSummary, StatBlock } from "./aggregate.js";
+import { summarize, type RunSummary, type StatBlock } from "./aggregate.js";
 import { preferredCost } from "./cost.js";
+import type { RunResult } from "./schema.js";
 import {
   buildReport as buildReportFromViewer,
   renderViewerHtml,
@@ -14,10 +15,6 @@ export type { ReportEntry, ReportChartPoint, Report };
 export { renderViewerHtml };
 export const buildReport = buildReportFromViewer;
 
-export interface WriteReportOptions {
-  html?: string;
-}
-
 export async function loadSummaries(roots: string[]): Promise<ReportEntry[]> {
   const out: ReportEntry[] = [];
   for (const root of roots) {
@@ -28,6 +25,7 @@ export async function loadSummaries(roots: string[]): Promise<ReportEntry[]> {
 
 export async function loadReportSources(roots: string[]): Promise<ReportEntry[]> {
   const out: ReportEntry[] = [];
+  const results: Array<{ path: string; result: RunResult }> = [];
   for (const root of roots) {
     if (root.endsWith("report.json")) {
       try {
@@ -40,15 +38,27 @@ export async function loadReportSources(roots: string[]): Promise<ReportEntry[]>
       }
       continue;
     }
-    await collect(root, out);
+    await collect(root, out, results);
   }
+  out.push(...entriesForResults(results));
   return out;
 }
 
-async function collect(root: string, out: ReportEntry[]): Promise<void> {
+async function collect(
+  root: string,
+  out: ReportEntry[],
+  results: Array<{ path: string; result: RunResult }> = [],
+): Promise<void> {
   if (root.endsWith("summary.json")) {
     try {
       await pushSummary(root, out);
+    } catch {
+    }
+    return;
+  }
+  if (root.endsWith("result.json")) {
+    try {
+      await pushResult(root, results);
     } catch {
     }
     return;
@@ -59,13 +69,26 @@ async function collect(root: string, out: ReportEntry[]): Promise<void> {
   } catch {
     return;
   }
+  const summary = entries.find((entry) => entry.isFile() && entry.name === "summary.json");
+  if (summary) {
+    try {
+      await pushSummary(join(root, summary.name), out);
+    } catch {
+    }
+    return;
+  }
   for (const entry of entries) {
     const full = join(root, entry.name);
     if (entry.isDirectory()) {
-      await collect(full, out);
+      await collect(full, out, results);
     } else if (entry.isFile() && entry.name === "summary.json") {
       try {
         await pushSummary(full, out);
+      } catch {
+      }
+    } else if (entry.isFile() && entry.name === "result.json") {
+      try {
+        await pushResult(full, results);
       } catch {
       }
     }
@@ -83,6 +106,44 @@ async function pushSummary(path: string, out: ReportEntry[]): Promise<void> {
     model: summary.harness.model ?? "<unknown>",
     summary,
     source: path,
+  });
+}
+
+async function pushResult(path: string, out: Array<{ path: string; result: RunResult }>): Promise<void> {
+  const raw = await readFile(path, "utf8");
+  const result = JSON.parse(raw) as RunResult;
+  if (result.schema !== "metabench/result/v1") return;
+  out.push({ path, result });
+}
+
+function entriesForResults(results: Array<{ path: string; result: RunResult }>): ReportEntry[] {
+  const groups = new Map<string, Array<{ path: string; result: RunResult }>>();
+  for (const item of results) {
+    const r = item.result;
+    const key = JSON.stringify([
+      r.run_id,
+      r.benchmark.suite,
+      r.benchmark.task,
+      r.benchmark.instruction,
+      r.benchmark.content_sha,
+      r.harness.name,
+      r.harness.model ?? "",
+    ]);
+    const group = groups.get(key) ?? [];
+    group.push(item);
+    groups.set(key, group);
+  }
+
+  return [...groups.values()].map((group) => {
+    const summary = summarize(group.map((item) => item.result));
+    return {
+      suite: summary.benchmark.suite,
+      task: summary.benchmark.task,
+      harness: summary.harness.name,
+      model: summary.harness.model ?? "<unknown>",
+      summary,
+      source: group[0]!.path,
+    };
   });
 }
 
@@ -177,12 +238,8 @@ export async function writeReport(
   outDir: string,
   report: Report,
   markdown: string,
-  options: WriteReportOptions = {},
 ): Promise<void> {
   await mkdir(outDir, { recursive: true });
   await writeFile(join(outDir, "report.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
   await writeFile(join(outDir, "report.md"), markdown, "utf8");
-  if (options.html) {
-    await writeFile(join(outDir, "report.html"), options.html, "utf8");
-  }
 }

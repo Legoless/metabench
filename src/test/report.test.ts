@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { loadReportSources, loadSummaries, buildReport, renderViewerHtml, renderMarkdown } from "../results/report.js";
 import type { ReportEntry } from "../results/report.js";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
+import type { RunResult } from "../results/schema.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
   return {
@@ -33,6 +34,12 @@ interface SummaryOpts {
   costUsd?: StatBlock;
   computedCostUsd?: StatBlock;
   wallClockSeconds?: StatBlock;
+}
+
+interface RunOpts {
+  repeatIndex?: number;
+  completion?: number;
+  costUsd?: number;
 }
 
 // Fully-typed fixture so this test breaks loudly if RunSummary's shape drifts
@@ -72,10 +79,68 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
   };
 }
 
+function makeRun(opts: RunOpts = {}): RunResult {
+  const completion = opts.completion ?? 100;
+  const fixturesPassed = Math.round(completion / 10);
+  return {
+    schema: "metabench/result/v1",
+    run_id: "run-raw",
+    repeat_index: opts.repeatIndex ?? 0,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    metabench: { version: "0.1.0" },
+    host: { os: "linux", arch: "arm64", cpu: "test-cpu", cores: 8 },
+    benchmark: {
+      suite: "mining",
+      task: "randomx",
+      instruction: "swift",
+      manifest_sha: "0".repeat(64),
+      content_sha: "1".repeat(64),
+    },
+    harness: { name: "echo", version: "1.0.0", model: "raw-model" },
+    execution: { isolated: true },
+    run_cost: {
+      wall_clock_seconds: 10,
+      adapter_reported_wall_clock_seconds: 10,
+      tokens_in: 100,
+      tokens_out: 50,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: opts.costUsd ?? 0.1,
+      usage_source: "harness_reported",
+      exit_reason: "success",
+    },
+    agent_claim: {
+      contract_present: true,
+      contract_valid: true,
+      success: true,
+      errors: [],
+      outputs: [],
+      files_unverified: [],
+    },
+    correctness: {
+      fixtures_total: 10,
+      fixtures_passed: fixturesPassed,
+      fixtures_failed: 10 - fixturesPassed,
+      pass_rate: completion / 100,
+      completion,
+      missing_required_files: [],
+      failures: [],
+    },
+    artifacts: { test_raw: "test-result.json" },
+  };
+}
+
 async function writeSummary(dir: string, summary: unknown): Promise<string> {
   await mkdir(dir, { recursive: true });
   const path = join(dir, "summary.json");
   await writeFile(path, JSON.stringify(summary, null, 2), "utf8");
+  return path;
+}
+
+async function writeRun(dir: string, run: unknown): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  const path = join(dir, "result.json");
+  await writeFile(path, JSON.stringify(run, null, 2), "utf8");
   return path;
 }
 
@@ -142,6 +207,30 @@ test("loadReportSources accepts a direct report.json file", async () => {
     "codex/gpt-5/cn1",
     "echo/m1/randomx",
   ]);
+});
+
+test("loadReportSources groups raw result.json repeats into a report entry", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  const firstPath = await writeRun(join(root, "run", "0"), makeRun({ repeatIndex: 0, completion: 50, costUsd: 0.2 }));
+  const secondPath = await writeRun(join(root, "run", "1"), makeRun({ repeatIndex: 1, completion: 100, costUsd: 0.4 }));
+
+  const entries = await loadReportSources([root]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]!.summary.repeats, 2);
+  assert.equal(entries[0]!.summary.correctness.completion.mean, 75);
+  assert.ok(Math.abs(entries[0]!.summary.run_cost.cost_usd.mean - 0.3) < 1e-12);
+  assert.ok([firstPath, secondPath].includes(entries[0]!.source));
+});
+
+test("loadReportSources prefers summary.json over nested raw result.json files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  await writeSummary(join(root, "leaf"), makeSummary({ model: "summary-model", repeats: 3 }));
+  await writeRun(join(root, "leaf", "0"), makeRun());
+
+  const entries = await loadReportSources([root]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]!.model, "summary-model");
+  assert.equal(entries[0]!.summary.repeats, 3);
 });
 
 // (c) Wrong schema tag.

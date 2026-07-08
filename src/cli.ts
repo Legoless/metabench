@@ -1,5 +1,6 @@
 import { Command } from "commander";
-import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { getAdapter, listAdapters, registerAdapter } from "./adapters/registry.js";
 import { customDockerfileLayersOnBaseImage } from "./adapters/harness-images.js";
@@ -629,6 +630,26 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+async function findFilesNamed(root: string, name: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const full = join(root, entry.name);
+    if (entry.isDirectory()) {
+      found.push(...(await findFilesNamed(full, name)));
+    } else if (entry.isFile() && entry.name === name) {
+      found.push(full);
+    }
+  }
+  return found;
+}
+
+async function buildViewReport(root: string): Promise<ReturnType<typeof buildReport>> {
+  const s = await stat(root);
+  if (!s.isDirectory()) throw new Error(`report view requires a directory, got ${root}`);
+  const reportJsons = await findFilesNamed(root, "report.json");
+  return buildReport(await loadReportSources(reportJsons.length > 0 ? reportJsons : [root]));
+}
+
 export async function main(argv: string[] = process.argv): Promise<void> {
   process.exitCode = undefined;
   // Load harness auth + config from a local .env (cwd, or METABENCH_ENV_FILE)
@@ -784,24 +805,79 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       }
     });
 
-  program
+  const reportCommand = program
     .command("report")
-    .description("Aggregate per-run summaries into a cross-harness report")
-    .argument("<paths...>", "Paths to scan for summary.json files, or direct report.json files")
-    .option("--out <dir>", "Output directory for report.json, report.md, and report.html (the viewer)", ".")
+    .description("Merge and view reports")
+    .action(() => {
+      if (isJson()) {
+        printJsonError("report requires a subcommand", "report");
+      } else {
+        reportCommand.outputHelp();
+      }
+      process.exitCode = 1;
+    });
+
+  reportCommand
+    .command("merge")
+    .description("Create report.json from result files")
+    .argument("<paths...>", "Paths to scan for result.json files, or direct report.json files")
+    .option("--out <dir>", "Output directory for report.json and report.md", ".")
     .action(async (paths, opts) => {
       const entries = await loadReportSources(paths.map((p: string) => resolve(p)));
       const report = buildReport(entries);
       const markdown = renderMarkdown(report);
-      const viewer = renderViewerHtml();
       const outDir = resolve(opts.out);
-      await writeReport(outDir, report, markdown, { html: viewer });
+      await writeReport(outDir, report, markdown);
       if (isJson()) {
         printJson(report);
       } else {
-        logMessage(`wrote ${outDir}/report.json, ${outDir}/report.md, ${outDir}/report.html`, "success");
+        logMessage(`wrote ${outDir}/report.json and ${outDir}/report.md`, "success");
         console.log(renderReportSummary(report));
       }
+    });
+
+  reportCommand
+    .command("view")
+    .description("Serve an interactive viewer for a results or report directory")
+    .argument("<dir>", "Directory containing results or report.json files")
+    .action(async (dir) => {
+      const root = resolve(dir);
+      const report = await buildViewReport(root);
+      const html = renderViewerHtml(report);
+      const json = `${JSON.stringify(report, null, 2)}\n`;
+      const server = createServer((req, res) => {
+        const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+        if (path === "/") {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+          res.end(html);
+          return;
+        }
+        if (path === "/report.json") {
+          res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+          res.end(json);
+          return;
+        }
+        res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+        res.end("not found\n");
+      });
+      await new Promise<void>((resolveListen, rejectListen) => {
+        server.once("error", rejectListen);
+        server.listen(0, "127.0.0.1", () => resolveListen());
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("viewer server did not bind to a TCP port");
+      const url = `http://127.0.0.1:${address.port}/`;
+      if (isJson()) {
+        printJson({ ok: true, url, entries: report.entries.length });
+      } else {
+        logMessage(`viewing ${root} (${report.entries.length} entr${report.entries.length === 1 ? "y" : "ies"})`, "success");
+        console.log(url);
+      }
+      await new Promise<void>((resolveStop) => {
+        const stop = () => server.close(() => resolveStop());
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+      });
     });
 
   const harnessCommand = program

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -62,6 +63,7 @@ test("top-level help omits redundant and internal commands", async () => {
   assert.match(res.stdout, /^\s+benchmark\b/m);
   assert.match(res.stdout, /^\s+harness\b/m);
   assert.match(res.stdout, /--json\b/);
+  assert.doesNotMatch(res.stdout, /^\s+view\b/m);
   assert.doesNotMatch(res.stdout, /^\s+view-report\b/m);
   assert.doesNotMatch(res.stdout, /^\s+refresh-fixtures\b/m);
   assert.doesNotMatch(res.stdout, /^\s+list\b/m);
@@ -76,6 +78,9 @@ test("--json wraps commander help and version output", async () => {
     { args: ["--json", "help"], expected: /Usage: metabench/ },
     { args: ["--json", "help", "benchmark"], expected: /Usage: metabench benchmark/ },
     { args: ["--json", "help", "run"], expected: /Usage: metabench run/ },
+    { args: ["--json", "help", "report"], expected: /Usage: metabench report/ },
+    { args: ["--json", "report", "merge", "--help"], expected: /Usage: metabench report merge/ },
+    { args: ["--json", "report", "view", "--help"], expected: /Usage: metabench report view/ },
     { args: ["--json", "help", "harness"], expected: /Usage: metabench harness/ },
   ];
 
@@ -163,6 +168,8 @@ test("--json emits parseable errors for invalid command usage", async () => {
     ["--json", "harness", "--show", "missing-profile"],
     ["--json", "harness", "create"],
     ["--json", "report"],
+    ["--json", "report", "merge"],
+    ["--json", "report", "view"],
   ];
 
   for (const args of cases) {
@@ -173,6 +180,78 @@ test("--json emits parseable errors for invalid command usage", async () => {
     assert.equal(output.ok, false);
     assert.equal(typeof output.error, "string");
     assert.ok((output.error ?? "").length > 0);
+  }
+});
+
+test("report view serves a report directory", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-view-cli-"));
+  const reportDir = join(dir, "report");
+  await mkdir(reportDir, { recursive: true });
+  await writeFile(
+    join(reportDir, "report.json"),
+    JSON.stringify(
+      {
+        schema: "metabench/report/v1",
+        generated_at: "2026-01-01T00:00:00.000Z",
+        entries: [],
+        charts: { cost_vs_completion: [], cost_vs_score: [] },
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+
+  const child = spawn(process.execPath, [cliPath, "--json", "report", "view", reportDir], {
+    cwd: repoRoot,
+    env: { ...process.env },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  let settled = false;
+  const ready = new Promise<{ ok: boolean; url: string; entries: number }>((resolveReady, rejectReady) => {
+    const timer = setTimeout(() => rejectReady(new Error(`timed out waiting for view URL\nstdout:\n${stdout}\nstderr:\n${stderr}`)), 10_000);
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (settled) return;
+      try {
+        const parsed = JSON.parse(stdout) as { ok: boolean; url: string; entries: number };
+        settled = true;
+        clearTimeout(timer);
+        resolveReady(parsed);
+      } catch {
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("exit", (code) => {
+      if (!settled) {
+        clearTimeout(timer);
+        rejectReady(new Error(`view exited before serving, code=${code}\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+      }
+    });
+  });
+
+  try {
+    const output = await ready;
+    assert.equal(output.ok, true);
+    assert.equal(output.entries, 0);
+    assert.match(output.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    const res = await fetch(output.url);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /^<!doctype html>/);
+    assert.match(html, /id="embedded-report"/);
+    assert.match(html, /metabench\/report\/v1/);
+  } finally {
+    if (child.exitCode === null) {
+      child.kill("SIGTERM");
+      await once(child, "exit").catch(() => undefined);
+    }
   }
 });
 

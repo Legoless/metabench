@@ -311,6 +311,7 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   const jsonReport = await runCli([
     "--json",
     "report",
+    "merge",
     join(reportDir, "report.json"),
     "--out", join(root, "rerendered-report"),
   ]);
