@@ -1,0 +1,829 @@
+import { StrictMode, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import "./index.css";
+import "./docs.css";
+
+type Page = "overview" | "tutorials" | "reference";
+
+const page = readPage();
+const hrefs = pageHrefs(page);
+
+interface FieldRow {
+  field: string;
+  need: string;
+  defaultValue: string;
+  children: ReactNode;
+}
+
+interface TocGroup {
+  title: string;
+  links: Array<{ href: string; label: string; page: Page }>;
+}
+
+function readPage(): Page {
+  const value = document.body.dataset.docPage;
+  return value === "tutorials" || value === "reference" ? value : "overview";
+}
+
+function pageHrefs(active: Page) {
+  if (active === "overview") {
+    return { home: "../", overview: "./", tutorials: "tutorials/", reference: "reference/" };
+  }
+  return {
+    home: "../../",
+    overview: "../",
+    tutorials: active === "tutorials" ? "./" : "../tutorials/",
+    reference: active === "reference" ? "./" : "../reference/",
+  };
+}
+
+function CodeBlock({ children }: { children: string }) {
+  return (
+    <pre className="doc-code">
+      <code>{children}</code>
+    </pre>
+  );
+}
+
+function docsToc(): TocGroup[] {
+  const link = (target: Page, id: string) => {
+    if (target === page) return `#${id}`;
+    if (target === "overview") return `${hrefs.overview}#${id}`;
+    if (target === "tutorials") return `${hrefs.tutorials}#${id}`;
+    return `${hrefs.reference}#${id}`;
+  };
+  return [
+    {
+      title: "Start",
+      links: [{ href: link("overview", "quick-start"), label: "Quick Start", page: "overview" }],
+    },
+    {
+      title: "Reference",
+      links: [
+        { href: link("reference", "commands"), label: "Commands", page: "reference" },
+        { href: link("reference", "benchmark-json"), label: "benchmark.json", page: "reference" },
+        { href: link("reference", "benchmark-runtime"), label: "Benchmark runtime", page: "reference" },
+        { href: link("reference", "harness-json"), label: "harness.json", page: "reference" },
+        { href: link("reference", "harness-extensions"), label: "Harness extensions", page: "reference" },
+        { href: link("reference", "judge-json"), label: "Judge JSON", page: "reference" },
+        { href: link("reference", "troubleshooting"), label: "Troubleshooting", page: "reference" },
+      ],
+    },
+    {
+      title: "Tutorials",
+      links: [
+        { href: link("tutorials", "compare"), label: "Compare harnesses", page: "tutorials" },
+        { href: link("tutorials", "benchmark"), label: "Create a benchmark", page: "tutorials" },
+        { href: link("tutorials", "judge"), label: "Write a judge", page: "tutorials" },
+        { href: link("tutorials", "harness"), label: "Pin a harness", page: "tutorials" },
+      ],
+    },
+  ];
+}
+
+function FieldTable({ rows }: { rows: FieldRow[] }) {
+  return (
+    <div className="doc-field-list">
+      {rows.map((row) => (
+        <div className="doc-field-row" key={row.field}>
+          <div className="doc-field-key">
+            <code>{row.field}</code>
+            <span>{row.need}</span>
+          </div>
+          <div className="doc-field-copy">
+            <b>Default: {row.defaultValue}</b>
+            <p>{row.children}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function DocsHeader() {
+  return (
+    <header className="doc-header">
+      <a className="doc-brand" href={hrefs.overview}>
+        Metabench Docs
+      </a>
+      <nav className="doc-topnav" aria-label="Docs">
+        <a className={page === "overview" ? "active" : ""} href={hrefs.overview}>
+          Docs
+        </a>
+        <a className={page === "tutorials" ? "active" : ""} href={hrefs.tutorials}>
+          Tutorials
+        </a>
+        <a className={page === "reference" ? "active" : ""} href={hrefs.reference}>
+          Reference
+        </a>
+        <a href="https://github.com/Legoless/metabench" target="_blank" rel="noreferrer">
+          GitHub
+        </a>
+      </nav>
+    </header>
+  );
+}
+
+function DocsShell({ children }: { children: ReactNode }) {
+  const groups = docsToc();
+  return (
+    <>
+      <DocsHeader />
+      <main className="doc-shell">
+        <aside className="doc-sidebar" aria-label="Table of contents">
+          <span>Table of contents</span>
+          {groups.map((group) => (
+            <div className="doc-toc-group" key={group.title}>
+              <b>{group.title}</b>
+              {group.links.map((item) => (
+                <a className={item.page === page ? "active" : ""} key={item.href} href={item.href}>
+                  {item.label}
+                </a>
+              ))}
+            </div>
+          ))}
+        </aside>
+        <div className="doc-content">{children}</div>
+      </main>
+      <footer className="doc-footer">
+        <a href={hrefs.home}>Landing</a>
+        <a href={hrefs.overview}>Docs</a>
+        <a href="https://github.com/Legoless/metabench/blob/main/LICENSE" target="_blank" rel="noreferrer">
+          License
+        </a>
+      </footer>
+    </>
+  );
+}
+
+function PageIntro({ kicker, title, text }: { kicker: string; title: string; text: string }) {
+  return (
+    <section className="doc-hero">
+      <span className="kicker">{kicker}</span>
+      <h1>{title}</h1>
+      <p>{text}</p>
+    </section>
+  );
+}
+
+function OverviewPage() {
+  return (
+    <DocsShell>
+      <PageIntro
+        kicker="start here"
+        title="Run benchmarks against the agents you actually use."
+        text="Metabench packages a coding task, runs a harness in an isolated workspace, grades the result in a clean container, and reports completion, optional score, and cost."
+      />
+
+      <section id="quick-start" className="doc-section">
+        <h2>Quick Start</h2>
+        <p>Install the CLI from npm and run one small benchmark first.</p>
+        <CodeBlock>{`npm install -g metabench
+metabench benchmark list
+metabench harness list
+metabench run --harness codex --benchmark examples/sha256-node`}</CodeBlock>
+        <h3>Install From Source</h3>
+        <p>Use the checkout path when you are working on Metabench itself.</p>
+        <CodeBlock>{`git clone https://github.com/Legoless/metabench.git
+cd metabench
+npm install
+npm run build
+node bin/metabench.js run --harness codex --benchmark examples/sha256-node`}</CodeBlock>
+      </section>
+    </DocsShell>
+  );
+}
+
+function TutorialsPage() {
+  return (
+    <DocsShell>
+      <PageIntro
+        kicker="tutorials"
+        title="Four workflows cover most Metabench use."
+        text="Start with one harness and one benchmark. Add matrix runs, new benchmarks, judges, and harness profiles only when the simple run works."
+      />
+
+      <section id="compare" className="doc-section">
+        <h2>Compare Harnesses</h2>
+        <p>Run the same benchmark against each harness, then build a report from the result summaries.</p>
+        <CodeBlock>{`node bin/metabench.js run --harness codex --benchmark examples/sha256-node --repeat 3
+node bin/metabench.js run --harness claude-code --benchmark examples/sha256-node --repeat 3
+node bin/metabench.js report results --out results/report`}</CodeBlock>
+        <p>
+          Open <code>results/report/report.html</code>. Compare completion first; compare score only on
+          score-bearing benchmarks.
+        </p>
+      </section>
+
+      <section id="benchmark" className="doc-section">
+        <h2>Create A Benchmark</h2>
+        <p>
+          Put project benchmarks under <code>.metabench/benchmarks/&lt;suite&gt;/&lt;task&gt;/</code>.
+          A minimal benchmark has these files:
+        </p>
+        <div className="doc-file-grid">
+          <code>benchmark.json</code>
+          <code>prompt.md</code>
+          <code>workspace/</code>
+          <code>judge/run.sh</code>
+          <code>Dockerfile</code>
+        </div>
+        <CodeBlock>{`{
+  "schema": "metabench/benchmark/v1",
+  "suite": "examples",
+  "id": "sha256-node",
+  "language": "javascript",
+  "output": { "files": ["build.sh"] }
+}`}</CodeBlock>
+        <p>
+          Validate before running:{" "}
+          <code>node bin/metabench.js benchmark validate examples/sha256-node</code>.
+        </p>
+      </section>
+
+      <section id="judge" className="doc-section">
+        <h2>Write The Judge</h2>
+        <p>
+          The judge builds or runs the agent output and writes JSON to <code>$METABENCH_OUT</code>.
+          Exit zero when the judge ran cleanly, even if the answer failed.
+        </p>
+        <CodeBlock>{`{
+  "passed": 1,
+  "failed": 0,
+  "total": 1,
+  "failures": [],
+  "duration_seconds": 0.12,
+  "completion": 100,
+  "score": 78,
+  "score_label": "quality"
+}`}</CodeBlock>
+        <p>
+          Read fixtures from <code>$METABENCH_INPUTS</code>. The solver never sees that folder in Room A.
+        </p>
+      </section>
+
+      <section id="harness" className="doc-section">
+        <h2>Pin A Harness Profile</h2>
+        <p>
+          Built-ins cover Codex, Claude Code, and opencode. Create a profile when you need a pinned model,
+          copied config, skills, plugins, or extra CLI args.
+        </p>
+        <CodeBlock>{`node bin/metabench.js harness create codex-local --type codex --from-local ~/.codex --model gpt-5.5
+node bin/metabench.js harness validate codex-local
+node bin/metabench.js run --harness codex-local --benchmark examples/sha256-node --repeat 1`}</CodeBlock>
+      </section>
+    </DocsShell>
+  );
+}
+
+function ReferencePage() {
+  return (
+    <DocsShell>
+      <PageIntro
+        kicker="reference"
+        title="Command and file contracts."
+        text="These are the surfaces you edit or run most often. Keep benchmark scripts language-local; the runner talks to them through shell contracts."
+      />
+
+      <section id="commands" className="doc-section">
+        <h2>Commands</h2>
+        <div className="doc-table">
+          <div>
+            <b>List benchmarks</b>
+            <code>metabench benchmark list</code>
+          </div>
+          <div>
+            <b>Validate benchmark</b>
+            <code>metabench benchmark validate suite/task --deep</code>
+          </div>
+          <div>
+            <b>Run one case</b>
+            <code>metabench run --harness codex --benchmark suite/task</code>
+          </div>
+          <div>
+            <b>Run a matrix</b>
+            <code>metabench run --all --repeat 1 --report-dir results/report</code>
+          </div>
+          <div>
+            <b>Build report</b>
+            <code>metabench report results --out results/report</code>
+          </div>
+        </div>
+      </section>
+
+      <section id="benchmark-json" className="doc-section">
+        <h2>benchmark.json</h2>
+        <p>
+          A benchmark manifest defines one task. It names the prompt, starting workspace, expected outputs,
+          judge command, Docker image, and agent network policy.
+        </p>
+        <CodeBlock>{`{
+  "schema": "metabench/benchmark/v1",
+  "suite": "examples",
+  "id": "sha256-node",
+  "title": "Iterated SHA-256 - Node.js",
+  "language": "javascript",
+  "output": { "files": ["build.sh"] }
+}`}</CodeBlock>
+        <FieldTable
+          rows={[
+            {
+              field: "schema",
+              need: "required",
+              defaultValue: "none",
+              children: <>Must be <code>metabench/benchmark/v1</code>.</>,
+            },
+            {
+              field: "suite",
+              need: "required",
+              defaultValue: "none",
+              children: <>Suite name in the benchmark slug. <code>examples/sha256-node</code> has suite <code>examples</code>.</>,
+            },
+            {
+              field: "id",
+              need: "required",
+              defaultValue: "none",
+              children: <>Task name in the benchmark slug. Must be non-empty.</>,
+            },
+            {
+              field: "title",
+              need: "required",
+              defaultValue: "none",
+              children: <>Human-readable benchmark title used in reports and docs.</>,
+            },
+            {
+              field: "description",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Short task summary for lists, reports, and benchmark cards.</>,
+            },
+            {
+              field: "language",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Label for validation and reporting. When set, it also becomes the instruction id.</>,
+            },
+            {
+              field: "prompt",
+              need: "optional",
+              defaultValue: "prompt.md",
+              children: <>Prompt file relative to the benchmark directory. Cannot be used with <code>prompt_source</code>.</>,
+            },
+            {
+              field: "prompt_source",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>External prompt source. Today this supports GitHub issues with <code>type</code>, <code>url</code>, and optional <code>snapshot_file</code>.</>,
+            },
+            {
+              field: "test_prompt_file",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Extra prompt-like file checked by deep validation for answer leaks. It is not sent to the solver.</>,
+            },
+            {
+              field: "workspace_template",
+              need: "optional",
+              defaultValue: "workspace",
+              children: <>Static starting workspace directory. If <code>workspace_repo</code> is present, this is optional and overlays the cloned repo when set.</>,
+            },
+            {
+              field: "workspace_repo",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Git or local repo used as the base workspace. Supports <code>source</code>, optional <code>ref</code>, and <code>history</code>.</>,
+            },
+            {
+              field: "output",
+              need: "required",
+              defaultValue: "none",
+              children: <>Declares what crosses from the agent run into grading. Use <code>files</code> for the strongest boundary; use <code>includeWorkspace</code> only for multi-file outputs.</>,
+            },
+            {
+              field: "judge",
+              need: "optional",
+              defaultValue: "{ command: \"judge/run.sh\", sandbox: true }",
+              children: <>Single grading step. The default runs <code>judge/run.sh</code>; custom commands are allowed.</>,
+            },
+          ]}
+        />
+      </section>
+
+      <section id="benchmark-runtime" className="doc-section">
+        <h2>Benchmark Runtime Options</h2>
+        <p>These blocks tune workspace source, grading isolation, Docker, network access, timeouts, and budgets.</p>
+        <h3>workspace_repo</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "source",
+              need: "required",
+              defaultValue: "none",
+              children: <>Git URL, scp-like ref, absolute path, or benchmark-relative local path.</>,
+            },
+            {
+              field: "ref",
+              need: "optional",
+              defaultValue: "source default HEAD",
+              children: <>Branch, tag, or commit. Pin this for reproducible benchmarks.</>,
+            },
+            {
+              field: "history",
+              need: "optional",
+              defaultValue: "strip",
+              children: <><code>strip</code> removes <code>.git</code>; <code>squash</code> keeps a fresh one-commit repo; <code>keep</code> preserves full history and weakens anti-cheat.</>,
+            },
+          ]}
+        />
+
+        <h3>output</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "files",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Relative file paths copied into Room B. Required unless <code>includeWorkspace</code> is true.</>,
+            },
+            {
+              field: "includeWorkspace",
+              need: "optional",
+              defaultValue: "false",
+              children: <>Copies the full post-run workspace into grading. Useful for broad changes; weaker than listing exact output files.</>,
+            },
+          ]}
+        />
+
+        <h3>judge</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "command",
+              need: "optional",
+              defaultValue: "judge/run.sh",
+              children: <>Command run from the benchmark directory in Room B. <code>{"{{workspace}}"}</code> expands to <code>/workspace</code>.</>,
+            },
+            {
+              field: "sandbox",
+              need: "optional",
+              defaultValue: "true",
+              children: <>Adds <code>--network=none</code> to the judge container. Set false only if grading needs network.</>,
+            },
+          ]}
+        />
+
+        <h3>docker</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "enabled",
+              need: "optional",
+              defaultValue: "true",
+              children: <>Must remain true. Host execution is not supported.</>,
+            },
+            {
+              field: "dockerfile",
+              need: "optional",
+              defaultValue: "Dockerfile",
+              children: <>Benchmark Dockerfile path relative to the benchmark directory.</>,
+            },
+            {
+              field: "image",
+              need: "optional",
+              defaultValue: "derived tag",
+              children: <>Explicit image tag. If omitted, Metabench derives one from the benchmark slug.</>,
+            },
+            {
+              field: "build_args",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>String build args passed to <code>docker build</code>.</>,
+            },
+            {
+              field: "run_args",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Extra <code>docker run</code> flags, such as CPU or memory limits.</>,
+            },
+            {
+              field: "mounts",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Extra mounts with <code>host</code>, <code>container</code>, and optional <code>readonly</code>.</>,
+            },
+            {
+              field: "target",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Multi-stage Dockerfile target to build for both agent and judge roles.</>,
+            },
+          ]}
+        />
+
+        <h3>network, budgets, timeouts</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "network.mode",
+              need: "optional",
+              defaultValue: "open",
+              children: <><code>open</code> allows egress, <code>model-apis</code> allows model/auth hosts plus <code>allow</code>, and <code>none</code> allows no egress except explicit <code>allow</code>.</>,
+            },
+            {
+              field: "network.allow / deny",
+              need: "optional",
+              defaultValue: "[] / []",
+              children: <>Exact hosts or wildcard hosts. <code>deny</code> removes hosts after defaults and <code>allow</code> are combined.</>,
+            },
+            {
+              field: "network.sandbox",
+              need: "optional",
+              defaultValue: "false",
+              children: <>Legacy provenance flag for agent filesystem isolation. Real harnesses are containerized regardless.</>,
+            },
+            {
+              field: "budgets",
+              need: "optional",
+              defaultValue: "{}",
+              children: <>Agent-run limits: <code>wall_clock_seconds</code>, <code>tokens_in</code>, <code>tokens_out</code>, and <code>cost_usd</code>.</>,
+            },
+            {
+              field: "timeouts_seconds.judge",
+              need: "optional",
+              defaultValue: "1800",
+              children: <>Judge-stage timeout in seconds. Values must be positive.</>,
+            },
+          ]}
+        />
+      </section>
+
+      <section id="harness-json" className="doc-section">
+        <h2>harness.json</h2>
+        <p>
+          A harness profile defines one agent CLI configuration. Profiles live in <code>harnesses/</code>,
+          <code>.metabench/harnesses/</code>, or <code>~/.metabench/harnesses/</code>.
+        </p>
+        <CodeBlock>{`{
+  "schema": "metabench/harness/v1",
+  "name": "codex",
+  "type": "codex",
+  "model": "gpt-5.5",
+  "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
+  "version": "0.142.5"
+}`}</CodeBlock>
+        <FieldTable
+          rows={[
+            {
+              field: "schema",
+              need: "required",
+              defaultValue: "none",
+              children: <>Must be <code>metabench/harness/v1</code>.</>,
+            },
+            {
+              field: "name",
+              need: "required",
+              defaultValue: "none",
+              children: <>Profile name and run identifier. It must match the profile directory name.</>,
+            },
+            {
+              field: "type",
+              need: "required",
+              defaultValue: "none",
+              children: <><code>claude-code</code>, <code>codex</code>, <code>opencode</code>, or <code>custom</code>.</>,
+            },
+            {
+              field: "model",
+              need: "optional",
+              defaultValue: "adapter default",
+              children: <>Default model passed to the adapter. <code>metabench run --model</code> overrides it for one run.</>,
+            },
+            {
+              field: "allowHosts",
+              need: "optional",
+              defaultValue: "CLI family defaults",
+              children: <>Model/auth hosts allowed when a benchmark uses <code>network.mode: "model-apis"</code>. Custom harnesses should also set <code>custom.allowHosts</code>.</>,
+            },
+            {
+              field: "version",
+              need: "optional",
+              defaultValue: "locked built-in CLI pin",
+              children: <>CLI version installed into the composed agent image and recorded in provenance. Env overrides can still win for built-in CLI harnesses.</>,
+            },
+            {
+              field: "homeDir",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Profile-relative harness home copied into the isolated runtime home. Used as CLAUDE_CONFIG_DIR, CODEX_HOME, or opencode home.</>,
+            },
+            {
+              field: "source",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Metadata written by <code>harness create --from-local</code>: <code>kind</code>, original <code>path</code>, and copied destination.</>,
+            },
+            {
+              field: "instructions",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Profile-scoped instruction files: <code>claudeMd</code> and <code>agentsMd</code>.</>,
+            },
+            {
+              field: "resources",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Alternative bundle layout for <code>homeDir</code> and instruction files. <code>resources.files</code> is accepted metadata.</>,
+            },
+          ]}
+        />
+      </section>
+
+      <section id="harness-extensions" className="doc-section">
+        <h2>Harness Extensions</h2>
+        <p>Each CLI family has its own nested block. Only set the block for the profile's <code>type</code>.</p>
+        <h3>claude</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "claude.plugins.marketplaces",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Marketplace URLs, local paths, or GitHub selectors added before plugin install.</>,
+            },
+            {
+              field: "claude.plugins.install",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Plugin selectors installed at user scope in the isolated Claude config dir.</>,
+            },
+            {
+              field: "claude.plugins.mcpServers",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>MCP server definitions with <code>name</code>; either stdio <code>command</code>/<code>args</code>/<code>env</code> or remote <code>transport</code>/<code>url</code>.</>,
+            },
+            {
+              field: "claude.plugins.skills",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</>,
+            },
+            {
+              field: "claude.extraArgs",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Extra argv appended to the Claude Code invocation.</>,
+            },
+          ]}
+        />
+
+        <h3>codex</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "codex.extensions.marketplaces",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Plugin marketplaces: local path, <code>owner/repo[@ref]</code>, or git URL.</>,
+            },
+            {
+              field: "codex.extensions.plugins",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Plugin selectors passed to <code>codex plugin add</code>.</>,
+            },
+            {
+              field: "codex.extensions.mcpServers",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>MCP servers with <code>name</code>; either <code>url</code> plus optional <code>bearerTokenEnvVar</code>, or stdio <code>command</code>/<code>args</code>/<code>env</code>.</>,
+            },
+            {
+              field: "codex.extensions.skills",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Skill directories copied into the isolated CODEX_HOME.</>,
+            },
+            {
+              field: "codex.extensions.config",
+              need: "optional",
+              defaultValue: "{}",
+              children: <>Flat TOML override map passed as repeated <code>-c key=value</code> to <code>codex exec</code>.</>,
+            },
+            {
+              field: "codex.extraArgs",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Extra argv appended to the Codex invocation.</>,
+            },
+          ]}
+        />
+
+        <h3>opencode</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "opencode.spec.config",
+              need: "optional",
+              defaultValue: "{}",
+              children: <>Arbitrary opencode config object written to the isolated OPENCODE_CONFIG.</>,
+            },
+            {
+              field: "opencode.spec.skills",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Skill directories copied into the isolated opencode config home.</>,
+            },
+            {
+              field: "opencode.spec.plugins",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>npm plugin modules installed with <code>opencode plugin</code>.</>,
+            },
+            {
+              field: "opencode.spec.agent",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Default opencode agent passed as <code>--agent</code>.</>,
+            },
+            {
+              field: "opencode.extraArgs",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Extra argv appended to the opencode invocation.</>,
+            },
+          ]}
+        />
+
+        <h3>custom</h3>
+        <FieldTable
+          rows={[
+            {
+              field: "custom.command",
+              need: "required",
+              defaultValue: "none",
+              children: <>Non-empty argv run in the agent container. The prompt is piped to stdin unless an argv token contains <code>{"{{PROMPT}}"}</code>.</>,
+            },
+            {
+              field: "custom.dockerfile",
+              need: "optional",
+              defaultValue: "Dockerfile",
+              children: <>Bundle-relative Dockerfile. It must declare <code>ARG BASE_IMAGE</code> and finish from <code>{"${BASE_IMAGE}"}</code>.</>,
+            },
+            {
+              field: "custom.authEnv",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Environment variable names forwarded as secrets into the container.</>,
+            },
+            {
+              field: "custom.allowHosts",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Model/API hosts for restricted network modes. Without these, a custom harness has no default egress.</>,
+            },
+          ]}
+        />
+      </section>
+
+      <section id="judge-json" className="doc-section">
+        <h2>Judge JSON</h2>
+        <p>
+          The judge writes this shape to <code>$METABENCH_OUT</code>. <code>completion</code>,{" "}
+          <code>score</code>, and <code>score_label</code> are optional.
+        </p>
+        <CodeBlock>{`{
+  "passed": 1,
+  "failed": 0,
+  "total": 1,
+  "failures": [],
+  "duration_seconds": 0.12,
+  "completion": 100,
+  "score": 77.5,
+  "score_label": "geometry"
+}`}</CodeBlock>
+      </section>
+
+      <section id="troubleshooting" className="doc-section">
+        <h2>Troubleshooting</h2>
+        <ul className="doc-list">
+          <li>Docker must be running. Metabench does not support host-only benchmark execution.</li>
+          <li>Missing declared output files become agent errors. Check <code>output.files</code>.</li>
+          <li>Invalid judge JSON is an infra error. Failed answers belong in the JSON, not the exit code.</li>
+          <li>Mixed benchmark content, network policy, or model identity makes report rows less comparable.</li>
+        </ul>
+      </section>
+    </DocsShell>
+  );
+}
+
+function App() {
+  if (page === "tutorials") return <TutorialsPage />;
+  if (page === "reference") return <ReferencePage />;
+  return <OverviewPage />;
+}
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+);

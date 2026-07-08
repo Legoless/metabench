@@ -210,6 +210,16 @@ function harnessBundleFilesPlugin(): Plugin {
 export default defineConfig({
   base: "./",
   plugins: [react(), benchmarkFilesPlugin(), harnessBundleFilesPlugin()],
+  build: {
+    rollupOptions: {
+      input: {
+        main: path.resolve(import.meta.dirname, "index.html"),
+        docs: path.resolve(import.meta.dirname, "docs/index.html"),
+        "docs-tutorials": path.resolve(import.meta.dirname, "docs/tutorials/index.html"),
+        "docs-reference": path.resolve(import.meta.dirname, "docs/reference/index.html"),
+      },
+    },
+  },
   server: {
     fs: { allow: [".."] }, // allow importing ../benchmarks/** and ../harnesses/**
   },
