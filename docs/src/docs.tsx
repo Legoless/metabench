@@ -89,7 +89,7 @@ function docsToc(): TocGroup[] {
   return [
     {
       title: "Start",
-      links: [{ href: link("overview", "quick-start"), label: "Quick Start", page: "overview" }],
+      links: [{ href: link("overview", "quick-start"), label: "Install", page: "overview" }],
     },
     {
       title: "Reference",
@@ -196,7 +196,7 @@ function OverviewPage() {
       />
 
       <section id="quick-start" className="doc-section">
-        <h2>Quick Start</h2>
+        <h2>Install</h2>
         <p>Install the CLI from npm and run one small benchmark first.</p>
         <CodeBlock>{`npm install -g metabench
 metabench benchmark list
