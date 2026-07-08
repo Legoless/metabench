@@ -328,8 +328,8 @@ const VIEWER_SCRIPT = `'use strict';
     };
     if(distinct(function(s){return s.benchmark.content_sha;}).length>1)
       out.push('benchmark content differs (content_sha) \\u2014 different task versions');
-    if(distinct(function(s){return [s.execution.docker_enabled,s.execution.isolated];}).length>1)
-      out.push('mixed docker/host or isolation modes');
+    if(distinct(function(s){return s.execution.isolated;}).length>1)
+      out.push('mixed isolation modes');
     if(distinct(function(s){return [s.execution.network_mode||'open',s.execution.network_enforced||false];}).length>1)
       out.push('mixed agent network policy (open vs airtight)');
     for(var i=0;i<list.length;i++){

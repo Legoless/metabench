@@ -15,7 +15,6 @@ interface RunOverrides {
   completion?: number;
   score?: number;
   score_label?: string;
-  docker_enabled?: boolean;
   isolated?: boolean;
 }
 
@@ -39,7 +38,6 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
     },
     harness: { name: "echo", version: "1.0.0", model: "test-model" },
     execution: {
-      docker_enabled: overrides.docker_enabled ?? true,
       isolated: overrides.isolated ?? true,
       benchmark_fingerprint_ok: true,
       image_ref: "metabench/mining-randomx:latest",
@@ -195,11 +193,11 @@ test("completion and deterministic scores are summarized separately", () => {
 
 test("summary.execution is copied from the head run", () => {
   const runs = [
-    makeRun({ repeat_index: 0, docker_enabled: false, isolated: false }),
-    makeRun({ repeat_index: 1, docker_enabled: true, isolated: true }),
+    makeRun({ repeat_index: 0, isolated: false }),
+    makeRun({ repeat_index: 1, isolated: true }),
   ];
   const summary = summarize(runs);
-  assert.deepEqual(summary.execution, { docker_enabled: false, isolated: false });
+  assert.deepEqual(summary.execution, { isolated: false });
   // Identity blocks also come from the head run.
   assert.equal(summary.run_id, runs[0]!.run_id);
   assert.deepEqual(summary.benchmark, runs[0]!.benchmark);

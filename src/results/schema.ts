@@ -97,8 +97,7 @@ export interface RunResult {
   // How this run actually executed — consumers must not compare runs with
   // different isolation/network guarantees as if they were equivalent.
   execution: {
-    docker_enabled: boolean;
-    // respond/judge split active AND docker on; the isolation guarantee is docker-only.
+    // Benchmark stages ran in Docker; the isolation guarantee is docker-only.
     isolated: boolean;
     // The agent CLI ran inside a container (filesystem isolation — only /workspace
     // mounted, so it could not read benchmark fixtures). True for real harnesses;

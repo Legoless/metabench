@@ -22,7 +22,6 @@ export interface RunSummary {
   // Carried for the report's comparability lint (rows that mix these are not
   // apples-to-apples). network_* come from execution.network when present.
   execution: {
-    docker_enabled: boolean;
     isolated: boolean;
     network_mode?: "open" | "model-apis" | "none";
     network_enforced?: boolean;
@@ -74,7 +73,6 @@ export function summarize(runs: RunResult[]): RunSummary {
     harness: head.harness,
     host: head.host,
     execution: {
-      docker_enabled: head.execution.docker_enabled,
       isolated: head.execution.isolated,
       ...(head.execution.network
         ? {

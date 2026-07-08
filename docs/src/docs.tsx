@@ -471,12 +471,6 @@ function ReferencePage() {
         <FieldTable
           rows={[
             {
-              field: "enabled",
-              need: "optional",
-              defaultValue: "true",
-              children: <>Must remain true. Host execution is not supported.</>,
-            },
-            {
               field: "dockerfile",
               need: "optional",
               defaultValue: "Dockerfile",

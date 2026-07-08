@@ -469,17 +469,8 @@ test("resolveDockerConfig defaults docker on when neither level defines docker",
   const manifestPath = await writeBenchmark(JSON.stringify(makeManifest()));
   const { manifest } = await loadManifest(manifestPath);
   assert.deepEqual(resolveDockerConfig(manifest, findInstruction(manifest)), {
-    enabled: true,
     dockerfile: "Dockerfile",
     run_args: [],
     mounts: [],
   });
-});
-
-test("manifest rejects docker.enabled=false", async () => {
-  const manifestPath = await writeBenchmark(JSON.stringify(makeManifest({ docker: { enabled: false } })));
-  await assert.rejects(
-    () => loadManifest(manifestPath),
-    /docker\.enabled.*benchmark stages always run in Docker/,
-  );
 });

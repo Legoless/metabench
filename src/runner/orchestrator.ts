@@ -78,7 +78,6 @@ export interface RepeatedResult {
 interface RunCtx {
   loaded: LoadedManifest;
   instruction: Instruction;
-  dockerEnabled: boolean;
   dockerCfg: DockerConfig;
   image: DockerImageIdentity;          // benchmark image: agent-image base (Room A) + grading container (Room B)
   // Agent-phase network policy + the live egress gateway (present only when the
@@ -103,7 +102,6 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // docker.ts), so the same toolchain serves every repeat's grading stages and
   // build time is not charged to any stage timeout.
   const dockerCfg = resolveDockerConfig(manifest, instruction);
-  const dockerEnabled = true;
 
   // Agent-phase network policy. Real harnesses are containerized even for open
   // egress; restricted modes add the airtight egress gateway on top.
@@ -133,7 +131,6 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const ctx: RunCtx = {
     loaded,
     instruction,
-    dockerEnabled,
     dockerCfg,
     image,
     netPolicy,
@@ -596,9 +593,8 @@ function buildExecution(
   network?: RunResult["execution"]["network"],
 ): RunResult["execution"] {
   return {
-    docker_enabled: ctx.dockerEnabled,
     // The benchmark-stage sandbox guarantee is Docker-only.
-    isolated: isolated && ctx.dockerEnabled,
+    isolated,
     // The agent CLI ran in a container with only its copied /workspace available —
     // it could not read the benchmark reference/fixtures. Orthogonal to the network policy.
     harness_sandboxed: ctx.containerize,

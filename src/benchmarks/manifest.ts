@@ -88,9 +88,6 @@ const DockerMountSchema = z.object({
 });
 
 const DockerConfigSchema = z.object({
-  enabled: z.boolean().default(true).refine((enabled) => enabled, {
-    message: "docker.enabled=false is no longer supported; benchmark stages always run in Docker",
-  }),
   dockerfile: z.string().min(1).default("Dockerfile"), // relative to the benchmark dir
   image: z.string().min(1).optional(),                 // explicit tag; else derived
   build_args: z.record(z.string()).optional(),
@@ -207,7 +204,6 @@ export interface Instruction {
 }
 
 export const DEFAULT_DOCKER_CONFIG: DockerConfig = {
-  enabled: true,
   dockerfile: "Dockerfile",
   run_args: [],
   mounts: [],

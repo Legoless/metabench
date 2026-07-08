@@ -50,7 +50,7 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
     },
     harness: { name: opts.harness ?? "echo", version: "1.0.0", model: opts.model },
     host: { os: "linux", arch: "arm64", cpu: "test-cpu", cores: 8 },
-    execution: { docker_enabled: true, isolated: true },
+    execution: { isolated: true },
     repeats: opts.repeats ?? 3,
     scored_repeats: opts.repeats ?? 3,
     correctness: {

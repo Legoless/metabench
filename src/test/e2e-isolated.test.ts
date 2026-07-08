@@ -174,7 +174,7 @@ interface SummaryJson {
   repeats: number;
   correctness: { all_passed_count: number; pass_rate: { mean: number } };
   run_cost: { exit_reasons: Record<string, number> };
-  execution: { docker_enabled: boolean; isolated: boolean };
+  execution: { isolated: boolean };
 }
 
 async function readSummary(resultsDir: string): Promise<{ summary: SummaryJson; dir: string }> {
@@ -209,7 +209,6 @@ test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000
   assert.equal(summary.repeats, 1);
   assert.equal(summary.correctness.all_passed_count, 1);
   assert.deepEqual(summary.run_cost.exit_reasons, { success: 1 });
-  assert.equal(summary.execution.docker_enabled, true);
   assert.equal(summary.execution.isolated, true);
 });
 

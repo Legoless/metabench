@@ -232,7 +232,7 @@ function outputExampleToEntries(detail: BenchDetail, ex: OutputExample): ReportE
         model: row.model,
       },
       host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
-      execution: { docker_enabled: true, isolated: true },
+      execution: { isolated: true },
       repeats: 1,
       scored_repeats: 1,
       correctness: {

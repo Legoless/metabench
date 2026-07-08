@@ -155,8 +155,8 @@ export function comparabilityWarnings(list: ReportEntry[]): string[] {
   if (distinct((s) => s.benchmark.content_sha).size > 1) {
     out.push("benchmark content differs (content_sha) — different task versions");
   }
-  if (distinct((s) => [s.execution.docker_enabled, s.execution.isolated]).size > 1) {
-    out.push("mixed docker/host or isolation modes");
+  if (distinct((s) => s.execution.isolated).size > 1) {
+    out.push("mixed isolation modes");
   }
   if (distinct((s) => [s.execution.network_mode ?? "open", s.execution.network_enforced ?? false]).size > 1) {
     out.push("mixed agent network policy (open vs airtight)");
