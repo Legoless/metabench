@@ -6,9 +6,7 @@ import "./docs.css";
 type ReferenceSlug =
   | "commands"
   | "benchmark-json"
-  | "benchmark-runtime"
   | "harness-json"
-  | "harness-extensions"
   | "judge-json"
   | "troubleshooting";
 type Page = "overview" | "tutorials" | "reference" | ReferenceSlug;
@@ -17,9 +15,7 @@ type Page = "overview" | "tutorials" | "reference" | ReferenceSlug;
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string }> = [
   { slug: "commands", label: "Commands" },
   { slug: "benchmark-json", label: "benchmark.json" },
-  { slug: "benchmark-runtime", label: "Benchmark runtime" },
   { slug: "harness-json", label: "harness.json" },
-  { slug: "harness-extensions", label: "Harness extensions" },
   { slug: "judge-json", label: "Judge JSON" },
   { slug: "troubleshooting", label: "Troubleshooting" },
 ];
@@ -32,9 +28,7 @@ const PAGE_DIR: Record<Page, string> = {
   reference: "reference",
   commands: "reference/commands",
   "benchmark-json": "reference/benchmark-json",
-  "benchmark-runtime": "reference/benchmark-runtime",
   "harness-json": "reference/harness-json",
-  "harness-extensions": "reference/harness-extensions",
   "judge-json": "reference/judge-json",
   troubleshooting: "reference/troubleshooting",
 };
@@ -611,12 +605,8 @@ function ReferencePage() {
             },
           ]}
         />
-      </section>
-      )}
 
-      {page === "benchmark-runtime" && (
-      <section id="benchmark-runtime" className="doc-section">
-        <h2>Benchmark Runtime Options</h2>
+        <h3>Runtime fields</h3>
         <p>These blocks tune workspace source, grading isolation, Docker, network access, timeouts, and budgets.</p>
         <h3>workspace</h3>
         <FieldTable
@@ -849,12 +839,8 @@ function ReferencePage() {
             },
           ]}
         />
-      </section>
-      )}
 
-      {page === "harness-extensions" && (
-      <section id="harness-extensions" className="doc-section">
-        <h2>Harness Extensions</h2>
+        <h3>Extension fields</h3>
         <p>Each CLI family has its own nested block. Only set the block for the profile's <code>type</code>.</p>
         <h3>claude</h3>
         <FieldTable
