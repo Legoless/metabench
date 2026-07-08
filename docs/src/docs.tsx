@@ -3,10 +3,43 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import "./docs.css";
 
-type Page = "overview" | "tutorials" | "reference";
+type ReferenceSlug =
+  | "commands"
+  | "benchmark-json"
+  | "benchmark-runtime"
+  | "harness-json"
+  | "harness-extensions"
+  | "judge-json"
+  | "troubleshooting";
+type Page = "overview" | "tutorials" | "reference" | ReferenceSlug;
+
+// Each reference topic is its own page under /docs/reference/<slug>/.
+const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string }> = [
+  { slug: "commands", label: "Commands" },
+  { slug: "benchmark-json", label: "benchmark.json" },
+  { slug: "benchmark-runtime", label: "Benchmark runtime" },
+  { slug: "harness-json", label: "harness.json" },
+  { slug: "harness-extensions", label: "Harness extensions" },
+  { slug: "judge-json", label: "Judge JSON" },
+  { slug: "troubleshooting", label: "Troubleshooting" },
+];
+
+// Directory of each page relative to the docs root (/docs/); reference topics
+// nest one level deeper under reference/.
+const PAGE_DIR: Record<Page, string> = {
+  overview: "",
+  tutorials: "tutorials",
+  reference: "reference",
+  commands: "reference/commands",
+  "benchmark-json": "reference/benchmark-json",
+  "benchmark-runtime": "reference/benchmark-runtime",
+  "harness-json": "reference/harness-json",
+  "harness-extensions": "reference/harness-extensions",
+  "judge-json": "reference/judge-json",
+  troubleshooting: "reference/troubleshooting",
+};
 
 const page = readPage();
-const hrefs = pageHrefs(page);
 
 interface FieldRow {
   field: string;
@@ -21,20 +54,25 @@ interface TocGroup {
 }
 
 function readPage(): Page {
-  const value = document.body.dataset.docPage;
-  return value === "tutorials" || value === "reference" ? value : "overview";
+  const value = document.body.dataset.docPage ?? "";
+  return value in PAGE_DIR ? (value as Page) : "overview";
 }
 
-function pageHrefs(active: Page) {
-  if (active === "overview") {
-    return { home: "../", overview: "./", tutorials: "tutorials/", reference: "reference/" };
-  }
-  return {
-    home: "../../",
-    overview: "../",
-    tutorials: active === "tutorials" ? "./" : "../tutorials/",
-    reference: active === "reference" ? "./" : "../reference/",
-  };
+function pageDepth(dir: string): number {
+  return dir === "" ? 0 : dir.split("/").length;
+}
+
+// Relative URL from the active page to another docs page.
+function hrefTo(target: Page): string {
+  if (target === page) return "./";
+  const up = "../".repeat(pageDepth(PAGE_DIR[page]));
+  const dir = PAGE_DIR[target];
+  return `${up}${dir ? `${dir}/` : ""}` || "./";
+}
+
+// Relative URL to the site root (the landing page one level above /docs/).
+function homeHref(): string {
+  return "../".repeat(pageDepth(PAGE_DIR[page]) + 1);
 }
 
 function CodeBlock({ children }: { children: string }) {
@@ -46,12 +84,8 @@ function CodeBlock({ children }: { children: string }) {
 }
 
 function docsToc(): TocGroup[] {
-  const link = (target: Page, id: string) => {
-    if (target === page) return `#${id}`;
-    if (target === "overview") return `${hrefs.overview}#${id}`;
-    if (target === "tutorials") return `${hrefs.tutorials}#${id}`;
-    return `${hrefs.reference}#${id}`;
-  };
+  const link = (target: Page, id: string): string =>
+    target === page ? `#${id}` : `${hrefTo(target)}#${id}`;
   return [
     {
       title: "Start",
@@ -59,15 +93,7 @@ function docsToc(): TocGroup[] {
     },
     {
       title: "Reference",
-      links: [
-        { href: link("reference", "commands"), label: "Commands", page: "reference" },
-        { href: link("reference", "benchmark-json"), label: "benchmark.json", page: "reference" },
-        { href: link("reference", "benchmark-runtime"), label: "Benchmark runtime", page: "reference" },
-        { href: link("reference", "harness-json"), label: "harness.json", page: "reference" },
-        { href: link("reference", "harness-extensions"), label: "Harness extensions", page: "reference" },
-        { href: link("reference", "judge-json"), label: "Judge JSON", page: "reference" },
-        { href: link("reference", "troubleshooting"), label: "Troubleshooting", page: "reference" },
-      ],
+      links: REFERENCE_TOPICS.map((t) => ({ href: link(t.slug, t.slug), label: t.label, page: t.slug })),
     },
     {
       title: "Tutorials",
@@ -103,7 +129,7 @@ function FieldTable({ rows }: { rows: FieldRow[] }) {
 function DocsHeader() {
   return (
     <header className="doc-header">
-      <a className="doc-brand" href={hrefs.home}>
+      <a className="doc-brand" href={homeHref()}>
         metabench
       </a>
       <nav className="doc-topnav" aria-label="Docs">
@@ -138,7 +164,7 @@ function DocsShell({ children }: { children: ReactNode }) {
       </main>
       <footer>
         <nav className="wrap footer-links doc-footer-links" aria-label="Footer">
-          <a className="footer-link" href={hrefs.home}>
+          <a className="footer-link" href={homeHref()}>
             Back to home
           </a>
           <a className="footer-link" href="https://github.com/Legoless/metabench" target="_blank" rel="noreferrer">
@@ -150,12 +176,12 @@ function DocsShell({ children }: { children: ReactNode }) {
   );
 }
 
-function PageIntro({ kicker, title, text }: { kicker: string; title: string; text: string }) {
+function PageIntro({ kicker, title, text }: { kicker: string; title: string; text?: string }) {
   return (
     <section className="doc-hero">
       <span className="kicker">{kicker}</span>
       <h1>{title}</h1>
-      <p>{text}</p>
+      {text ? <p>{text}</p> : null}
     </section>
   );
 }
@@ -271,15 +297,37 @@ metabench run --harness codex-local --benchmark examples/sha256-node --repeat 1`
   );
 }
 
-function ReferencePage() {
+function referenceLabel(): string {
+  return REFERENCE_TOPICS.find((t) => t.slug === page)?.label ?? "Reference";
+}
+
+function ReferenceIndexPage() {
   return (
     <DocsShell>
       <PageIntro
         kicker="reference"
-        title="Command and file contracts."
-        text="These are the surfaces you edit or run most often. Keep benchmark scripts language-local; the runner talks to them through shell contracts."
+        title="Reference"
+        text="Command and file contracts. Pick a topic."
       />
+      <section className="doc-section">
+        <ul className="doc-list">
+          {REFERENCE_TOPICS.map((t) => (
+            <li key={t.slug}>
+              <a href={hrefTo(t.slug)}>{t.label}</a>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </DocsShell>
+  );
+}
 
+function ReferencePage() {
+  return (
+    <DocsShell>
+      <PageIntro kicker="reference" title={referenceLabel()} />
+
+      {page === "commands" && (
       <section id="commands" className="doc-section">
         <h2>Commands</h2>
         <div className="doc-table">
@@ -305,7 +353,9 @@ function ReferencePage() {
           </div>
         </div>
       </section>
+      )}
 
+      {page === "benchmark-json" && (
       <section id="benchmark-json" className="doc-section">
         <h2>benchmark.json</h2>
         <p>
@@ -403,7 +453,9 @@ function ReferencePage() {
           ]}
         />
       </section>
+      )}
 
+      {page === "benchmark-runtime" && (
       <section id="benchmark-runtime" className="doc-section">
         <h2>Benchmark Runtime Options</h2>
         <p>These blocks tune workspace source, grading isolation, Docker, network access, timeouts, and budgets.</p>
@@ -545,7 +597,9 @@ function ReferencePage() {
           ]}
         />
       </section>
+      )}
 
+      {page === "harness-json" && (
       <section id="harness-json" className="doc-section">
         <h2>harness.json</h2>
         <p>
@@ -625,7 +679,9 @@ function ReferencePage() {
           ]}
         />
       </section>
+      )}
 
+      {page === "harness-extensions" && (
       <section id="harness-extensions" className="doc-section">
         <h2>Harness Extensions</h2>
         <p>Each CLI family has its own nested block. Only set the block for the profile's <code>type</code>.</p>
@@ -773,7 +829,9 @@ function ReferencePage() {
           ]}
         />
       </section>
+      )}
 
+      {page === "judge-json" && (
       <section id="judge-json" className="doc-section">
         <h2>Judge JSON</h2>
         <p>
@@ -791,7 +849,9 @@ function ReferencePage() {
   "score_label": "geometry"
 }`}</CodeBlock>
       </section>
+      )}
 
+      {page === "troubleshooting" && (
       <section id="troubleshooting" className="doc-section">
         <h2>Troubleshooting</h2>
         <ul className="doc-list">
@@ -801,14 +861,16 @@ function ReferencePage() {
           <li>Mixed benchmark content, network policy, or model identity makes report rows less comparable.</li>
         </ul>
       </section>
+      )}
     </DocsShell>
   );
 }
 
 function App() {
   if (page === "tutorials") return <TutorialsPage />;
-  if (page === "reference") return <ReferencePage />;
-  return <OverviewPage />;
+  if (page === "overview") return <OverviewPage />;
+  if (page === "reference") return <ReferenceIndexPage />;
+  return <ReferencePage />;
 }
 
 createRoot(document.getElementById("root")!).render(
