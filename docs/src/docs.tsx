@@ -352,7 +352,7 @@ function ReferencePage() {
           </div>
           <div>
             <b>Run a matrix</b>
-            <code>metabench run --all --report-dir results/report</code>
+            <code>metabench run --all --results-dir results</code>
           </div>
           <div>
             <b>Build report</b>
@@ -382,10 +382,7 @@ function ReferencePage() {
             { field: "--benchmark <slug>", need: "optional", defaultValue: "—", children: <>Benchmark slug as <code>suite/task</code>. Repeatable; <code>--all</code> defaults to every benchmark.</> },
             { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
             { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Pin it for a comparable cost identity across harnesses.</> },
-            { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory.</> },
-            { field: "--report-dir <path>", need: "optional", defaultValue: "<results-dir>/report", children: <>Output directory for the matrix report.</> },
-            { field: "--benchmarks-dir <path>", need: "optional", defaultValue: "auto-discovered", children: <>Benchmarks root directory.</> },
-            { field: "--rebench-reference", need: "deprecated", defaultValue: "—", children: <>Deprecated no-op: reference scoring has been removed.</> },
+            { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory. Matrix reports are written to <code>&lt;results-dir&gt;/report</code>.</> },
           ]}
         />
 
@@ -401,18 +398,12 @@ function ReferencePage() {
 
         <h3>metabench benchmark list</h3>
         <p>List available benchmarks.</p>
-        <FieldTable
-          rows={[
-            { field: "--benchmarks-dir <path>", need: "optional", defaultValue: "auto-discovered", children: <>Benchmarks root directory.</> },
-          ]}
-        />
 
         <h3>metabench benchmark validate [slug]</h3>
         <p>Sanity-check a benchmark manifest, workspace, judge, and scripts.</p>
         <FieldTable
           rows={[
             { field: "[slug]", need: "optional", defaultValue: "all", children: <>Benchmark <code>suite/task</code>. Omit to validate every benchmark.</> },
-            { field: "--benchmarks-dir <path>", need: "optional", defaultValue: "auto-discovered", children: <>Benchmarks root directory.</> },
             { field: "--deep", need: "optional", defaultValue: "off", children: <>Run task-quality audit checks in addition to basic validation.</> },
             { field: "--audit-out <path>", need: "optional", defaultValue: "—", children: <>Write a structured deep audit JSON report.</> },
           ]}

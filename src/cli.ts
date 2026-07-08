@@ -207,8 +207,8 @@ function logMessage(message: string, tone: "info" | "success" | "warning" | "err
   console.error(renderMessage(message, tone));
 }
 
-async function listBenchmarkRecords(benchmarksDir?: string): Promise<BenchmarkListRecord[]> {
-  const benchmarkRoots = benchmarksDir ? [resolve(benchmarksDir)] : await findBenchmarkRoots(process.cwd());
+async function listBenchmarkRecords(): Promise<BenchmarkListRecord[]> {
+  const benchmarkRoots = await findBenchmarkRoots(process.cwd());
   const benchmarks = await discoverBenchmarks(benchmarkRoots);
   const builtInRoot = await builtInBenchmarksRoot();
   return benchmarks.map((benchmark) => benchmarkRecordFromDiscovered(benchmark, builtInRoot));
@@ -377,8 +377,7 @@ async function validateBenchmarkCommand(
   opts: Record<string, unknown>,
   json: boolean,
 ): Promise<void> {
-  const benchmarksDir = typeof opts.benchmarksDir === "string" ? opts.benchmarksDir : undefined;
-  const benchmarkRoots = benchmarksDir ? [resolve(benchmarksDir)] : await findBenchmarkRoots(process.cwd());
+  const benchmarkRoots = await findBenchmarkRoots(process.cwd());
   const benchmarks = await discoverBenchmarks(benchmarkRoots);
   const targets = slug
     ? benchmarks.filter((b) => `${b.suite}/${b.task}` === slug)
@@ -683,13 +682,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--all", "Run every selected harness against every selected benchmark")
     .option("--model <model>", "Model alias to pass to the adapter")
     .option("--results-dir <path>", "Results output directory", "results")
-    .option("--report-dir <path>", "Output directory for the matrix report (default: <results-dir>/report)")
-    .option("--benchmarks-dir <path>", "Benchmarks root directory")
-    .option("--rebench-reference", "Deprecated no-op: reference scoring has been removed")
     .action(async (opts) => {
-      const benchmarkRoots = opts.benchmarksDir
-        ? [resolve(opts.benchmarksDir)]
-        : await findBenchmarkRoots(process.cwd());
+      const benchmarkRoots = await findBenchmarkRoots(process.cwd());
       const resultsRoot = resolve(opts.resultsDir);
       // Runs execute once per benchmark; the repeat count is no longer configurable.
       const repeat = 1;
@@ -715,7 +709,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           adapter,
           resultsRoot,
           metabenchVersion: VERSION,
-          rebenchReference: opts.rebenchReference === true,
           repeat,
         });
 
@@ -754,7 +747,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               adapter,
               resultsRoot,
               metabenchVersion: VERSION,
-              rebenchReference: opts.rebenchReference === true,
               repeat,
             });
             entries.push(entryForSummary(summary, `${resultDir}/summary.json`));
@@ -769,7 +761,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
       const report = buildReport(entries);
       const markdown = renderMarkdown(report);
-      const outDir = resolve(opts.reportDir ?? join(resultsRoot, "report"));
+      const outDir = join(resultsRoot, "report");
       await writeReport(outDir, report, markdown);
       if (failures.length > 0) {
         if (!isJson()) logMessage(`matrix completed with ${failures.length} failed combination(s)`, "error");
@@ -919,9 +911,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
   benchmarkCommand
     .command("list")
     .description("List available benchmarks")
-    .option("--benchmarks-dir <path>", "Benchmarks root directory")
-    .action(async (opts) => {
-      const benchmarks = await listBenchmarkRecords(opts.benchmarksDir);
+    .action(async () => {
+      const benchmarks = await listBenchmarkRecords();
       if (isJson()) {
         printJson(benchmarks);
         return;
@@ -945,7 +936,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .command("validate")
     .description("Sanity-check a benchmark manifest, workspace, judge, and scripts")
     .argument("[slug]", 'Benchmark "suite/task" (default: validate all)')
-    .option("--benchmarks-dir <path>", "Benchmarks root directory")
     .option("--deep", "Run task-quality audit checks in addition to basic validation")
     .option("--audit-out <path>", "Write a structured deep audit JSON report")
     .action(async (slug, opts) => {

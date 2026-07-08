@@ -53,7 +53,8 @@ async function hasDockerFixtureImage(): Promise<boolean> {
 
 async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "metabench-e2e-bench-"));
-  const dir = join(root, "smoke", "isolated");
+  const benchmarksRoot = join(root, "benchmarks");
+  const dir = join(benchmarksRoot, "smoke", "isolated");
   await mkdir(join(dir, "workspace"), { recursive: true });
   await mkdir(join(dir, "judge"), { recursive: true });
   await mkdir(join(dir, "reference", "text", "solution"), { recursive: true });
@@ -121,7 +122,7 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
     ) + "\n",
     "utf8",
   );
-  return root;
+  return benchmarksRoot;
 }
 
 async function writeBrokenDockerBenchmark(root: string): Promise<void> {
@@ -193,11 +194,11 @@ test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000
   const benchmarksRoot = await writeBenchmarksRoot();
   const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-pass-"));
   const res = await runCli([
+    "--root-dir", dirname(benchmarksRoot),
     "run",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
     "--results-dir", resultsDir,
-    "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   assert.match(res.stdout, /Run summary/);
@@ -220,11 +221,11 @@ test("e2e: run --json emits parseable summary JSON", { timeout: 100_000 }, async
   const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-json-"));
   const res = await runCli([
     "--json",
+    "--root-dir", dirname(benchmarksRoot),
     "run",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
     "--results-dir", resultsDir,
-    "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   assert.doesNotMatch(res.stdout, /\x1B\[/);
@@ -244,11 +245,11 @@ test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, asy
   const benchmarksRoot = await writeBenchmarksRoot({ failingRespond: true });
   const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-fail-"));
   const res = await runCli([
+    "--root-dir", dirname(benchmarksRoot),
     "run",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
     "--results-dir", resultsDir,
-    "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
 
@@ -273,15 +274,14 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   const benchmarksRoot = await writeBenchmarksRoot();
   const root = await mkdtemp(join(tmpdir(), "metabench-e2e-matrix-"));
   const resultsDir = join(root, "results");
-  const reportDir = join(root, "report");
+  const reportDir = join(resultsDir, "report");
   const res = await runCli([
+    "--root-dir", dirname(benchmarksRoot),
     "run",
     "--all",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
     "--results-dir", resultsDir,
-    "--report-dir", reportDir,
-    "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   assert.match(res.stdout, /Metabench report/);
@@ -331,17 +331,16 @@ test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, a
   await writeBrokenDockerBenchmark(benchmarksRoot);
   const root = await mkdtemp(join(tmpdir(), "metabench-e2e-matrix-json-fail-"));
   const resultsDir = join(root, "results");
-  const reportDir = join(root, "report");
+  const reportDir = join(resultsDir, "report");
   const res = await runCli([
     "--json",
+    "--root-dir", dirname(benchmarksRoot),
     "run",
     "--all",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
     "--benchmark", "broken/dockerfile",
     "--results-dir", resultsDir,
-    "--report-dir", reportDir,
-    "--benchmarks-dir", benchmarksRoot,
   ]);
   assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   assert.doesNotMatch(res.stdout, /\x1B\[/);

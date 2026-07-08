@@ -118,7 +118,6 @@ async function runFixture(
     adapter: new CompletionAdapter(completion),
     resultsRoot,
     metabenchVersion: "test",
-    rebenchReference: false,
     repeat: 1,
   });
 }

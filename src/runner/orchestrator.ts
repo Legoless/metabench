@@ -63,7 +63,6 @@ export interface OrchestratorOptions {
   instructionId?: string;
   resultsRoot: string;
   metabenchVersion: string;
-  rebenchReference: boolean;
   repeat: number;
 }
 

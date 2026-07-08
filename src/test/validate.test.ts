@@ -268,15 +268,15 @@ test("deep validation records split correctness evidence", async () => {
 });
 
 test("CLI benchmark validate --deep --audit-out exits non-zero on a missing default judge script", async () => {
-  const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-"));
-  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {}, { omitJudgeRun: true });
+  const rootDir = await mkdtemp(join(tmpdir(), "metabench-validate-cli-"));
+  await writeBenchmarkAt(join(rootDir, "benchmarks", "examples", "demo"), {}, { omitJudgeRun: true });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-")), "audit.json");
 
   const res = await runCli([
+    "--root-dir", rootDir,
     "benchmark",
     "validate",
     "examples/demo",
-    "--benchmarks-dir", benchmarksRoot,
     "--deep",
     "--audit-out", outPath,
   ]);
@@ -299,16 +299,16 @@ test("CLI benchmark validate --deep --audit-out exits non-zero on a missing defa
 });
 
 test("CLI benchmark validate emits parseable JSON with --json", async () => {
-  const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-json-"));
-  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {}, { omitJudgeRun: true });
+  const rootDir = await mkdtemp(join(tmpdir(), "metabench-validate-cli-json-"));
+  await writeBenchmarkAt(join(rootDir, "benchmarks", "examples", "demo"), {}, { omitJudgeRun: true });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-json-")), "audit.json");
 
   const res = await runCli([
     "--json",
+    "--root-dir", rootDir,
     "benchmark",
     "validate",
     "examples/demo",
-    "--benchmarks-dir", benchmarksRoot,
     "--deep",
     "--audit-out", outPath,
   ]);
@@ -330,17 +330,17 @@ test("CLI benchmark validate emits parseable JSON with --json", async () => {
 });
 
 test("CLI benchmark validate --deep --audit-out exits non-zero on concrete validation errors", async () => {
-  const benchmarksRoot = await mkdtemp(join(tmpdir(), "metabench-validate-cli-fail-"));
-  await writeBenchmarkAt(join(benchmarksRoot, "examples", "demo"), {
+  const rootDir = await mkdtemp(join(tmpdir(), "metabench-validate-cli-fail-"));
+  await writeBenchmarkAt(join(rootDir, "benchmarks", "examples", "demo"), {
     judge: { command: "scripts/missing.sh" },
   });
   const outPath = join(await mkdtemp(join(tmpdir(), "metabench-audit-out-fail-")), "audit.json");
 
   const res = await runCli([
+    "--root-dir", rootDir,
     "benchmark",
     "validate",
     "examples/demo",
-    "--benchmarks-dir", benchmarksRoot,
     "--audit-out", outPath,
   ]);
 
