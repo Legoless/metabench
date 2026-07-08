@@ -339,12 +339,11 @@ function ReferencePage() {
         <h3>Common invocations</h3>
         <div className="doc-table">
           <div>
-            <b>List benchmarks</b>
-            <code>metabench benchmark list</code>
-          </div>
-          <div>
-            <b>Validate benchmark</b>
-            <code>metabench benchmark validate suite/task --deep</code>
+            <b>Benchmarks</b>
+            <span className="doc-command-stack">
+              <code>metabench benchmark list</code>
+              <code>metabench benchmark validate suite/task --deep</code>
+            </span>
           </div>
           <div>
             <b>Run one case</b>
@@ -409,25 +408,20 @@ metabench report view results/report`}</CodeBlock>
           ]}
         />
 
-        <h3>metabench benchmark list</h3>
-        <p>List available benchmarks.</p>
-
-        <h3>metabench benchmark validate [slug]</h3>
-        <p>Sanity-check a benchmark manifest, workspace, judge, and scripts.</p>
+        <h3>metabench benchmark</h3>
+        <p>List benchmarks, validate benchmark definitions, or install the bundled authoring skill.</p>
+        <CodeBlock>{`metabench benchmark list
+metabench benchmark validate suite/task --deep
+metabench benchmark install-skill`}</CodeBlock>
         <FieldTable
           rows={[
-            { field: "[slug]", need: "optional", defaultValue: "all", children: <>Benchmark <code>suite/task</code>. Omit to validate every benchmark.</> },
-            { field: "--deep", need: "optional", defaultValue: "off", children: <>Run task-quality audit checks in addition to basic validation.</> },
-            { field: "--audit-out <path>", need: "optional", defaultValue: "—", children: <>Write a structured deep audit JSON report.</> },
-          ]}
-        />
-
-        <h3>metabench benchmark install-skill</h3>
-        <p>Install the bundled <code>create-benchmark</code> authoring skill into a Claude Code skills directory.</p>
-        <FieldTable
-          rows={[
-            { field: "--project", need: "optional", defaultValue: "off", children: <>Install into <code>&lt;cwd&gt;/.claude/skills</code> instead of <code>~/.claude/skills</code>.</> },
-            { field: "--dest <dir>", need: "optional", defaultValue: "~/.claude/skills", children: <>Install into an explicit skills directory.</> },
+            { field: "list", need: "subcommand", defaultValue: "—", children: <>List available benchmarks.</> },
+            { field: "validate [slug]", need: "subcommand", defaultValue: "all", children: <>Sanity-check a benchmark manifest, workspace, judge, and scripts. Omit <code>suite/task</code> to validate every benchmark.</> },
+            { field: "validate --deep", need: "optional", defaultValue: "off", children: <>Run task-quality audit checks in addition to basic validation.</> },
+            { field: "validate --audit-out <path>", need: "optional", defaultValue: "—", children: <>Write a structured deep audit JSON report.</> },
+            { field: "install-skill", need: "subcommand", defaultValue: "—", children: <>Install the bundled <code>create-benchmark</code> authoring skill into a Claude Code skills directory.</> },
+            { field: "install-skill --project", need: "optional", defaultValue: "off", children: <>Install into <code>&lt;cwd&gt;/.claude/skills</code> instead of <code>~/.claude/skills</code>.</> },
+            { field: "install-skill --dest <dir>", need: "optional", defaultValue: "~/.claude/skills", children: <>Install into an explicit skills directory.</> },
           ]}
         />
 
