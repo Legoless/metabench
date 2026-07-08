@@ -545,7 +545,6 @@ function ReferencePage() {
   "id": "sha256-node",
   "title": "Iterated SHA-256 - Node.js",
   "language": "javascript",
-  "workspace": { "path": "workspace" },
   "output": { "files": ["build.sh"] }
 }`}</CodeBlock>
         <FieldTable
