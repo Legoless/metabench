@@ -682,7 +682,6 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--benchmark <slug>", 'Benchmark slug as "suite/task" (repeatable; --all defaults to every benchmark)', collectOption, [])
     .option("--all", "Run every selected harness against every selected benchmark")
     .option("--model <model>", "Model alias to pass to the adapter")
-    .option("--repeat <n>", "Number of agent runs to execute (default 3)", (v) => parseInt(v, 10), 3)
     .option("--results-dir <path>", "Results output directory", "results")
     .option("--report-dir <path>", "Output directory for the matrix report (default: <results-dir>/report)")
     .option("--benchmarks-dir <path>", "Benchmarks root directory")
@@ -692,7 +691,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         ? [resolve(opts.benchmarksDir)]
         : await findBenchmarkRoots(process.cwd());
       const resultsRoot = resolve(opts.resultsDir);
-      const repeat = Math.max(1, opts.repeat ?? 3);
+      // Runs execute once per benchmark; the repeat count is no longer configurable.
+      const repeat = 1;
       const harnesses = optionValues(opts.harness);
       const benchmarkSlugs = optionValues(opts.benchmark);
       const matrixMode = opts.all === true || harnesses.length > 1 || benchmarkSlugs.length > 1;

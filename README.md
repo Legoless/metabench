@@ -26,9 +26,9 @@ metabench benchmark validate
 metabench benchmark validate coingen/cn1
 metabench run --harness codex --benchmark examples/sha256-node
 metabench run --harness claude-code --benchmark coingen/cn1 \
-  --model sonnet --repeat 3
+  --model sonnet
 metabench run --all --harness codex \
-  --repeat 1 --report-dir results/report
+  --report-dir results/report
 metabench report results/ --out results/report
 metabench harness create codex-local --type codex --from-local ~/.codex
 metabench harness validate

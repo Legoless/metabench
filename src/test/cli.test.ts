@@ -188,7 +188,7 @@ test("human commander parse errors stay concise", async () => {
 
 test("--json wraps unexpected action errors from the executable shim", async () => {
   const res = await runCli(
-    ["--json", "run", "--harness", "echo", "--benchmark", "missing/benchmark", "--repeat", "1"],
+    ["--json", "run", "--harness", "echo", "--benchmark", "missing/benchmark"],
     { ...process.env },
   );
 

@@ -164,7 +164,7 @@ prebuilt image via `METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_IMAGE`.
    ```
    metabench harness list                         # your variant appears with its model
    metabench harness validate <name>              # static profile checks
-   metabench run --harness <name> --benchmark examples/sha256-node --repeat 1
+   metabench run --harness <name> --benchmark examples/sha256-node
    ```
    Check the run transcript's `system/init` event lists the loaded slash commands/skills,
    and that `result.harness.plugins` records the resolved plugin set + versions + skills.

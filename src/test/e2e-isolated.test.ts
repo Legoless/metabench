@@ -196,7 +196,6 @@ test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000
     "run",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
-    "--repeat", "1",
     "--results-dir", resultsDir,
     "--benchmarks-dir", benchmarksRoot,
   ]);
@@ -224,7 +223,6 @@ test("e2e: run --json emits parseable summary JSON", { timeout: 100_000 }, async
     "run",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
-    "--repeat", "1",
     "--results-dir", resultsDir,
     "--benchmarks-dir", benchmarksRoot,
   ]);
@@ -249,7 +247,6 @@ test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, asy
     "run",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
-    "--repeat", "1",
     "--results-dir", resultsDir,
     "--benchmarks-dir", benchmarksRoot,
   ]);
@@ -282,7 +279,6 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
     "--all",
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
-    "--repeat", "1",
     "--results-dir", resultsDir,
     "--report-dir", reportDir,
     "--benchmarks-dir", benchmarksRoot,
@@ -343,7 +339,6 @@ test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, a
     "--harness", "echo",
     "--benchmark", "smoke/isolated",
     "--benchmark", "broken/dockerfile",
-    "--repeat", "1",
     "--results-dir", resultsDir,
     "--report-dir", reportDir,
     "--benchmarks-dir", benchmarksRoot,

@@ -149,7 +149,7 @@ airtight container gateway. Real harnesses are containerized regardless. See AGE
 npm run build
 test -x benchmarks/<suite>/<task>/judge/run.sh
 ./bin/metabench validate <suite>/<task>          # schema + structure checks
-./bin/metabench run --harness echo --benchmark <suite>/<task> --repeat 1
+./bin/metabench run --harness echo --benchmark <suite>/<task>
 ```
 The `echo` adapter copies the reference `solution/` into the workspace, so a correct
 benchmark scores **100%** with throughput_ratio ≈ 1.0. If echo doesn't pass, the

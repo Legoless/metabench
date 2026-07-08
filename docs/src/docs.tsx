@@ -227,8 +227,8 @@ function TutorialsPage() {
       <section id="compare" className="doc-section">
         <h2>Compare Harnesses</h2>
         <p>Run the same benchmark against each harness, then build a report from the result summaries.</p>
-        <CodeBlock>{`metabench run --harness codex --benchmark examples/sha256-node --repeat 3
-metabench run --harness claude-code --benchmark examples/sha256-node --repeat 3
+        <CodeBlock>{`metabench run --harness codex --benchmark examples/sha256-node
+metabench run --harness claude-code --benchmark examples/sha256-node
 metabench report results --out results/report`}</CodeBlock>
         <p>
           Open <code>results/report/report.html</code>. Compare completion first; compare score only on
@@ -291,7 +291,7 @@ metabench report results --out results/report`}</CodeBlock>
         </p>
         <CodeBlock>{`metabench harness create codex-local --type codex --from-local ~/.codex --model gpt-5.5
 metabench harness validate codex-local
-metabench run --harness codex-local --benchmark examples/sha256-node --repeat 1`}</CodeBlock>
+metabench run --harness codex-local --benchmark examples/sha256-node`}</CodeBlock>
       </section>
     </DocsShell>
   );
@@ -352,7 +352,7 @@ function ReferencePage() {
           </div>
           <div>
             <b>Run a matrix</b>
-            <code>metabench run --all --repeat 1 --report-dir results/report</code>
+            <code>metabench run --all --report-dir results/report</code>
           </div>
           <div>
             <b>Build report</b>
@@ -375,14 +375,13 @@ function ReferencePage() {
           Run one or more harnesses against one or more benchmarks. Pass <code>--harness</code> and{" "}
           <code>--benchmark</code> (both repeatable), or <code>--all</code> for the full matrix.
         </p>
-        <CodeBlock>{`metabench run --harness codex --benchmark examples/sha256-node --repeat 3`}</CodeBlock>
+        <CodeBlock>{`metabench run --harness codex --benchmark examples/sha256-node`}</CodeBlock>
         <FieldTable
           rows={[
             { field: "--harness <name>", need: "optional", defaultValue: "—", children: <>Harness adapter name. Repeatable; <code>--all</code> defaults to every adapter.</> },
             { field: "--benchmark <slug>", need: "optional", defaultValue: "—", children: <>Benchmark slug as <code>suite/task</code>. Repeatable; <code>--all</code> defaults to every benchmark.</> },
             { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
             { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Pin it for a comparable cost identity across harnesses.</> },
-            { field: "--repeat <n>", need: "optional", defaultValue: "3", children: <>Number of agent runs to execute.</> },
             { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory.</> },
             { field: "--report-dir <path>", need: "optional", defaultValue: "<results-dir>/report", children: <>Output directory for the matrix report.</> },
             { field: "--benchmarks-dir <path>", need: "optional", defaultValue: "auto-discovered", children: <>Benchmarks root directory.</> },
