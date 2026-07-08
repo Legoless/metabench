@@ -330,6 +330,13 @@ function ReferencePage() {
       {page === "commands" && (
       <section id="commands" className="doc-section">
         <h2>Commands</h2>
+        <p>
+          <code>metabench</code> has four command groups — <code>run</code>, <code>report</code>,{" "}
+          <code>benchmark</code>, and <code>harness</code>. The global options apply to every command; add{" "}
+          <code>--help</code> to any command for its own usage.
+        </p>
+
+        <h3>Common invocations</h3>
         <div className="doc-table">
           <div>
             <b>List benchmarks</b>
@@ -352,6 +359,125 @@ function ReferencePage() {
             <code>metabench report results --out results/report</code>
           </div>
         </div>
+
+        <h3>Global options</h3>
+        <FieldTable
+          rows={[
+            { field: "--json", need: "optional", defaultValue: "off", children: <>Emit command-specific parseable JSON to stdout and disable human formatting.</> },
+            { field: "--root-dir <path>", need: "optional", defaultValue: "—", children: <>Metabench home directory used for harness + benchmark discovery. Overrides <code>./.metabench</code> and <code>~/.metabench</code>.</> },
+            { field: "--version", need: "optional", defaultValue: "—", children: <>Print the installed Metabench version.</> },
+            { field: "--help", need: "optional", defaultValue: "—", children: <>Print usage for the program or any subcommand.</> },
+          ]}
+        />
+
+        <h3>metabench run</h3>
+        <p>
+          Run one or more harnesses against one or more benchmarks. Pass <code>--harness</code> and{" "}
+          <code>--benchmark</code> (both repeatable), or <code>--all</code> for the full matrix.
+        </p>
+        <CodeBlock>{`metabench run --harness codex --benchmark examples/sha256-node --repeat 3`}</CodeBlock>
+        <FieldTable
+          rows={[
+            { field: "--harness <name>", need: "optional", defaultValue: "—", children: <>Harness adapter name. Repeatable; <code>--all</code> defaults to every adapter.</> },
+            { field: "--benchmark <slug>", need: "optional", defaultValue: "—", children: <>Benchmark slug as <code>suite/task</code>. Repeatable; <code>--all</code> defaults to every benchmark.</> },
+            { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
+            { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Pin it for a comparable cost identity across harnesses.</> },
+            { field: "--repeat <n>", need: "optional", defaultValue: "3", children: <>Number of agent runs to execute.</> },
+            { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory.</> },
+            { field: "--report-dir <path>", need: "optional", defaultValue: "<results-dir>/report", children: <>Output directory for the matrix report.</> },
+            { field: "--benchmarks-dir <path>", need: "optional", defaultValue: "auto-discovered", children: <>Benchmarks root directory.</> },
+            { field: "--rebench-reference", need: "deprecated", defaultValue: "—", children: <>Deprecated no-op: reference scoring has been removed.</> },
+          ]}
+        />
+
+        <h3>metabench report</h3>
+        <p>Aggregate per-run summaries into a cross-harness report.</p>
+        <CodeBlock>{`metabench report results --out results/report`}</CodeBlock>
+        <FieldTable
+          rows={[
+            { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for <code>summary.json</code> files, or direct <code>report.json</code> files.</> },
+            { field: "--out <dir>", need: "optional", defaultValue: ".", children: <>Output directory for <code>report.json</code>, <code>report.md</code>, and <code>report.html</code> (the viewer).</> },
+          ]}
+        />
+
+        <h3>metabench benchmark list</h3>
+        <p>List available benchmarks.</p>
+        <FieldTable
+          rows={[
+            { field: "--benchmarks-dir <path>", need: "optional", defaultValue: "auto-discovered", children: <>Benchmarks root directory.</> },
+          ]}
+        />
+
+        <h3>metabench benchmark validate [slug]</h3>
+        <p>Sanity-check a benchmark manifest, workspace, judge, and scripts.</p>
+        <FieldTable
+          rows={[
+            { field: "[slug]", need: "optional", defaultValue: "all", children: <>Benchmark <code>suite/task</code>. Omit to validate every benchmark.</> },
+            { field: "--benchmarks-dir <path>", need: "optional", defaultValue: "auto-discovered", children: <>Benchmarks root directory.</> },
+            { field: "--deep", need: "optional", defaultValue: "off", children: <>Run task-quality audit checks in addition to basic validation.</> },
+            { field: "--audit-out <path>", need: "optional", defaultValue: "—", children: <>Write a structured deep audit JSON report.</> },
+          ]}
+        />
+
+        <h3>metabench benchmark install-skill</h3>
+        <p>Install the bundled <code>create-benchmark</code> authoring skill into a Claude Code skills directory.</p>
+        <FieldTable
+          rows={[
+            { field: "--project", need: "optional", defaultValue: "off", children: <>Install into <code>&lt;cwd&gt;/.claude/skills</code> instead of <code>~/.claude/skills</code>.</> },
+            { field: "--dest <dir>", need: "optional", defaultValue: "~/.claude/skills", children: <>Install into an explicit skills directory.</> },
+          ]}
+        />
+
+        <h3>metabench harness</h3>
+        <p>
+          Manage harness profiles in <code>./harnesses</code>, <code>./.metabench/harnesses</code>, and{" "}
+          <code>~/.metabench/harnesses</code>.
+        </p>
+        <FieldTable
+          rows={[
+            { field: "--show <name>", need: "optional", defaultValue: "—", children: <>Print a user harness manifest.</> },
+          ]}
+        />
+
+        <h3>metabench harness create [name]</h3>
+        <p>Create a harness profile. Custom harnesses are hand-authored bundles, not scaffolded here.</p>
+        <FieldTable
+          rows={[
+            { field: "[name]", need: "optional", defaultValue: "—", children: <>Harness profile name.</> },
+            { field: "--type <type>", need: "optional", defaultValue: "—", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, or <code>opencode</code>.</> },
+            { field: "--from-local [path]", need: "optional", defaultValue: "—", children: <>Copy a local <code>.claude</code>/<code>.codex</code>/<code>opencode</code> config folder into the profile.</> },
+            { field: "--from-dir [path]", need: "optional", defaultValue: "—", children: <>Alias for <code>--from-local</code>.</> },
+            { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Default model for the profile.</> },
+            { field: "--skill <path>", need: "optional", defaultValue: "—", children: <>Add a <code>SKILL.md</code> directory to the profile. Repeatable.</> },
+            { field: "--plugin <selector>", need: "optional", defaultValue: "—", children: <>Add a plugin selector/module to the profile. Repeatable.</> },
+            { field: "--marketplace <source>", need: "optional", defaultValue: "—", children: <>Add a plugin marketplace source. Repeatable.</> },
+            { field: "--config <json-or-path>", need: "optional", defaultValue: "—", children: <>Adapter config JSON object or path.</> },
+            { field: "--agent <name>", need: "optional", defaultValue: "—", children: <>Default opencode agent.</> },
+            { field: "--extra-arg <arg>", need: "optional", defaultValue: "—", children: <>Extra CLI arg to pass to the harness. Repeatable.</> },
+            { field: "--claude-md <path>", need: "optional", defaultValue: "—", children: <>Copy a <code>CLAUDE.md</code> file into the profile.</> },
+            { field: "--agents-md <path>", need: "optional", defaultValue: "—", children: <>Copy an <code>AGENTS.md</code> file into the profile.</> },
+            { field: "--force", need: "optional", defaultValue: "off", children: <>Replace an existing profile with the same name.</> },
+            { field: "--overwrite", need: "optional", defaultValue: "off", children: <>Alias for <code>--force</code>.</> },
+          ]}
+        />
+
+        <h3>metabench harness list / remove / validate</h3>
+        <FieldTable
+          rows={[
+            { field: "list", need: "subcommand", defaultValue: "—", children: <>List harness profiles.</> },
+            { field: "remove <name>", need: "subcommand", defaultValue: "—", children: <>Remove a project or user harness profile. Alias: <code>rm</code>.</> },
+            { field: "validate [name]", need: "subcommand", defaultValue: "all", children: <>Validate harness profiles. A named custom harness is also built and hello-checked.</> },
+          ]}
+        />
+
+        <h3>metabench harness install-skill</h3>
+        <p>Install the bundled <code>create-custom-harness</code> authoring skill into a Claude Code skills directory.</p>
+        <FieldTable
+          rows={[
+            { field: "--project", need: "optional", defaultValue: "off", children: <>Install into <code>&lt;cwd&gt;/.claude/skills</code> instead of <code>~/.claude/skills</code>.</> },
+            { field: "--dest <dir>", need: "optional", defaultValue: "~/.claude/skills", children: <>Install into an explicit skills directory.</> },
+          ]}
+        />
       </section>
       )}
 
