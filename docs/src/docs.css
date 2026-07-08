@@ -46,8 +46,7 @@
 .doc-field-key span{font-family:var(--mono);font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .doc-field-copy b{display:block;margin-bottom:6px;color:var(--bone);font-size:.88rem;font-weight:500}
 .doc-field-copy p{margin:0;max-width:none}
-.doc-footer{max-width:var(--maxw);margin:0 auto;padding:28px;border-top:1px solid var(--line);display:flex;gap:18px;justify-content:flex-end;font-family:var(--mono);font-size:.72rem;text-transform:uppercase;color:var(--bone-dim)}
-.doc-footer a:hover{color:var(--signal)}
+.doc-footer-links{position:relative;justify-content:flex-end}
 @media(max-width:840px){
   .doc-header{position:relative;align-items:flex-start;flex-direction:column}
   .doc-shell{grid-template-columns:1fr;padding-top:28px;gap:14px}
@@ -56,5 +55,5 @@
   .doc-toc-group{min-width:160px;margin-bottom:0}
   .doc-columns,.doc-columns--three,.doc-table div,.doc-field-row{grid-template-columns:1fr}
   .doc-file-grid{grid-template-columns:1fr 1fr}
-  .doc-footer{justify-content:flex-start;flex-wrap:wrap}
+  .doc-footer-links{justify-content:flex-start}
 }

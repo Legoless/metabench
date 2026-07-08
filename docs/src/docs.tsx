@@ -103,8 +103,8 @@ function FieldTable({ rows }: { rows: FieldRow[] }) {
 function DocsHeader() {
   return (
     <header className="doc-header">
-      <a className="doc-brand" href={hrefs.overview}>
-        Metabench Docs
+      <a className="doc-brand" href={hrefs.home}>
+        metabench
       </a>
       <nav className="doc-topnav" aria-label="Docs">
         <a className={page === "overview" ? "active" : ""} href={hrefs.overview}>
@@ -145,12 +145,15 @@ function DocsShell({ children }: { children: ReactNode }) {
         </aside>
         <div className="doc-content">{children}</div>
       </main>
-      <footer className="doc-footer">
-        <a href={hrefs.home}>Landing</a>
-        <a href={hrefs.overview}>Docs</a>
-        <a href="https://github.com/Legoless/metabench/blob/main/LICENSE" target="_blank" rel="noreferrer">
-          License
-        </a>
+      <footer>
+        <nav className="wrap footer-links doc-footer-links" aria-label="Footer">
+          <a className="footer-link" href={hrefs.home}>
+            Back to home
+          </a>
+          <a className="footer-link" href="https://github.com/Legoless/metabench" target="_blank" rel="noreferrer">
+            GitHub
+          </a>
+        </nav>
       </footer>
     </>
   );
@@ -188,7 +191,8 @@ metabench run --harness codex --benchmark examples/sha256-node`}</CodeBlock>
 cd metabench
 npm install
 npm run build
-node bin/metabench.js run --harness codex --benchmark examples/sha256-node`}</CodeBlock>
+npm link
+metabench run --harness codex --benchmark examples/sha256-node`}</CodeBlock>
       </section>
     </DocsShell>
   );
@@ -206,9 +210,9 @@ function TutorialsPage() {
       <section id="compare" className="doc-section">
         <h2>Compare Harnesses</h2>
         <p>Run the same benchmark against each harness, then build a report from the result summaries.</p>
-        <CodeBlock>{`node bin/metabench.js run --harness codex --benchmark examples/sha256-node --repeat 3
-node bin/metabench.js run --harness claude-code --benchmark examples/sha256-node --repeat 3
-node bin/metabench.js report results --out results/report`}</CodeBlock>
+        <CodeBlock>{`metabench run --harness codex --benchmark examples/sha256-node --repeat 3
+metabench run --harness claude-code --benchmark examples/sha256-node --repeat 3
+metabench report results --out results/report`}</CodeBlock>
         <p>
           Open <code>results/report/report.html</code>. Compare completion first; compare score only on
           score-bearing benchmarks.
@@ -237,7 +241,7 @@ node bin/metabench.js report results --out results/report`}</CodeBlock>
 }`}</CodeBlock>
         <p>
           Validate before running:{" "}
-          <code>node bin/metabench.js benchmark validate examples/sha256-node</code>.
+          <code>metabench benchmark validate examples/sha256-node</code>.
         </p>
       </section>
 
@@ -268,9 +272,9 @@ node bin/metabench.js report results --out results/report`}</CodeBlock>
           Built-ins cover Codex, Claude Code, and opencode. Create a profile when you need a pinned model,
           copied config, skills, plugins, or extra CLI args.
         </p>
-        <CodeBlock>{`node bin/metabench.js harness create codex-local --type codex --from-local ~/.codex --model gpt-5.5
-node bin/metabench.js harness validate codex-local
-node bin/metabench.js run --harness codex-local --benchmark examples/sha256-node --repeat 1`}</CodeBlock>
+        <CodeBlock>{`metabench harness create codex-local --type codex --from-local ~/.codex --model gpt-5.5
+metabench harness validate codex-local
+metabench run --harness codex-local --benchmark examples/sha256-node --repeat 1`}</CodeBlock>
       </section>
     </DocsShell>
   );
