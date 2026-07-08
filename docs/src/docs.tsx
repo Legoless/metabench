@@ -107,15 +107,6 @@ function DocsHeader() {
         metabench
       </a>
       <nav className="doc-topnav" aria-label="Docs">
-        <a className={page === "overview" ? "active" : ""} href={hrefs.overview}>
-          Docs
-        </a>
-        <a className={page === "tutorials" ? "active" : ""} href={hrefs.tutorials}>
-          Tutorials
-        </a>
-        <a className={page === "reference" ? "active" : ""} href={hrefs.reference}>
-          Reference
-        </a>
         <a href="https://github.com/Legoless/metabench" target="_blank" rel="noreferrer">
           GitHub
         </a>
@@ -173,9 +164,9 @@ function OverviewPage() {
   return (
     <DocsShell>
       <PageIntro
-        kicker="start here"
-        title="Run benchmarks against the agents you actually use."
-        text="Metabench packages a coding task, runs a harness in an isolated workspace, grades the result in a clean container, and reports completion, optional score, and cost."
+        kicker="docs"
+        title="Benchmark agents on real tasks."
+        text="Run a harness, grade the output cleanly, and compare completion, score, and cost."
       />
 
       <section id="quick-start" className="doc-section">
