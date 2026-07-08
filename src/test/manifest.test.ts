@@ -116,7 +116,7 @@ test("minimal manifest with a custom judge command loads and applies defaults", 
 
   assert.equal(loaded.manifest.id, "demo");
   assert.equal(loaded.manifest.prompt, "prompt.md");
-  assert.equal(loaded.manifest.workspace_template, "workspace");
+  assert.deepEqual(loaded.manifest.workspace, { type: "filesystem", path: "workspace" });
 
   const instruction = findInstruction(loaded.manifest);
   assert.equal(instruction.enabled, true, "instruction.enabled must default to true");
@@ -366,68 +366,84 @@ test("timeouts_seconds rejects negative and zero values", async () => {
   );
 });
 
-test("workspace_repo loads and defaults history to strip", async () => {
+test("git workspace loads and defaults history to strip", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        workspace_template: "workspace",
-        workspace_repo: { source: "https://example.com/acme/widget.git", ref: "v1.4.0" },
+        workspace: {
+          type: "git",
+          source: "https://example.com/acme/widget.git",
+          ref: "v1.4.0",
+        },
       }),
     ),
   );
   const loaded = await loadManifest(manifestPath);
   const instruction = findInstruction(loaded.manifest);
-  assert.equal(instruction.workspace_repo?.source, "https://example.com/acme/widget.git");
-  assert.equal(instruction.workspace_repo?.ref, "v1.4.0");
-  assert.equal(instruction.workspace_repo?.history, "strip", "history must default to strip");
-  // workspace_template is still honored when present (overlay base stays the repo).
-  assert.equal(instruction.workspace_template, "workspace");
+  assert.equal(instruction.workspace.type, "git");
+  if (instruction.workspace.type === "git") {
+    assert.equal(instruction.workspace.source, "https://example.com/acme/widget.git");
+    assert.equal(instruction.workspace.ref, "v1.4.0");
+    assert.equal(instruction.workspace.history, "strip", "history must default to strip");
+  }
 });
 
-test("workspace_repo accepts squash and keep history policies", async () => {
+test("git workspace accepts squash and keep history policies", async () => {
   for (const history of ["squash", "keep"] as const) {
     const manifestPath = await writeBenchmark(
       JSON.stringify(
         makeManifest({
-          workspace_repo: { source: "./vendor/widget", history },
+          workspace: { type: "git", source: "./vendor/widget", history },
         }),
       ),
     );
     const loaded = await loadManifest(manifestPath);
-    assert.equal(findInstruction(loaded.manifest).workspace_repo?.history, history);
+    const instruction = findInstruction(loaded.manifest);
+    assert.equal(instruction.workspace.type, "git");
+    if (instruction.workspace.type === "git") assert.equal(instruction.workspace.history, history);
   }
 });
 
-test("workspace_template optional when workspace_repo is present", async () => {
+test("filesystem workspace type defaults when type is omitted", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        workspace_template: undefined,
-        workspace_repo: { source: "./vendor/widget" },
+        workspace: { path: "starter" },
       }),
     ),
   );
   const loaded = await loadManifest(manifestPath);
-  const instruction = findInstruction(loaded.manifest);
-  assert.equal(instruction.workspace_template, undefined);
-  assert.equal(instruction.workspace_repo?.source, "./vendor/widget");
+  assert.deepEqual(findInstruction(loaded.manifest).workspace, { type: "filesystem", path: "starter" });
 });
 
-test("workspace_template defaults to workspace without workspace_repo", async () => {
-  const manifestPath = await writeBenchmark(JSON.stringify(makeManifest({ workspace_template: undefined })));
+test("workspace defaults to filesystem workspace directory", async () => {
+  const manifestPath = await writeBenchmark(JSON.stringify(makeManifest()));
   const loaded = await loadManifest(manifestPath);
-  assert.equal(findInstruction(loaded.manifest).workspace_template, "workspace");
+  assert.deepEqual(findInstruction(loaded.manifest).workspace, { type: "filesystem", path: "workspace" });
 });
 
-test("workspace_repo rejects an unknown history policy", async () => {
+test("git workspace rejects an unknown history policy", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        workspace_repo: { source: "./vendor/widget", history: "rewrite" },
+        workspace: { type: "git", source: "./vendor/widget", history: "rewrite" },
       }),
     ),
   );
-  await assert.rejects(() => loadManifest(manifestPath), /workspace_repo\.history/);
+  await assert.rejects(() => loadManifest(manifestPath), /workspace\.history/);
+});
+
+test("legacy workspace fields reject instead of being ignored", async () => {
+  for (const field of ["workspace_template", "workspace_repo"]) {
+    const manifestPath = await writeBenchmark(
+      JSON.stringify(
+        makeManifest({
+          [field]: field === "workspace_template" ? "workspace" : { source: "./vendor/widget" },
+        }),
+      ),
+    );
+    await assert.rejects(() => loadManifest(manifestPath), new RegExp(field));
+  }
 });
 
 test("invalid JSON rejects with Failed to parse JSON", async () => {

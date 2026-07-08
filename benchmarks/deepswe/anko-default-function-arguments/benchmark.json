@@ -5,7 +5,8 @@
   "title": "DeepSWE Anko default function arguments",
   "description": "Fixes a pinned Anko interpreter checkout so default function arguments work without regenerating parser artifacts.",
   "language": "go",
-  "workspace_repo": {
+  "workspace": {
+    "type": "git",
     "source": "https://github.com/mattn/anko.git",
     "ref": "9d2d84bb1564e9513287998c56ccf16c01c19008"
   },

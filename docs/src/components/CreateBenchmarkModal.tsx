@@ -83,8 +83,8 @@ export function CreateBenchmarkModal() {
                 </div>
                 <div className="cb-step-desc">
                   A <code>Dockerfile</code> pins the language toolchain and system packages used to build and
-                  grade the task. Optionally seed the starting workspace from a Git repo (
-                  <code>workspace_repo</code>), with history stripped, squashed, or kept.
+                  grade the task. Optionally set <code>workspace.type</code> to <code>git</code> to seed the
+                  starting workspace from a repository, with history stripped, squashed, or kept.
                 </div>
               </li>
               <li>

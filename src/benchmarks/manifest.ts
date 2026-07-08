@@ -26,14 +26,17 @@ export function normalizeBenchmarkRelativePath(path: string): string {
   return normalized;
 }
 
-// OPTIONAL: source the agent's workspace from a git repo instead of (or layered
-// under) a static workspace template. The runner clones it on the host BEFORE the
-// agent runs, materializes `ref`, and erases history per `history` so the agent
-// gets full code access but cannot mine prior commits for the answer. The repo is
-// the BASE layer; workspace_template (when also set) is copied ON TOP (overlay
-// wins on conflict), so a benchmark can drop task files / a failing test over a
-// real codebase.
-const WorkspaceRepoSchema = z.object({
+const FilesystemWorkspaceSchema = z.object({
+  type: z.literal("filesystem").default("filesystem"),
+  path: z.string().min(1).default("workspace"),
+});
+
+// OPTIONAL: source the agent's workspace from a git repo. The runner clones it
+// on the host BEFORE the agent runs, materializes `ref`, and erases history per
+// `history` so the agent gets full code access but cannot mine prior commits for
+// the answer.
+const GitWorkspaceSchema = z.object({
+  type: z.literal("git"),
   // Git URL (https://, git://, ssh://, or scp-like git@host:path) or a local path.
   // A relative local path resolves against the benchmark directory.
   source: z.string().min(1),
@@ -50,6 +53,15 @@ const WorkspaceRepoSchema = z.object({
   //                        results as execution.workspace_repo.history="keep").
   history: z.enum(["strip", "squash", "keep"]).default("strip"),
 });
+
+const WorkspaceSchema = z
+  .preprocess((value) => {
+    if (value && typeof value === "object" && !Array.isArray(value) && !("type" in value)) {
+      return { type: "filesystem", ...(value as Record<string, unknown>) };
+    }
+    return value;
+  }, z.discriminatedUnion("type", [FilesystemWorkspaceSchema, GitWorkspaceSchema]))
+  .default({ type: "filesystem", path: "workspace" });
 
 // OPTIONAL per-benchmark agent-phase network policy. Controls what the HARNESS
 // (the agent CLI) may reach while it solves — distinct from Dockerized grading
@@ -157,11 +169,11 @@ export const BenchmarkManifestSchema = z
     test_prompt_file: z.string().min(1).optional(),
     budgets: BudgetsSchema.default({}),
     language: z.string().min(1).optional(),
-    // The agent's starting workspace. Define a static template dir, a git repo
-    // (workspace_repo) to clone with history erased, or both (repo is the base,
-    // template overlays on top). Static benchmarks default to "workspace".
-    workspace_template: z.string().min(1).optional(),
-    workspace_repo: WorkspaceRepoSchema.optional(),
+    // The agent's starting workspace. Defaults to the "workspace" directory next
+    // to benchmark.json; set type="git" to clone a repo instead.
+    workspace: WorkspaceSchema,
+    workspace_template: z.never().optional(),
+    workspace_repo: z.never().optional(),
     output: OutputSchema,
     judge: JudgeSchema.default({ command: DEFAULT_JUDGE_COMMAND, sandbox: true }),
     docker: DockerConfigSchema.optional(),
@@ -174,18 +186,15 @@ export const BenchmarkManifestSchema = z
   .transform((m) => ({
     ...m,
     prompt: m.prompt_source ? undefined : (m.prompt ?? "prompt.md"),
-    workspace_template: m.workspace_template ?? (m.workspace_repo ? undefined : "workspace"),
   }))
-  .refine((m) => !!m.workspace_template || !!m.workspace_repo, {
-    message: "manifest must define workspace_template, workspace_repo, or use the default workspace",
-  })
   .refine((m) => m.output.includeWorkspace || m.output.files.length > 0, {
     message: "output must list at least one file, or set includeWorkspace: true",
     path: ["output"],
   });
 
 export type BenchmarkManifest = z.infer<typeof BenchmarkManifestSchema>;
-export type WorkspaceRepo = z.infer<typeof WorkspaceRepoSchema>;
+export type Workspace = z.infer<typeof WorkspaceSchema>;
+export type GitWorkspace = z.infer<typeof GitWorkspaceSchema>;
 export type PromptSource = z.infer<typeof PromptSourceSchema>;
 export type DockerConfig = z.infer<typeof DockerConfigSchema>;
 export type DockerMount = z.infer<typeof DockerMountSchema>;
@@ -196,8 +205,7 @@ export interface Instruction {
   id: string;
   language?: string;
   enabled: true;
-  workspace_template?: string;
-  workspace_repo?: WorkspaceRepo;
+  workspace: Workspace;
   output: BenchmarkManifest["output"];
   judge: BenchmarkManifest["judge"];
   timeouts_seconds?: BenchmarkManifest["timeouts_seconds"];
@@ -277,8 +285,7 @@ export function findInstruction(manifest: BenchmarkManifest, instructionId?: str
     id: manifest.language ?? manifest.id,
     language: manifest.language,
     enabled: true,
-    workspace_template: manifest.workspace_template,
-    workspace_repo: manifest.workspace_repo,
+    workspace: manifest.workspace,
     output: manifest.output,
     judge: manifest.judge,
     timeouts_seconds: manifest.timeouts_seconds,

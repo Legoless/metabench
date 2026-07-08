@@ -35,7 +35,13 @@ interface Manifest {
   description?: string;
   language?: string;
   output?: { files?: string[]; includeWorkspace?: boolean };
-  workspace_repo?: { source?: string; ref?: string; history?: "strip" | "squash" | "keep" };
+  workspace?: {
+    type?: "filesystem" | "git";
+    path?: string;
+    source?: string;
+    ref?: string;
+    history?: "strip" | "squash" | "keep";
+  };
   judge?: { command?: string; sandbox?: boolean };
   budgets?: { wall_clock_seconds?: number; tokens_in?: number; tokens_out?: number; cost_usd?: number };
   network?: { mode?: "open" | "model-apis" | "none"; sandbox?: boolean };
@@ -148,8 +154,8 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
   if (m.language) facts.push(["language", m.language]);
   if (image) facts.push(["image", image]);
   if (m.output?.files?.length) facts.push(["agent produces", m.output.files.join(" · ")]);
-  if (m.workspace_repo?.source) {
-    const repo = m.workspace_repo;
+  if (m.workspace?.type === "git" && m.workspace.source) {
+    const repo = m.workspace;
     const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");
     const ref = repo.ref ? `@${repo.ref.slice(0, 12)}` : "@default HEAD";
     facts.push(["workspace repo", `${source}${ref} · history=${repo.history ?? "strip"}`]);

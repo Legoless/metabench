@@ -78,7 +78,7 @@ export interface RunResult {
     // Composite fingerprint of the whole benchmark dir —
     // unlike manifest_sha it changes when the Dockerfile, scripts, workspace
     // template, judge scripts, or fixtures change. When the workspace is sourced from
-    // a git repo (workspace_repo), the resolved commit is folded in too, so a
+    // a git workspace, the resolved commit is folded in too, so a
     // moving upstream HEAD changes content_sha (see execution.workspace_repo).
     content_sha: string;
     // Prompt provenance without the prompt body. Includes the prompt digest so
@@ -126,7 +126,7 @@ export interface RunResult {
     image_id?: string;
     reference_image_ref?: string;
     reference_image_id?: string;
-    // Present when the workspace was sourced from a git repo (instruction.workspace_repo):
+    // Present when the workspace was sourced from a git repo:
     // the resolved commit the agent actually received and the history-erasure
     // policy applied before it ran. history="keep" flags a weakened anti-cheat run.
     workspace_repo?: {

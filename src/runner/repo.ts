@@ -3,7 +3,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { exec } from "../util/exec.js";
 
 // History-erasure policy applied after the repo is checked out. Mirrors the
-// manifest's workspace_repo.history enum.
+// manifest's workspace.history enum.
 export type HistoryPolicy = "strip" | "squash" | "keep";
 
 export interface MaterializeRepoOptions {
@@ -62,7 +62,7 @@ export async function ensureGitAvailable(): Promise<void> {
   const res = await exec("git", ["--version"], { timeoutMs: 15_000 });
   if (res.exitCode !== 0) {
     throw new Error(
-      "git is required to materialize a workspace_repo, but `git --version` failed " +
+      "git is required to materialize a git workspace, but `git --version` failed " +
         `(exit ${res.exitCode}): ${(res.stderr || res.stdout).trim()}`,
     );
   }

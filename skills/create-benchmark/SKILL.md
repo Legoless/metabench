@@ -72,12 +72,13 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   image, target, mount, or run-arg behavior.
 - Omit `prompt` when the prompt file is `prompt.md`; set `prompt` only for a
   non-default local prompt file, or use `prompt_source` (§7).
-- Omit `workspace_template` when the starting workspace is `workspace/`; set it
-  only for a non-default template, or use `workspace_repo` (§7).
+- Omit `workspace` when the starting workspace is `workspace/`; set
+  `workspace.path` for a non-default local directory, or use
+  `workspace.type="git"` (§7).
 - Omit `judge` when the judge command is the default `judge/run.sh`; it receives
   the assembled grading workspace as `$METABENCH_WORKSPACE`.
 - Optional: `timeouts_seconds` (per-stage overrides), `network` (§8),
-  `workspace_repo` (§7), `output.includeWorkspace`, custom `judge.command`
+  `workspace.type="git"` (§7), `output.includeWorkspace`, custom `judge.command`
   wrappers that still invoke `judge/run.sh`, and `judge.sandbox: false` when
   grading legitimately needs egress. All optional fields and defaults are in
   `src/benchmarks/manifest.ts` — read it rather than guessing.
@@ -131,11 +132,13 @@ Prompt source:
 
 Workspace source:
 
-- `workspace_template`: a static starting dir; defaults to `workspace`.
-- `workspace_repo`: clone a git repo, checkout `ref`, **erase history** (`strip`
-  default / `squash` / `keep`). Template overlays on top (template wins). For repos
-  whose upstream history holds the answer, clone from a **local mirror** with a pinned
-  `ref`. Example: `benchmarks/saystack/pluralize`.
+- `workspace`: object describing the starting workspace. Omit it for
+  `{ "type": "filesystem", "path": "workspace" }`.
+- `workspace.type="filesystem"`: read `workspace.path` relative to
+  `benchmark.json`.
+- `workspace.type="git"`: clone `source`, checkout optional `ref`, **erase
+  history** (`strip` default / `squash` / `keep`). For repos whose upstream
+  history holds the answer, clone from a **local mirror** with a pinned `ref`.
 
 ## 8. Network / sandbox (optional)
 

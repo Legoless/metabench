@@ -25,7 +25,7 @@ test("contentSha preserves fingerprint for local prompt benchmarks", () => {
   assert.equal(contentSha("benchfingerprint", undefined, undefined), "benchfingerprint");
 });
 
-test("contentSha preserves legacy workspace_repo hash when prompt is local or snapshotted", () => {
+test("contentSha folds git workspace commit when prompt is local or snapshotted", () => {
   assert.equal(
     contentSha("benchfingerprint", repo, undefined),
     shortSha(`benchfingerprint|${repo.resolvedCommit}`),

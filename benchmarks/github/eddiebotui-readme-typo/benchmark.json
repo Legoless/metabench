@@ -10,7 +10,8 @@
     "snapshot_file": "issue-snapshot.json"
   },
   "language": "markdown",
-  "workspace_repo": {
+  "workspace": {
+    "type": "git",
     "source": "https://github.com/EddieHubCommunity/EddieBotUI.git",
     "ref": "5e89e9a9955f1408766785903f20905044387b0a"
   },

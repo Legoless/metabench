@@ -5,7 +5,8 @@
   "title": "Terminal-Bench Astropy separability fix",
   "description": "Fixes Astropy CompoundModel separability in a pinned upstream checkout using a Terminal-Bench-derived task.",
   "language": "python",
-  "workspace_repo": {
+  "workspace": {
+    "type": "git",
     "source": "https://github.com/astropy/astropy.git",
     "ref": "d16bfe05a744909de4b27f5875fe0d4ed41ce607"
   },

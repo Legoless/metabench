@@ -104,28 +104,25 @@ export async function validateBenchmark(
     issues.push({ level: "error", message: `judge.command must invoke ${judgeRunRel}` });
   }
 
-  if (instruction.workspace_template) {
-    const workspace = join(loaded.dir, instruction.workspace_template);
+  if (instruction.workspace.type === "filesystem") {
+    const workspace = join(loaded.dir, instruction.workspace.path);
     if (!(await isDir(workspace))) {
-      issues.push({ level: "error", message: `workspace_template missing: ${workspace}` });
+      issues.push({ level: "error", message: `workspace.path missing: ${workspace}` });
     }
-  } else if (!instruction.workspace_repo) {
-    // The schema .refine() already guarantees one is present; defensive only.
-    issues.push({ level: "error", message: "must define workspace_template or workspace_repo" });
   }
 
-  if (instruction.workspace_repo) {
-    const repo = instruction.workspace_repo;
+  if (instruction.workspace.type === "git") {
+    const repo = instruction.workspace;
     if (!repo.ref) {
       issues.push({
         level: "warning",
-        message: "workspace_repo.ref is unset — runs use the source's default-branch HEAD and are not reproducible; pin a commit or tag",
+        message: "workspace.ref is unset — runs use the source's default-branch HEAD and are not reproducible; pin a commit or tag",
       });
     }
     if (repo.history === "keep") {
       issues.push({
         level: "warning",
-        message: 'workspace_repo.history="keep" exposes full git history to the agent (defeats anti-cheat) — use "strip" or "squash"',
+        message: 'workspace.history="keep" exposes full git history to the agent (defeats anti-cheat) — use "strip" or "squash"',
       });
     }
     // Best-effort existence check for a local source; remote URLs are skipped.
@@ -134,7 +131,7 @@ export async function validateBenchmark(
       if (!(await isDir(abs)) && !(await isFile(abs))) {
         issues.push({
           level: "warning",
-          message: `workspace_repo.source local path not found (may be provisioned externally): ${repo.source}`,
+          message: `workspace.source local path not found (may be provisioned externally): ${repo.source}`,
         });
       }
     }
@@ -429,8 +426,8 @@ async function checkInstructionScripts(root: string, instruction: Instruction): 
 async function resolveReferencedScript(root: string, instruction: Instruction, rel: string): Promise<string> {
   const benchmarkPath = join(root, rel);
   if (await isFile(benchmarkPath)) return benchmarkPath;
-  if (instruction.workspace_template) {
-    const workspacePath = join(root, instruction.workspace_template, rel);
+  if (instruction.workspace.type === "filesystem") {
+    const workspacePath = join(root, instruction.workspace.path, rel);
     if (await isFile(workspacePath)) return workspacePath;
   }
   return benchmarkPath;

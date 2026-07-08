@@ -225,10 +225,10 @@ Each benchmark folder contains:
   validation and runs use the committed snapshot without network; otherwise
   Metabench fetches the issue from the GitHub API and records the rendered prompt
   digest in each result.
-- `workspace/` by default or `workspace_repo` — starting workspace.
-  `workspace_repo` clones a git URL or local repo, optionally checks out `ref`,
-  and strips `.git` history by default before copying it into each repeat's
-  workspace.
+- `workspace/` by default, or `workspace: { "type": "git", ... }` — starting
+  workspace. Git workspaces clone a URL or local repo, optionally check out
+  `ref`, and strip `.git` history by default before copying files into each
+  repeat's workspace.
 - `judge/judge.*` — the single grading script; builds/runs the agent's output
   AND grades it, writing test JSON.
 - `judge/` fixtures — any files needed by the judge, read via `$METABENCH_INPUTS`.

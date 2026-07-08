@@ -10,7 +10,8 @@
     "snapshot_file": "issue-snapshot.json"
   },
   "language": "markdown",
-  "workspace_repo": {
+  "workspace": {
+    "type": "git",
     "source": "https://github.com/Wellinator/tyracraft.git",
     "ref": "04cc36fc9304f92dde55199a86e4b1a6bdab9bc9"
   },

@@ -162,7 +162,7 @@ mismatch skips grading as an agent error.
 
 ## Workspace Repos
 
-An instruction can source the starting workspace from `workspace_repo`. The runner
+An instruction can source the starting workspace from `workspace.type: "git"`. The runner
 materializes it once per run, pins the resolved commit, and erases history by
 policy:
 

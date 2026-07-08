@@ -180,24 +180,24 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       );
     }
 
-    if (instruction.workspace_repo) {
+    if (instruction.workspace.type === "git") {
       repoCacheDir = join(tmpdir(), `metabench-${runId}-repo-src`);
-      if (instruction.workspace_repo.history === "keep") {
+      if (instruction.workspace.history === "keep") {
         process.stderr.write(
-          "[metabench] WARNING: workspace_repo.history=keep — full git history is exposed to the " +
+          "[metabench] WARNING: workspace.history=keep — full git history is exposed to the " +
             "agent, which can mine prior commits for the answer; this defeats the anti-cheat " +
             'guarantee. Results are flagged execution.workspace_repo.history="keep".\n',
         );
       }
       materializedRepo = await materializeRepo({
-        source: instruction.workspace_repo.source,
-        ...(instruction.workspace_repo.ref ? { ref: instruction.workspace_repo.ref } : {}),
-        history: instruction.workspace_repo.history,
+        source: instruction.workspace.source,
+        ...(instruction.workspace.ref ? { ref: instruction.workspace.ref } : {}),
+        history: instruction.workspace.history,
         destDir: repoCacheDir,
         benchmarkDir: loaded.dir,
       });
       process.stderr.write(
-        `[metabench] workspace_repo materialized: ${materializedRepo.resolvedSource}` +
+        `[metabench] workspace materialized: ${materializedRepo.resolvedSource}` +
           `${materializedRepo.ref ? `@${materializedRepo.ref}` : ""} -> ` +
           `${materializedRepo.resolvedCommit.slice(0, 12)} (history=${materializedRepo.history})\n`,
       );
@@ -310,8 +310,8 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
   const workspace = await provisionWorkspace(
     {
       ...(opts.materializedRepo ? { repoDir: opts.materializedRepo.dir } : {}),
-      ...(instruction.workspace_template
-        ? { templateDir: join(loaded.dir, instruction.workspace_template) }
+      ...(instruction.workspace.type === "filesystem"
+        ? { templateDir: join(loaded.dir, instruction.workspace.path) }
         : {}),
     },
     `${opts.runId}-${opts.repeatIndex}`,
@@ -523,8 +523,8 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 }
 
 // benchmark.content_sha must change whenever the benchmark files, resolved prompt,
-// or agent starting workspace changes. For a static workspace_template the
-// fingerprint of the benchmark dir covers the files, but a workspace_repo base
+// or agent starting workspace changes. For a static filesystem workspace the
+// fingerprint of the benchmark dir covers the files, but a git workspace base
 // lives in an external checkout outside that dir and prompt_source can be fetched
 // from outside the dir, so fold both durable identifiers in.
 export function contentSha(
@@ -906,8 +906,8 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
   const grade = await provisionWorkspace(
     {
       ...(opts.materializedRepo ? { repoDir: opts.materializedRepo.dir } : {}),
-      ...(instruction.workspace_template
-        ? { templateDir: join(loaded.dir, instruction.workspace_template) }
+      ...(instruction.workspace.type === "filesystem"
+        ? { templateDir: join(loaded.dir, instruction.workspace.path) }
         : {}),
     },
     opts.gradeId,
