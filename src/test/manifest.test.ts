@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { findInstruction, loadManifest, resolveDockerConfig } from "../benchmarks/manifest.js";
@@ -123,6 +123,20 @@ test("minimal manifest with a custom judge command loads and applies defaults", 
   assert.deepEqual(instruction.output, { files: ["build.sh"], includeWorkspace: false });
   assert.equal(instruction.judge.command, "scripts/judge.sh");
   assert.equal(instruction.judge.sandbox, true, "judge.sandbox must default to true");
+});
+
+test("suite is optional and defaults to the parent directory name", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-suite-"));
+  const taskDir = join(root, "mysuite", "sha256-node");
+  await mkdir(taskDir, { recursive: true });
+  const manifestPath = join(taskDir, "benchmark.json");
+  const withoutSuite = makeManifest();
+  delete withoutSuite.suite;
+  await writeFile(manifestPath, JSON.stringify(withoutSuite), "utf8");
+  await writeFile(join(taskDir, "prompt.md"), PROMPT, "utf8");
+
+  const loaded = await loadManifest(manifestPath);
+  assert.equal(loaded.manifest.suite, "mysuite", "omitted suite defaults to the parent directory name");
 });
 
 test("manifest defaults judge to judge/run.sh", async () => {

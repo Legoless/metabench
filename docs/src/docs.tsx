@@ -625,15 +625,15 @@ function ReferencePage() {
           rows={[
             {
               field: "schema",
-              need: "required",
-              defaultValue: "none",
-              children: <>Must be <code>metabench/benchmark/v1</code>.</>,
+              need: "optional",
+              defaultValue: "metabench/benchmark/v1",
+              children: <>Defaults to <code>metabench/benchmark/v1</code>; must be that value when set.</>,
             },
             {
               field: "suite",
-              need: "required",
-              defaultValue: "none",
-              children: <>Suite name in the benchmark slug. <code>examples/sha256-node</code> has suite <code>examples</code>.</>,
+              need: "optional",
+              defaultValue: "parent directory name",
+              children: <>Suite name in the benchmark slug. <code>examples/sha256-node</code> has suite <code>examples</code>. Defaults to the parent directory name (the <code>{"<suite>/<task>/"}</code> layout) when omitted.</>,
             },
             {
               field: "id",

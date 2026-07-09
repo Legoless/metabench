@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { dirname, join, posix, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import { z } from "zod";
 import {
   loadPrompt,
@@ -159,7 +159,7 @@ const BudgetsSchema = z.object({
 
 export const BenchmarkManifestSchema = z
   .object({
-    schema: z.literal("metabench/benchmark/v1"),
+    schema: z.literal("metabench/benchmark/v1").default("metabench/benchmark/v1"),
     suite: z.string().min(1),
     id: z.string().min(1),
     title: z.string().min(1),
@@ -252,6 +252,12 @@ export async function loadManifest(
     parsed = JSON.parse(raw);
   } catch (err) {
     throw new Error(`Failed to parse JSON at ${absPath}: ${(err as Error).message}`);
+  }
+  // `suite` is optional in the JSON: when omitted it defaults to the parent
+  // directory name (the `<suite>/<task>/` layout), injected before validation so
+  // the schema keeps it a required non-empty string for every consumer.
+  if (parsed && typeof parsed === "object" && !Array.isArray(parsed) && (parsed as { suite?: unknown }).suite === undefined) {
+    (parsed as { suite?: string }).suite = basename(dirname(dirname(absPath)));
   }
   const result = BenchmarkManifestSchema.safeParse(parsed);
   if (!result.success) {
