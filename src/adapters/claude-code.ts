@@ -282,8 +282,6 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let modelId: string | undefined;
     let terminalReason: string | undefined;
     let isError = false;
-    let timedOut = false;
-    let killedForBudget = false;
     let finalMessageText: string | undefined;
 
     // Point claude at the isolated config dir holding the installed plugins
@@ -319,31 +317,6 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
 
-    // Agent wall-clock budget is optional: with no budget the run is never timed out.
-    const wallClockBudget = input.budgets.wallClockSeconds;
-    const timeout =
-      wallClockBudget === undefined
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            handle.kill("SIGTERM");
-            setTimeout(() => {
-              try { handle.kill("SIGKILL"); } catch { /* already dead */ }
-            }, 5000);
-          }, Math.max(1, Math.floor(wallClockBudget * 1000)));
-
-    const enforceBudget = (): void => {
-      if (input.budgets.tokensIn && tokensIn > input.budgets.tokensIn) killedForBudget = true;
-      if (input.budgets.tokensOut && tokensOut > input.budgets.tokensOut) killedForBudget = true;
-      if (input.budgets.costUsd && costUsd > input.budgets.costUsd) killedForBudget = true;
-      if (killedForBudget) {
-        handle.kill("SIGTERM");
-        setTimeout(() => {
-          try { handle.kill("SIGKILL"); } catch { /* already dead */ }
-        }, 5000);
-      }
-    };
-
     const handleLine = (line: string): void => {
       if (line.length === 0) return;
       transcript.write(line + "\n");
@@ -373,7 +346,6 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
             cacheCreationTokens = Math.max(cacheCreationTokens, u.cache_creation_input_tokens);
           }
         }
-        enforceBudget();
       }
 
       if (event.type === "result") {
@@ -416,7 +388,6 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       });
     });
 
-    clearTimeout(timeout);
     if (lineBuffer.trim()) handleLine(lineBuffer);
     await new Promise<void>((res) => transcript.end(res));
 
@@ -427,8 +398,6 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     }
 
     const exitReason: ExitReason = (() => {
-      if (killedForBudget) return "budget_exhausted";
-      if (timedOut) return "timeout";
       if (isError) return "agent_error";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0 && terminalReason !== "completed") return "agent_error";

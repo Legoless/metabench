@@ -150,13 +150,6 @@ const JudgeSchema = z.object({
   sandbox: z.boolean().default(true),
 });
 
-const BudgetsSchema = z.object({
-  wall_clock_seconds: z.number().positive().optional(),
-  tokens_in: z.number().int().positive().optional(),
-  tokens_out: z.number().int().positive().optional(),
-  cost_usd: z.number().positive().optional(),
-});
-
 export const BenchmarkManifestSchema = z
   .object({
     schema: z.literal("metabench/benchmark/v1").default("metabench/benchmark/v1"),
@@ -167,7 +160,6 @@ export const BenchmarkManifestSchema = z
     prompt: z.string().min(1).optional(),
     prompt_source: PromptSourceSchema.optional(),
     test_prompt_file: z.string().min(1).optional(),
-    budgets: BudgetsSchema.default({}),
     language: z.string().min(1).optional(),
     // The agent's starting workspace. Defaults to the "workspace" directory next
     // to benchmark.json; set type="git" to clone a repo instead.

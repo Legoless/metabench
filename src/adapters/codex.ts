@@ -297,8 +297,6 @@ export class CodexAdapter implements HarnessAdapter {
     let totalInputTokens = 0;
     let modelId: string | undefined = model;
     let isError = false;
-    let timedOut = false;
-    let killedForBudget = false;
     let modelUnrecognized = false;
 
     // Always use the isolated home (built in describe() for every run) with the
@@ -333,30 +331,6 @@ export class CodexAdapter implements HarnessAdapter {
     handle.stdin.end();
 
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
-
-    // Agent wall-clock budget is optional: with no budget the run is never timed out.
-    const wallClockBudget = input.budgets.wallClockSeconds;
-    const timeout =
-      wallClockBudget === undefined
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            handle.kill("SIGTERM");
-            setTimeout(() => {
-              try { handle.kill("SIGKILL"); } catch { /* already dead */ }
-            }, 5000);
-          }, Math.max(1, Math.floor(wallClockBudget * 1000)));
-
-    const enforceBudget = (): void => {
-      if (input.budgets.tokensIn && tokensIn > input.budgets.tokensIn) killedForBudget = true;
-      if (input.budgets.tokensOut && tokensOut > input.budgets.tokensOut) killedForBudget = true;
-      if (killedForBudget) {
-        handle.kill("SIGTERM");
-        setTimeout(() => {
-          try { handle.kill("SIGKILL"); } catch { /* already dead */ }
-        }, 5000);
-      }
-    };
 
     const warnModelUnrecognized = (): void => {
       if (modelUnrecognized) return;
@@ -398,7 +372,6 @@ export class CodexAdapter implements HarnessAdapter {
         if (typeof usage.cacheReadTokens === "number") cacheReadTokens = usage.cacheReadTokens;
         if (typeof usage.reasoningTokens === "number") reasoningTokens = usage.reasoningTokens;
         if (typeof usage.totalInputTokens === "number") totalInputTokens = usage.totalInputTokens;
-        enforceBudget();
       }
 
       if (event.type === "error" || event.type === "turn.failed") isError = true;
@@ -439,7 +412,6 @@ export class CodexAdapter implements HarnessAdapter {
       });
     });
 
-    clearTimeout(timeout);
     if (lineBuffer.trim()) handleLine(lineBuffer);
     await new Promise<void>((res) => transcript.end(res));
 
@@ -458,8 +430,6 @@ export class CodexAdapter implements HarnessAdapter {
     }
 
     const exitReason: ExitReason = (() => {
-      if (killedForBudget) return "budget_exhausted";
-      if (timedOut) return "timeout";
       if (isError) return "agent_error";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0) return "agent_error";

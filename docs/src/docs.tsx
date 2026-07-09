@@ -687,7 +687,7 @@ function ReferencePage() {
         />
 
         <h3>Runtime fields</h3>
-        <p>These blocks tune workspace source, grading isolation, Docker, network access, timeouts, and budgets.</p>
+        <p>These blocks tune workspace source, grading isolation, Docker, network access, and timeouts.</p>
         <h3>workspace</h3>
         <FieldTable
           rows={[
@@ -802,7 +802,7 @@ function ReferencePage() {
           ]}
         />
 
-        <h3>network, budgets, timeouts</h3>
+        <h3>network, timeouts</h3>
         <FieldTable
           rows={[
             {
@@ -822,12 +822,6 @@ function ReferencePage() {
               need: "optional",
               defaultValue: "false",
               children: <>Legacy provenance flag for agent filesystem isolation. Real harnesses are containerized regardless.</>,
-            },
-            {
-              field: "budgets",
-              need: "optional",
-              defaultValue: "{}",
-              children: <>Agent-run limits: <code>wall_clock_seconds</code>, <code>tokens_in</code>, <code>tokens_out</code>, and <code>cost_usd</code>.</>,
             },
             {
               field: "timeouts_seconds.judge",

@@ -5,18 +5,8 @@ import type { CompletionContract } from "./completion.js";
 
 export type ExitReason =
   | "success"
-  | "budget_exhausted"
   | "agent_error"
-  | "timeout"
   | "crashed";
-
-export interface AdapterBudgets {
-  // Optional agent wall-clock budget. When unset, the agent run is not timed out.
-  wallClockSeconds?: number;
-  tokensIn?: number;
-  tokensOut?: number;
-  costUsd?: number;
-}
 
 // How the agent CLI's network is governed for this run. Real harnesses receive
 // containerize:true even for mode "open"; open controls egress, not host
@@ -61,7 +51,6 @@ export interface AdapterRunInput {
   benchmarkDir?: string;
   manifest: BenchmarkManifest;
   instruction: Instruction;
-  budgets: AdapterBudgets;
   // Harness execution context. Real harnesses receive this; trusted adapters that
   // do not launch an agent CLI may ignore it.
   network?: AdapterNetwork;

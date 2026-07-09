@@ -3,8 +3,8 @@
 // code. Container mode may use the default network for open egress or attach to
 // the egress gateway for restricted network modes.
 // Both return the SAME streaming handle, so each adapter's incremental stdout
-// parsing + mid-run budget/timeout kills are unchanged — only the process
-// boundary moves. The arg/env builders are pure and unit-tested without docker.
+// parsing is unchanged — only the process boundary moves. The arg/env builders
+// are pure and unit-tested without docker.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";

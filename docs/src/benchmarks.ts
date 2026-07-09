@@ -43,7 +43,6 @@ interface Manifest {
     history?: "strip" | "squash" | "keep";
   };
   judge?: { command?: string; sandbox?: boolean };
-  budgets?: { wall_clock_seconds?: number; tokens_in?: number; tokens_out?: number; cost_usd?: number };
   network?: { mode?: "open" | "model-apis" | "none"; sandbox?: boolean };
   docker?: { enabled?: boolean; target?: string; reference_target?: string; run_args?: string[] };
 }
@@ -159,15 +158,6 @@ function factsFromManifest(manifest: unknown, df?: string): [string, string][] {
     const source = repo.source!.replace(/^https:\/\/github\.com\//, "github:");
     const ref = repo.ref ? `@${repo.ref.slice(0, 12)}` : "@default HEAD";
     facts.push(["workspace repo", `${source}${ref} · history=${repo.history ?? "strip"}`]);
-  }
-  if (m.budgets) {
-    const b = m.budgets;
-    const parts: string[] = [];
-    if (b.wall_clock_seconds) parts.push(`≤ ${b.wall_clock_seconds} s`);
-    if (b.tokens_in) parts.push(`${Math.round(b.tokens_in / 1000)}k in`);
-    if (b.tokens_out) parts.push(`${Math.round(b.tokens_out / 1000)}k out`);
-    if (b.cost_usd) parts.push(`≤ $${b.cost_usd}`);
-    if (parts.length) facts.push(["budgets", parts.join(" · ")]);
   }
   if (refTag) facts.push(["upstream", `tevador/RandomX ${refTag} C++`]);
   return facts;

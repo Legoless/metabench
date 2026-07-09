@@ -110,8 +110,6 @@ test("minimal manifest with a custom judge command loads and applies defaults", 
     digest: sha256Text(PROMPT),
   });
 
-  // Budgets are optional: with no `budgets` block, wall_clock_seconds is unset (no agent timeout).
-  assert.equal(loaded.manifest.budgets.wall_clock_seconds, undefined);
   assert.equal(loaded.manifest.docker, undefined);
 
   assert.equal(loaded.manifest.id, "demo");

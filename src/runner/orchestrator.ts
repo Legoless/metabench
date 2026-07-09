@@ -25,7 +25,6 @@ import {
 import { writeResult } from "../results/writer.js";
 import { generateRunId, hostInfo } from "../util/env.js";
 import { exec, type ExecResult } from "../util/exec.js";
-import { budgetsFromManifest } from "./budgets.js";
 import {
   benchmarkImageTag,
   buildImage,
@@ -335,7 +334,6 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       ...(adapter.trusted ? { benchmarkDir: loaded.dir } : {}),
       manifest,
       instruction,
-      budgets: budgetsFromManifest(manifest),
       ...(ctx.containerize
         ? {
             network: {

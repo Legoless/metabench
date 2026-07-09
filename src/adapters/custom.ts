@@ -102,7 +102,6 @@ export class CustomAdapter implements HarnessAdapter {
     }
 
     const start = process.hrtime.bigint();
-    let timedOut = false;
 
     const handle = await launchHarness({
       bin,
@@ -130,23 +129,6 @@ export class CustomAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    // Agent wall-clock budget is optional: with no budget the run is never timed out.
-    const wallClockBudget = input.budgets.wallClockSeconds;
-    const timeout =
-      wallClockBudget === undefined
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            handle.kill("SIGTERM");
-            setTimeout(() => {
-              try {
-                handle.kill("SIGKILL");
-              } catch {
-                /* already dead */
-              }
-            }, 5000);
-          }, Math.max(1, Math.floor(wallClockBudget * 1000)));
-
     const exitCode = await new Promise<number | null>((resolvePromise) => {
       handle.onClose((code) => resolvePromise(code));
       handle.onError((err) => {
@@ -155,14 +137,12 @@ export class CustomAdapter implements HarnessAdapter {
       });
     });
 
-    clearTimeout(timeout);
     await new Promise<void>((res) => transcript.end(res));
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
     if (stderrCaptured.length > 0) await appendFile(stderrPath, stderrCaptured, "utf8");
 
     const exitReason: ExitReason = (() => {
-      if (timedOut) return "timeout";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0) return "agent_error";
       return "success";

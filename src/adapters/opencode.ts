@@ -246,7 +246,6 @@ export class OpencodeAdapter implements HarnessAdapter {
     await mkdir(dirname(transcriptPath), { recursive: true });
 
     const start = process.hrtime.bigint();
-    let timedOut = false;
 
     // Always use the isolated config/data dirs (built in describe() for every run)
     // with the spec's config/skills/plugins — never the host ~/.config/opencode. In
@@ -279,19 +278,6 @@ export class OpencodeAdapter implements HarnessAdapter {
     });
     handle.stdin.end();
 
-    // Agent wall-clock budget is optional: with no budget the run is never timed out.
-    const wallClockBudget = input.budgets.wallClockSeconds;
-    const timeout =
-      wallClockBudget === undefined
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true;
-            handle.kill("SIGTERM");
-            setTimeout(() => {
-              try { handle.kill("SIGKILL"); } catch { /* already dead */ }
-            }, 5000);
-          }, Math.max(1, Math.floor(wallClockBudget * 1000)));
-
     let stdoutCaptured = "";
     handle.stdout.on("data", (chunk: Buffer) => {
       stdoutCaptured += chunk.toString("utf8");
@@ -309,7 +295,6 @@ export class OpencodeAdapter implements HarnessAdapter {
       });
     });
 
-    clearTimeout(timeout);
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
     // opencode --format json may emit a final JSON array or JSONL; write it raw
@@ -323,7 +308,6 @@ export class OpencodeAdapter implements HarnessAdapter {
     const isError = hasOpencodeError(events);
 
     const exitReason: ExitReason = (() => {
-      if (timedOut) return "timeout";
       if (isError) return "agent_error";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0) return "agent_error";
