@@ -29,16 +29,7 @@ async function load(raw: string) {
 test("resolveNetworkPolicy defaults to open when neither level defines network", async () => {
   const { manifest } = await load(JSON.stringify(makeManifest()));
   const p = resolveNetworkPolicy(manifest, findInstruction(manifest));
-  assert.deepEqual(p, { mode: "open", allow: [], deny: [], sandbox: false });
-});
-
-test("resolveNetworkPolicy carries the sandbox flag", async () => {
-  const { manifest } = await load(
-    JSON.stringify(makeManifest({ network: { mode: "open", sandbox: true } })),
-  );
-  const p = resolveNetworkPolicy(manifest, findInstruction(manifest));
-  assert.equal(p.sandbox, true);
-  assert.equal(p.mode, "open");
+  assert.deepEqual(p, { mode: "open", allow: [], deny: [] });
 });
 
 test("resolveNetworkPolicy carries allow/deny lists through", async () => {
@@ -62,19 +53,19 @@ test("manifest rejects an unknown network mode", async () => {
 });
 
 test("buildAllowlist model-apis uses harness API hosts and excludes package registries", () => {
-  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [], sandbox: false }, "codex", {});
+  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [] }, "codex", {});
   assert.deepEqual(allow, ["api.openai.com", "auth.openai.com", "chatgpt.com"]);
   assert.ok(!allow.includes("registry.npmjs.org"));
   assert.ok(!allow.includes("api.anthropic.com"));
 });
 
 test("buildAllowlist none allows only explicit hosts", () => {
-  const allow = buildAllowlist({ mode: "none", allow: ["only.this.test"], deny: [], sandbox: false }, "codex", {});
+  const allow = buildAllowlist({ mode: "none", allow: ["only.this.test"], deny: [] }, "codex", {});
   assert.deepEqual(allow, ["only.this.test"]);
 });
 
 test("buildAllowlist deny removes a host even from the model-apis baseline", () => {
-  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: ["api.openai.com"], sandbox: false }, "codex", {});
+  const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: ["api.openai.com"] }, "codex", {});
   assert.ok(!allow.includes("api.openai.com"));
   assert.ok(allow.includes("chatgpt.com"));
 });

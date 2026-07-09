@@ -43,7 +43,7 @@ interface Manifest {
     history?: "strip" | "squash" | "keep";
   };
   judge?: { command?: string; sandbox?: boolean };
-  network?: { mode?: "open" | "model-apis" | "none"; sandbox?: boolean };
+  network?: { mode?: "open" | "model-apis" | "none" };
   docker?: { enabled?: boolean; target?: string; reference_target?: string; run_args?: string[] };
 }
 export interface BenchFile {

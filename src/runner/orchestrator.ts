@@ -103,11 +103,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
 
   // Agent-phase network policy. Real harnesses are containerized even for open
   // egress; restricted modes add the airtight egress gateway on top.
-  const baseNetPolicy = resolveNetworkPolicy(manifest, instruction);
-  const netPolicy = {
-    ...baseNetPolicy,
-    sandbox: baseNetPolicy.sandbox || !adapter.trusted,
-  };
+  const netPolicy = resolveNetworkPolicy(manifest, instruction);
   const containerize = !adapter.trusted;
   const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
   // One answer-free benchmark image serves both roles: the base the agent image
@@ -150,7 +146,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // not charged to a repeat's measured cost. Grading reuses `image` without the CLI.
   const harnessVersion = (
     await adapter.describe({
-      network: { mode: netPolicy.mode, sandbox: netPolicy.sandbox },
+      network: { mode: netPolicy.mode, sandbox: containerize },
       agentImage: image,
       benchmarkSlug,
     })

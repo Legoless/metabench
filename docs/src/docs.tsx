@@ -737,7 +737,6 @@ function ReferencePage() {
               fields: [
                 { field: "mode", need: "optional", defaultValue: "open", children: <><code>open</code> allows egress, <code>model-apis</code> allows model/auth hosts plus <code>allow</code>, and <code>none</code> allows no egress except explicit <code>allow</code>.</> },
                 { field: "allow / deny", need: "optional", defaultValue: "[] / []", children: <>Exact hosts or wildcard hosts. <code>deny</code> removes hosts after defaults and <code>allow</code> are combined.</> },
-                { field: "sandbox", need: "optional", defaultValue: "false", children: <>Legacy provenance flag for agent filesystem isolation. Real harnesses are containerized regardless.</> },
               ],
             },
             {

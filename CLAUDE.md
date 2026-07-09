@@ -178,8 +178,7 @@ A benchmark can define `network` on the manifest or instruction:
 - `none` — containerized harness with no egress.
 
 Real harnesses are always containerized with the workspace copied into their
-runtime image. The `network.sandbox` flag is retained for provenance and
-trusted/manual paths.
+runtime image.
 
 ## Cost And Comparability
 

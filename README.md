@@ -172,8 +172,7 @@ optional `network` block on the manifest:
 - `"none"` — same container boundary with no egress.
 
 Real harnesses are always containerized with the workspace copied into their
-runtime image. The `network.sandbox` flag is retained for provenance and
-trusted/manual paths.
+runtime image.
 
 ## Cost And Stats
 

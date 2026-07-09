@@ -77,14 +77,10 @@ const WorkspaceSchema = z
 //                            egress at all). Blocks the model API too, so it is
 //                            for offline / local-model harnesses only.
 // `allow` adds extra hosts (exact or "*.example.com"); `deny` subtracts (wins).
-// `sandbox` is a legacy explicit filesystem-isolation flag. Real harnesses are
-// containerized regardless; the flag remains provenance for old manifests and
-// trusted-adapter/manual use.
 const NetworkPolicySchema = z.object({
   mode: z.enum(["open", "model-apis", "none"]).default("open"),
   allow: z.array(z.string().min(1)).default([]),
   deny: z.array(z.string().min(1)).default([]),
-  sandbox: z.boolean().default(false),
 });
 
 const PromptSourceSchema = z.object({
@@ -216,7 +212,6 @@ export interface ResolvedNetworkPolicy {
   mode: NetworkMode;
   allow: string[];
   deny: string[];
-  sandbox: boolean; // containerize the agent (filesystem isolation), even when mode "open"
 }
 
 export interface LoadedManifest {
@@ -312,6 +307,5 @@ export function resolveNetworkPolicy(
     mode: p?.mode ?? "open",
     allow: p?.allow ?? [],
     deny: p?.deny ?? [],
-    sandbox: p?.sandbox ?? false,
   };
 }
