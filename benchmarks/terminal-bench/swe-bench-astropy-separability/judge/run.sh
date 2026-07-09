@@ -50,12 +50,8 @@ require(
 
 passed = 0 if failures else 1
 result = {
-    "passed": passed,
-    "failed": len(failures),
-    "total": 1,
-    "failures": failures,
-    "duration_seconds": round(time.time() - start, 6),
-    "completion": 100 if passed else 0,
+    "duration": round(time.time() - start, 6),
+    "completion": 1.0 if passed else 0.0,
     "score": 100 if passed else 0,
     "score_label": "terminal_bench_static_contract",
 }

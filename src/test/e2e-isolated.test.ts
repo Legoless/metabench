@@ -87,12 +87,8 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
       "const expected = Buffer.from(fixtures.expected_hex, 'hex').toString('utf8');",
       "const ok = response.value === expected;",
       "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
-      "  passed: ok ? 1 : 0,",
-      "  failed: ok ? 0 : 1,",
-      "  total: 1,",
-      "  failures: ok ? [] : [{ name: 'answer.txt', expected, actual: response.value }],",
-      "  duration_seconds: 0,",
-      "  completion: ok ? 100 : 0,",
+      "  duration: 0,",
+      "  completion: ok ? 1 : 0,",
       "  score: ok ? 100 : 0,",
       "  score_label: 'echo_text'",
       "}, null, 2));",
@@ -173,7 +169,7 @@ async function findFiles(root: string, name: string): Promise<string[]> {
 interface SummaryJson {
   schema: string;
   repeats: number;
-  correctness: { all_passed_count: number; pass_rate: { mean: number } };
+  correctness: { all_passed_count: number; completion: { mean: number } };
   run_cost: { exit_reasons: Record<string, number> };
   execution: { isolated: boolean };
 }
@@ -256,7 +252,7 @@ test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, asy
   const { summary, dir } = await readSummary(resultsDir);
   assert.deepEqual(summary.run_cost.exit_reasons, { agent_error: 1 });
   assert.equal(summary.correctness.all_passed_count, 0);
-  assert.equal(summary.correctness.pass_rate.mean, 0);
+  assert.equal(summary.correctness.completion.mean, 0);
 
   const repeatDir = join(dir, "0");
   const testResult = JSON.parse(await readFile(join(repeatDir, "test-result.json"), "utf8")) as {
@@ -300,7 +296,7 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   assert.equal(report.charts.cost_vs_completion.length, 1);
   assert.equal(report.charts.cost_vs_completion[0]!.suite, "smoke");
   assert.equal(report.charts.cost_vs_completion[0]!.task, "isolated");
-  assert.equal(report.charts.cost_vs_completion[0]!.completion, 100);
+  assert.equal(report.charts.cost_vs_completion[0]!.completion, 1);
   assert.equal(report.charts.cost_vs_score.length, 1);
   assert.equal(report.charts.cost_vs_score[0]!.score, 100);
 

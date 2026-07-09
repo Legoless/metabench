@@ -27,7 +27,6 @@ function main() {
   const start = process.hrtime.bigint();
   const fixtures = load(process.argv[2]);
   const responses = load(process.argv[3]);
-  const failures = [];
   let passed = 0;
   let total = 0;
 
@@ -39,29 +38,19 @@ function main() {
       const actual = vectorIndex < responseVectors.length ? normalized(responseVectors[vectorIndex].output_hex) : "<missing>";
       if (actual === expected) {
         passed += 1;
-      } else {
-        failures.push({
-          name: `${fixtureGroup.name ?? groupIndex} / ${vector.name ?? vectorIndex}`,
-          expected,
-          actual,
-        });
       }
       total += 1;
     }
   }
 
   const failed = total - passed;
-  const completion = total === 0 ? 0 : (passed / total) * 100;
+  const completion = total === 0 ? 0 : passed / total;
   const durationSeconds = Number(process.hrtime.bigint() - start) / 1e9;
   const payload = {
-    passed,
-    failed,
-    total,
     completion,
-    score: Math.round(completion),
+    score: Math.round(completion * 100),
     score_label: "correctness",
-    failures,
-    duration_seconds: durationSeconds,
+    duration: durationSeconds,
   };
   writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
   console.error(`[judge] passed=${passed}/${total} (${failed} failed)`);

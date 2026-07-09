@@ -27,7 +27,6 @@ interface SummaryOpts {
   harness?: string;
   model?: string;
   repeats?: number;
-  passRate?: StatBlock;
   completion?: StatBlock;
   score?: StatBlock;
   scoreLabel?: string;
@@ -61,11 +60,9 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
     repeats: opts.repeats ?? 3,
     scored_repeats: opts.repeats ?? 3,
     correctness: {
-      pass_rate: opts.passRate ?? stat(1, 0, 3),
-      completion: opts.completion ?? stat(100, 0, 3),
+      completion: opts.completion ?? stat(1, 0, 3),
       score: opts.score ?? stat(0, 0, 0),
       ...(opts.scoreLabel ? { score_label: opts.scoreLabel } : {}),
-      fixtures_passed: stat(10, 0, 3),
       all_passed_count: 3,
     },
     run_cost: {
@@ -80,8 +77,7 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
 }
 
 function makeRun(opts: RunOpts = {}): RunResult {
-  const completion = opts.completion ?? 100;
-  const fixturesPassed = Math.round(completion / 10);
+  const completion = opts.completion ?? 1;
   return {
     schema: "metabench/result/v1",
     run_id: "run-raw",
@@ -118,13 +114,8 @@ function makeRun(opts: RunOpts = {}): RunResult {
       files_unverified: [],
     },
     correctness: {
-      fixtures_total: 10,
-      fixtures_passed: fixturesPassed,
-      fixtures_failed: 10 - fixturesPassed,
-      pass_rate: completion / 100,
       completion,
       missing_required_files: [],
-      failures: [],
     },
     artifacts: { test_raw: "test-result.json" },
   };
@@ -211,13 +202,13 @@ test("loadReportSources accepts a direct report.json file", async () => {
 
 test("loadReportSources groups raw result.json repeats into a report entry", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
-  const firstPath = await writeRun(join(root, "run", "0"), makeRun({ repeatIndex: 0, completion: 50, costUsd: 0.2 }));
-  const secondPath = await writeRun(join(root, "run", "1"), makeRun({ repeatIndex: 1, completion: 100, costUsd: 0.4 }));
+  const firstPath = await writeRun(join(root, "run", "0"), makeRun({ repeatIndex: 0, completion: 0.5, costUsd: 0.2 }));
+  const secondPath = await writeRun(join(root, "run", "1"), makeRun({ repeatIndex: 1, completion: 1, costUsd: 0.4 }));
 
   const entries = await loadReportSources([root]);
   assert.equal(entries.length, 1);
   assert.equal(entries[0]!.summary.repeats, 2);
-  assert.equal(entries[0]!.summary.correctness.completion.mean, 75);
+  assert.equal(entries[0]!.summary.correctness.completion.mean, 0.75);
   assert.ok(Math.abs(entries[0]!.summary.run_cost.cost_usd.mean - 0.3) < 1e-12);
   assert.ok([firstPath, secondPath].includes(entries[0]!.source));
 });
@@ -300,8 +291,7 @@ test("buildReport exposes chart points for completion and explicit scores", () =
     suite: "kingdomslashers",
     task: "pathways",
     model: "m1",
-    passRate: stat(0.82, 0, 2),
-    completion: stat(82, 0, 2),
+    completion: stat(0.82, 0, 2),
     score: stat(77.5, 0, 2),
     scoreLabel: "geometry",
     costUsd: stat(0.25, 0, 2),
@@ -315,7 +305,7 @@ test("buildReport exposes chart points for completion and explicit scores", () =
       harness: "echo",
       model: "m1",
       cost_usd: 0.25,
-      completion: 82,
+      completion: 0.82,
       score: 77.5,
       score_label: "geometry",
       source: "/tmp/summary.json",

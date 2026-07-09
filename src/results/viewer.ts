@@ -307,7 +307,7 @@ const VIEWER_SCRIPT = `'use strict';
       var s=out[label];
       var c=statVal(e.summary.correctness.completion)||0;
       s.count++;s.completionTotal+=c;
-      s.fullPasses+=c>=100?1:0;
+      s.fullPasses+=c>=1?1:0;
       s.costTotal+=prefCost(e.summary).mean;
       s.wallTotal+=statVal(e.summary.run_cost.wall_clock_seconds)||0;
     }
@@ -343,13 +343,13 @@ const VIEWER_SCRIPT = `'use strict';
     var avg=s.count>0?s.completionTotal/s.count:0;
     return ['<article class="sample-report-card">',
       '<div class="src-head"><span>',esc(label),'</span><span>',s.count,' rows</span></div>',
-      '<h3>',fmtNum(avg,1),'% average completion</h3>',
+      '<h3>',fmtNum(avg*100,1),'% average completion</h3>',
       '<div class="src-stats">',
         '<span><b>',s.fullPasses,'/',s.count,'</b> fully passed</span>',
         '<span><b>$',fmtNum(s.costTotal,4),'</b> total cost</span>',
         '<span><b>',fmtNum(s.wallTotal,1),'s</b> wall time</span>',
       '</div>',
-      '<div class="meter"><i style="width:',clamp(avg,0,100).toFixed(1),'%"></i></div>',
+      '<div class="meter"><i style="width:',clamp(avg*100,0,100).toFixed(1),'%"></i></div>',
     '</article>'].join('');
   }
 
@@ -359,9 +359,9 @@ const VIEWER_SCRIPT = `'use strict';
     var c=statVal(s.correctness.completion);
     var sc=statVal(s.correctness.score);
     var w=statVal(s.run_cost.wall_clock_seconds);
-    var tone=c===null?'missing':c>=100?'ok':c>0?'warn':'bad';
+    var tone=c===null?'missing':c>=1?'ok':c>0?'warn':'bad';
     return ['<td class="',tone,'">',
-      '<b>',fmtStat(s.correctness.completion,1),'%</b>',
+      '<b>',c===null?'-':fmtNum(c*100,1)+'%','</b>',
       '<span>',sc===null?'score -':'score '+fmtNum(sc,3),'</span>',
       '<span>$',fmtNum(prefCost(s).mean,4),' / ',w===null?'-':fmtNum(w,1)+'s','</span>',
     '</td>'].join('');
@@ -386,7 +386,7 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function metricLabel(key,value,point){
-    if(key==='completion')return fmtNum(value,1)+'% completion';
+    if(key==='completion')return fmtNum(value*100,1)+'% completion';
     return fmtAxis(value)+' '+(point.score_label||'score');
   }
 
@@ -399,7 +399,7 @@ const VIEWER_SCRIPT = `'use strict';
     return Math.max(64,label.length*8.2+24);
   }
 
-  function renderScatterChart(points,yKey,title,yLabel,toneClass,emptyLabel,fixedMaxY){
+  function renderScatterChart(points,yKey,title,yLabel,toneClass,emptyLabel,fixedMaxY,yFmt){
     var valid=[];
     for(var i=0;i<points.length;i++){
       var p=points[i];
@@ -436,7 +436,7 @@ const VIEWER_SCRIPT = `'use strict';
       var yv=yTicks[yt];
       var y=top+plotH-(yv/yMax)*plotH;
       svg.push('<line class="chart-grid-line" x1="',left,'" y1="',y.toFixed(1),'" x2="',left+plotW,'" y2="',y.toFixed(1),'"></line>');
-      svg.push('<text class="chart-tick" x="',left-10,'" y="',y.toFixed(1),'" text-anchor="end" dominant-baseline="middle">',esc(fmtAxis(yv)),'</text>');
+      svg.push('<text class="chart-tick" x="',left-10,'" y="',y.toFixed(1),'" text-anchor="end" dominant-baseline="middle">',esc((yFmt||fmtAxis)(yv)),'</text>');
     }
     svg.push('<line class="chart-axis" x1="',left,'" y1="',top+plotH,'" x2="',left+plotW,'" y2="',top+plotH,'"></line>');
     svg.push('<line class="chart-axis" x1="',left,'" y1="',top,'" x2="',left,'" y2="',top+plotH,'"></line>');
@@ -475,7 +475,7 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function renderChartRow(p,hasScore){
-    var tone=p.completion>=100?'ok':p.completion>0?'warn':'bad';
+    var tone=p.completion>=1?'ok':p.completion>0?'warn':'bad';
     var scoreCell='';
     if(hasScore){
       if(typeof p.score==='number'){
@@ -488,7 +488,7 @@ const VIEWER_SCRIPT = `'use strict';
       '<td>',esc(p.suite+'/'+p.task),'</td>',
       '<td>',esc(p.harness+' \\u00b7 '+p.model),'</td>',
       '<td>$',fmtNum(p.cost_usd,4),'</td>',
-      '<td class="',tone,'">',fmtNum(p.completion,1),'%</td>',
+      '<td class="',tone,'">',fmtNum(p.completion*100,1),'%</td>',
       scoreCell,
     '</tr>'].join('');
   }
@@ -546,7 +546,7 @@ const VIEWER_SCRIPT = `'use strict';
       html+='<section>'+
         '<div class="sec-head"><div><span class="kicker">charts</span><h2>Cost tradeoffs</h2></div><div class="sec-no">03</div></div>'+
         '<div class="chart-grid">'+
-          renderScatterChart(charts.cost_vs_completion,'completion','Cost vs completion','completion %','chart-dot--completion','No completion rows in this report.',100)+
+          renderScatterChart(charts.cost_vs_completion,'completion','Cost vs completion','completion %','chart-dot--completion','No completion rows in this report.',1,function(v){return Math.round(v*100)+'%';})+
           renderScatterChart(charts.cost_vs_score,'score','Cost vs score','score','chart-dot--score','No score-bearing rows in this report.')+
         '</div>'+
       '</section>';

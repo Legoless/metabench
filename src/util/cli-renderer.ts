@@ -109,6 +109,12 @@ export function formatStat(stat: StatBlock, digits = 3): string {
   return `${stat.mean.toFixed(digits)} +/- ${stat.stddev.toFixed(digits)}`;
 }
 
+// Completion is stored as a 0.0–1.0 fraction; present it as a percentage.
+function formatPercent(stat: StatBlock, digits = 1): string {
+  if (stat.n === 0) return "-";
+  return `${formatStat({ ...stat, mean: stat.mean * 100, stddev: stat.stddev * 100 }, digits)}%`;
+}
+
 function reportWarningRows(report: Report): Array<{ task: string; warning: string }> {
   const tasks = new Map<string, Report["entries"]>();
   for (const entry of report.entries) {
@@ -154,8 +160,7 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
     "",
     renderTable(
       [
-        { metric: "Completion", value: `${formatStat(correctness.completion, 1)}%` },
-        { metric: "Correctness", value: formatStat(correctness.pass_rate) },
+        { metric: "Completion", value: formatPercent(correctness.completion) },
         { metric: "Score", value: score },
         { metric: "Cost", value: `$${formatStat(preferredCost(summary), 4)}` },
         { metric: "Tokens", value: `${Math.round(cost.tokens_in.mean)} in / ${Math.round(cost.tokens_out.mean)} out` },
@@ -219,7 +224,7 @@ export function renderReportSummary(report: Report, options: CliRenderOptions = 
         { header: "Repeats", value: (entry) => entry.summary.repeats, align: "right" },
         {
           header: "Completion",
-          value: (entry) => `${formatStat(entry.summary.correctness.completion, 1)}%`,
+          value: (entry) => formatPercent(entry.summary.correctness.completion),
           align: "right",
         },
         {

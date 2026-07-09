@@ -27,7 +27,7 @@ generated output as completion plus an optional deterministic score.
 
 Each scored repeat exposes only:
 
-- `correctness.completion` — normalized 0-100%.
+- `correctness.completion` — normalized 0.0–1.0 fraction.
 - `correctness.score` / `score_label` — optional deterministic benchmark metric.
 - `run_cost` — wall-clock seconds, tokens, and USD.
 
@@ -44,20 +44,17 @@ Test JSON:
 
 ```json
 {
-  "passed": 1,
-  "failed": 0,
-  "total": 1,
-  "failures": [],
-  "duration_seconds": 0.12,
-  "completion": 100,
+  "completion": 0.775,
   "score": 77.5,
-  "score_label": "geometry"
+  "score_label": "geometry",
+  "duration": 0.12
 }
 ```
 
-`completion`, `score`, and `score_label` are optional in script output.
-Completion defaults to `passed / total * 100`; score is included only when the
-benchmark has a meaningful deterministic scalar.
+`completion` is required — correctness as a `0.0`–`1.0` fraction (`1.0` = perfect,
+`0.0` = total failure), the sole correctness signal. `score`, `score_label`, and
+`duration` are optional; score is included only when the benchmark has a
+meaningful deterministic scalar.
 
 The agent phase (Room A) runs the agent's CLI and is scored separately. Grading
 runs in Room B (the benchmark image, no CLI): the agent's declared `output.files`

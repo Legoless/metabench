@@ -236,11 +236,11 @@ function outputExampleToEntries(detail: BenchDetail, ex: OutputExample): ReportE
       repeats: 1,
       scored_repeats: 1,
       correctness: {
-        pass_rate: stat(row.completion / 100),
-        completion: stat(row.completion),
+        // Sample rows carry completion as a 0–100 percentage; the summary stores
+        // it as a 0.0–1.0 fraction.
+        completion: stat(row.completion / 100),
         score: row.score === null || row.score === undefined ? stat(0, 0, 0) : stat(row.score),
         ...(row.score !== null && row.score !== undefined && ex.testResult.scoreLabel ? { score_label: ex.testResult.scoreLabel } : {}),
-        fixtures_passed: stat(Math.round((ex.testResult.total * row.completion) / 100)),
         all_passed_count: row.completion >= 100 ? 1 : 0,
       },
       run_cost: {

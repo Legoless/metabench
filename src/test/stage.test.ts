@@ -276,7 +276,7 @@ test("parseOutput rejects invalid JSON", async () => {
 test("parseOutput rejects JSON that does not match the schema", async () => {
   const dir = await mkdtemp(join(tmpdir(), "metabench-stage-"));
   const outPath = join(dir, "mismatch.json");
-  await writeFile(outPath, JSON.stringify({ passed: "three", failed: 0, total: 3 }), "utf8");
+  await writeFile(outPath, JSON.stringify({ completion: "high" }), "utf8");
   await assert.rejects(
     parseOutput(outPath, execResult(), TestResultSchema, "test"),
     /did not match schema/,
@@ -286,13 +286,10 @@ test("parseOutput rejects JSON that does not match the schema", async () => {
 test("parseOutput resolves valid JSON and applies zod defaults", async () => {
   const dir = await mkdtemp(join(tmpdir(), "metabench-stage-"));
   const outPath = join(dir, "good.json");
-  await writeFile(outPath, JSON.stringify({ passed: 3, failed: 0, total: 3 }), "utf8");
+  await writeFile(outPath, JSON.stringify({ completion: 1 }), "utf8");
   const result = await parseOutput(outPath, execResult(), TestResultSchema, "test");
-  assert.equal(result.passed, 3);
-  assert.equal(result.failed, 0);
-  assert.equal(result.total, 3);
-  assert.deepEqual(result.failures, []);
-  assert.equal(result.duration_seconds, 0);
+  assert.equal(result.completion, 1);
+  assert.equal(result.duration, 0);
 });
 
 // ---------------------------------------------------------------------------

@@ -67,12 +67,8 @@ async function writeBenchmark(
       "const response = JSON.parse(fs.readFileSync(process.env.METABENCH_RESPONSES, 'utf8'));",
       "const ok = response.answer === true;",
       "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
-      "  passed: ok ? 1 : 0,",
-      "  failed: ok ? 0 : 1,",
-      "  total: 1,",
-      "  failures: ok ? [] : [{ name: 'leak-probe', actual: JSON.stringify(response) }],",
-      "  duration_seconds: 0,",
-      "  completion: ok ? 100 : 0",
+      "  duration: 0,",
+      "  completion: ok ? 1 : 0",
       "}, null, 2));",
       "",
     ].join("\n"),
@@ -158,7 +154,7 @@ test("static-output benchmarks do not require fixtures", async (t) => {
   );
 
   assert.equal(runs[0]!.run_cost.exit_reason, "success");
-  assert.equal(runs[0]!.correctness.completion, 100);
+  assert.equal(runs[0]!.correctness.completion, 1);
 });
 
 test("failure completion contract is valid and scored as agent failure", async (t) => {

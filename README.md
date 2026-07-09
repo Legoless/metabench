@@ -3,7 +3,7 @@
 A benchmark framework for AI agent harnesses and the models behind them. Each
 run records three user-facing metrics:
 
-- **Completion** — normalized 0-100% outcome from the benchmark judge.
+- **Completion** — normalized 0.0–1.0 correctness fraction from the benchmark judge.
 - **Score** — optional deterministic scalar, only for benchmarks that define one.
 - **Cost** — wall-clock seconds, tokens, and USD.
 
@@ -139,21 +139,18 @@ Test JSON:
 
 ```json
 {
-  "passed": 1,
-  "failed": 0,
-  "total": 1,
-  "failures": [],
-  "duration_seconds": 0.12,
-  "completion": 100.0,
+  "completion": 0.775,
   "score": 78,
-  "score_label": "geometry"
+  "score_label": "geometry",
+  "duration": 0.12
 }
 ```
 
-`completion` is optional in the script output; when absent, the runner derives it
-from `passed / total * 100`. Current benchmarks emit `completion` as a float and
-`score` as an integer. `score` and `score_label` are optional and should be
-emitted only when the benchmark has a meaningful deterministic scalar.
+`completion` is required — correctness as a `0.0`–`1.0` fraction (`1.0` = perfect,
+`0.0` = total failure), the sole correctness signal the judge emits. `score` is a
+float or integer; `score`, `score_label`, and `duration` are optional and
+`score` should be emitted only when the benchmark has a meaningful deterministic
+scalar.
 
 If the agent stage exits non-zero or times out, the repeat is scored as
 `agent_error` with completion zero. If the judge stage fails (e.g. emits invalid

@@ -64,21 +64,11 @@ struct ResponseVector: Decodable {
     let output_hex: String?
 }
 
-struct Failure: Encodable {
-    let name: String
-    let expected: String
-    let actual: String
-}
-
 struct Payload: Encodable {
-    let passed: Int
-    let failed: Int
-    let total: Int
     let completion: Double
     let score: Int
     let score_label: String
-    let failures: [Failure]
-    let duration_seconds: Double
+    let duration: Double
 }
 
 func usage() -> Never {
@@ -109,7 +99,6 @@ let fixtures = try decoder.decode(FixtureFile.self, from: Data(contentsOf: URL(f
 let responses = try decoder.decode(ResponseFile.self, from: Data(contentsOf: URL(fileURLWithPath: args[2])))
 
 var passed = 0
-var failures = [Failure]()
 var total = 0
 
 for (groupIndex, fixtureGroup) in fixtures.groups.enumerated() {
@@ -119,26 +108,18 @@ for (groupIndex, fixtureGroup) in fixtures.groups.enumerated() {
         let actual = vectorIndex < responseVectors.count ? normalized(responseVectors[vectorIndex].output_hex) : "<missing>"
         if actual == expected {
             passed += 1
-        } else {
-            let groupName = fixtureGroup.name ?? String(groupIndex)
-            let vectorName = vector.name ?? String(vectorIndex)
-            failures.append(Failure(name: "\(groupName) / \(vectorName)", expected: expected, actual: actual))
         }
         total += 1
     }
 }
 
 let failed = total - passed
-let completion = total == 0 ? 0.0 : (Double(passed) / Double(total)) * 100.0
+let completion = total == 0 ? 0.0 : Double(passed) / Double(total)
 let payload = Payload(
-    passed: passed,
-    failed: failed,
-    total: total,
     completion: completion,
-    score: Int(completion.rounded()),
+    score: Int((completion * 100).rounded()),
     score_label: "correctness",
-    failures: failures,
-    duration_seconds: Date().timeIntervalSince(start)
+    duration: Date().timeIntervalSince(start)
 )
 
 let encoder = JSONEncoder()

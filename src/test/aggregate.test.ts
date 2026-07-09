@@ -5,23 +5,19 @@ import type { RunResult } from "../results/schema.js";
 
 interface RunOverrides {
   repeat_index?: number;
-  pass_rate?: number;
-  fixtures_passed?: number;
   wall_clock_seconds?: number;
   tokens_in?: number;
   tokens_out?: number;
   cost_usd?: number;
   exit_reason?: string;
+  // Completion as a 0.0–1.0 fraction.
   completion?: number;
   score?: number;
   score_label?: string;
   isolated?: boolean;
 }
 
-const FIXTURES_TOTAL = 10;
-
 function makeRun(overrides: RunOverrides = {}): RunResult {
-  const fixturesPassed = overrides.fixtures_passed ?? FIXTURES_TOTAL;
   return {
     schema: "metabench/result/v1",
     run_id: "run-20260612-abc",
@@ -65,15 +61,10 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       files_unverified: [],
     },
     correctness: {
-      fixtures_total: FIXTURES_TOTAL,
-      fixtures_passed: fixturesPassed,
-      fixtures_failed: FIXTURES_TOTAL - fixturesPassed,
-      pass_rate: overrides.pass_rate ?? fixturesPassed / FIXTURES_TOTAL,
-      completion: overrides.completion ?? (overrides.pass_rate ?? fixturesPassed / FIXTURES_TOTAL) * 100,
+      completion: overrides.completion ?? 1,
       ...(typeof overrides.score === "number" ? { score: overrides.score } : {}),
       ...(overrides.score_label ? { score_label: overrides.score_label } : {}),
       missing_required_files: [],
-      failures: [],
     },
     artifacts: { test_raw: "test-result.json" },
   };
@@ -136,22 +127,21 @@ test("infra_error repeats are excluded from the scored stat blocks", () => {
   // A perfect agent with one orchestrator-fault repeat must not have its
   // means deflated by the degenerate zeros.
   const runs = [
-    makeRun({ repeat_index: 0, pass_rate: 1, cost_usd: 2 }),
+    makeRun({ repeat_index: 0, completion: 1, cost_usd: 2 }),
     makeRun({
       repeat_index: 1,
       exit_reason: "infra_error",
-      pass_rate: 0,
-      fixtures_passed: 0,
+      completion: 0,
       cost_usd: 0,
       wall_clock_seconds: 0,
     }),
-    makeRun({ repeat_index: 2, pass_rate: 1, cost_usd: 4 }),
+    makeRun({ repeat_index: 2, completion: 1, cost_usd: 4 }),
   ];
   const summary = summarize(runs);
   assert.equal(summary.repeats, 3);
   assert.equal(summary.scored_repeats, 2);
-  assert.equal(summary.correctness.pass_rate.mean, 1);
-  assert.equal(summary.correctness.pass_rate.n, 2);
+  assert.equal(summary.correctness.completion.mean, 1);
+  assert.equal(summary.correctness.completion.n, 2);
   assert.equal(summary.correctness.all_passed_count, 2);
   assert.equal(summary.run_cost.cost_usd.mean, 3);
   // The infra repeat still shows up where it belongs.
@@ -168,23 +158,23 @@ test("summary identity comes from the first scored run when repeat 0 infra-faile
   assert.equal(summary.scored_repeats, 1);
 });
 
-test("all_passed_count counts only runs with pass_rate exactly 1", () => {
+test("all_passed_count counts only runs with completion exactly 1", () => {
   const runs = [
-    makeRun({ repeat_index: 0, pass_rate: 1 }),
-    makeRun({ repeat_index: 1, pass_rate: 0.5 }),
-    makeRun({ repeat_index: 2, pass_rate: 0.99 }),
-    makeRun({ repeat_index: 3, pass_rate: 1 }),
+    makeRun({ repeat_index: 0, completion: 1 }),
+    makeRun({ repeat_index: 1, completion: 0.5 }),
+    makeRun({ repeat_index: 2, completion: 0.99 }),
+    makeRun({ repeat_index: 3, completion: 1 }),
   ];
   assert.equal(summarize(runs).correctness.all_passed_count, 2);
 });
 
 test("completion and deterministic scores are summarized separately", () => {
   const summary = summarize([
-    makeRun({ repeat_index: 0, pass_rate: 0.8, completion: 80, score: 72, score_label: "geometry" }),
-    makeRun({ repeat_index: 1, pass_rate: 0.9, completion: 90, score: 84, score_label: "geometry" }),
-    makeRun({ repeat_index: 2, pass_rate: 1, completion: 100 }),
+    makeRun({ repeat_index: 0, completion: 0.8, score: 72, score_label: "geometry" }),
+    makeRun({ repeat_index: 1, completion: 0.9, score: 84, score_label: "geometry" }),
+    makeRun({ repeat_index: 2, completion: 1 }),
   ]);
-  assert.equal(summary.correctness.completion.mean, 90);
+  assert.ok(Math.abs(summary.correctness.completion.mean - 0.9) < 1e-9);
   assert.equal(summary.correctness.completion.n, 3);
   assert.equal(summary.correctness.score.mean, 78);
   assert.equal(summary.correctness.score.n, 2, "only score-bearing repeats contribute to score stats");

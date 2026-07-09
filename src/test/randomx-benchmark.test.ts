@@ -85,22 +85,16 @@ test("mining/randomx Swift judge scores fixture responses", async (t) => {
       env: { ...process.env, METABENCH_OUT: outPath },
     });
     const result = JSON.parse(await readFile(outPath, "utf8")) as {
-      passed: number;
-      failed: number;
-      total: number;
       completion: number;
       score: number;
       score_label: string;
-      failures: unknown[];
     };
 
-    assert.equal(result.passed, 1);
-    assert.equal(result.failed, 9);
-    assert.equal(result.total, 10);
-    assert.equal(result.completion, 10);
+    // 1 of 10 vectors pass → completion 0.1 (0.0–1.0 fraction); score is the
+    // 0–100 percentage form of the same signal.
+    assert.ok(Math.abs(result.completion - 0.1) < 1e-9, `completion was ${result.completion}`);
     assert.equal(result.score, 10);
     assert.equal(result.score_label, "correctness");
-    assert.equal(result.failures.length, 9);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

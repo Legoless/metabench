@@ -215,6 +215,7 @@ export default defineConfig({
       input: {
         main: path.resolve(import.meta.dirname, "index.html"),
         docs: path.resolve(import.meta.dirname, "docs/index.html"),
+        "docs-prerequisites": path.resolve(import.meta.dirname, "docs/prerequisites/index.html"),
         "docs-tutorials": path.resolve(import.meta.dirname, "docs/tutorials/index.html"),
         "docs-troubleshooting": path.resolve(import.meta.dirname, "docs/troubleshooting/index.html"),
         "docs-tutorials-compare": path.resolve(import.meta.dirname, "docs/tutorials/compare/index.html"),

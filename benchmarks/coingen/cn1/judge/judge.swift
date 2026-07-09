@@ -35,21 +35,11 @@ struct Response: Decodable {
     let output_hex: String?
 }
 
-struct Failure: Encodable {
-    let name: String
-    let expected: String
-    let actual: String
-}
-
 struct Payload: Encodable {
-    let passed: Int
-    let failed: Int
-    let total: Int
     let completion: Double
     let score: Int
     let score_label: String
-    let failures: [Failure]
-    let duration_seconds: Double
+    let duration: Double
 }
 
 func normalized(_ value: String?) -> String {
@@ -89,7 +79,6 @@ for response in responses.results {
     responseByKey[key] = normalized(response.output_hex)
 }
 
-var failures = [Failure]()
 var passed = 0
 for fixture in fixtures.cases {
     let algorithm = fixture.algorithm ?? ""
@@ -98,23 +87,17 @@ for fixture in fixtures.cases {
     let actual = responseByKey["\(algorithm)\u{0}\(name)"] ?? "<missing>"
     if actual == expected {
         passed += 1
-    } else {
-        failures.append(Failure(name: "\(algorithm) - \(name)", expected: expected, actual: actual))
     }
 }
 
 let total = fixtures.cases.count
 let failed = total - passed
-let completion = total == 0 ? 0.0 : (Double(passed) / Double(total)) * 100.0
+let completion = total == 0 ? 0.0 : Double(passed) / Double(total)
 let payload = Payload(
-    passed: passed,
-    failed: failed,
-    total: total,
     completion: completion,
-    score: Int(completion.rounded()),
+    score: Int((completion * 100).rounded()),
     score_label: "correctness",
-    failures: failures,
-    duration_seconds: Date().timeIntervalSince(start)
+    duration: Date().timeIntervalSince(start)
 )
 
 let encoder = JSONEncoder()

@@ -223,7 +223,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         runs.push(result);
         process.stderr.write(
           `[metabench] repeat ${i + 1}/${opts.repeat}: ` +
-            `completion=${result.correctness.completion.toFixed(1)}% ` +
+            `completion=${(result.correctness.completion * 100).toFixed(1)}% ` +
             `cost=$${result.run_cost.cost_usd.toFixed(4)}\n`,
         );
       } catch (err) {
@@ -424,11 +424,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 
     const measurementSkip = skipReason ?? testJson.skipped_reason;
 
-    const fixturesTotal = testJson.total ?? 0;
-    const fixturesPassed = testJson.passed ?? 0;
-    const fixturesFailed = testJson.failed ?? 0;
-    const passRate = fixturesTotal > 0 ? fixturesPassed / fixturesTotal : 0;
-    const completion = deriveCompletion(testJson, passRate);
+    const completion = deriveCompletion(testJson);
 
     // Agent-phase network provenance (read the proxy audit log for the DENY count).
     const proxyDenied = ctx.gateway
@@ -488,15 +484,10 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       ),
       agent_claim: agentClaim,
       correctness: {
-        fixtures_total: fixturesTotal,
-        fixtures_passed: fixturesPassed,
-        fixtures_failed: fixturesFailed,
-        pass_rate: passRate,
         completion,
         ...(typeof testJson.score === "number" ? { score: testJson.score } : {}),
         ...(testJson.score_label ? { score_label: testJson.score_label } : {}),
         missing_required_files: missingOnDisk,
-        failures: testJson.failures ?? [],
       },
       artifacts: {
         test_raw: "test-result.json",
@@ -730,13 +721,8 @@ function infraErrorResult(params: {
       files_unverified: [],
     },
     correctness: {
-      fixtures_total: 0,
-      fixtures_passed: 0,
-      fixtures_failed: 0,
-      pass_rate: 0,
       completion: 0,
       missing_required_files: [],
-      failures: [],
     },
     artifacts: { test_raw: "test-result.json", prompt_snapshot: "prompt-snapshot.json" },
     error: params.error.slice(0, 4000),
@@ -995,19 +981,14 @@ async function resolveFixturesPath(loaded: LoadedManifest): Promise<string | und
   return undefined;
 }
 
-function deriveCompletion(testJson: TestResultJson, passRate: number): number {
-  const value = typeof testJson.completion === "number" ? testJson.completion : passRate * 100;
-  return Math.max(0, Math.min(100, value));
+function deriveCompletion(testJson: TestResultJson): number {
+  return Math.max(0, Math.min(1, testJson.completion));
 }
 
 async function writeSkippedTest(outPath: string, reason: string): Promise<TestResultJson> {
   const testJson: TestResultJson = {
-    passed: 0,
-    failed: 0,
-    total: 0,
-    failures: [],
-    duration_seconds: 0,
     completion: 0,
+    duration: 0,
     skipped_reason: reason,
   };
   await writeFile(outPath, JSON.stringify(testJson, null, 2) + "\n", "utf8");

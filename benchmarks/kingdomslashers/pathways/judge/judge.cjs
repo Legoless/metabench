@@ -196,17 +196,12 @@ function main() {
 
   const total = 100 * reference.levels.length;
   const passed = Math.max(0, Math.min(total, Math.round(levelScores.reduce((sum, score) => sum + score, 0) * 100)));
-  const failed = total - passed;
   const score = levelScores.length === 0 ? 0 : (levelScores.reduce((sum, value) => sum + value, 0) / levelScores.length) * 100;
   const result = {
-    passed,
-    failed,
-    total,
-    completion: total === 0 ? 0 : (passed / total) * 100,
+    completion: total === 0 ? 0 : passed / total,
     score: Math.round(Math.max(0, Math.min(100, score))),
     score_label: "path geometry",
-    failures,
-    duration_seconds: Number(process.hrtime.bigint() - start) / 1e9,
+    duration: Number(process.hrtime.bigint() - start) / 1e9,
   };
   writeFileSync(outPath, JSON.stringify(result, null, 2), "utf8");
   console.error(`[judge] score=${passed}/${total} failures=${failures.length}`);

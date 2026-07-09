@@ -32,11 +32,11 @@ export interface RunSummary {
   // `repeats` and the exit_reasons histogram).
   scored_repeats: number;
   correctness: {
-    pass_rate: StatBlock;
+    // Completion as a 0.0–1.0 fraction across the scored repeats.
     completion: StatBlock;
     score: StatBlock;
     score_label?: string;
-    fixtures_passed: StatBlock;
+    // Repeats that fully completed (completion === 1).
     all_passed_count: number;
   };
   run_cost: {
@@ -84,7 +84,6 @@ export function summarize(runs: RunResult[]): RunSummary {
     repeats: runs.length,
     scored_repeats: scored.length,
     correctness: {
-      pass_rate: stats(scored.map((r) => r.correctness.pass_rate)),
       completion: stats(scored.map((r) => r.correctness.completion)),
       score: stats(
         scored
@@ -92,8 +91,7 @@ export function summarize(runs: RunResult[]): RunSummary {
           .filter((v): v is number => typeof v === "number"),
       ),
       ...(firstScoreLabel(scored) ? { score_label: firstScoreLabel(scored) } : {}),
-      fixtures_passed: stats(scored.map((r) => r.correctness.fixtures_passed)),
-      all_passed_count: scored.filter((r) => r.correctness.pass_rate === 1).length,
+      all_passed_count: scored.filter((r) => r.correctness.completion === 1).length,
     },
     run_cost: {
       wall_clock_seconds: stats(scored.map((r) => r.run_cost.wall_clock_seconds)),

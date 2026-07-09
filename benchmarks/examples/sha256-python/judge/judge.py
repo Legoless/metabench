@@ -33,19 +33,12 @@ def main() -> int:
     passed = sum(1 for r in results if r[3])
     total = len(results)
     failed = total - passed
-    completion = (passed / total) * 100.0 if total else 0.0
+    completion = (passed / total) if total else 0.0
     payload = {
-        "passed": passed,
-        "failed": failed,
-        "total": total,
         "completion": completion,
-        "score": int(round(completion)),
+        "score": int(round(completion * 100)),
         "score_label": "correctness",
-        "failures": [
-            {"name": name, "expected": expected, "actual": actual}
-            for (name, expected, actual, ok) in results if not ok
-        ],
-        "duration_seconds": time.monotonic() - start,
+        "duration": time.monotonic() - start,
     }
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(payload, f, indent=2)

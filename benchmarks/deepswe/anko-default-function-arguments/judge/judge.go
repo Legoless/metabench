@@ -23,14 +23,10 @@ type failure struct {
 }
 
 type result struct {
-	Passed          int       `json:"passed"`
-	Failed          int       `json:"failed"`
-	Total           int       `json:"total"`
-	Failures        []failure `json:"failures"`
-	DurationSeconds float64   `json:"duration_seconds"`
-	Completion      int       `json:"completion"`
-	Score           int       `json:"score"`
-	ScoreLabel      string    `json:"score_label"`
+	DurationSeconds float64 `json:"duration"`
+	Completion      float64 `json:"completion"`
+	Score           int     `json:"score"`
+	ScoreLabel      string  `json:"score_label"`
 }
 
 func main() {
@@ -114,12 +110,8 @@ func main() {
 	}
 	duration := math.Round(time.Since(start).Seconds()*1_000_000) / 1_000_000
 	payload := result{
-		Passed:          passed,
-		Failed:          len(failures),
-		Total:           1,
-		Failures:        failures,
 		DurationSeconds: duration,
-		Completion:      passed * 100,
+		Completion:      float64(passed),
 		Score:           passed * 100,
 		ScoreLabel:      "deepswe_static_contract",
 	}

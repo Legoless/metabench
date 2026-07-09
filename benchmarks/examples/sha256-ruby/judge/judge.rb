@@ -19,7 +19,6 @@ start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 fixtures = load_json(ARGV[0])
 responses = load_json(ARGV[1])
 
-failures = []
 passed = 0
 total = 0
 response_groups = responses["groups"] || []
@@ -28,30 +27,18 @@ response_groups = responses["groups"] || []
   (fixture_group["vectors"] || []).each_with_index do |vector, vector_index|
     expected = expected_hex(vector["expected_hex"])
     actual = vector_index < response_vectors.length ? normalized(response_vectors[vector_index]["output_hex"]) : "<missing>"
-    if actual == expected
-      passed += 1
-    else
-      failures << {
-        "name" => "#{fixture_group["name"] || group_index} / #{vector["name"] || vector_index}",
-        "expected" => expected,
-        "actual" => actual,
-      }
-    end
+    passed += 1 if actual == expected
     total += 1
   end
 end
 
 failed = total - passed
-completion = total.zero? ? 0.0 : (passed.to_f / total) * 100.0
+completion = total.zero? ? 0.0 : passed.to_f / total
 payload = {
-  "passed" => passed,
-  "failed" => failed,
-  "total" => total,
   "completion" => completion,
-  "score" => completion.round,
+  "score" => (completion * 100).round,
   "score_label" => "correctness",
-  "failures" => failures,
-  "duration_seconds" => Process.clock_gettime(Process::CLOCK_MONOTONIC) - start,
+  "duration" => Process.clock_gettime(Process::CLOCK_MONOTONIC) - start,
 }
 File.write(out_path, JSON.pretty_generate(payload) + "\n", encoding: "UTF-8")
 warn "[judge] passed=#{passed}/#{total} (#{failed} failed)"

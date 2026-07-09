@@ -1,25 +1,15 @@
 import { z } from "zod";
 import type { PromptSourceMetadata } from "../benchmarks/prompt.js";
 
-export const TestFailureSchema = z.object({
-  name: z.string(),
-  expected: z.string().optional(),
-  actual: z.string().optional(),
-  message: z.string().optional(),
-});
-
 export const TestResultSchema = z.object({
-  passed: z.number().int().nonnegative(),
-  failed: z.number().int().nonnegative(),
-  total: z.number().int().nonnegative(),
-  failures: z.array(TestFailureSchema).default([]),
-  duration_seconds: z.number().nonnegative().default(0),
-  // Optional simplified scoring contract. `completion` is normalized to
-  // 0..100; `score` is a benchmark-defined deterministic number, reported only
-  // by benchmarks where a scalar score is meaningful.
-  completion: z.number().finite().min(0).max(100).optional(),
+  // The judge's sole required signal: correctness as a 0.0–1.0 fraction
+  // (1.0 = perfect, 0.0 = total failure). `score` is a benchmark-defined
+  // deterministic number, reported only by benchmarks where a scalar score is
+  // meaningful.
+  completion: z.number().finite().min(0).max(1),
   score: z.number().finite().optional(),
   score_label: z.string().min(1).optional(),
+  duration: z.number().nonnegative().default(0),
   // Set by the orchestrator (not benchmark scripts) when grading was skipped:
   // invalid completion contract, missing required files, tamper-check failure,
   // or an agent-stage (respond/test) contract violation.
@@ -27,7 +17,6 @@ export const TestResultSchema = z.object({
 });
 
 export type TestResultJson = z.infer<typeof TestResultSchema>;
-export type TestFailureJson = z.infer<typeof TestFailureSchema>;
 
 export interface AgentClaim {
   contract_present: boolean;
@@ -160,19 +149,14 @@ export interface RunResult {
   };
   agent_claim: AgentClaim;
   correctness: {
-    fixtures_total: number;
-    fixtures_passed: number;
-    fixtures_failed: number;
-    pass_rate: number;
-    // Normalized user-facing completion percentage, 0..100. Derived from the
-    // test JSON's explicit `completion` when present, otherwise pass_rate * 100.
+    // Correctness as a 0.0–1.0 fraction, taken from the judge's `completion`.
+    // The sole correctness signal a benchmark emits.
     completion: number;
     // Optional deterministic score emitted by the benchmark judge. Absent for
-    // pure pass/fail parity benchmarks that only expose completion.
+    // pure pass/fail benchmarks that only expose completion.
     score?: number;
     score_label?: string;
     missing_required_files: string[];
-    failures: TestFailureJson[];
   };
   artifacts: {
     transcript?: string;

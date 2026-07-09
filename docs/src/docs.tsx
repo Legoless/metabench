@@ -14,7 +14,7 @@ type TutorialSlug =
   | "tutorial-benchmark"
   | "tutorial-judge"
   | "tutorial-harness";
-type Page = "overview" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
+type Page = "overview" | "prerequisites" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
 
 // Each reference topic is its own page under /docs/reference/<slug>/.
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
@@ -36,6 +36,7 @@ const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string }> 
 // nest one level deeper under reference/.
 const PAGE_DIR: Record<Page, string> = {
   overview: "",
+  prerequisites: "prerequisites",
   tutorials: "tutorials",
   troubleshooting: "troubleshooting",
   "tutorial-compare": "tutorials/compare",
@@ -107,6 +108,7 @@ function docsToc(): TocGroup[] {
     {
       title: "Start",
       links: [
+        { href: link("prerequisites", "prerequisites"), label: "Prerequisites", page: "prerequisites" },
         { href: link("overview", "quick-start"), label: "Install", page: "overview" },
         { href: link("troubleshooting", "troubleshooting"), label: "Troubleshooting", page: "troubleshooting" },
       ],
@@ -351,15 +353,38 @@ metabench report merge results --out results/report`}</CodeBlock>
           Exit zero when the judge ran cleanly, even if the answer failed.
         </p>
         <CodeBlock>{`{
-  "passed": 1,
-  "failed": 0,
-  "total": 1,
-  "failures": [],
-  "duration_seconds": 0.12,
-  "completion": 100,
+  "completion": 0.77,
   "score": 78,
-  "score_label": "quality"
+  "duration": 0.12
 }`}</CodeBlock>
+        <FieldTable
+          rows={[
+            {
+              field: "completion",
+              need: "required",
+              defaultValue: "none",
+              children: <>Correctness as a <code>0.0</code>–<code>1.0</code> fraction (<code>1.0</code> = perfect, <code>0.0</code> = total failure). The judge's sole required signal.</>,
+            },
+            {
+              field: "score",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Benchmark-specific deterministic scalar. Include it only when the task has a meaningful extra metric; otherwise omit it.</>,
+            },
+            {
+              field: "score_label",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Human-readable label for <code>score</code>, such as <code>geometry</code>.</>,
+            },
+            {
+              field: "duration",
+              need: "optional",
+              defaultValue: "0",
+              children: <>Judge-measured duration for the checks, in seconds.</>,
+            },
+          ]}
+        />
         <p>
           Read fixtures from <code>$METABENCH_INPUTS</code>. The solver never sees that folder in Room A.
         </p>
@@ -1051,52 +1076,18 @@ function ReferencePage() {
           benchmark result for the repeat.
         </p>
         <CodeBlock>{`{
-  "passed": 1,
-  "failed": 0,
-  "total": 1,
-  "failures": [],
-  "duration_seconds": 0.12,
-  "completion": 100,
+  "completion": 0.775,
   "score": 77.5,
-  "score_label": "geometry"
+  "score_label": "geometry",
+  "duration": 0.12
 }`}</CodeBlock>
         <FieldTable
           rows={[
             {
-              field: "passed",
-              need: "required",
-              defaultValue: "none",
-              children: <>Non-negative integer count of checks that passed.</>,
-            },
-            {
-              field: "failed",
-              need: "required",
-              defaultValue: "none",
-              children: <>Non-negative integer count of checks that failed.</>,
-            },
-            {
-              field: "total",
-              need: "required",
-              defaultValue: "none",
-              children: <>Total checks considered by the judge. Completion defaults to <code>passed / total * 100</code>.</>,
-            },
-            {
-              field: "failures",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Failure details. Each item may include <code>name</code>, <code>expected</code>, <code>actual</code>, and <code>message</code>.</>,
-            },
-            {
-              field: "duration_seconds",
-              need: "optional",
-              defaultValue: "0",
-              children: <>Judge-measured duration for the checks, in seconds.</>,
-            },
-            {
               field: "completion",
-              need: "optional",
-              defaultValue: "passed / total * 100",
-              children: <>Normalized 0-100 completion percentage. Set this when pass count is not the right completion metric.</>,
+              need: "required",
+              defaultValue: "none",
+              children: <>Correctness as a <code>0.0</code>–<code>1.0</code> fraction (<code>1.0</code> = perfect, <code>0.0</code> = total failure). The sole correctness signal a benchmark emits.</>,
             },
             {
               field: "score",
@@ -1109,6 +1100,12 @@ function ReferencePage() {
               need: "optional",
               defaultValue: "omitted",
               children: <>Human-readable label for <code>score</code>, such as <code>geometry</code> or <code>quality</code>.</>,
+            },
+            {
+              field: "duration",
+              need: "optional",
+              defaultValue: "0",
+              children: <>Judge-measured duration for the checks, in seconds.</>,
             },
           ]}
         />
@@ -1177,6 +1174,34 @@ function ReferencePage() {
   );
 }
 
+function PrerequisitesPage() {
+  return (
+    <DocsShell>
+      <PageIntro kicker="docs" title="Prerequisites" />
+      <section id="prerequisites" className="doc-section">
+        <h2>Docker</h2>
+        <p>
+          Metabench builds an image and runs every benchmark in a container, so Docker is required —
+          there is no host-execution mode.{" "}
+          <a href="https://docs.docker.com/get-docker/" target="_blank" rel="noreferrer">
+            Install Docker
+          </a>{" "}
+          and make sure the daemon is running before you run anything.
+        </p>
+        <CodeBlock>{`docker info`}</CodeBlock>
+        <p>
+          If that prints the server details, the <code>docker</code> command and its daemon are ready.
+          If it fails with "Cannot connect to the Docker daemon", start{" "}
+          <a href="https://www.docker.com/products/docker-desktop/" target="_blank" rel="noreferrer">
+            Docker Desktop
+          </a>{" "}
+          (or your engine) and try again.
+        </p>
+      </section>
+    </DocsShell>
+  );
+}
+
 function TroubleshootingPage() {
   return (
     <DocsShell>
@@ -1205,6 +1230,7 @@ function App() {
     return <TutorialPage />;
   }
   if (page === "overview") return <OverviewPage />;
+  if (page === "prerequisites") return <PrerequisitesPage />;
   if (page === "troubleshooting") return <TroubleshootingPage />;
   if (page === "reference") return <ReferenceIndexPage />;
   return <ReferencePage />;

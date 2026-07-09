@@ -34,10 +34,8 @@ function makeSummary(): RunSummary {
     repeats: 3,
     scored_repeats: 3,
     correctness: {
-      pass_rate: stat(1, 0, 3),
-      completion: stat(100, 0, 3),
+      completion: stat(1, 0, 3),
       score: stat(0, 0, 0),
-      fixtures_passed: stat(10, 0, 3),
       all_passed_count: 3,
     },
     run_cost: {
