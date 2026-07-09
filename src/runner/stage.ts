@@ -4,8 +4,8 @@ import type { ZodType } from "zod";
 import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 
-// Per-stage timeouts (ms). An instruction can override any of these via the optional
-// `timeouts_seconds` manifest field; absent keys keep these defaults.
+// Per-stage timeouts (ms). A benchmark can override the judge stage via the
+// optional `judge.timeout` manifest field; absent keeps these defaults.
 export const STAGE_TIMEOUTS_MS = {
   // The single judge stage builds/runs the agent's output AND grades it, so it
   // carries the whole grading budget.
@@ -15,7 +15,7 @@ export const STAGE_TIMEOUTS_MS = {
 export type StageName = keyof typeof STAGE_TIMEOUTS_MS;
 
 export function stageTimeoutMs(instruction: Instruction, stage: StageName): number {
-  const override = instruction.timeouts_seconds?.[stage];
+  const override = stage === "judge" ? instruction.judge?.timeout : undefined;
   return override !== undefined ? override * 1000 : STAGE_TIMEOUTS_MS[stage];
 }
 

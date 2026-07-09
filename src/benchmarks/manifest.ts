@@ -107,14 +107,6 @@ const DockerConfigSchema = z.object({
   target: z.string().min(1).optional(),
 });
 
-// Optional per-stage timeout overrides (seconds). Absent keys keep the
-// framework defaults in src/runner/stage.ts (STAGE_TIMEOUTS_MS).
-const StageTimeoutsSchema = z
-  .object({
-    judge: z.number().positive(),
-  })
-  .partial();
-
 // What the agent produces, and how much of its workspace crosses into grading.
 const OutputSchema = z.object({
   // Files the agent produces that are copied into the isolated judge workspace and
@@ -144,6 +136,9 @@ const JudgeSchema = z.object({
   // Sandbox the judge container: default true adds --network=none (no egress).
   // Set false only when grading legitimately needs network.
   sandbox: z.boolean().default(true),
+  // Grading-stage timeout in seconds. Absent keeps the framework default in
+  // src/runner/stage.ts (STAGE_TIMEOUTS_MS.judge).
+  timeout: z.number().positive().optional(),
 });
 
 export const BenchmarkManifestSchema = z
@@ -166,7 +161,6 @@ export const BenchmarkManifestSchema = z
     judge: JudgeSchema.default({ command: DEFAULT_JUDGE_COMMAND, sandbox: true }),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
-    timeouts_seconds: StageTimeoutsSchema.optional(),
   })
   .refine((m) => !(m.prompt && m.prompt_source), {
     message: "manifest must not define both prompt and prompt_source",
@@ -196,7 +190,6 @@ export interface Instruction {
   workspace: Workspace;
   output: BenchmarkManifest["output"];
   judge: BenchmarkManifest["judge"];
-  timeouts_seconds?: BenchmarkManifest["timeouts_seconds"];
 }
 
 export const DEFAULT_DOCKER_CONFIG: DockerConfig = {
@@ -281,7 +274,6 @@ export function findInstruction(manifest: BenchmarkManifest, instructionId?: str
     workspace: manifest.workspace,
     output: manifest.output,
     judge: manifest.judge,
-    timeouts_seconds: manifest.timeouts_seconds,
   };
   if (instructionId && instructionId !== instruction.id && instructionId !== manifest.id) {
     throw new Error(`Instruction "${instructionId}" not found. Available: ${instruction.id}`);

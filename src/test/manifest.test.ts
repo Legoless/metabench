@@ -349,31 +349,31 @@ test("manifest accepts an empty output.files when includeWorkspace is true", asy
   assert.deepEqual(instruction.output, { files: [], includeWorkspace: true });
 });
 
-test("timeouts_seconds partial override loads", async () => {
+test("judge.timeout override loads", async () => {
   const manifestPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ timeouts_seconds: { judge: 60 } })),
+    JSON.stringify(makeManifest({ judge: { timeout: 60 } })),
   );
   const loaded = await loadManifest(manifestPath);
   const instruction = findInstruction(loaded.manifest);
-  assert.deepEqual(instruction.timeouts_seconds, { judge: 60 });
+  assert.equal(instruction.judge.timeout, 60);
 });
 
-test("timeouts_seconds rejects negative and zero values", async () => {
+test("judge.timeout rejects negative and zero values", async () => {
   const negativePath = await writeBenchmark(
-    JSON.stringify(makeManifest({ timeouts_seconds: { judge: -5 } })),
+    JSON.stringify(makeManifest({ judge: { timeout: -5 } })),
   );
   await assert.rejects(
     () => loadManifest(negativePath),
-    /timeouts_seconds\.judge/,
+    /judge\.timeout/,
     "negative timeout must reject with the offending path",
   );
 
   const zeroPath = await writeBenchmark(
-    JSON.stringify(makeManifest({ timeouts_seconds: { judge: 0 } })),
+    JSON.stringify(makeManifest({ judge: { timeout: 0 } })),
   );
   await assert.rejects(
     () => loadManifest(zeroPath),
-    /timeouts_seconds\.judge/,
+    /judge\.timeout/,
     "zero timeout must reject with the offending path",
   );
 });

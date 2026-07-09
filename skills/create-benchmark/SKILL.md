@@ -77,7 +77,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   `workspace.type="git"` (§7).
 - Omit `judge` when the judge command is the default `judge/run.sh`; it receives
   the assembled grading workspace as `$METABENCH_WORKSPACE`.
-- Optional: `timeouts_seconds` (per-stage overrides), `network` (§8),
+- Optional: `judge.timeout` (grading-stage timeout), `network` (§8),
   `workspace.type="git"` (§7), `output.includeWorkspace`, custom `judge.command`
   wrappers that still invoke `judge/run.sh`, and `judge.sandbox: false` when
   grading legitimately needs egress. All optional fields and defaults are in

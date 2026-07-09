@@ -713,6 +713,7 @@ function ReferencePage() {
               fields: [
                 { field: "command", need: "optional", defaultValue: "judge/run.sh", children: <>Command run from the benchmark directory in Room B. <code>{"{{workspace}}"}</code> expands to <code>/workspace</code>.</> },
                 { field: "sandbox", need: "optional", defaultValue: "true", children: <>Adds <code>--network=none</code> to the judge container. Set false only if grading needs network.</> },
+                { field: "timeout", need: "optional", defaultValue: "1800", children: <>Grading-stage timeout in seconds. Must be positive.</> },
               ],
             },
             {
@@ -737,15 +738,6 @@ function ReferencePage() {
               fields: [
                 { field: "mode", need: "optional", defaultValue: "open", children: <><code>open</code> allows egress, <code>model-apis</code> allows model/auth hosts plus <code>allow</code>, and <code>none</code> allows no egress except explicit <code>allow</code>.</> },
                 { field: "allow / deny", need: "optional", defaultValue: "[] / []", children: <>Exact hosts or wildcard hosts. <code>deny</code> removes hosts after defaults and <code>allow</code> are combined.</> },
-              ],
-            },
-            {
-              field: "timeouts_seconds",
-              need: "optional",
-              defaultValue: "{ judge: 1800 }",
-              children: <>Per-stage timeout overrides, in seconds.</>,
-              fields: [
-                { field: "judge", need: "optional", defaultValue: "1800", children: <>Judge-stage timeout in seconds. Values must be positive.</> },
               ],
             },
           ]}

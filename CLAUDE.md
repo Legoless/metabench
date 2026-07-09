@@ -98,8 +98,8 @@ The agent-stage image is passed to `adapter.describe()` via
 `DescribeContext.agentImage`; composition happens there, once, outside the timed
 loop.
 
-Per-stage timeouts live in `src/runner/stage.ts` and can be overridden with
-`timeouts_seconds` for the single active stage: `judge`.
+Per-stage timeouts live in `src/runner/stage.ts` and the judge stage can be
+overridden with `judge.timeout`.
 
 ## Pipeline
 
