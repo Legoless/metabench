@@ -7,7 +7,8 @@ type ReferenceSlug =
   | "commands"
   | "benchmark-json"
   | "harness-json"
-  | "result-json";
+  | "result-json"
+  | "report-json";
 type TutorialSlug =
   | "tutorial-compare"
   | "tutorial-benchmark"
@@ -16,11 +17,12 @@ type TutorialSlug =
 type Page = "overview" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
 
 // Each reference topic is its own page under /docs/reference/<slug>/.
-const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string }> = [
-  { slug: "commands", label: "Commands" },
-  { slug: "benchmark-json", label: "benchmark.json" },
-  { slug: "harness-json", label: "harness.json" },
-  { slug: "result-json", label: "result.json" },
+const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
+  { slug: "commands", label: "Commands", description: "CLI groups and common invocations." },
+  { slug: "benchmark-json", label: "benchmark.json", description: "Benchmark manifest fields and defaults." },
+  { slug: "harness-json", label: "harness.json", description: "Harness profile fields for built-in and custom adapters." },
+  { slug: "result-json", label: "result.json", description: "Judge output written to METABENCH_OUT for one repeat." },
+  { slug: "report-json", label: "report.json", description: "Merged report consumed by the viewer and chart renderer." },
 ];
 
 const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string }> = [
@@ -45,6 +47,7 @@ const PAGE_DIR: Record<Page, string> = {
   "benchmark-json": "reference/benchmark-json",
   "harness-json": "reference/harness-json",
   "result-json": "reference/result-json",
+  "report-json": "reference/report-json",
 };
 
 const page = readPage();
@@ -396,6 +399,7 @@ function ReferenceIndexPage() {
           {REFERENCE_TOPICS.map((t) => (
             <li key={t.slug}>
               <a href={hrefTo(t.slug)}>{t.label}</a>
+              <span>{t.description}</span>
             </li>
           ))}
         </ul>
@@ -1105,6 +1109,65 @@ function ReferencePage() {
               need: "optional",
               defaultValue: "omitted",
               children: <>Human-readable label for <code>score</code>, such as <code>geometry</code> or <code>quality</code>.</>,
+            },
+          ]}
+        />
+      </section>
+      )}
+
+      {page === "report-json" && (
+      <section id="report-json" className="doc-section">
+        <h2>report.json</h2>
+        <p>
+          <code>metabench report merge</code> writes this aggregate file. The viewer reads it directly and
+          uses the chart blocks for cost-vs-completion and cost-vs-score plots.
+        </p>
+        <CodeBlock>{`{
+  "schema": "metabench/report/v1",
+  "generated_at": "2026-07-08T12:00:00.000Z",
+  "entries": [],
+  "charts": {
+    "cost_vs_completion": [],
+    "cost_vs_score": []
+  }
+}`}</CodeBlock>
+        <FieldTable
+          rows={[
+            {
+              field: "schema",
+              need: "required",
+              defaultValue: "none",
+              children: <>Must be <code>metabench/report/v1</code>.</>,
+            },
+            {
+              field: "generated_at",
+              need: "required",
+              defaultValue: "current time",
+              children: <>ISO timestamp for when the report was generated or merged.</>,
+            },
+            {
+              field: "entries",
+              need: "required",
+              defaultValue: "[]",
+              children: <>One row per benchmark/harness/model summary. Each entry includes <code>suite</code>, <code>task</code>, <code>harness</code>, <code>model</code>, <code>summary</code>, and <code>source</code>.</>,
+            },
+            {
+              field: "entries[].summary",
+              need: "required",
+              defaultValue: "none",
+              children: <>The saved <code>summary.json</code> object for that row, including correctness, cost, benchmark, harness, and execution metadata.</>,
+            },
+            {
+              field: "charts.cost_vs_completion",
+              need: "required",
+              defaultValue: "[]",
+              children: <>Chart points for every entry: <code>suite</code>, <code>task</code>, <code>harness</code>, <code>model</code>, <code>cost_usd</code>, <code>completion</code>, and <code>source</code>.</>,
+            },
+            {
+              field: "charts.cost_vs_score",
+              need: "required",
+              defaultValue: "[]",
+              children: <>Chart points only for entries whose benchmark emitted a deterministic <code>score</code>. Each point may include <code>score_label</code>.</>,
             },
           ]}
         />
