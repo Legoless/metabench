@@ -58,6 +58,8 @@ interface FieldRow {
   need: string;
   defaultValue: string;
   children: ReactNode;
+  // When set, this field is an object; its keys render nested beneath it.
+  fields?: FieldRow[];
 }
 
 interface CommandCard {
@@ -132,10 +134,25 @@ function FieldTable({ rows }: { rows: FieldRow[] }) {
           <div className="doc-field-key">
             <code>{row.field}</code>
             <span>{row.need}</span>
+            {row.fields ? <span className="doc-field-obj">object</span> : null}
           </div>
           <div className="doc-field-copy">
             <b>Default: {row.defaultValue}</b>
             <p>{row.children}</p>
+            {row.fields ? (
+              <div className="doc-subfield-list">
+                {row.fields.map((sub) => (
+                  <div className="doc-subfield" key={sub.field}>
+                    <div className="doc-subfield-head">
+                      <code>{sub.field}</code>
+                      <span>{sub.need}</span>
+                      <b>Default: {sub.defaultValue}</b>
+                    </div>
+                    <p>{sub.children}</p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
         </div>
       ))}
@@ -670,164 +687,67 @@ function ReferencePage() {
               need: "optional",
               defaultValue: "{ type: \"filesystem\", path: \"workspace\" }",
               children: <>Starting workspace object. Omit <code>type</code> for filesystem; set <code>type</code> to <code>git</code> and provide <code>source</code> for a repo checkout.</>,
+              fields: [
+                { field: "type", need: "optional", defaultValue: "filesystem", children: <><code>filesystem</code> reads a local directory; <code>git</code> clones a repository.</> },
+                { field: "path", need: "optional", defaultValue: "workspace", children: <>Filesystem workspace directory relative to <code>benchmark.json</code>.</> },
+                { field: "source", need: "required for git", defaultValue: "none", children: <>Git URL, scp-like ref, absolute path, or benchmark-relative local path.</> },
+                { field: "ref", need: "optional", defaultValue: "source default HEAD", children: <>Branch, tag, or commit. Pin this for reproducible benchmarks.</> },
+                { field: "history", need: "optional", defaultValue: "strip", children: <><code>strip</code> removes <code>.git</code>; <code>squash</code> keeps a fresh one-commit repo; <code>keep</code> preserves full history and weakens anti-cheat.</> },
+              ],
             },
             {
               field: "output",
               need: "required",
               defaultValue: "none",
               children: <>Declares what crosses from the agent run into grading. Use <code>files</code> for the strongest boundary; use <code>includeWorkspace</code> only for multi-file outputs.</>,
+              fields: [
+                { field: "files", need: "optional", defaultValue: "[]", children: <>Relative file paths copied into Room B. Required unless <code>includeWorkspace</code> is true.</> },
+                { field: "includeWorkspace", need: "optional", defaultValue: "false", children: <>Copies the full post-run workspace into grading. Useful for broad changes; weaker than listing exact output files.</> },
+              ],
             },
             {
               field: "judge",
               need: "optional",
               defaultValue: "{ command: \"judge/run.sh\", sandbox: true }",
               children: <>Single grading step. The default runs <code>judge/run.sh</code>; custom commands are allowed.</>,
-            },
-          ]}
-        />
-
-        <h3>Runtime fields</h3>
-        <p>These blocks tune workspace source, grading isolation, Docker, network access, and timeouts.</p>
-        <h3>workspace</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "type",
-              need: "optional",
-              defaultValue: "filesystem",
-              children: <><code>filesystem</code> reads a local directory; <code>git</code> clones a repository.</>,
+              fields: [
+                { field: "command", need: "optional", defaultValue: "judge/run.sh", children: <>Command run from the benchmark directory in Room B. <code>{"{{workspace}}"}</code> expands to <code>/workspace</code>.</> },
+                { field: "sandbox", need: "optional", defaultValue: "true", children: <>Adds <code>--network=none</code> to the judge container. Set false only if grading needs network.</> },
+              ],
             },
             {
-              field: "path",
-              need: "optional",
-              defaultValue: "workspace",
-              children: <>Filesystem workspace directory relative to <code>benchmark.json</code>.</>,
-            },
-            {
-              field: "source",
-              need: "required for git",
-              defaultValue: "none",
-              children: <>Git URL, scp-like ref, absolute path, or benchmark-relative local path.</>,
-            },
-            {
-              field: "ref",
-              need: "optional",
-              defaultValue: "source default HEAD",
-              children: <>Branch, tag, or commit. Pin this for reproducible benchmarks.</>,
-            },
-            {
-              field: "history",
-              need: "optional",
-              defaultValue: "strip",
-              children: <><code>strip</code> removes <code>.git</code>; <code>squash</code> keeps a fresh one-commit repo; <code>keep</code> preserves full history and weakens anti-cheat.</>,
-            },
-          ]}
-        />
-
-        <h3>output</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "files",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Relative file paths copied into Room B. Required unless <code>includeWorkspace</code> is true.</>,
-            },
-            {
-              field: "includeWorkspace",
-              need: "optional",
-              defaultValue: "false",
-              children: <>Copies the full post-run workspace into grading. Useful for broad changes; weaker than listing exact output files.</>,
-            },
-          ]}
-        />
-
-        <h3>judge</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "command",
-              need: "optional",
-              defaultValue: "judge/run.sh",
-              children: <>Command run from the benchmark directory in Room B. <code>{"{{workspace}}"}</code> expands to <code>/workspace</code>.</>,
-            },
-            {
-              field: "sandbox",
-              need: "optional",
-              defaultValue: "true",
-              children: <>Adds <code>--network=none</code> to the judge container. Set false only if grading needs network.</>,
-            },
-          ]}
-        />
-
-        <h3>docker</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "dockerfile",
-              need: "optional",
-              defaultValue: "Dockerfile",
-              children: <>Benchmark Dockerfile path relative to the benchmark directory.</>,
-            },
-            {
-              field: "image",
-              need: "optional",
-              defaultValue: "derived tag",
-              children: <>Explicit image tag. If omitted, Metabench derives one from the benchmark slug.</>,
-            },
-            {
-              field: "build_args",
+              field: "docker",
               need: "optional",
               defaultValue: "omitted",
-              children: <>String build args passed to <code>docker build</code>.</>,
+              children: <>Docker build and run overrides. When omitted, the benchmark's <code>Dockerfile</code> is used as-is.</>,
+              fields: [
+                { field: "dockerfile", need: "optional", defaultValue: "Dockerfile", children: <>Benchmark Dockerfile path relative to the benchmark directory.</> },
+                { field: "image", need: "optional", defaultValue: "derived tag", children: <>Explicit image tag. If omitted, Metabench derives one from the benchmark slug.</> },
+                { field: "build_args", need: "optional", defaultValue: "omitted", children: <>String build args passed to <code>docker build</code>.</> },
+                { field: "run_args", need: "optional", defaultValue: "[]", children: <>Extra <code>docker run</code> flags, such as CPU or memory limits.</> },
+                { field: "mounts", need: "optional", defaultValue: "[]", children: <>Extra mounts with <code>host</code>, <code>container</code>, and optional <code>readonly</code>.</> },
+                { field: "target", need: "optional", defaultValue: "omitted", children: <>Multi-stage Dockerfile target to build for both agent and judge roles.</> },
+              ],
             },
             {
-              field: "run_args",
+              field: "network",
               need: "optional",
-              defaultValue: "[]",
-              children: <>Extra <code>docker run</code> flags, such as CPU or memory limits.</>,
+              defaultValue: "{ mode: \"open\" }",
+              children: <>Agent-phase network policy.</>,
+              fields: [
+                { field: "mode", need: "optional", defaultValue: "open", children: <><code>open</code> allows egress, <code>model-apis</code> allows model/auth hosts plus <code>allow</code>, and <code>none</code> allows no egress except explicit <code>allow</code>.</> },
+                { field: "allow / deny", need: "optional", defaultValue: "[] / []", children: <>Exact hosts or wildcard hosts. <code>deny</code> removes hosts after defaults and <code>allow</code> are combined.</> },
+                { field: "sandbox", need: "optional", defaultValue: "false", children: <>Legacy provenance flag for agent filesystem isolation. Real harnesses are containerized regardless.</> },
+              ],
             },
             {
-              field: "mounts",
+              field: "timeouts_seconds",
               need: "optional",
-              defaultValue: "[]",
-              children: <>Extra mounts with <code>host</code>, <code>container</code>, and optional <code>readonly</code>.</>,
-            },
-            {
-              field: "target",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Multi-stage Dockerfile target to build for both agent and judge roles.</>,
-            },
-          ]}
-        />
-
-        <h3>network, timeouts</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "network.mode",
-              need: "optional",
-              defaultValue: "open",
-              children: <><code>open</code> allows egress, <code>model-apis</code> allows model/auth hosts plus <code>allow</code>, and <code>none</code> allows no egress except explicit <code>allow</code>.</>,
-            },
-            {
-              field: "network.allow / deny",
-              need: "optional",
-              defaultValue: "[] / []",
-              children: <>Exact hosts or wildcard hosts. <code>deny</code> removes hosts after defaults and <code>allow</code> are combined.</>,
-            },
-            {
-              field: "network.sandbox",
-              need: "optional",
-              defaultValue: "false",
-              children: <>Legacy provenance flag for agent filesystem isolation. Real harnesses are containerized regardless.</>,
-            },
-            {
-              field: "timeouts_seconds.judge",
-              need: "optional",
-              defaultValue: "1800",
-              children: <>Judge-stage timeout in seconds. Values must be positive.</>,
+              defaultValue: "{ judge: 1800 }",
+              children: <>Per-stage timeout overrides, in seconds.</>,
+              fields: [
+                { field: "judge", need: "optional", defaultValue: "1800", children: <>Judge-stage timeout in seconds. Values must be positive.</> },
+              ],
             },
           ]}
         />
@@ -916,146 +836,59 @@ function ReferencePage() {
 
         <h3>Extension fields</h3>
         <p>Each CLI family has its own nested block. Only set the block for the profile's <code>type</code>.</p>
-        <h3>claude</h3>
         <FieldTable
           rows={[
             {
-              field: "claude.plugins.marketplaces",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Marketplace URLs, local paths, or GitHub selectors added before plugin install.</>,
-            },
-            {
-              field: "claude.plugins.install",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Plugin selectors installed at user scope in the isolated Claude config dir.</>,
-            },
-            {
-              field: "claude.plugins.mcpServers",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>MCP server definitions with <code>name</code>; either stdio <code>command</code>/<code>args</code>/<code>env</code> or remote <code>transport</code>/<code>url</code>.</>,
-            },
-            {
-              field: "claude.plugins.skills",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</>,
-            },
-            {
-              field: "claude.extraArgs",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Extra argv appended to the Claude Code invocation.</>,
-            },
-          ]}
-        />
-
-        <h3>codex</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "codex.extensions.marketplaces",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Plugin marketplaces: local path, <code>owner/repo[@ref]</code>, or git URL.</>,
-            },
-            {
-              field: "codex.extensions.plugins",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Plugin selectors passed to <code>codex plugin add</code>.</>,
-            },
-            {
-              field: "codex.extensions.mcpServers",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>MCP servers with <code>name</code>; either <code>url</code> plus optional <code>bearerTokenEnvVar</code>, or stdio <code>command</code>/<code>args</code>/<code>env</code>.</>,
-            },
-            {
-              field: "codex.extensions.skills",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Skill directories copied into the isolated CODEX_HOME.</>,
-            },
-            {
-              field: "codex.extensions.config",
-              need: "optional",
-              defaultValue: "{}",
-              children: <>Flat TOML override map passed as repeated <code>-c key=value</code> to <code>codex exec</code>.</>,
-            },
-            {
-              field: "codex.extraArgs",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Extra argv appended to the Codex invocation.</>,
-            },
-          ]}
-        />
-
-        <h3>opencode</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "opencode.spec.config",
-              need: "optional",
-              defaultValue: "{}",
-              children: <>Arbitrary opencode config object written to the isolated OPENCODE_CONFIG.</>,
-            },
-            {
-              field: "opencode.spec.skills",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Skill directories copied into the isolated opencode config home.</>,
-            },
-            {
-              field: "opencode.spec.plugins",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>npm plugin modules installed with <code>opencode plugin</code>.</>,
-            },
-            {
-              field: "opencode.spec.agent",
+              field: "claude",
               need: "optional",
               defaultValue: "omitted",
-              children: <>Default opencode agent passed as <code>--agent</code>.</>,
+              children: <>Claude Code extension block. Set only when <code>type</code> is <code>claude-code</code>.</>,
+              fields: [
+                { field: "plugins.marketplaces", need: "optional", defaultValue: "[]", children: <>Marketplace URLs, local paths, or GitHub selectors added before plugin install.</> },
+                { field: "plugins.install", need: "optional", defaultValue: "[]", children: <>Plugin selectors installed at user scope in the isolated Claude config dir.</> },
+                { field: "plugins.mcpServers", need: "optional", defaultValue: "[]", children: <>MCP server definitions with <code>name</code>; either stdio <code>command</code>/<code>args</code>/<code>env</code> or remote <code>transport</code>/<code>url</code>.</> },
+                { field: "plugins.skills", need: "optional", defaultValue: "[]", children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</> },
+                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the Claude Code invocation.</> },
+              ],
             },
             {
-              field: "opencode.extraArgs",
+              field: "codex",
               need: "optional",
-              defaultValue: "[]",
-              children: <>Extra argv appended to the opencode invocation.</>,
-            },
-          ]}
-        />
-
-        <h3>custom</h3>
-        <FieldTable
-          rows={[
-            {
-              field: "custom.command",
-              need: "required",
-              defaultValue: "none",
-              children: <>Non-empty argv run in the agent container. The prompt is piped to stdin unless an argv token contains <code>{"{{PROMPT}}"}</code>.</>,
+              defaultValue: "omitted",
+              children: <>Codex extension block. Set only when <code>type</code> is <code>codex</code>.</>,
+              fields: [
+                { field: "extensions.marketplaces", need: "optional", defaultValue: "[]", children: <>Plugin marketplaces: local path, <code>owner/repo[@ref]</code>, or git URL.</> },
+                { field: "extensions.plugins", need: "optional", defaultValue: "[]", children: <>Plugin selectors passed to <code>codex plugin add</code>.</> },
+                { field: "extensions.mcpServers", need: "optional", defaultValue: "[]", children: <>MCP servers with <code>name</code>; either <code>url</code> plus optional <code>bearerTokenEnvVar</code>, or stdio <code>command</code>/<code>args</code>/<code>env</code>.</> },
+                { field: "extensions.skills", need: "optional", defaultValue: "[]", children: <>Skill directories copied into the isolated CODEX_HOME.</> },
+                { field: "extensions.config", need: "optional", defaultValue: "{}", children: <>Flat TOML override map passed as repeated <code>-c key=value</code> to <code>codex exec</code>.</> },
+                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the Codex invocation.</> },
+              ],
             },
             {
-              field: "custom.dockerfile",
+              field: "opencode",
               need: "optional",
-              defaultValue: "Dockerfile",
-              children: <>Bundle-relative Dockerfile. It must declare <code>ARG BASE_IMAGE</code> and finish from <code>{"${BASE_IMAGE}"}</code>.</>,
+              defaultValue: "omitted",
+              children: <>opencode extension block. Set only when <code>type</code> is <code>opencode</code>.</>,
+              fields: [
+                { field: "spec.config", need: "optional", defaultValue: "{}", children: <>Arbitrary opencode config object written to the isolated OPENCODE_CONFIG.</> },
+                { field: "spec.skills", need: "optional", defaultValue: "[]", children: <>Skill directories copied into the isolated opencode config home.</> },
+                { field: "spec.plugins", need: "optional", defaultValue: "[]", children: <>npm plugin modules installed with <code>opencode plugin</code>.</> },
+                { field: "spec.agent", need: "optional", defaultValue: "omitted", children: <>Default opencode agent passed as <code>--agent</code>.</> },
+                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the opencode invocation.</> },
+              ],
             },
             {
-              field: "custom.authEnv",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Environment variable names forwarded as secrets into the container.</>,
-            },
-            {
-              field: "custom.allowHosts",
-              need: "optional",
-              defaultValue: "[]",
-              children: <>Model/API hosts for restricted network modes. Without these, a custom harness has no default egress.</>,
+              field: "custom",
+              need: "required for custom",
+              defaultValue: "omitted",
+              children: <>Self-contained custom harness block. Required when <code>type</code> is <code>custom</code>.</>,
+              fields: [
+                { field: "command", need: "required", defaultValue: "none", children: <>Non-empty argv run in the agent container. The prompt is piped to stdin unless an argv token contains <code>{"{{PROMPT}}"}</code>.</> },
+                { field: "dockerfile", need: "optional", defaultValue: "Dockerfile", children: <>Bundle-relative Dockerfile. It must declare <code>ARG BASE_IMAGE</code> and finish from <code>{"${BASE_IMAGE}"}</code>.</> },
+                { field: "authEnv", need: "optional", defaultValue: "[]", children: <>Environment variable names forwarded as secrets into the container.</> },
+                { field: "allowHosts", need: "optional", defaultValue: "[]", children: <>Model/API hosts for restricted network modes. Without these, a custom harness has no default egress.</> },
+              ],
             },
           ]}
         />
@@ -1140,25 +973,25 @@ function ReferencePage() {
               field: "entries",
               need: "required",
               defaultValue: "[]",
-              children: <>One row per benchmark/harness/model summary. Each entry includes <code>suite</code>, <code>task</code>, <code>harness</code>, <code>model</code>, <code>summary</code>, and <code>source</code>.</>,
+              children: <>One row per benchmark/harness/model summary.</>,
+              fields: [
+                { field: "suite", need: "required", defaultValue: "none", children: <>Benchmark suite name.</> },
+                { field: "task", need: "required", defaultValue: "none", children: <>Benchmark task id.</> },
+                { field: "harness", need: "required", defaultValue: "none", children: <>Harness that produced the row.</> },
+                { field: "model", need: "required", defaultValue: "none", children: <>Model id, or <code>&lt;unknown&gt;</code> when unpinned.</> },
+                { field: "summary", need: "required", defaultValue: "none", children: <>The saved <code>summary.json</code> object for that row, including correctness, cost, benchmark, harness, and execution metadata.</> },
+                { field: "source", need: "required", defaultValue: "none", children: <>Path the summary was loaded from.</> },
+              ],
             },
             {
-              field: "entries[].summary",
+              field: "charts",
               need: "required",
               defaultValue: "none",
-              children: <>The saved <code>summary.json</code> object for that row, including correctness, cost, benchmark, harness, and execution metadata.</>,
-            },
-            {
-              field: "charts.cost_vs_completion",
-              need: "required",
-              defaultValue: "[]",
-              children: <>Chart points for every entry: <code>suite</code>, <code>task</code>, <code>harness</code>, <code>model</code>, <code>cost_usd</code>, <code>completion</code>, and <code>source</code>.</>,
-            },
-            {
-              field: "charts.cost_vs_score",
-              need: "required",
-              defaultValue: "[]",
-              children: <>Chart points only for entries whose benchmark emitted a deterministic <code>score</code>. Each point may include <code>score_label</code>.</>,
+              children: <>Chart-ready point arrays consumed by the viewer.</>,
+              fields: [
+                { field: "cost_vs_completion", need: "required", defaultValue: "[]", children: <>Chart points for every entry: <code>suite</code>, <code>task</code>, <code>harness</code>, <code>model</code>, <code>cost_usd</code>, <code>completion</code>, and <code>source</code>.</> },
+                { field: "cost_vs_score", need: "required", defaultValue: "[]", children: <>Chart points only for entries whose benchmark emitted a deterministic <code>score</code>. Each point may include <code>score_label</code>.</> },
+              ],
             },
           ]}
         />

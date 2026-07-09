@@ -62,6 +62,12 @@
 .doc-field-key span{font-family:var(--mono);font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .doc-field-copy b{display:block;margin-bottom:6px;color:var(--bone);font-size:.88rem;font-weight:500}
 .doc-field-copy p{margin:0;max-width:none}
+.doc-field-obj{justify-self:start;font-family:var(--mono);font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;color:var(--signal-deep);border:1px solid var(--line);border-radius:3px;padding:2px 6px}
+.doc-subfield-list{margin-top:14px;display:grid;gap:12px;border-left:2px solid var(--line);padding-left:16px}
+.doc-subfield-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px}
+.doc-subfield-head b{color:var(--bone-dim);font-weight:500;font-size:.78rem}
+.doc-subfield-head span{font-family:var(--mono);font-size:.6rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.doc-subfield p{margin:5px 0 0;max-width:none;color:var(--bone-dim);font-weight:300;font-size:.92rem;line-height:1.6}
 .doc-footer-links{position:relative;justify-content:flex-end}
 @media(max-width:840px){
   .doc-header{position:relative;align-items:flex-start;flex-direction:column}
