@@ -65,7 +65,9 @@ export interface UserHarnessManifest {
   // agent image (build-arg CLI_VERSION) and recorded as the harness version. Bump
   // it here to upgrade a bundled harness. Falls back to HARNESS_CLI_VERSION.
   version?: string;
+  skills?: ClaudeCodeSkill[];
   extensions?: UserHarnessExtensions;
+  plugins?: string[];
   // Present only when type === "custom".
   custom?: CustomHarnessSpec;
 }
@@ -76,9 +78,7 @@ export interface UserHarnessMcpServer extends ClaudeCodeMcpServer {
 
 export interface UserHarnessExtensions {
   marketplaces?: string[];
-  plugins?: string[];
   mcpServers?: UserHarnessMcpServer[];
-  skills?: ClaudeCodeSkill[];
   config?: Record<string, unknown>;
   agent?: string;
   extraArgs?: string[];
@@ -207,54 +207,54 @@ export function resolveProfilePath(profileDir: string, path: string): string {
 }
 
 export function resolveClaudePluginSpec(
-  spec: UserHarnessExtensions | undefined,
+  manifest: UserHarnessManifest,
   profileDir: string,
 ): ClaudeCodePluginSpec | undefined {
-  if (!spec) return undefined;
-  if (!spec.marketplaces?.length && !spec.plugins?.length && !spec.mcpServers?.length && !spec.skills?.length) {
+  const spec = manifest.extensions;
+  if (!spec?.marketplaces?.length && !manifest.plugins?.length && !spec?.mcpServers?.length && !manifest.skills?.length) {
     return undefined;
   }
   return {
-    marketplaces: resolveMarketplaceSources(spec.marketplaces, profileDir),
-    install: spec.plugins,
-    mcpServers: spec.mcpServers,
-    skills: resolveSkills(spec.skills, profileDir),
+    marketplaces: resolveMarketplaceSources(spec?.marketplaces, profileDir),
+    install: manifest.plugins,
+    mcpServers: spec?.mcpServers,
+    skills: resolveSkills(manifest.skills, profileDir),
   };
 }
 
 export function resolveCodexExtensionSpec(
-  spec: UserHarnessExtensions | undefined,
+  manifest: UserHarnessManifest,
   profileDir: string,
 ): CodexExtensionSpec | undefined {
-  if (!spec) return undefined;
+  const spec = manifest.extensions;
   if (
-    !spec.marketplaces?.length &&
-    !spec.plugins?.length &&
-    !spec.mcpServers?.length &&
-    !spec.skills?.length &&
-    !Object.keys(spec.config ?? {}).length
+    !spec?.marketplaces?.length &&
+    !manifest.plugins?.length &&
+    !spec?.mcpServers?.length &&
+    !manifest.skills?.length &&
+    !Object.keys(spec?.config ?? {}).length
   ) {
     return undefined;
   }
   return {
-    marketplaces: resolveMarketplaceSources(spec.marketplaces, profileDir),
-    plugins: spec.plugins,
-    mcpServers: spec.mcpServers,
-    skills: resolveSkills(spec.skills, profileDir),
-    config: spec.config ? stringifyConfigValues(spec.config) : undefined,
+    marketplaces: resolveMarketplaceSources(spec?.marketplaces, profileDir),
+    plugins: manifest.plugins,
+    mcpServers: spec?.mcpServers,
+    skills: resolveSkills(manifest.skills, profileDir),
+    config: spec?.config ? stringifyConfigValues(spec.config) : undefined,
   };
 }
 
-export function resolveOpencodeSpec(spec: UserHarnessExtensions | undefined, profileDir: string): OpencodeSpec | undefined {
-  if (!spec) return undefined;
-  if (!spec.plugins?.length && !spec.skills?.length && !Object.keys(spec.config ?? {}).length && !spec.agent) {
+export function resolveOpencodeSpec(manifest: UserHarnessManifest, profileDir: string): OpencodeSpec | undefined {
+  const spec = manifest.extensions;
+  if (!manifest.plugins?.length && !manifest.skills?.length && !Object.keys(spec?.config ?? {}).length && !spec?.agent) {
     return undefined;
   }
   return {
-    config: spec.config,
-    skills: resolveSkills(spec.skills, profileDir),
-    plugins: spec.plugins,
-    agent: spec.agent,
+    config: spec?.config,
+    skills: resolveSkills(manifest.skills, profileDir),
+    plugins: manifest.plugins,
+    agent: spec?.agent,
   };
 }
 
@@ -315,16 +315,16 @@ function buildManifest(opts: CreateUserHarnessOptions): UserHarnessManifest {
   if (opts.type !== "custom") base.allowHosts = [...DEFAULT_ALLOW_HOSTS_BY_HARNESS[opts.type]];
   if (opts.model) base.model = opts.model;
 
-  const extensions: UserHarnessExtensions = {};
   const skills = (opts.skills ?? []).map((source) => ({ source }));
+  if (skills.length) base.skills = skills;
+  const extensions: UserHarnessExtensions = {};
   if (opts.type !== "opencode" && opts.marketplaces?.length) extensions.marketplaces = opts.marketplaces;
-  if (opts.plugins?.length) extensions.plugins = opts.plugins;
-  if (skills.length) extensions.skills = skills;
   if (opts.type === "codex" && opts.config) extensions.config = stringifyConfigValues(opts.config);
   if (opts.type === "opencode" && opts.config) extensions.config = opts.config;
   if (opts.type === "opencode" && opts.agent) extensions.agent = opts.agent;
   if (opts.extraArgs?.length) extensions.extraArgs = opts.extraArgs;
   if (Object.keys(extensions).length) base.extensions = extensions;
+  if (opts.plugins?.length) base.plugins = opts.plugins;
   return base;
 }
 
@@ -382,6 +382,13 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   }
   if (parsed.extensions !== undefined && !isRecord(parsed.extensions)) {
     throw new Error(`[metabench] user harness manifest ${path} "extensions" must be an object`);
+  }
+  if (isRecord(parsed.extensions)) {
+    for (const field of ["skills", "plugins"] as const) {
+      if (field in parsed.extensions) {
+        throw new Error(`[metabench] user harness manifest ${path} uses removed field "extensions.${field}"`);
+      }
+    }
   }
   if (
     parsed.allowHosts !== undefined &&

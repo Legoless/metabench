@@ -128,6 +128,8 @@ test("user harness profile: creates a codex profile and resolves as an adapter",
       approval_policy: "never",
     });
     assert.equal(profile.manifest.extensions?.marketplaces?.[0], "marketplaces/marketplace");
+    assert.deepEqual(profile.manifest.plugins, ["reviewer@codex-plugins"]);
+    assert.equal(profile.manifest.skills?.[0]?.source, skill);
 
     const loaded = loadUserHarnessSync("nightly");
     assert.equal(loaded?.manifestPath, profile.manifestPath);
@@ -155,7 +157,7 @@ test("user harness profile: creates a codex profile and resolves as an adapter",
   }
 });
 
-test("user harness profiles use one extensions object for every CLI type", async () => {
+test("user harness profiles use root skills, plugins, and extensions for every CLI type", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-shared-extensions-"));
   const priorHome = process.env.METABENCH_HOME;
   process.env.METABENCH_HOME = root;
@@ -166,10 +168,8 @@ test("user harness profiles use one extensions object for every CLI type", async
       plugins: ["reviewer@marketplace"],
       extraArgs: ["--verbose"],
     });
-    assert.deepEqual(claude.manifest.extensions, {
-      plugins: ["reviewer@marketplace"],
-      extraArgs: ["--verbose"],
-    });
+    assert.deepEqual(claude.manifest.plugins, ["reviewer@marketplace"]);
+    assert.deepEqual(claude.manifest.extensions, { extraArgs: ["--verbose"] });
     assert.deepEqual(
       (getAdapter("shared-claude") as unknown as { opts: { plugins?: { install?: string[] } } }).opts.plugins?.install,
       ["reviewer@marketplace"],
@@ -181,10 +181,8 @@ test("user harness profiles use one extensions object for every CLI type", async
       plugins: ["reviewer@marketplace"],
       config: { model_reasoning_effort: "high" },
     });
-    assert.deepEqual(codex.manifest.extensions, {
-      plugins: ["reviewer@marketplace"],
-      config: { model_reasoning_effort: "high" },
-    });
+    assert.deepEqual(codex.manifest.plugins, ["reviewer@marketplace"]);
+    assert.deepEqual(codex.manifest.extensions, { config: { model_reasoning_effort: "high" } });
     assert.deepEqual(
       (getAdapter("shared-codex") as unknown as { opts: { extensions?: { plugins?: string[] } } }).opts.extensions?.plugins,
       ["reviewer@marketplace"],
@@ -197,11 +195,8 @@ test("user harness profiles use one extensions object for every CLI type", async
       config: { permission: "allow" },
       agent: "build",
     });
-    assert.deepEqual(opencode.manifest.extensions, {
-      plugins: ["reviewer"],
-      config: { permission: "allow" },
-      agent: "build",
-    });
+    assert.deepEqual(opencode.manifest.plugins, ["reviewer"]);
+    assert.deepEqual(opencode.manifest.extensions, { config: { permission: "allow" }, agent: "build" });
     const opencodeSpec = (getAdapter("shared-opencode") as unknown as {
       opts: { spec?: { plugins?: string[]; config?: Record<string, unknown>; agent?: string } };
     }).opts.spec;
@@ -617,6 +612,17 @@ test("user harness profiles reject removed manifest fields", async () => {
         "utf8",
       );
       assert.throws(() => loadUserHarnessSync(name, env), new RegExp(`removed field "${field}"`));
+    }
+    for (const field of ["skills", "plugins"] as const) {
+      const name = `nested-${field}`;
+      const profileDir = join(env.METABENCH_HOME, "harnesses", name);
+      await mkdir(profileDir, { recursive: true });
+      await writeFile(
+        join(profileDir, "harness.json"),
+        JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex", extensions: { [field]: [] } }, null, 2) + "\n",
+        "utf8",
+      );
+      assert.throws(() => loadUserHarnessSync(name, env), new RegExp(`removed field "extensions.${field}"`));
     }
   } finally {
     await rm(root, { recursive: true, force: true });

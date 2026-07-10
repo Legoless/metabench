@@ -798,23 +798,33 @@ function ReferencePage() {
         />
 
         <h3>Extension fields</h3>
-        <p>The profile's <code>type</code> determines how this shared block is applied.</p>
+        <p><code>skills</code>, <code>extensions</code>, and <code>plugins</code> are independent root fields. The profile's <code>type</code> determines how they are applied.</p>
         <FieldTable
           rows={[
+            {
+              field: "skills",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</>,
+            },
             {
               field: "extensions",
               need: "optional",
               defaultValue: "omitted",
-              children: <>Plugins, skills, config, and CLI arguments for the selected harness type.</>,
+              children: <>Marketplace, MCP, config, and CLI settings for the selected harness type.</>,
               fields: [
                 { field: "marketplaces", need: "optional", defaultValue: "[]", children: <>Claude Code and Codex marketplace URLs, local paths, or GitHub selectors.</> },
-                { field: "plugins", need: "optional", defaultValue: "[]", children: <>Plugin selectors or modules installed by the selected CLI.</> },
                 { field: "mcpServers", need: "optional", defaultValue: "[]", children: <>Named Claude Code or Codex stdio or remote MCP server definitions.</> },
-                { field: "skills", need: "optional", defaultValue: "[]", children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</> },
                 { field: "config", need: "optional", defaultValue: "{}", children: <>Codex TOML overrides or an arbitrary opencode config object.</> },
                 { field: "agent", need: "optional", defaultValue: "omitted", children: <>Default opencode agent passed as <code>--agent</code>.</> },
                 { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the selected CLI invocation.</> },
               ],
+            },
+            {
+              field: "plugins",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Plugin selectors or modules installed by the selected CLI.</>,
             },
             {
               field: "custom",
