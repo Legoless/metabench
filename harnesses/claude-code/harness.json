@@ -5,7 +5,7 @@
   "model": "claude-opus-4-8",
   "allowHosts": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
   "version": "2.1.197",
-  "claude": {
+  "extensions": {
     "extraArgs": ["--effort", "max"]
   }
 }

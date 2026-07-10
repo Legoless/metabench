@@ -798,47 +798,22 @@ function ReferencePage() {
         />
 
         <h3>Extension fields</h3>
-        <p>Each CLI family has its own nested block. Only set the block for the profile's <code>type</code>.</p>
+        <p>The profile's <code>type</code> determines how this shared block is applied.</p>
         <FieldTable
           rows={[
             {
-              field: "claude",
+              field: "extensions",
               need: "optional",
               defaultValue: "omitted",
-              children: <>Claude Code extension block. Set only when <code>type</code> is <code>claude-code</code>.</>,
+              children: <>Plugins, skills, config, and CLI arguments for the selected harness type.</>,
               fields: [
-                { field: "plugins.marketplaces", need: "optional", defaultValue: "[]", children: <>Marketplace URLs, local paths, or GitHub selectors added before plugin install.</> },
-                { field: "plugins.install", need: "optional", defaultValue: "[]", children: <>Plugin selectors installed at user scope in the isolated Claude config dir.</> },
-                { field: "plugins.mcpServers", need: "optional", defaultValue: "[]", children: <>MCP server definitions with <code>name</code>; either stdio <code>command</code>/<code>args</code>/<code>env</code> or remote <code>transport</code>/<code>url</code>.</> },
-                { field: "plugins.skills", need: "optional", defaultValue: "[]", children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</> },
-                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the Claude Code invocation.</> },
-              ],
-            },
-            {
-              field: "codex",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Codex extension block. Set only when <code>type</code> is <code>codex</code>.</>,
-              fields: [
-                { field: "extensions.marketplaces", need: "optional", defaultValue: "[]", children: <>Plugin marketplaces: local path, <code>owner/repo[@ref]</code>, or git URL.</> },
-                { field: "extensions.plugins", need: "optional", defaultValue: "[]", children: <>Plugin selectors passed to <code>codex plugin add</code>.</> },
-                { field: "extensions.mcpServers", need: "optional", defaultValue: "[]", children: <>MCP servers with <code>name</code>; either <code>url</code> plus optional <code>bearerTokenEnvVar</code>, or stdio <code>command</code>/<code>args</code>/<code>env</code>.</> },
-                { field: "extensions.skills", need: "optional", defaultValue: "[]", children: <>Skill directories copied into the isolated CODEX_HOME.</> },
-                { field: "extensions.config", need: "optional", defaultValue: "{}", children: <>Flat TOML override map passed as repeated <code>-c key=value</code> to <code>codex exec</code>.</> },
-                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the Codex invocation.</> },
-              ],
-            },
-            {
-              field: "opencode",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>opencode extension block. Set only when <code>type</code> is <code>opencode</code>.</>,
-              fields: [
-                { field: "spec.config", need: "optional", defaultValue: "{}", children: <>Arbitrary opencode config object written to the isolated OPENCODE_CONFIG.</> },
-                { field: "spec.skills", need: "optional", defaultValue: "[]", children: <>Skill directories copied into the isolated opencode config home.</> },
-                { field: "spec.plugins", need: "optional", defaultValue: "[]", children: <>npm plugin modules installed with <code>opencode plugin</code>.</> },
-                { field: "spec.agent", need: "optional", defaultValue: "omitted", children: <>Default opencode agent passed as <code>--agent</code>.</> },
-                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the opencode invocation.</> },
+                { field: "marketplaces", need: "optional", defaultValue: "[]", children: <>Claude Code and Codex marketplace URLs, local paths, or GitHub selectors.</> },
+                { field: "plugins", need: "optional", defaultValue: "[]", children: <>Plugin selectors or modules installed by the selected CLI.</> },
+                { field: "mcpServers", need: "optional", defaultValue: "[]", children: <>Named Claude Code or Codex stdio or remote MCP server definitions.</> },
+                { field: "skills", need: "optional", defaultValue: "[]", children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</> },
+                { field: "config", need: "optional", defaultValue: "{}", children: <>Codex TOML overrides or an arbitrary opencode config object.</> },
+                { field: "agent", need: "optional", defaultValue: "omitted", children: <>Default opencode agent passed as <code>--agent</code>.</> },
+                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the selected CLI invocation.</> },
               ],
             },
             {

@@ -2,7 +2,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, statSync } from "node
 import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
+import type { ClaudeCodeMcpServer, ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
 import type { CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
@@ -65,20 +65,23 @@ export interface UserHarnessManifest {
   // agent image (build-arg CLI_VERSION) and recorded as the harness version. Bump
   // it here to upgrade a bundled harness. Falls back to HARNESS_CLI_VERSION.
   version?: string;
-  claude?: {
-    plugins?: ClaudeCodePluginSpec;
-    extraArgs?: string[];
-  };
-  codex?: {
-    extensions?: CodexExtensionSpec;
-    extraArgs?: string[];
-  };
-  opencode?: {
-    spec?: OpencodeSpec;
-    extraArgs?: string[];
-  };
+  extensions?: UserHarnessExtensions;
   // Present only when type === "custom".
   custom?: CustomHarnessSpec;
+}
+
+export interface UserHarnessMcpServer extends ClaudeCodeMcpServer {
+  bearerTokenEnvVar?: string;
+}
+
+export interface UserHarnessExtensions {
+  marketplaces?: string[];
+  plugins?: string[];
+  mcpServers?: UserHarnessMcpServer[];
+  skills?: ClaudeCodeSkill[];
+  config?: Record<string, unknown>;
+  agent?: string;
+  extraArgs?: string[];
 }
 
 export interface LoadedUserHarness {
@@ -204,32 +207,55 @@ export function resolveProfilePath(profileDir: string, path: string): string {
 }
 
 export function resolveClaudePluginSpec(
-  spec: ClaudeCodePluginSpec | undefined,
+  spec: UserHarnessExtensions | undefined,
   profileDir: string,
 ): ClaudeCodePluginSpec | undefined {
   if (!spec) return undefined;
+  if (!spec.marketplaces?.length && !spec.plugins?.length && !spec.mcpServers?.length && !spec.skills?.length) {
+    return undefined;
+  }
   return {
-    ...spec,
     marketplaces: resolveMarketplaceSources(spec.marketplaces, profileDir),
+    install: spec.plugins,
+    mcpServers: spec.mcpServers,
     skills: resolveSkills(spec.skills, profileDir),
   };
 }
 
 export function resolveCodexExtensionSpec(
-  spec: CodexExtensionSpec | undefined,
+  spec: UserHarnessExtensions | undefined,
   profileDir: string,
 ): CodexExtensionSpec | undefined {
   if (!spec) return undefined;
+  if (
+    !spec.marketplaces?.length &&
+    !spec.plugins?.length &&
+    !spec.mcpServers?.length &&
+    !spec.skills?.length &&
+    !Object.keys(spec.config ?? {}).length
+  ) {
+    return undefined;
+  }
   return {
-    ...spec,
     marketplaces: resolveMarketplaceSources(spec.marketplaces, profileDir),
+    plugins: spec.plugins,
+    mcpServers: spec.mcpServers,
     skills: resolveSkills(spec.skills, profileDir),
+    config: spec.config ? stringifyConfigValues(spec.config) : undefined,
   };
 }
 
-export function resolveOpencodeSpec(spec: OpencodeSpec | undefined, profileDir: string): OpencodeSpec | undefined {
+export function resolveOpencodeSpec(spec: UserHarnessExtensions | undefined, profileDir: string): OpencodeSpec | undefined {
   if (!spec) return undefined;
-  return { ...spec, skills: resolveSkills(spec.skills, profileDir) };
+  if (!spec.plugins?.length && !spec.skills?.length && !Object.keys(spec.config ?? {}).length && !spec.agent) {
+    return undefined;
+  }
+  return {
+    config: spec.config,
+    skills: resolveSkills(spec.skills, profileDir),
+    plugins: spec.plugins,
+    agent: spec.agent,
+  };
 }
 
 export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): Promise<LoadedUserHarness> {
@@ -289,42 +315,16 @@ function buildManifest(opts: CreateUserHarnessOptions): UserHarnessManifest {
   if (opts.type !== "custom") base.allowHosts = [...DEFAULT_ALLOW_HOSTS_BY_HARNESS[opts.type]];
   if (opts.model) base.model = opts.model;
 
+  const extensions: UserHarnessExtensions = {};
   const skills = (opts.skills ?? []).map((source) => ({ source }));
-  if (opts.type === "claude-code") {
-    const plugins: ClaudeCodePluginSpec = {};
-    if (opts.marketplaces?.length) plugins.marketplaces = opts.marketplaces;
-    if (opts.plugins?.length) plugins.install = opts.plugins;
-    if (skills.length) plugins.skills = skills;
-    if (Object.keys(plugins).length || opts.extraArgs?.length) {
-      base.claude = {};
-      if (Object.keys(plugins).length) base.claude.plugins = plugins;
-      if (opts.extraArgs?.length) base.claude.extraArgs = opts.extraArgs;
-    }
-  }
-  if (opts.type === "codex") {
-    const extensions: CodexExtensionSpec = {};
-    if (opts.marketplaces?.length) extensions.marketplaces = opts.marketplaces;
-    if (opts.plugins?.length) extensions.plugins = opts.plugins;
-    if (skills.length) extensions.skills = skills;
-    if (opts.config) extensions.config = stringifyConfigValues(opts.config);
-    if (Object.keys(extensions).length || opts.extraArgs?.length) {
-      base.codex = {};
-      if (Object.keys(extensions).length) base.codex.extensions = extensions;
-      if (opts.extraArgs?.length) base.codex.extraArgs = opts.extraArgs;
-    }
-  }
-  if (opts.type === "opencode") {
-    const spec: OpencodeSpec = {};
-    if (opts.config) spec.config = opts.config;
-    if (skills.length) spec.skills = skills;
-    if (opts.plugins?.length) spec.plugins = opts.plugins;
-    if (opts.agent) spec.agent = opts.agent;
-    if (Object.keys(spec).length || opts.extraArgs?.length) {
-      base.opencode = {};
-      if (Object.keys(spec).length) base.opencode.spec = spec;
-      if (opts.extraArgs?.length) base.opencode.extraArgs = opts.extraArgs;
-    }
-  }
+  if (opts.type !== "opencode" && opts.marketplaces?.length) extensions.marketplaces = opts.marketplaces;
+  if (opts.plugins?.length) extensions.plugins = opts.plugins;
+  if (skills.length) extensions.skills = skills;
+  if (opts.type === "codex" && opts.config) extensions.config = stringifyConfigValues(opts.config);
+  if (opts.type === "opencode" && opts.config) extensions.config = opts.config;
+  if (opts.type === "opencode" && opts.agent) extensions.agent = opts.agent;
+  if (opts.extraArgs?.length) extensions.extraArgs = opts.extraArgs;
+  if (Object.keys(extensions).length) base.extensions = extensions;
   return base;
 }
 
@@ -370,7 +370,7 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   if (parsed.schema !== USER_HARNESS_SCHEMA) {
     throw new Error(`[metabench] user harness manifest ${path} has unsupported schema`);
   }
-  for (const field of ["homeDir", "source", "instructions", "resources"] as const) {
+  for (const field of ["homeDir", "source", "instructions", "resources", "claude", "codex", "opencode"] as const) {
     if (field in parsed) throw new Error(`[metabench] user harness manifest ${path} uses removed field "${field}"`);
   }
   if (typeof parsed.name !== "string" || !parsed.name.trim()) {
@@ -379,6 +379,9 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   validateHarnessName(parsed.name);
   if (!isHarnessType(parsed.type)) {
     throw new Error(`[metabench] user harness manifest ${path} has unsupported type "${String(parsed.type)}"`);
+  }
+  if (parsed.extensions !== undefined && !isRecord(parsed.extensions)) {
+    throw new Error(`[metabench] user harness manifest ${path} "extensions" must be an object`);
   }
   if (
     parsed.allowHosts !== undefined &&

@@ -33,9 +33,9 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 
 | Harness | Adapter | Manifest block | Auth (explicit env only) |
 |---|---|---|---|
-| `claude-code` | `ClaudeCodeAdapter` | `claude.plugins` (`ClaudeCodePluginSpec`) | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` |
-| `codex` | `CodexAdapter` | `codex.extensions` (`CodexExtensionSpec`) | `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` |
-| `opencode` | `OpencodeAdapter` | `opencode.spec` (`OpencodeSpec`, arbitrary `opencode.json`) | any provider key (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …) |
+| `claude-code` | `ClaudeCodeAdapter` | `extensions` | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` |
+| `codex` | `CodexAdapter` | `extensions` | `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` |
+| `opencode` | `OpencodeAdapter` | `extensions` | any provider key (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …) |
 | `echo` | `EchoAdapter` | — (trusted; copies the reference) | none |
 
 The isolated config dir is built from the spec at `describe()` time (outside the timed
@@ -94,14 +94,12 @@ Other useful flags: `--agent <name>` (opencode default agent) and
   "type": "claude-code",
   "model": "claude-opus-4-8",
   "version": "2.1.197",
-  "claude": {
+  "extensions": {
     "extraArgs": ["--effort", "max"],
-    "plugins": {
-      "marketplaces": ["https://github.com/ruvnet/ruflo.git#v1.2.3"],
-      "install": ["ruflo-core@ruflo"],
-      "mcpServers": [{ "name": "ruflo", "command": "npx", "args": ["ruflo@latest", "mcp", "start"] }],
-      "skills": [{ "source": "./skills/create-benchmark" }]
-    }
+    "marketplaces": ["https://github.com/ruvnet/ruflo.git#v1.2.3"],
+    "plugins": ["ruflo-core@ruflo"],
+    "mcpServers": [{ "name": "ruflo", "command": "npx", "args": ["ruflo@latest", "mcp", "start"] }],
+    "skills": [{ "source": "./skills/create-benchmark" }]
   }
 }
 ```
@@ -115,15 +113,16 @@ Other useful flags: `--agent <name>` (opencode default agent) and
   "model": "gpt-5.5",
   "version": "0.142.5",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  "codex": { "extensions": { "config": { "model_reasoning_effort": "xhigh" } } }
+  "extensions": { "config": { "model_reasoning_effort": "xhigh" } }
 }
 ```
 
-Per-type manifest blocks (read the interfaces in `src/adapters/{claude-code-plugins,codex-config,opencode-config}.ts`):
+The shared `extensions` block is translated according to `type`:
 
-- `claude.plugins` → `marketplaces`, `install` (`plugin@marketplace`), `mcpServers`, `skills`; plus `claude.extraArgs`.
-- `codex.extensions` → `marketplaces`, `plugins`, `mcpServers`, `skills`, `config` (TOML overrides like `{ "model_reasoning_effort": "high" }`); plus `codex.extraArgs`.
-- `opencode.spec` → `config` (arbitrary `opencode.json`: `model`, `mcp`, `agent`, `plugin`, `instructions`, `permissions`, providers…), `skills`, `plugins`, `agent`; plus `opencode.extraArgs`.
+- All three: `plugins`, `skills`, `extraArgs`.
+- Claude Code and Codex: `marketplaces`, `mcpServers`.
+- Codex and opencode: `config`; Codex values become TOML overrides, while opencode receives the object as `opencode.json`.
+- opencode only: `agent`.
 - Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), and `allowHosts` (model/auth egress for `network: model-apis`).
 - Prefer **pinning** plugin/CLI versions (via the manifest `version` or `METABENCH_RUFLO_PLUGIN`-style env) for reproducibility.
 
@@ -153,8 +152,8 @@ prebuilt image via `METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_IMAGE`.
 
 1. Decide **env** (tweak the bare harness) vs **bundle** (a distinct, reusable, reportable
    variant). Most named variants want a bundle.
-2. Pick the base `--type` (claude-code / codex / opencode) and fill its block
-   (plugins / MCP / skills / config / model).
+2. Pick the base `--type` (claude-code / codex / opencode) and fill `extensions`
+   (plugins / MCP / skills / config / CLI args).
 3. Scaffold with `metabench harness create` or hand-author `harness.json` (under
    `.metabench/harnesses/<name>/` for a personal one, or `harnesses/<name>/` to commit it).
 4. Provide auth in the environment (the isolated dir never reads the host); the adapter

@@ -52,9 +52,9 @@ registry.set("claude-code", (opts: AdapterOptions) => {
   const model = opts.model ?? process.env.METABENCH_CLAUDE_MODEL ?? profile?.manifest.model;
   if (model) ccOpts.model = model;
   const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
-  const profileExtraArgs = profile?.manifest.claude?.extraArgs ?? [];
+  const profileExtraArgs = profile?.manifest.extensions?.extraArgs ?? [];
   if (profileExtraArgs.length || extraArgs.length) ccOpts.extraArgs = [...profileExtraArgs, ...extraArgs];
-  const profilePlugins = profile ? resolveClaudePluginSpec(profile.manifest.claude?.plugins, profile.profileDir) : undefined;
+  const profilePlugins = profile ? resolveClaudePluginSpec(profile.manifest.extensions, profile.profileDir) : undefined;
   const plugins = mergeClaudePluginSpec(profilePlugins, { skills: envSkills() });
   if (hasClaudePluginSpec(plugins)) ccOpts.plugins = plugins;
   return new ClaudeCodeAdapter(ccOpts);
@@ -102,7 +102,7 @@ registry.set("codex", (opts: AdapterOptions) => {
   const cOpts: CodexAdapterOptions = {};
   const model = opts.model ?? process.env.METABENCH_CODEX_MODEL ?? profile?.manifest.model;
   if (model) cOpts.model = model;
-  const profileExtraArgs = profile?.manifest.codex?.extraArgs ?? [];
+  const profileExtraArgs = profile?.manifest.extensions?.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
   const envExt: CodexExtensionSpec = {
     skills: parseSkillsEnv(process.env.METABENCH_CODEX_SKILLS),
@@ -111,7 +111,7 @@ registry.set("codex", (opts: AdapterOptions) => {
   };
   const codexConfig = parseCodexConfigEnv(process.env.METABENCH_CODEX_CONFIG);
   if (codexConfig) envExt.config = codexConfig;
-  const profileExt = profile ? resolveCodexExtensionSpec(profile.manifest.codex?.extensions, profile.profileDir) : undefined;
+  const profileExt = profile ? resolveCodexExtensionSpec(profile.manifest.extensions, profile.profileDir) : undefined;
   const ext = mergeCodexExtensionSpec(profileExt, envExt);
   if (hasCodexWork(ext)) cOpts.extensions = ext;
   return new CodexAdapter(cOpts);
@@ -128,7 +128,7 @@ registry.set("opencode", (opts: AdapterOptions) => {
   const cOpts: OpencodeAdapterOptions = {};
   const model = opts.model ?? process.env.METABENCH_OPENCODE_MODEL ?? profile?.manifest.model;
   if (model) cOpts.model = model;
-  const profileExtraArgs = profile?.manifest.opencode?.extraArgs ?? [];
+  const profileExtraArgs = profile?.manifest.extensions?.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
   const envSpec: OpencodeSpec = { skills: parseOcSkillsEnv(process.env.METABENCH_OPENCODE_SKILLS) };
   const cfg = loadOpencodeConfigEnv(process.env.METABENCH_OPENCODE_CONFIG);
@@ -137,7 +137,7 @@ registry.set("opencode", (opts: AdapterOptions) => {
   if (agent) envSpec.agent = agent;
   const plugins = envList(process.env.METABENCH_OPENCODE_PLUGINS);
   if (plugins.length) envSpec.plugins = plugins;
-  const profileSpec = profile ? resolveOpencodeSpec(profile.manifest.opencode?.spec, profile.profileDir) : undefined;
+  const profileSpec = profile ? resolveOpencodeSpec(profile.manifest.extensions, profile.profileDir) : undefined;
   const spec = mergeOpencodeSpec(profileSpec, envSpec);
   if (hasOpencodeWork(spec)) cOpts.spec = spec;
   return new OpencodeAdapter(cOpts);
@@ -237,16 +237,16 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
   if (manifest.type === "claude-code") {
     const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };
     if (model) ccOpts.model = model;
-    if (manifest.claude?.extraArgs?.length) ccOpts.extraArgs = manifest.claude.extraArgs;
-    const plugins = resolveClaudePluginSpec(manifest.claude?.plugins, profileDir);
+    if (manifest.extensions?.extraArgs?.length) ccOpts.extraArgs = manifest.extensions.extraArgs;
+    const plugins = resolveClaudePluginSpec(manifest.extensions, profileDir);
     if (plugins) ccOpts.plugins = plugins;
     return new ClaudeCodeAdapter(ccOpts);
   }
   if (manifest.type === "codex") {
     const cOpts: CodexAdapterOptions = { name: manifest.name };
     if (model) cOpts.model = model;
-    if (manifest.codex?.extraArgs?.length) cOpts.extraArgs = manifest.codex.extraArgs;
-    const extensions = resolveCodexExtensionSpec(manifest.codex?.extensions, profileDir);
+    if (manifest.extensions?.extraArgs?.length) cOpts.extraArgs = manifest.extensions.extraArgs;
+    const extensions = resolveCodexExtensionSpec(manifest.extensions, profileDir);
     if (extensions) cOpts.extensions = extensions;
     return new CodexAdapter(cOpts);
   }
@@ -260,8 +260,8 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
   }
   const oOpts: OpencodeAdapterOptions = { name: manifest.name };
   if (model) oOpts.model = model;
-  if (manifest.opencode?.extraArgs?.length) oOpts.extraArgs = manifest.opencode.extraArgs;
-  const spec = resolveOpencodeSpec(manifest.opencode?.spec, profileDir);
+  if (manifest.extensions?.extraArgs?.length) oOpts.extraArgs = manifest.extensions.extraArgs;
+  const spec = resolveOpencodeSpec(manifest.extensions, profileDir);
   if (spec) oOpts.spec = spec;
   return new OpencodeAdapter(oOpts);
 }
