@@ -19,7 +19,6 @@ import {
 import { parseCompletionFromText } from "./completion.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
-import { copyProfileTemplateToTemp } from "./user-harness.js";
 import type {
   AdapterRunInput,
   AdapterRunResult,
@@ -39,11 +38,6 @@ export interface CodexAdapterOptions {
   model?: string;
   binPath?: string;
   extraArgs?: string[];
-  // Reusable operator-managed CODEX_HOME.
-  homeDir?: string;
-  // Stored profile template copied to a temp runtime CODEX_HOME before use.
-  homeTemplateDir?: string;
-  instructions?: string;
   // Overrides the harness name in results (e.g. "codex-foo") so a configured
   // variant is reported as a distinct harness.
   name?: string;
@@ -160,15 +154,13 @@ export class CodexAdapter implements HarnessAdapter {
     // host ~/.codex — so identity must come from the environment. codex exec
     // authenticates from CODEX_HOME/auth.json, so fail fast (before any install)
     // if there is no token to seed it with.
-    const operatorDir = this.opts.homeDir ?? process.env.METABENCH_CODEX_HOME;
-    const codexHome = this.opts.homeTemplateDir
-      ? await copyProfileTemplateToTemp(this.opts.homeTemplateDir, "metabench-codex-profile-")
-      : operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-codex-")));
+    const operatorDir = process.env.METABENCH_CODEX_HOME;
+    const codexHome = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-codex-")));
     this.codexHome = codexHome;
 
     const login = codexLoginPlan(process.env);
-    const hasProfileAuth = await fileExists(join(codexHome, "auth.json"));
-    if ((!login || !hasCodexAuth(process.env)) && !hasProfileAuth) {
+    const hasHomeAuth = await fileExists(join(codexHome, "auth.json"));
+    if ((!login || !hasCodexAuth(process.env)) && !hasHomeAuth) {
       throw new Error(
         "[codex] no Codex auth in the environment. The harness CODEX_HOME is built from the spec and " +
           "never reads ~/.codex, so authentication must be supplied explicitly: set OPENAI_API_KEY " +
@@ -191,7 +183,7 @@ export class CodexAdapter implements HarnessAdapter {
 
       // Seed auth.json from the env token (login reads it from stdin). Without
       // this, `codex exec` against a fresh home is 401 Unauthorized. A copied
-      // profile home with auth.json can run without env auth.
+      // operator-managed home with auth.json can run without env auth.
       process.stderr.write("[codex] setup: login (auth.json from env token)\n");
       const loginRes = await exec(bin, login.args, { env, input: login.token, timeoutMs: 60_000 });
       if (loginRes.exitCode !== 0) {
@@ -283,7 +275,7 @@ export class CodexAdapter implements HarnessAdapter {
       ...codexConfigArgs(this.opts.extensions?.config),
       ...(this.opts.extraArgs ?? []),
     ];
-    const prompt = this.opts.instructions ? `${this.opts.instructions}\n\n${input.prompt}` : input.prompt;
+    const prompt = input.prompt;
 
     const transcriptPath = join(input.env.logDir, "transcript.ndjson");
     const stderrPath = join(input.env.logDir, "codex.stderr.log");

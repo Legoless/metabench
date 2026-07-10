@@ -20,7 +20,6 @@ import {
 } from "./opencode-config.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
-import { copyProfileTemplateToTemp } from "./user-harness.js";
 import type {
   AdapterRunInput,
   AdapterRunResult,
@@ -39,11 +38,6 @@ export interface OpencodeAdapterOptions {
   model?: string;
   binPath?: string;
   extraArgs?: string[];
-  // Reusable operator-managed opencode home.
-  homeDir?: string;
-  // Stored profile template copied to a temp runtime opencode home before use.
-  homeTemplateDir?: string;
-  instructions?: string;
   name?: string;
   // Arbitrary opencode config + skills/plugins/agent installed into an isolated home.
   spec?: OpencodeSpec;
@@ -131,8 +125,8 @@ export class OpencodeAdapter implements HarnessAdapter {
     // the host (~/.config/opencode, ~/.local/share/opencode) — so the config
     // under test is the harness's. Identity must come from the environment;
     // fail fast if no provider auth is plausibly available.
-    const operatorDir = this.opts.homeDir ?? process.env.METABENCH_OPENCODE_HOME;
-    if (!operatorDir && !this.opts.homeTemplateDir && !hasOpencodeAuth(process.env, spec)) {
+    const operatorDir = process.env.METABENCH_OPENCODE_HOME;
+    if (!operatorDir && !hasOpencodeAuth(process.env, spec)) {
       throw new Error(
         "[opencode] no provider auth in the environment. The harness config is built from the spec " +
           "and isolated from the host ~/.config/opencode, so auth must be supplied explicitly: set a " +
@@ -141,13 +135,11 @@ export class OpencodeAdapter implements HarnessAdapter {
       );
     }
 
-    const home = this.opts.homeTemplateDir
-      ? await copyProfileTemplateToTemp(this.opts.homeTemplateDir, "metabench-opencode-profile-")
-      : operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-opencode-")));
-    if ((operatorDir || this.opts.homeTemplateDir) && !hasOpencodeAuth(process.env, spec) && !(await hasOpencodeHomeAuth(home))) {
+    const home = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-opencode-")));
+    if (operatorDir && !hasOpencodeAuth(process.env, spec) && !(await hasOpencodeHomeAuth(home))) {
       throw new Error(
-        "[opencode] no provider auth in the environment or stored harness profile. Set a provider key, " +
-          "define a provider in the profile config, or create the profile from a home that contains auth/provider config.",
+        "[opencode] no provider auth in the environment or configured home. Set a provider key or " +
+          "define a provider in the configured home.",
       );
     }
     this.opencodeHome = home;
@@ -229,7 +221,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     const model = this.opts.model ?? process.env.METABENCH_OPENCODE_MODEL;
     const agent = this.opts.spec?.agent;
     const dirArg = containerize ? "/workspace" : input.workspaceDir;
-    const prompt = this.opts.instructions ? `${this.opts.instructions}\n\n${input.prompt}` : input.prompt;
+    const prompt = input.prompt;
     const args = [
       "run",
       "--format", "json",

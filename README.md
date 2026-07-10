@@ -31,7 +31,7 @@ metabench run --all --harness codex \
   --results-dir results
 metabench report merge results/ --out results/report
 metabench report view results/report
-metabench harness create codex-local --type codex --from-local ~/.codex
+metabench harness create codex-local --type codex --model gpt-5.5
 metabench harness validate
 metabench harness install-skill
 metabench benchmark validate coingen/cn1 --deep --audit-out audit.json
@@ -61,8 +61,7 @@ keeps the built-in root harnesses available. The global CLI flag
 `--root-dir <path>` is an alias for `$METABENCH_HOME`, so
 `metabench --root-dir /path/to/configs harness list` reads additional harnesses
 from `/path/to/configs/harnesses/` without requiring a `.metabench` suffix.
-Profiles can carry a copied harness home, default model, skills, plugins,
-marketplaces, config, and instruction files.
+Profiles can carry a default model, skills, plugins, marketplaces, and config.
 
 ## Pipeline
 

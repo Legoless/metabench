@@ -215,7 +215,7 @@ image with the harness CLI layered on, built once per benchmark in `describe()`
 and captured for provenance. Trusted `echo` is not containerized and runs no CLI.
 
 Bare and augmented harness runs must not silently read host credentials or host
-config unless the user explicitly creates a harness profile from local config.
+config; explicit authentication and configuration environment variables are the supported path.
 
 ## Constraints
 

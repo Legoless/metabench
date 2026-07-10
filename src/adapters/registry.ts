@@ -11,12 +11,9 @@ import {
   listHarnessProfilesSync,
   loadBuiltInHarnessSync,
   loadHarnessProfileSync,
-  loadProfileInstructions,
   resolveClaudePluginSpec,
   resolveCodexExtensionSpec,
   resolveOpencodeSpec,
-  resolveProfilePath,
-  userHarnessHomeDir,
   type LoadedUserHarness,
 } from "./user-harness.js";
 
@@ -237,14 +234,9 @@ function mergeOpencodeSpec(base: OpencodeSpec | undefined, overlay: OpencodeSpec
 function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions): HarnessAdapter {
   const { manifest, profileDir } = profile;
   const model = opts.model ?? manifest.model;
-  const manifestHomeDir = userHarnessHomeDir(manifest);
-  const homeDir = manifestHomeDir ? resolveProfilePath(profileDir, manifestHomeDir) : undefined;
-  const instructions = loadProfileInstructions(profile);
   if (manifest.type === "claude-code") {
     const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };
     if (model) ccOpts.model = model;
-    if (homeDir) ccOpts.configTemplateDir = homeDir;
-    if (instructions) ccOpts.instructions = instructions;
     if (manifest.claude?.extraArgs?.length) ccOpts.extraArgs = manifest.claude.extraArgs;
     const plugins = resolveClaudePluginSpec(manifest.claude?.plugins, profileDir);
     if (plugins) ccOpts.plugins = plugins;
@@ -253,8 +245,6 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
   if (manifest.type === "codex") {
     const cOpts: CodexAdapterOptions = { name: manifest.name };
     if (model) cOpts.model = model;
-    if (homeDir) cOpts.homeTemplateDir = homeDir;
-    if (instructions) cOpts.instructions = instructions;
     if (manifest.codex?.extraArgs?.length) cOpts.extraArgs = manifest.codex.extraArgs;
     const extensions = resolveCodexExtensionSpec(manifest.codex?.extensions, profileDir);
     if (extensions) cOpts.extensions = extensions;
@@ -265,14 +255,11 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     const custom = manifest.custom!;
     const cOpts: CustomAdapterOptions = { name: manifest.name, command: custom.command };
     if (model) cOpts.model = model;
-    if (instructions) cOpts.instructions = instructions;
     if (custom.authEnv?.length) cOpts.authEnv = custom.authEnv;
     return new CustomAdapter(cOpts);
   }
   const oOpts: OpencodeAdapterOptions = { name: manifest.name };
   if (model) oOpts.model = model;
-  if (homeDir) oOpts.homeTemplateDir = homeDir;
-  if (instructions) oOpts.instructions = instructions;
   if (manifest.opencode?.extraArgs?.length) oOpts.extraArgs = manifest.opencode.extraArgs;
   const spec = resolveOpencodeSpec(manifest.opencode?.spec, profileDir);
   if (spec) oOpts.spec = spec;

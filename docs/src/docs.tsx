@@ -413,9 +413,9 @@ metabench report merge results --out results/report`}</CodeBlock>
         <h2>Pin A Harness Profile</h2>
         <p>
           Built-ins cover Codex, Claude Code, and opencode. Create a profile when you need a pinned model,
-          copied config, skills, plugins, or extra CLI args.
+          skills, plugins, config, or extra CLI args.
         </p>
-        <CodeBlock>{`metabench harness create codex-local --type codex --from-local ~/.codex --model gpt-5.5
+        <CodeBlock>{`metabench harness create codex-local --type codex --model gpt-5.5
 metabench harness validate codex-local
 metabench run --harness codex-local --benchmark examples/sha256-node`}</CodeBlock>
       </section>
@@ -578,13 +578,11 @@ function ReferencePage() {
               children: <>Print a user or built-in harness manifest.</>,
             },
             {
-              usage: "metabench harness create [name]",
+              usage: "metabench harness create <name>",
               children: <>Create a harness profile. Custom harnesses are hand-authored bundles, not scaffolded here.</>,
               rows: [
-                { field: "[name]", need: "optional", defaultValue: "—", children: <>Harness profile name.</> },
-                { field: "--type <type>", need: "optional", defaultValue: "—", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, or <code>opencode</code>.</> },
-                { field: "--from-local [path]", need: "optional", defaultValue: "—", children: <>Copy a local <code>.claude</code>/<code>.codex</code>/<code>opencode</code> config folder into the profile.</> },
-                { field: "--from-dir [path]", need: "optional", defaultValue: "—", children: <>Alias for <code>--from-local</code>.</> },
+                { field: "<name>", need: "required", defaultValue: "none", children: <>Harness profile name.</> },
+                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, or <code>opencode</code>.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Default model for the profile.</> },
                 { field: "--skill <path>", need: "optional", defaultValue: "—", children: <>Add a <code>SKILL.md</code> directory to the profile. Repeatable.</> },
                 { field: "--plugin <selector>", need: "optional", defaultValue: "—", children: <>Add a plugin selector/module to the profile. Repeatable.</> },
@@ -592,8 +590,6 @@ function ReferencePage() {
                 { field: "--config <json-or-path>", need: "optional", defaultValue: "—", children: <>Adapter config JSON object or path.</> },
                 { field: "--agent <name>", need: "optional", defaultValue: "—", children: <>Default opencode agent.</> },
                 { field: "--extra-arg <arg>", need: "optional", defaultValue: "—", children: <>Extra CLI arg to pass to the harness. Repeatable.</> },
-                { field: "--claude-md <path>", need: "optional", defaultValue: "—", children: <>Copy a <code>CLAUDE.md</code> file into the profile.</> },
-                { field: "--agents-md <path>", need: "optional", defaultValue: "—", children: <>Copy an <code>AGENTS.md</code> file into the profile.</> },
                 { field: "--force", need: "optional", defaultValue: "off", children: <>Replace an existing profile with the same name.</> },
                 { field: "--overwrite", need: "optional", defaultValue: "off", children: <>Alias for <code>--force</code>.</> },
               ],
@@ -797,30 +793,6 @@ function ReferencePage() {
               need: "optional",
               defaultValue: "locked built-in CLI pin",
               children: <>CLI version installed into the composed agent image and recorded in provenance. Env overrides can still win for built-in CLI harnesses.</>,
-            },
-            {
-              field: "homeDir",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Profile-relative harness home copied into the isolated runtime home. Used as CLAUDE_CONFIG_DIR, CODEX_HOME, or opencode home.</>,
-            },
-            {
-              field: "source",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Metadata written by <code>harness create --from-local</code>: <code>kind</code>, original <code>path</code>, and copied destination.</>,
-            },
-            {
-              field: "instructions",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Profile-scoped instruction files: <code>claudeMd</code> and <code>agentsMd</code>.</>,
-            },
-            {
-              field: "resources",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Alternative bundle layout for <code>homeDir</code> and instruction files. <code>resources.files</code> is accepted metadata.</>,
             },
           ]}
         />

@@ -20,8 +20,8 @@ directory `harnesses/<name>/` holding a `harness.json` (`type: "custom"`) plus a
 using your Dockerfile, runs your `command` against the task, and grades the result
 with the exact same benchmark used for every other harness.
 
-Custom harnesses are **not** scaffolded by `metabench harness create` (that command
-snapshots a local `.claude`/`.codex`/opencode config). You author the bundle by hand.
+Custom harnesses are **not** scaffolded by `metabench harness create`; that command
+creates named variants of the built-in CLI types. You author the bundle by hand.
 
 Read first: `CLAUDE.md` section **Harnesses**, and the `CustomHarnessSpec` type in
 `src/adapters/user-harness.ts` (the authoritative field list).

@@ -64,20 +64,6 @@ export function HarnessExamples() {
         </p>
         <div className="hintro reveal" style={{ margin: 0 }}>
           <div className="benchlist-label" style={{ marginBottom: 12 }}>
-            bring your own
-          </div>
-          <p>
-            Snapshot your own configuration for a supported harness. Metabench captures your local{" "}
-            <span className="hname">Claude Code</span>, <span className="hname">Codex</span>, or{" "}
-            <span className="hname">OpenCode</span> setup — model, skills, plugins, and MCP servers — into a
-            reusable profile you can benchmark, so you are testing the exact agent you already run.
-          </p>
-          <div className="hquick" aria-label="local harness creation command">
-            <code>metabench harness create --from-local</code>
-          </div>
-        </div>
-        <div className="hintro reveal" style={{ margin: "18px 0 0" }}>
-          <div className="benchlist-label" style={{ marginBottom: 12 }}>
             custom harness · bring a Dockerfile
           </div>
           <p>

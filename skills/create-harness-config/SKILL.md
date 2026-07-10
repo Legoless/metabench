@@ -80,9 +80,8 @@ metabench harness create my-codex-xhigh \
   --skill ./skills/create-benchmark        # repeatable; --plugin/--marketplace/--extra-arg too
 ```
 
-Other useful flags: `--from-local [path]` (snapshot a local `.claude`/`.codex`/opencode
-config into the profile), `--agent <name>` (opencode default agent), `--claude-md` /
-`--agents-md` (bundle instruction files), `--force`/`--overwrite`. Custom harnesses are
+Other useful flags: `--agent <name>` (opencode default agent) and
+`--force`/`--overwrite`. Custom harnesses are
 **not** creatable here (`--type custom` is rejected — they're hand-authored bundles).
 
 **Or hand-author `harness.json`** — the worked examples in `harnesses/`:
@@ -125,7 +124,7 @@ Per-type manifest blocks (read the interfaces in `src/adapters/{claude-code-plug
 - `claude.plugins` → `marketplaces`, `install` (`plugin@marketplace`), `mcpServers`, `skills`; plus `claude.extraArgs`.
 - `codex.extensions` → `marketplaces`, `plugins`, `mcpServers`, `skills`, `config` (TOML overrides like `{ "model_reasoning_effort": "high" }`); plus `codex.extraArgs`.
 - `opencode.spec` → `config` (arbitrary `opencode.json`: `model`, `mcp`, `agent`, `plugin`, `instructions`, `permissions`, providers…), `skills`, `plugins`, `agent`; plus `opencode.extraArgs`.
-- Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), `allowHosts` (model/auth egress for `network: model-apis`), `homeDir` (a hand-authored config home), `instructions.{claudeMd,agentsMd}`.
+- Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), and `allowHosts` (model/auth egress for `network: model-apis`).
 - Prefer **pinning** plugin/CLI versions (via the manifest `version` or `METABENCH_RUFLO_PLUGIN`-style env) for reproducibility.
 
 > Legacy note: the built-in adapters (`echo`, `claude-code`, `claude-code-ruflo`, `codex`,

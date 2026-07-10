@@ -3,9 +3,7 @@
 // free so the host-selection logic is unit-tested without docker.
 import type { ResolvedNetworkPolicy } from "../benchmarks/manifest.js";
 import {
-  DEFAULT_ALLOW_HOSTS_BY_HARNESS,
   loadHarnessProfileSync,
-  userHarnessHomeDir,
   type LoadedUserHarness,
 } from "../adapters/user-harness.js";
 
@@ -61,20 +59,17 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     }
     return cleanHosts(hosts);
   }
-  const hasProfileHome = profile ? Boolean(userHarnessHomeDir(profile.manifest)) : false;
   if (family === "claude-code") {
     hosts.push(hostOf(env.ANTHROPIC_BASE_URL) ?? "api.anthropic.com");
-    if (env.CLAUDE_CODE_OAUTH_TOKEN || hasProfileHome) hosts.push("platform.claude.com", "claude.ai");
+    if (env.CLAUDE_CODE_OAUTH_TOKEN) hosts.push("platform.claude.com", "claude.ai");
   } else if (family === "codex") {
     // ChatGPT-plan token routes model calls to chatgpt.com, NOT api.openai.com.
     if (env.CODEX_ACCESS_TOKEN && !env.OPENAI_API_KEY) hosts.push("chatgpt.com", "auth.openai.com");
-    else if (hasProfileHome && !env.OPENAI_API_KEY) hosts.push("api.openai.com", "chatgpt.com", "auth.openai.com");
     else hosts.push("api.openai.com");
   } else if (family === "opencode") {
     for (const [key, host] of Object.entries(OPENCODE_PROVIDER_HOST)) {
       if (env[key]) hosts.push(host);
     }
-    if (hasProfileHome && hosts.length === 0) hosts.push(...OPENCODE_MODEL_API_HOSTS);
     hosts.push("models.dev");
     const base = hostOf(env.OPENAI_BASE_URL) ?? hostOf(env.ANTHROPIC_BASE_URL);
     if (base) hosts.push(base);
@@ -93,8 +88,6 @@ function harnessFamily(
   if (harness.startsWith("opencode")) return "opencode";
   return undefined;
 }
-
-const OPENCODE_MODEL_API_HOSTS = DEFAULT_ALLOW_HOSTS_BY_HARNESS.opencode;
 
 function cleanHosts(hosts: string[]): string[] {
   return [...new Set(hosts.map((h) => h.trim().toLowerCase()).filter(Boolean))];

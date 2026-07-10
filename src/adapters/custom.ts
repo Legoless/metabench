@@ -26,7 +26,6 @@ export interface CustomAdapterOptions {
   // argv run inside the composed agent container (working dir /workspace).
   command: string[];
   model?: string;
-  instructions?: string;
   // Env var names forwarded (as secrets) into the container in container mode.
   authEnv?: string[];
 }
@@ -84,8 +83,7 @@ export class CustomAdapter implements HarnessAdapter {
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
     const containerize = !!input.network?.containerize;
-    const prompt = this.opts.instructions ? `${this.opts.instructions}\n\n${input.prompt}` : input.prompt;
-    const { bin, args, promptInArgv } = planCustomInvocation(this.opts.command, prompt);
+    const { bin, args, promptInArgv } = planCustomInvocation(this.opts.command, input.prompt);
 
     const transcriptPath = join(input.env.logDir, "transcript.log");
     const stderrPath = join(input.env.logDir, "custom.stderr.log");
@@ -114,7 +112,7 @@ export class CustomAdapter implements HarnessAdapter {
     });
 
     // stdin carries the prompt unless the command took it as an argv token.
-    if (!promptInArgv) handle.stdin.write(prompt);
+    if (!promptInArgv) handle.stdin.write(input.prompt);
     handle.stdin.end();
 
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
