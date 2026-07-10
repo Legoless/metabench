@@ -951,13 +951,15 @@ function ReferencePage() {
       <section id="report-json" className="doc-section">
         <h2>report.json</h2>
         <p>
-          <code>metabench report merge</code> writes this aggregate file. It holds only the entries; the
-          viewer derives the cost-vs-completion and cost-vs-score points from them when you open it.
+          <code>metabench report merge</code> writes this file. It holds only the raw per-repeat
+          <code>result.json</code> objects — no summaries, no cost, no charts. The viewer aggregates the
+          repeats, prices cost from the raw tokens, and builds the cost-vs-completion and cost-vs-score
+          charts when you open it.
         </p>
         <CodeBlock>{`{
   "schema": "metabench/report/v1",
   "generated_at": "2026-07-08T12:00:00.000Z",
-  "entries": []
+  "results": []
 }`}</CodeBlock>
         <FieldTable
           rows={[
@@ -974,18 +976,10 @@ function ReferencePage() {
               children: <>ISO timestamp for when the report was generated or merged.</>,
             },
             {
-              field: "entries",
+              field: "results",
               need: "required",
               defaultValue: "[]",
-              children: <>One row per benchmark/harness/model summary.</>,
-              fields: [
-                { field: "suite", need: "required", defaultValue: "none", children: <>Benchmark suite name.</> },
-                { field: "task", need: "required", defaultValue: "none", children: <>Benchmark task id.</> },
-                { field: "harness", need: "required", defaultValue: "none", children: <>Harness that produced the row.</> },
-                { field: "model", need: "required", defaultValue: "none", children: <>Model id, or <code>&lt;unknown&gt;</code> when unpinned.</> },
-                { field: "summary", need: "required", defaultValue: "none", children: <>The saved <code>summary.json</code> object for that row, including correctness, cost, benchmark, harness, and execution metadata.</> },
-                { field: "source", need: "required", defaultValue: "none", children: <>Path the summary was loaded from.</> },
-              ],
+              children: <>The raw per-repeat <code>result.json</code> objects (each a <code>metabench/result/v1</code>), deduped. Every derived view — per-benchmark aggregates, cross-harness cost, and chart points — is computed from these at read time, so nothing derived is persisted here.</>,
             },
           ]}
         />

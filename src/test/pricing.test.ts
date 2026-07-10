@@ -7,10 +7,10 @@ import {
   BUILTIN_AS_OF,
   BUILTIN_PRICES,
   computeCost,
-  loadPricingTable,
   normalizeModelId,
   priceFor,
 } from "../results/pricing.js";
+import { loadPricingTable } from "../results/pricing-file.js";
 
 test("normalizeModelId strips a provider prefix to the model segment", () => {
   assert.equal(normalizeModelId("openai/gpt-5.4"), "gpt-5.4");

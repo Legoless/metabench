@@ -1,7 +1,7 @@
 import { useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { BENCH_DETAIL, type BenchDetail, type OutputExample } from "../benchmarks";
 import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
-import { buildReport, renderViewerHtml, type ReportEntry } from "../viewer";
+import { buildReport, renderViewerHtml, type RunResult } from "../viewer";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
 
@@ -95,7 +95,13 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
 function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string; detail: BenchDetail; ex: OutputExample }) {
   const route = usePopupRoute();
   const viewerOpen = route?.kind === "benchmark" && route.key === benchmarkKey && route.report;
-  const viewerHtml = useMemo(() => renderViewerHtml(buildReport(outputExampleToEntries(detail, ex))), [detail, ex]);
+  // Empty price table: the viewer falls back to each result's harness-reported
+  // cost_usd, so the embedded sample shows the example's costs rather than
+  // pricing its illustrative token counts.
+  const viewerHtml = useMemo(
+    () => renderViewerHtml(buildReport(outputExampleToResults(detail, ex)), { asOf: "", rules: [] }),
+    [detail, ex],
+  );
   const reportRow = useMemo(() => outputExampleReportRow(ex), [ex]);
   const hasScores = reportRow.scoreRows > 0;
   const openViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: true }, "push");
@@ -205,62 +211,60 @@ function outputExampleReportRow(ex: OutputExample) {
   };
 }
 
-function outputExampleToEntries(detail: BenchDetail, ex: OutputExample): ReportEntry[] {
+// Synthesize one raw result.json per sample row. The report embeds these raw
+// results and the viewer derives the per-benchmark aggregates + charts, exactly
+// as it does for a real report.
+function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResult[] {
   const [suite, task] = detail.filesKey.includes("/")
     ? [detail.filesKey.slice(0, detail.filesKey.indexOf("/")), detail.filesKey.slice(detail.filesKey.indexOf("/") + 1)]
     : [detail.filesKey, ""];
   const runId = `docs-${detail.filesKey.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}`;
+  const scored = (row: OutputExample["rows"][number]) => row.score !== null && row.score !== undefined;
   return ex.rows.map((row) => ({
-    suite,
-    task,
-    harness: row.harness,
-    model: row.model ?? row.harness,
-    source: `results/${runId}/${detail.filesKey}/${row.harness}/summary.json`,
-    summary: {
-      schema: "metabench/summary/v1",
-      run_id: runId,
-      benchmark: {
-        suite,
-        task,
-        instruction: "default",
-        manifest_sha: "0".repeat(64),
-        content_sha: "1".repeat(64),
-      },
-      harness: {
-        name: row.harness,
-        version: "example",
-        model: row.model,
-      },
-      host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
-      execution: { isolated: true },
-      repeats: 1,
-      scored_repeats: 1,
-      correctness: {
-        // Sample rows carry completion as a 0–100 percentage; the summary stores
-        // it as a 0.0–1.0 fraction.
-        completion: stat(row.completion / 100),
-        score: row.score === null || row.score === undefined ? stat(0, 0, 0) : stat(row.score),
-        ...(row.score !== null && row.score !== undefined && ex.testResult.scoreLabel ? { score_label: ex.testResult.scoreLabel } : {}),
-        all_passed_count: row.completion >= 100 ? 1 : 0,
-      },
-      run_cost: {
-        wall_clock_seconds: optionalStat(row.wallClockSeconds),
-        tokens_in: optionalStat(row.tokensIn),
-        tokens_out: optionalStat(row.tokensOut),
-        cost_usd: optionalStat(row.costUsd),
-        computed_cost_usd: optionalStat(row.costUsd),
-        exit_reasons: { success: 1 },
-      },
+    schema: "metabench/result/v1",
+    run_id: runId,
+    repeat_index: 0,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    metabench: { version: "example" },
+    host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
+    benchmark: {
+      suite,
+      task,
+      instruction: "default",
+      manifest_sha: "0".repeat(64),
+      content_sha: "1".repeat(64),
     },
+    harness: { name: row.harness, version: "example", model: row.model },
+    execution: { isolated: true },
+    run_cost: {
+      wall_clock_seconds: row.wallClockSeconds ?? 0,
+      adapter_reported_wall_clock_seconds: row.wallClockSeconds ?? 0,
+      tokens_in: row.tokensIn ?? 0,
+      tokens_out: row.tokensOut ?? 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: row.costUsd ?? 0,
+      usage_source: "harness_reported",
+      exit_reason: "success",
+    },
+    agent_claim: {
+      contract_present: true,
+      contract_valid: true,
+      success: true,
+      errors: [],
+      outputs: [],
+      files_unverified: [],
+    },
+    correctness: {
+      // Sample rows carry completion as a 0–100 percentage; results store it as
+      // a 0.0–1.0 fraction.
+      completion: row.completion / 100,
+      ...(scored(row) ? { score: row.score as number } : {}),
+      ...(scored(row) && ex.testResult.scoreLabel ? { score_label: ex.testResult.scoreLabel } : {}),
+      missing_required_files: [],
+    },
+    artifacts: { test_raw: "test-result.json" },
   }));
-}
-
-function optionalStat(value: number | undefined) {
-  return value === undefined ? stat(0, 0, 0) : stat(value);
-}
-
-function stat(mean: number, stddev = 0, n = 1) {
-  return { mean, median: mean, stddev, mad: 0, cv: mean !== 0 ? stddev / Math.abs(mean) : 0, min: mean, max: mean, n };
 }
 
 function formatPercent(value: number) {

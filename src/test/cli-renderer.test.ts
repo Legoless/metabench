@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
-import { buildReport, type ReportEntry } from "../results/report.js";
+import type { ReportEntry } from "../results/report.js";
 import { renderReportSummary, renderTable, statusLabel } from "../util/cli-renderer.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
@@ -82,7 +82,7 @@ test("renderTable aligns columns without ANSI width drift", () => {
 });
 
 test("renderReportSummary renders CLI tables instead of markdown", () => {
-  const output = renderReportSummary(buildReport([entryFor(makeSummary())]), { color: false });
+  const output = renderReportSummary([entryFor(makeSummary())], "2026-01-01T00:00:00.000Z", { color: false });
 
   assert.match(output, /^Metabench report\n/);
   assert.match(output, /Task\s+Harness\s+Model\s+Repeats\s+Completion\s+Score\s+Cost\s+Wall/);
@@ -94,7 +94,7 @@ test("renderReportSummary renders CLI tables instead of markdown", () => {
 test("renderReportSummary surfaces comparability warnings", () => {
   const summary = makeSummary();
   summary.harness.model = undefined;
-  const output = renderReportSummary(buildReport([entryFor(summary)]), { color: false });
+  const output = renderReportSummary([entryFor(summary)], "2026-01-01T00:00:00.000Z", { color: false });
 
   assert.match(output, /Comparability warnings/);
   assert.match(output, /Task\s+Warning/);

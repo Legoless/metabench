@@ -1,7 +1,7 @@
 import chalk, { Chalk, type ChalkInstance } from "chalk";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 import { preferredCost } from "../results/cost.js";
-import { comparabilityWarnings, type Report } from "../results/report.js";
+import { comparabilityWarnings, type ReportEntry } from "../results/report.js";
 
 export interface CliRenderOptions {
   color?: boolean;
@@ -115,9 +115,9 @@ function formatPercent(stat: StatBlock, digits = 1): string {
   return `${formatStat({ ...stat, mean: stat.mean * 100, stddev: stat.stddev * 100 }, digits)}%`;
 }
 
-function reportWarningRows(report: Report): Array<{ task: string; warning: string }> {
-  const tasks = new Map<string, Report["entries"]>();
-  for (const entry of report.entries) {
+function reportWarningRows(reportEntries: ReportEntry[]): Array<{ task: string; warning: string }> {
+  const tasks = new Map<string, ReportEntry[]>();
+  for (const entry of reportEntries) {
     const key = `${entry.suite}/${entry.task}`;
     const entries = tasks.get(key) ?? [];
     entries.push(entry);
@@ -175,28 +175,32 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
   ].join("\n");
 }
 
-export function renderReportSummary(report: Report, options: CliRenderOptions = {}): string {
+export function renderReportSummary(
+  entries: ReportEntry[],
+  generatedAt: string,
+  options: CliRenderOptions = {},
+): string {
   const c = palette(options);
-  if (report.entries.length === 0) {
+  if (entries.length === 0) {
     return `${c.bold("Metabench report")}\nNo summaries found.`;
   }
 
-  const tasks = new Set(report.entries.map((entry) => `${entry.suite}/${entry.task}`));
-  const rows = [...report.entries].sort((a, b) =>
+  const tasks = new Set(entries.map((entry) => `${entry.suite}/${entry.task}`));
+  const rows = [...entries].sort((a, b) =>
     `${a.suite}/${a.task}/${a.harness}/${a.model}`.localeCompare(
       `${b.suite}/${b.task}/${b.harness}/${b.model}`,
     ),
   );
-  const warnings = reportWarningRows(report);
+  const warnings = reportWarningRows(entries);
 
   return [
     c.bold("Metabench report"),
     renderKeyValues(
       [
-        { label: "Generated", value: report.generated_at },
-        { label: "Summaries", value: report.entries.length },
+        { label: "Generated", value: generatedAt },
+        { label: "Summaries", value: entries.length },
         { label: "Tasks", value: tasks.size },
-        { label: "Score rows", value: report.entries.filter((e) => e.summary.correctness.score.n > 0).length },
+        { label: "Score rows", value: entries.filter((e) => e.summary.correctness.score.n > 0).length },
       ],
       options,
     ),

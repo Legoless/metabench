@@ -1,4 +1,5 @@
 import type { RunResult } from "./schema.js";
+import { computedCostFor, type PriceRule } from "./pricing.js";
 
 export interface StatBlock {
   mean: number;
@@ -51,7 +52,7 @@ export interface RunSummary {
   };
 }
 
-export function summarize(runs: RunResult[]): RunSummary {
+export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunSummary {
   if (runs.length === 0) {
     throw new Error("Cannot summarize empty runs");
   }
@@ -98,9 +99,22 @@ export function summarize(runs: RunResult[]): RunSummary {
       tokens_in: stats(scored.map((r) => r.run_cost.tokens_in)),
       tokens_out: stats(scored.map((r) => r.run_cost.tokens_out)),
       cost_usd: stats(scored.map((r) => r.run_cost.cost_usd)),
+      // Derived at aggregation time from raw tokens × the active price table —
+      // computed_cost_usd is no longer persisted on each result.
       computed_cost_usd: stats(
         scored
-          .map((r) => r.run_cost.computed_cost_usd)
+          .map((r) =>
+            computedCostFor(
+              r.harness.model,
+              {
+                tokens_in: r.run_cost.tokens_in,
+                tokens_out: r.run_cost.tokens_out,
+                cache_read_tokens: r.run_cost.cache_read_tokens,
+                cache_creation_tokens: r.run_cost.cache_creation_tokens,
+              },
+              priceRules,
+            ),
+          )
           .filter((v): v is number => typeof v === "number"),
       ),
       exit_reasons: exitReasons,

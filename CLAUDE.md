@@ -120,8 +120,9 @@ For every configured harness and benchmark:
    from `$METABENCH_INPUTS` and writing the test result to `$METABENCH_OUT`.
 6. Write completion, optional score, and cost results.
 
-Matrix runs then write `report.json` with the merged entries; the viewer derives
-the cost-vs-completion and cost-vs-score points from them when opened.
+Matrix runs then write `report.json` with the raw per-repeat results; the viewer
+aggregates them and derives the cost-vs-completion and cost-vs-score points when
+opened.
 
 ## Isolation
 
@@ -182,8 +183,10 @@ runtime image.
 
 ## Cost And Comparability
 
-`run_cost.computed_cost_usd` is computed from tokens and the versioned price table
-when the model is known. Override with `METABENCH_PRICES_FILE`.
+Cross-harness comparable cost is derived at read time from the raw `run_cost`
+tokens × the versioned price table (not persisted on each result): the viewer and
+the CLI report price the tokens when they aggregate. Override the table with
+`METABENCH_PRICES_FILE`.
 
 Pin models with `--model` or `METABENCH_*_MODEL` for comparable cost identity.
 Reports warn when rows mix benchmark content, Docker/isolation mode, or network

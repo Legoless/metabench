@@ -260,7 +260,7 @@ test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, asy
   await assert.rejects(stat(join(repeatDir, "workspace")), "workspace/ must not be preserved for scored agent errors");
 });
 
-test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, async (t) => {
+test("e2e: matrix run writes a raw-results report the viewer derives from", { timeout: 100_000 }, async (t) => {
   if (!(await hasDockerFixtureImage())) {
     t.skip("Docker with local node:22-slim image is required for CLI e2e");
     return;
@@ -286,19 +286,22 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   const report = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
     schema: string;
     charts?: unknown;
-    entries: {
-      suite: string;
-      task: string;
-      summary: { correctness: { completion: { mean: number }; score: { n: number; mean: number } } };
+    entries?: unknown;
+    results: {
+      schema: string;
+      benchmark: { suite: string; task: string };
+      correctness: { completion: number; score?: number };
     }[];
   };
   assert.equal(report.schema, "metabench/report/v1");
-  assert.equal(report.charts, undefined, "report.json must not embed charts; the viewer derives them from entries");
-  assert.equal(report.entries.length, 1);
-  assert.equal(report.entries[0]!.suite, "smoke");
-  assert.equal(report.entries[0]!.task, "isolated");
-  assert.equal(report.entries[0]!.summary.correctness.completion.mean, 1);
-  assert.equal(report.entries[0]!.summary.correctness.score.mean, 100);
+  assert.equal(report.charts, undefined, "report.json must not embed charts; the viewer derives them from results");
+  assert.equal(report.entries, undefined, "report.json must not embed derived summaries; it holds raw results");
+  assert.equal(report.results.length, 1);
+  assert.equal(report.results[0]!.schema, "metabench/result/v1");
+  assert.equal(report.results[0]!.benchmark.suite, "smoke");
+  assert.equal(report.results[0]!.benchmark.task, "isolated");
+  assert.equal(report.results[0]!.correctness.completion, 1);
+  assert.equal(report.results[0]!.correctness.score, 100);
 
   await assert.rejects(stat(join(reportDir, "report.md")), "report.md should not be written");
 
@@ -312,9 +315,9 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
   assert.equal(jsonReport.exitCode, 0, `stdout:\n${jsonReport.stdout}\nstderr:\n${jsonReport.stderr}`);
   assert.doesNotMatch(jsonReport.stdout, /\x1B\[/);
   assert.doesNotMatch(jsonReport.stdout, /Metabench report/);
-  const rendered = JSON.parse(jsonReport.stdout) as { schema: string; entries: unknown[] };
+  const rendered = JSON.parse(jsonReport.stdout) as { schema: string; results: unknown[] };
   assert.equal(rendered.schema, "metabench/report/v1");
-  assert.equal(rendered.entries.length, 1);
+  assert.equal(rendered.results.length, 1);
 });
 
 test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, async (t) => {
@@ -343,13 +346,13 @@ test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, a
   const output = JSON.parse(res.stdout) as {
     ok: boolean;
     error: string;
-    report: { schema: string; entries: unknown[] };
+    report: { schema: string; results: unknown[] };
     failures: Array<{ harness: string; benchmark: string; error: string }>;
   };
   assert.equal(output.ok, false);
   assert.match(output.error, /matrix completed with 1 failed combination/);
   assert.equal(output.report.schema, "metabench/report/v1");
-  assert.equal(output.report.entries.length, 1);
+  assert.equal(output.report.results.length, 1);
   assert.deepEqual(output.failures.map((failure) => `${failure.harness}:${failure.benchmark}`), [
     "echo:broken/dockerfile",
   ]);
@@ -357,8 +360,8 @@ test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, a
 
   const persisted = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
     schema: string;
-    entries: unknown[];
+    results: unknown[];
   };
   assert.equal(persisted.schema, "metabench/report/v1");
-  assert.equal(persisted.entries.length, 1);
+  assert.equal(persisted.results.length, 1);
 });

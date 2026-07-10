@@ -4,7 +4,10 @@
 // as of `BUILTIN_AS_OF`; override per run with METABENCH_PRICES_FILE (a JSON file)
 // since provider prices drift. Matching is prefix-based on the normalized model id
 // (provider prefix stripped), most-specific first.
-import { readFileSync } from "node:fs";
+//
+// Browser-safe: the report viewer imports the built-in table and the pure
+// pricing helpers. The METABENCH_PRICES_FILE loader lives in pricing-file.ts so
+// node:fs never reaches the bundle.
 
 export interface ModelPrice {
   input: number; // USD per 1M input (non-cached) tokens
@@ -81,6 +84,17 @@ export interface CostUsage {
   cache_creation_tokens: number;
 }
 
+// Read-time cross-harness cost: price the raw tokens against the active table.
+// Returns undefined for unpriced/unknown models (consumers fall back to cost_usd).
+export function computedCostFor(
+  model: string | undefined,
+  usage: CostUsage,
+  rules: PriceRule[],
+): number | undefined {
+  const price = priceFor(model, rules);
+  return price ? computeCost(usage, price) : undefined;
+}
+
 export function computeCost(usage: CostUsage, price: ModelPrice): number {
   const cacheRead = price.cacheRead ?? price.input;
   const cacheWrite = price.cacheWrite ?? price.input;
@@ -96,35 +110,4 @@ export interface PricingTable {
   asOf: string;
   rules: PriceRule[];
   source: "table" | "file";
-}
-
-// Load the active price table: an operator JSON file (METABENCH_PRICES_FILE)
-// takes precedence (its rules are checked first), else the built-in defaults.
-export function loadPricingTable(env: NodeJS.ProcessEnv): PricingTable {
-  const file = env.METABENCH_PRICES_FILE?.trim();
-  if (!file) return { asOf: BUILTIN_AS_OF, rules: BUILTIN_PRICES, source: "table" };
-  let parsed: { as_of?: string; prices?: unknown };
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
-  } catch (err) {
-    throw new Error(`[metabench] METABENCH_PRICES_FILE not readable/parseable (${file}): ${(err as Error).message}`);
-  }
-  const fileRules = parseFileRules(parsed.prices);
-  // File rules first (more specific to the operator), then built-ins as fallback.
-  return { asOf: parsed.as_of ?? BUILTIN_AS_OF, rules: [...fileRules, ...BUILTIN_PRICES], source: "file" };
-}
-
-function parseFileRules(raw: unknown): PriceRule[] {
-  if (!Array.isArray(raw)) return [];
-  const out: PriceRule[] = [];
-  for (const row of raw) {
-    if (typeof row !== "object" || row === null) continue;
-    const r = row as Record<string, unknown>;
-    if (typeof r.match !== "string" || typeof r.input !== "number" || typeof r.output !== "number") continue;
-    const price: ModelPrice = { input: r.input, output: r.output };
-    if (typeof r.cacheRead === "number") price.cacheRead = r.cacheRead;
-    if (typeof r.cacheWrite === "number") price.cacheWrite = r.cacheWrite;
-    out.push({ match: r.match, price });
-  }
-  return out;
 }

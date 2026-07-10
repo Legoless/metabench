@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadReportSources, loadSummaries, buildReport, renderViewerHtml } from "../results/report.js";
-import type { ReportEntry } from "../results/report.js";
+import { loadReportSources, loadSummaries, buildReport, deriveEntries, renderViewerHtml } from "../results/report.js";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
+import { BUILTIN_PRICES } from "../results/pricing.js";
 import type { RunResult } from "../results/schema.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
@@ -39,6 +39,12 @@ interface RunOpts {
   repeatIndex?: number;
   completion?: number;
   costUsd?: number;
+  suite?: string;
+  task?: string;
+  harness?: string;
+  model?: string;
+  score?: number;
+  scoreLabel?: string;
 }
 
 // Fully-typed fixture so this test breaks loudly if RunSummary's shape drifts
@@ -86,13 +92,13 @@ function makeRun(opts: RunOpts = {}): RunResult {
     metabench: { version: "0.1.0" },
     host: { os: "linux", arch: "arm64", cpu: "test-cpu", cores: 8 },
     benchmark: {
-      suite: "mining",
-      task: "randomx",
+      suite: opts.suite ?? "mining",
+      task: opts.task ?? "randomx",
       instruction: "swift",
       manifest_sha: "0".repeat(64),
       content_sha: "1".repeat(64),
     },
-    harness: { name: "echo", version: "1.0.0", model: "raw-model" },
+    harness: { name: opts.harness ?? "echo", version: "1.0.0", model: opts.model ?? "raw-model" },
     execution: { isolated: true },
     run_cost: {
       wall_clock_seconds: 10,
@@ -115,6 +121,8 @@ function makeRun(opts: RunOpts = {}): RunResult {
     },
     correctness: {
       completion,
+      ...(typeof opts.score === "number" ? { score: opts.score } : {}),
+      ...(opts.scoreLabel ? { score_label: opts.scoreLabel } : {}),
       missing_required_files: [],
     },
     artifacts: { test_raw: "test-result.json" },
@@ -133,17 +141,6 @@ async function writeRun(dir: string, run: unknown): Promise<string> {
   const path = join(dir, "result.json");
   await writeFile(path, JSON.stringify(run, null, 2), "utf8");
   return path;
-}
-
-function entryFor(summary: RunSummary, source = "<in-memory>"): ReportEntry {
-  return {
-    suite: summary.benchmark.suite,
-    task: summary.benchmark.task,
-    harness: summary.harness.name,
-    model: summary.harness.model ?? "<unknown>",
-    summary,
-    source,
-  };
 }
 
 // (a) Direct file path. On the pre-fix code the readdir(file) ENOTDIR was
@@ -183,45 +180,47 @@ test("loadSummaries walks a directory tree and finds nested summary.json files",
   assert.deepEqual(await loadSummaries([join(root, "does-not-exist")]), []);
 });
 
-test("loadReportSources accepts a direct report.json file", async () => {
+test("loadReportSources reads raw results out of a direct report.json file", async () => {
   const dir = await mkdtemp(join(tmpdir(), "metabench-report-"));
   const report = buildReport([
-    entryFor(makeSummary({ task: "randomx", model: "m1" })),
-    entryFor(makeSummary({ task: "cn1", harness: "codex", model: "gpt-5" })),
+    makeRun({ task: "randomx", model: "m1" }),
+    makeRun({ task: "cn1", harness: "codex", model: "gpt-5" }),
   ]);
   const path = join(dir, "report.json");
   await writeFile(path, JSON.stringify(report, null, 2), "utf8");
 
-  const entries = await loadReportSources([path]);
-  assert.equal(entries.length, 2);
+  const results = await loadReportSources([path]);
+  assert.equal(results.length, 2);
+  const entries = deriveEntries(results);
   assert.deepEqual(entries.map((e) => `${e.harness}/${e.model}/${e.task}`).sort(), [
     "codex/gpt-5/cn1",
     "echo/m1/randomx",
   ]);
 });
 
-test("loadReportSources groups raw result.json repeats into a report entry", async () => {
+test("loadReportSources returns raw repeats that deriveEntries groups into a report entry", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
-  const firstPath = await writeRun(join(root, "run", "0"), makeRun({ repeatIndex: 0, completion: 0.5, costUsd: 0.2 }));
-  const secondPath = await writeRun(join(root, "run", "1"), makeRun({ repeatIndex: 1, completion: 1, costUsd: 0.4 }));
+  await writeRun(join(root, "run", "0"), makeRun({ repeatIndex: 0, completion: 0.5, costUsd: 0.2 }));
+  await writeRun(join(root, "run", "1"), makeRun({ repeatIndex: 1, completion: 1, costUsd: 0.4 }));
 
-  const entries = await loadReportSources([root]);
+  const results = await loadReportSources([root]);
+  assert.equal(results.length, 2, "both raw repeats are returned, not pre-aggregated");
+  const entries = deriveEntries(results);
   assert.equal(entries.length, 1);
   assert.equal(entries[0]!.summary.repeats, 2);
   assert.equal(entries[0]!.summary.correctness.completion.mean, 0.75);
   assert.ok(Math.abs(entries[0]!.summary.run_cost.cost_usd.mean - 0.3) < 1e-12);
-  assert.ok([firstPath, secondPath].includes(entries[0]!.source));
 });
 
-test("loadReportSources prefers summary.json over nested raw result.json files", async () => {
+test("loadReportSources reads raw result.json and ignores pre-aggregated summary.json", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
   await writeSummary(join(root, "leaf"), makeSummary({ model: "summary-model", repeats: 3 }));
-  await writeRun(join(root, "leaf", "0"), makeRun());
+  await writeRun(join(root, "leaf", "0"), makeRun({ model: "raw-model" }));
 
-  const entries = await loadReportSources([root]);
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0]!.model, "summary-model");
-  assert.equal(entries[0]!.summary.repeats, 3);
+  const results = await loadReportSources([root]);
+  assert.equal(results.length, 1, "summaries cannot yield raw repeats, so only the raw result is read");
+  assert.equal(results[0]!.schema, "metabench/result/v1");
+  assert.equal(results[0]!.harness.model, "raw-model");
 });
 
 // (c) Wrong schema tag.
@@ -286,22 +285,28 @@ test("renderViewerHtml returns a static viewer that loads report.json client-sid
   assert.ok(!html.includes("codex . gpt-5"), "viewer must not contain baked harness/model labels");
 });
 
-test("buildReport returns entries without embedding charts (viewer derives them)", () => {
-  const summary = makeSummary({
+test("buildReport wraps raw results without deriving aggregates, cost, or charts", () => {
+  const run = makeRun({
     suite: "kingdomslashers",
     task: "pathways",
-    model: "m1",
-    completion: stat(0.82, 0, 2),
-    score: stat(77.5, 0, 2),
+    model: "gpt-5",
+    completion: 0.82,
+    score: 77.5,
     scoreLabel: "geometry",
-    costUsd: stat(0.25, 0, 2),
   });
-  const report = buildReport([entryFor(summary, "/tmp/summary.json")]);
+  const report = buildReport([run]);
 
   assert.ok(!("charts" in report), "report.json must not embed charts");
-  assert.equal(report.entries.length, 1);
-  const c = report.entries[0]!.summary.correctness;
+  assert.ok(!("entries" in report), "report.json must not embed derived summaries");
+  assert.equal(report.results.length, 1);
+  assert.equal(report.results[0]!.correctness.completion, 0.82);
+  // Deriving from the raw results reconstructs the aggregate + priced cost.
+  const entries = deriveEntries([run], BUILTIN_PRICES);
+  assert.equal(entries.length, 1);
+  const c = entries[0]!.summary.correctness;
   assert.equal(c.completion.mean, 0.82);
   assert.equal(c.score.mean, 77.5);
   assert.equal(c.score_label, "geometry");
+  // gpt-5 is priced, so computed_cost_usd is derived from the raw tokens.
+  assert.ok(entries[0]!.summary.run_cost.computed_cost_usd.n > 0, "priced model yields a derived cost");
 });

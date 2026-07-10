@@ -135,13 +135,9 @@ export interface RunResult {
     cache_read_tokens: number;
     cache_creation_tokens: number;
     cost_usd: number;
-    // Independently computed from tokens × a published price table (consistent
-    // across harnesses, unlike the heterogeneous harness-reported cost_usd —
-    // codex reports $0, others report dollars). Present only when the model is
-    // priced; `cost_pricing` records the basis. Consumers should prefer this for
-    // cross-harness comparison.
-    computed_cost_usd?: number;
-    cost_pricing?: { model: string; source: "table" | "file"; as_of?: string };
+    // Cross-harness comparable cost (tokens × a published price table) is NOT
+    // persisted — it is derived at read time (the viewer/CLI price the raw
+    // tokens against the active table). Persisted results stay raw.
     // Token/cost figures come from the harness under test; there is no
     // independent measurement yet. Tagged so consumers know the trust level.
     usage_source: "harness_reported";

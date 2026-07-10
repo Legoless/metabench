@@ -1,4 +1,6 @@
 import type { RunSummary } from "./aggregate.js";
+import type { RunResult } from "./schema.js";
+import { BUILTIN_AS_OF, BUILTIN_PRICES, type PriceRule } from "./pricing.js";
 
 export interface ReportEntry {
   suite: string;
@@ -9,26 +11,34 @@ export interface ReportEntry {
   source: string;
 }
 
-// The report file carries only entries; the viewer derives chart points from
-// them at open time (see the client-side chartPoint in the embedded script).
+// The report file carries only raw per-repeat results. Every derived view —
+// per-benchmark aggregates, cross-harness cost, and chart points — is computed
+// at open time by the consumer (the embedded viewer script, or the CLI).
 export interface Report {
   schema: "metabench/report/v1";
   generated_at: string;
-  entries: ReportEntry[];
+  results: RunResult[];
 }
 
-export function buildReport(entries: ReportEntry[]): Report {
+export function buildReport(results: RunResult[]): Report {
   return {
     schema: "metabench/report/v1",
     generated_at: new Date().toISOString(),
-    entries,
+    results,
   };
 }
 
-export function renderViewerHtml(report?: Report): string {
+export function renderViewerHtml(
+  report?: Report,
+  pricing?: { asOf: string; rules: PriceRule[] },
+): string {
   const embeddedJson = report
     ? `\n<script type="application/json" id="embedded-report">${JSON.stringify(report).replace(/</g, "\\u003c")}</script>`
     : "";
+  // The client prices raw tokens against this table, so cross-harness cost is
+  // derived in the viewer rather than persisted on each result.
+  const table = pricing ?? { asOf: BUILTIN_AS_OF, rules: BUILTIN_PRICES };
+  const embeddedPrices = `\n<script type="application/json" id="embedded-prices">${JSON.stringify(table).replace(/</g, "\\u003c")}</script>`;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -62,7 +72,7 @@ ${reportViewerCss()}
   </div>
   <div id="report-body"></div>
 </main>
-<input type="file" id="file-input" accept=".json,application/json" multiple hidden>${embeddedJson}
+<input type="file" id="file-input" accept=".json,application/json" multiple hidden>${embeddedPrices}${embeddedJson}
 <script>
 ${VIEWER_SCRIPT}
 </script>
@@ -198,6 +208,109 @@ const VIEWER_SCRIPT = `'use strict';
   var reportBody=document.getElementById('report-body');
   var emptyState=document.getElementById('empty-state');
   var viewerBar=document.getElementById('viewer-bar');
+
+  // Derivation: the report holds only raw results, so per-benchmark aggregates
+  // and cross-harness cost are computed here (mirrors src/results aggregate.ts +
+  // pricing.ts). The price table is embedded so cost is derived, not persisted.
+  var PRICES={asOf:'',rules:[]};
+  (function(){
+    try{
+      var el=document.getElementById('embedded-prices');
+      if(el&&el.textContent)PRICES=JSON.parse(el.textContent);
+    }catch(err){console.warn('price table parse failed',err);}
+  })();
+  function normalizeModelId(id){
+    if(!id)return '';
+    var parts=String(id).trim().toLowerCase().split('/').filter(Boolean);
+    return parts.length?parts[parts.length-1]:'';
+  }
+  function priceFor(model){
+    var id=normalizeModelId(model);
+    if(!id)return null;
+    for(var i=0;i<PRICES.rules.length;i++){
+      if(id.indexOf(String(PRICES.rules[i].match).toLowerCase())===0)return PRICES.rules[i].price;
+    }
+    return null;
+  }
+  function computedCostFor(model,c){
+    var p=priceFor(model);
+    if(!p)return null;
+    var cacheRead=(typeof p.cacheRead==='number')?p.cacheRead:p.input;
+    var cacheWrite=(typeof p.cacheWrite==='number')?p.cacheWrite:p.input;
+    return (c.tokens_in*p.input+c.tokens_out*p.output+c.cache_read_tokens*cacheRead+c.cache_creation_tokens*cacheWrite)/1000000;
+  }
+  function median(values){
+    if(values.length===0)return 0;
+    var s=values.slice().sort(function(a,b){return a-b;});
+    var mid=Math.floor(s.length/2);
+    return s.length%2===1?s[mid]:(s[mid-1]+s[mid])/2;
+  }
+  function statBlock(values){
+    var n=values.length;
+    if(n===0)return {mean:0,median:0,stddev:0,mad:0,cv:0,min:0,max:0,n:0};
+    var sum=0,i;for(i=0;i<n;i++)sum+=values[i];
+    var mean=sum/n;
+    var variance=0;
+    if(n>1){for(i=0;i<n;i++)variance+=(values[i]-mean)*(values[i]-mean);variance/=(n-1);}
+    var med=median(values);
+    var absdev=[];for(i=0;i<n;i++)absdev.push(Math.abs(values[i]-med));
+    var min=values[0],max=values[0];
+    for(i=0;i<n;i++){if(values[i]<min)min=values[i];if(values[i]>max)max=values[i];}
+    var stddev=Math.sqrt(variance);
+    return {mean:mean,median:med,stddev:stddev,mad:median(absdev),cv:mean!==0?stddev/Math.abs(mean):0,min:min,max:max,n:n};
+  }
+  function resultGroupKey(r){
+    return JSON.stringify([r.run_id,r.benchmark.suite,r.benchmark.task,r.benchmark.instruction,r.benchmark.content_sha,r.harness.name,r.harness.model||'']);
+  }
+  function pick(list,fn){
+    var out=[];
+    for(var i=0;i<list.length;i++){var v=fn(list[i]);if(typeof v==='number'&&isFinite(v))out.push(v);}
+    return out;
+  }
+  function summarizeGroup(runs){
+    var scored=[],i;
+    for(i=0;i<runs.length;i++){if(runs[i].run_cost.exit_reason!=='infra_error')scored.push(runs[i]);}
+    var head=scored[0]||runs[0];
+    var exitReasons={};
+    for(i=0;i<runs.length;i++){var reason=runs[i].run_cost.exit_reason;exitReasons[reason]=(exitReasons[reason]||0)+1;}
+    var scoreLabel;
+    for(i=0;i<scored.length;i++){if(scored[i].correctness.score_label){scoreLabel=scored[i].correctness.score_label;break;}}
+    var allPassed=0;for(i=0;i<scored.length;i++){if(scored[i].correctness.completion===1)allPassed++;}
+    var exec={isolated:head.execution.isolated};
+    if(head.execution.network){exec.network_mode=head.execution.network.mode;exec.network_enforced=head.execution.network.enforced;}
+    var correctness={
+      completion:statBlock(pick(scored,function(r){return r.correctness.completion;})),
+      score:statBlock(pick(scored,function(r){return r.correctness.score;})),
+      all_passed_count:allPassed
+    };
+    if(scoreLabel)correctness.score_label=scoreLabel;
+    return {
+      schema:'metabench/summary/v1',run_id:head.run_id,benchmark:head.benchmark,harness:head.harness,host:head.host,
+      execution:exec,repeats:runs.length,scored_repeats:scored.length,correctness:correctness,
+      run_cost:{
+        wall_clock_seconds:statBlock(pick(scored,function(r){return r.run_cost.wall_clock_seconds;})),
+        tokens_in:statBlock(pick(scored,function(r){return r.run_cost.tokens_in;})),
+        tokens_out:statBlock(pick(scored,function(r){return r.run_cost.tokens_out;})),
+        cost_usd:statBlock(pick(scored,function(r){return r.run_cost.cost_usd;})),
+        computed_cost_usd:statBlock(pick(scored,function(r){return computedCostFor(r.harness.model,{tokens_in:r.run_cost.tokens_in,tokens_out:r.run_cost.tokens_out,cache_read_tokens:r.run_cost.cache_read_tokens,cache_creation_tokens:r.run_cost.cache_creation_tokens});})),
+        exit_reasons:exitReasons
+      }
+    };
+  }
+  function deriveEntries(results){
+    var groups={},order=[];
+    for(var i=0;i<results.length;i++){
+      var key=resultGroupKey(results[i]);
+      if(!groups[key]){groups[key]=[];order.push(key);}
+      groups[key].push(results[i]);
+    }
+    var entries=[];
+    for(var o=0;o<order.length;o++){
+      var summary=summarizeGroup(groups[order[o]]);
+      entries.push({suite:summary.benchmark.suite,task:summary.benchmark.task,harness:summary.harness.name,model:summary.harness.model||'<unknown>',summary:summary,source:order[o]});
+    }
+    return entries;
+  }
 
   function esc(v){
     return String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;')
@@ -550,15 +663,18 @@ const VIEWER_SCRIPT = `'use strict';
 
   function mergeReports(reports){
     var seen={};
-    var entries=[];
+    var results=[];
     for(var i=0;i<reports.length;i++){
       var r=reports[i];
-      if(!r||r.schema!=='metabench/report/v1')continue;
-      for(var j=0;j<r.entries.length;j++){
-        var e=r.entries[j];
-        if(!seen[e.source]){seen[e.source]=true;entries.push(e);}
+      if(!r||r.schema!=='metabench/report/v1'||!r.results)continue;
+      for(var j=0;j<r.results.length;j++){
+        var res=r.results[j];
+        if(!res||res.schema!=='metabench/result/v1')continue;
+        var key=resultGroupKey(res)+' '+res.repeat_index;
+        if(!seen[key]){seen[key]=true;results.push(res);}
       }
     }
+    var entries=deriveEntries(results);
     var points=[];
     for(var k=0;k<entries.length;k++)points.push(chartPoint(entries[k]));
     return{
@@ -572,7 +688,7 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function addReport(report){
-    if(!report||report.schema!=='metabench/report/v1'){
+    if(!report||report.schema!=='metabench/report/v1'||!report.results){
       console.warn('Skipping report with wrong or missing schema');
       return false;
     }

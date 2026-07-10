@@ -54,7 +54,8 @@ import { materializeRepo, type MaterializedRepo } from "./repo.js";
 import { shouldIgnore } from "./ignore.js";
 import { buildAllowlist } from "./network-allowlist.js";
 import { countDenied, startEgressGateway, type EgressGateway } from "./docker-network.js";
-import { computeCost, loadPricingTable, priceFor, type PricingTable } from "../results/pricing.js";
+import { type PricingTable } from "../results/pricing.js";
+import { loadPricingTable } from "../results/pricing-file.js";
 
 export interface OrchestratorOptions {
   loaded: LoadedManifest;
@@ -273,7 +274,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     }
   }
 
-  const summary = summarize(runs);
+  const summary = summarize(runs, ctx.pricing.rules);
   await writeFile(join(resultDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
   if (runs.every((r) => r.run_cost.exit_reason === "infra_error")) {
     throw new Error(
@@ -473,8 +474,6 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         agentClaim,
         measurementSkip,
         measuredWallClockSeconds,
-        adapterResult.modelId,
-        ctx.pricing,
       ),
       agent_claim: agentClaim,
       correctness: {
@@ -604,8 +603,6 @@ function buildRunCost(
   claim: AgentClaim,
   skippedReason: string | undefined,
   measuredWallClockSeconds: number,
-  modelId: string | undefined,
-  pricing: PricingTable,
 ): RunResult["run_cost"] {
   let exit: string = r.exitReason;
   // Promote a successful adapter run to agent_error when measurement could not
@@ -625,21 +622,8 @@ function buildRunCost(
     usage_source: "harness_reported",
     exit_reason: exit,
   };
-  // Independently computed cost (consistent across harnesses) when the model is
-  // priced. Left absent (consumers fall back to cost_usd) for unknown models.
-  const price = priceFor(modelId, pricing.rules);
-  if (price && modelId) {
-    cost.computed_cost_usd = computeCost(
-      {
-        tokens_in: r.tokensIn,
-        tokens_out: r.tokensOut,
-        cache_read_tokens: r.cacheReadTokens,
-        cache_creation_tokens: r.cacheCreationTokens,
-      },
-      price,
-    );
-    cost.cost_pricing = { model: modelId, source: pricing.source, as_of: pricing.asOf };
-  }
+  // Cross-harness comparable cost is NOT persisted here — it is derived at read
+  // time from these raw tokens × the active price table (see aggregate.ts).
   return cost;
 }
 

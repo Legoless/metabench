@@ -26,12 +26,14 @@ import {
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import {
   buildReport,
+  deriveEntries,
   loadReportSources,
   renderViewerHtml,
   writeReport,
-  type ReportEntry,
 } from "./results/report.js";
 import type { RunSummary } from "./results/aggregate.js";
+import { loadPricingTable } from "./results/pricing-file.js";
+import type { RunResult } from "./results/schema.js";
 import { runBenchmark } from "./runner/orchestrator.js";
 import {
   heading,
@@ -153,17 +155,6 @@ function optionValues(value: unknown): string[] {
   if (Array.isArray(value)) return value.map(String).filter(Boolean);
   if (typeof value === "string" && value.length > 0) return [value];
   return [];
-}
-
-function entryForSummary(summary: RunSummary, source: string): ReportEntry {
-  return {
-    suite: summary.benchmark.suite,
-    task: summary.benchmark.task,
-    harness: summary.harness.name,
-    model: summary.harness.model ?? "<unknown>",
-    summary,
-    source,
-  };
 }
 
 function printJson(value: unknown): void {
@@ -580,6 +571,13 @@ async function buildViewReport(root: string): Promise<ReturnType<typeof buildRep
   return buildReport(await loadReportSources(reportJsons.length > 0 ? reportJsons : [root]));
 }
 
+// Text report for the CLI: derive per-benchmark entries from the raw report
+// (cost priced from raw tokens against the active table) and render them.
+function renderReportText(report: ReturnType<typeof buildReport>): string {
+  const entries = deriveEntries(report.results, loadPricingTable(process.env).rules);
+  return renderReportSummary(entries, report.generated_at);
+}
+
 export async function main(argv: string[] = process.argv): Promise<void> {
   process.exitCode = undefined;
   // Load harness auth + config from a local .env (cwd, or METABENCH_ENV_FILE)
@@ -677,7 +675,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         benchmarkSlugs.length > 0
           ? benchmarkSlugs
           : (await discoverBenchmarks(benchmarkRoots)).map((b) => `${b.suite}/${b.task}`);
-      const entries: ReportEntry[] = [];
+      const results: RunResult[] = [];
       const failures: MatrixRunFailure[] = [];
 
       if (!isJson()) {
@@ -693,14 +691,14 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             );
           }
           try {
-            const { summary, resultDir } = await runBenchmark({
+            const { summary, runs } = await runBenchmark({
               loaded,
               adapter,
               resultsRoot,
               metabenchVersion: VERSION,
               repeat,
             });
-            entries.push(entryForSummary(summary, `${resultDir}/summary.json`));
+            results.push(...runs);
             if (!isJson()) logSummary(summary);
           } catch (err) {
             const error = err instanceof Error ? err.message : String(err);
@@ -710,7 +708,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         }
       }
 
-      const report = buildReport(entries);
+      const report = buildReport(results);
       const outDir = join(resultsRoot, "report");
       await writeReport(outDir, report);
       if (failures.length > 0) {
@@ -730,7 +728,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         }
       } else {
         logMessage(`matrix report written to ${outDir}/report.json`, "success");
-        console.log(renderReportSummary(report));
+        console.log(renderReportText(report));
       }
     });
 
@@ -752,15 +750,15 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .argument("<paths...>", "Paths to scan for result.json files, or direct report.json files")
     .option("--out <dir>", "Output directory for report.json", ".")
     .action(async (paths, opts) => {
-      const entries = await loadReportSources(paths.map((p: string) => resolve(p)));
-      const report = buildReport(entries);
+      const results = await loadReportSources(paths.map((p: string) => resolve(p)));
+      const report = buildReport(results);
       const outDir = resolve(opts.out);
       await writeReport(outDir, report);
       if (isJson()) {
         printJson(report);
       } else {
         logMessage(`wrote ${outDir}/report.json`, "success");
-        console.log(renderReportSummary(report));
+        console.log(renderReportText(report));
       }
     });
 
@@ -771,7 +769,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .action(async (dir) => {
       const root = resolve(dir);
       const report = await buildViewReport(root);
-      const html = renderViewerHtml(report);
+      const pricing = loadPricingTable(process.env);
+      const html = renderViewerHtml(report, pricing);
+      const entryCount = deriveEntries(report.results, pricing.rules).length;
       const json = `${JSON.stringify(report, null, 2)}\n`;
       const server = createServer((req, res) => {
         const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
@@ -796,9 +796,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       if (!address || typeof address === "string") throw new Error("viewer server did not bind to a TCP port");
       const url = `http://127.0.0.1:${address.port}/`;
       if (isJson()) {
-        printJson({ ok: true, url, entries: report.entries.length });
+        printJson({ ok: true, url, entries: entryCount });
       } else {
-        logMessage(`viewing ${root} (${report.entries.length} entr${report.entries.length === 1 ? "y" : "ies"})`, "success");
+        logMessage(`viewing ${root} (${entryCount} entr${entryCount === 1 ? "y" : "ies"})`, "success");
         console.log(url);
       }
       await new Promise<void>((resolveStop) => {
