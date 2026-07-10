@@ -100,6 +100,57 @@ test("accumulateOpencodeUsage: tolerates a flattened top-level shape too", () =>
   assert.equal(u.tokensIn, 100);
   assert.equal(u.tokensOut, 5);
   assert.ok(Math.abs(u.costUsd - 0.01) < 1e-9);
+  // No modelID on the step: totals only, no per-model bucket.
+  assert.deepEqual(u.models, []);
+});
+
+test("accumulateOpencodeUsage: buckets steps per modelID (part-level or top-level)", () => {
+  const events = parseOpencodeEvents(
+    JSON.stringify([
+      {
+        type: "step_finish",
+        part: {
+          modelID: "gpt-5.5",
+          tokens: { input: 100, output: 10, cache: { read: 50, write: 5 } },
+          cost: 0.25,
+        },
+      },
+      {
+        type: "step_finish",
+        modelID: "claude-haiku-4-5",
+        tokens: { input: 30, output: 3 },
+        cost: 0.125,
+      },
+      {
+        type: "step_finish",
+        part: {
+          modelID: "gpt-5.5",
+          tokens: { input: 200, output: 20, cache: { read: 100, write: 0 } },
+          cost: 0.5,
+        },
+      },
+    ]),
+  );
+  const u = accumulateOpencodeUsage(events);
+  assert.equal(u.tokensIn, 330);
+  assert.deepEqual(u.models, [
+    {
+      modelId: "gpt-5.5",
+      tokensIn: 300,
+      tokensOut: 30,
+      cacheReadTokens: 150,
+      cacheCreationTokens: 5,
+      costUsd: 0.75,
+    },
+    {
+      modelId: "claude-haiku-4-5",
+      tokensIn: 30,
+      tokensOut: 3,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      costUsd: 0.125,
+    },
+  ]);
 });
 
 test("extractOpencodeText: concatenates text events across field shapes", () => {

@@ -120,6 +120,15 @@ export function parseOpencodeEvents(stdout: string): Record<string, unknown>[] {
   return out;
 }
 
+export interface OpencodeModelUsage {
+  modelId: string;
+  tokensIn: number;
+  tokensOut: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  costUsd: number;
+}
+
 export interface OpencodeUsageTotals {
   tokensIn: number;
   tokensOut: number;
@@ -127,6 +136,9 @@ export interface OpencodeUsageTotals {
   cacheCreationTokens: number;
   reasoningTokens: number;
   costUsd: number;
+  // Per-model buckets for steps that carry a modelID; steps without one only
+  // count toward the flat totals above.
+  models: OpencodeModelUsage[];
 }
 
 // Sum per-step usage across step_finish events. Each step_finish is one model
@@ -140,25 +152,63 @@ export function accumulateOpencodeUsage(events: Record<string, unknown>[]): Open
     cacheCreationTokens: 0,
     reasoningTokens: 0,
     costUsd: 0,
+    models: [],
   };
+  const perModel = new Map<string, OpencodeModelUsage>();
   for (const e of events) {
     if (e.type !== "step_finish") continue;
     // opencode nests cost/tokens under the event's `part` (verified 1.17.7);
     // tolerate a top-level shape too in case a future version flattens it.
     const src = isRecord(e.part) ? e.part : e;
-    if (typeof src.cost === "number") totals.costUsd += src.cost;
+    const stepModel = firstString(src.modelID, e.modelID);
+    let bucket: OpencodeModelUsage | undefined;
+    if (stepModel) {
+      bucket = perModel.get(stepModel) ?? {
+        modelId: stepModel,
+        tokensIn: 0,
+        tokensOut: 0,
+        cacheReadTokens: 0,
+        cacheCreationTokens: 0,
+        costUsd: 0,
+      };
+      perModel.set(stepModel, bucket);
+    }
+    if (typeof src.cost === "number") {
+      totals.costUsd += src.cost;
+      if (bucket) bucket.costUsd += src.cost;
+    }
     const tk = src.tokens;
     if (!isRecord(tk)) continue;
-    if (typeof tk.input === "number") totals.tokensIn += tk.input;
-    if (typeof tk.output === "number") totals.tokensOut += tk.output;
+    if (typeof tk.input === "number") {
+      totals.tokensIn += tk.input;
+      if (bucket) bucket.tokensIn += tk.input;
+    }
+    if (typeof tk.output === "number") {
+      totals.tokensOut += tk.output;
+      if (bucket) bucket.tokensOut += tk.output;
+    }
     if (typeof tk.reasoning === "number") totals.reasoningTokens += tk.reasoning;
     const cache = tk.cache;
     if (isRecord(cache)) {
-      if (typeof cache.read === "number") totals.cacheReadTokens += cache.read;
-      if (typeof cache.write === "number") totals.cacheCreationTokens += cache.write;
+      if (typeof cache.read === "number") {
+        totals.cacheReadTokens += cache.read;
+        if (bucket) bucket.cacheReadTokens += cache.read;
+      }
+      if (typeof cache.write === "number") {
+        totals.cacheCreationTokens += cache.write;
+        if (bucket) bucket.cacheCreationTokens += cache.write;
+      }
     }
   }
+  totals.models = [...perModel.values()];
   return totals;
+}
+
+function firstString(...values: unknown[]): string | undefined {
+  for (const v of values) {
+    if (typeof v === "string" && v) return v;
+  }
+  return undefined;
 }
 
 // The agent's textual output, concatenated from `text` events (defensive about

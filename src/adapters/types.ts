@@ -60,6 +60,17 @@ export interface AdapterRunInput {
   };
 }
 
+// Usage attributed to one model the harness invoked. costUsd is present only
+// when the harness reports a per-model dollar figure.
+export interface AdapterModelUsage {
+  modelId: string;
+  tokensIn: number;
+  tokensOut: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  costUsd?: number;
+}
+
 export interface AdapterRunResult {
   exitReason: ExitReason;
   tokensIn: number;
@@ -68,6 +79,18 @@ export interface AdapterRunResult {
   cacheCreationTokens: number;
   costUsd: number;
   wallClockSeconds: number;
+  // Per-model breakdown when the harness can attribute usage to the models it
+  // invoked (subagents, multi-model steps, custom usage files). The flat totals
+  // above stay authoritative; consumers fall back to them + modelId when absent.
+  models?: AdapterModelUsage[];
+  // Where the usage figures came from: the CLI's machine-readable stream
+  // (default) or the $METABENCH_USAGE file written inside the agent container
+  // (custom harnesses — agent-writable, so a weaker trust level).
+  usageSource?: "harness_reported" | "harness_usage_file";
+  // A $METABENCH_USAGE report existed but was rejected (bad JSON / contract
+  // violation / not a regular file); usage stayed zero. Persisted so a missing
+  // cost is debuggable from the results.
+  usageFileError?: string;
   modelId?: string;
   rawTranscriptPath?: string;
   completion?: CompletionContract;

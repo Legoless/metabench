@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -250,4 +251,70 @@ test("harness validate flags a missing custom Dockerfile", async () => {
     assert.equal(out.ok, false);
     assert.match(out.profiles[0]?.issues.join(" ") ?? "", /dockerfile is not a file/);
   });
+});
+
+// The usage API, end to end on the open launch path (no docker): the command
+// sees $METABENCH_USAGE, its report becomes tokens/cost/models, and the file is
+// removed from the workspace so it never reaches the diff or grading.
+async function runCustomWithScript(script: string) {
+  const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-ws-"));
+  const logDir = await mkdtemp(join(tmpdir(), "metabench-custom-log-"));
+  const adapter = new CustomAdapter({ name: "mycli", command: ["sh", "-c", script], model: "my-model-1" });
+  try {
+    const result = await adapter.run({
+      prompt: "solve it",
+      workspaceDir,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test-run", logDir },
+    });
+    return { result, usageFileGone: !existsSync(join(workspaceDir, ".metabench-usage.json")) };
+  } finally {
+    await rm(workspaceDir, { recursive: true, force: true });
+    await rm(logDir, { recursive: true, force: true });
+  }
+}
+
+test("custom adapter reports tokens per model from the $METABENCH_USAGE file", async () => {
+  const { result, usageFileGone } = await runCustomWithScript(
+    `printf '%s' '{"models":[{"model":"my-model-1","input_tokens":120,"output_tokens":30,"cost_usd":0.25}]}' > "$METABENCH_USAGE"`,
+  );
+  assert.equal(result.exitReason, "success");
+  assert.equal(result.tokensIn, 120);
+  assert.equal(result.tokensOut, 30);
+  assert.equal(result.costUsd, 0.25);
+  assert.equal(result.usageSource, "harness_usage_file");
+  assert.deepEqual(result.models, [
+    { modelId: "my-model-1", tokensIn: 120, tokensOut: 30, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.25 },
+  ]);
+  assert.ok(usageFileGone, "usage file must be removed from the workspace");
+});
+
+test("custom adapter surfaces a malformed usage file without failing the run", async () => {
+  const { result, usageFileGone } = await runCustomWithScript(
+    `printf 'not json' > "$METABENCH_USAGE"`,
+  );
+  assert.equal(result.exitReason, "success");
+  assert.equal(result.tokensIn, 0);
+  assert.equal(result.costUsd, 0);
+  assert.equal(result.models, undefined);
+  assert.equal(result.usageSource, undefined);
+  assert.match(String(result.usageFileError ?? ""), /not valid JSON/);
+  assert.ok(usageFileGone, "a malformed usage file must still be removed");
+});
+
+test("custom adapter reports zero usage when no usage file is written", async () => {
+  const { result } = await runCustomWithScript("true");
+  assert.equal(result.tokensIn, 0);
+  assert.equal(result.costUsd, 0);
+  assert.equal(result.models, undefined);
+  assert.equal(result.usageSource, undefined);
+  assert.equal(result.usageFileError, undefined);
+});
+
+test("custom adapter removes a directory left at the usage path without reading it", async () => {
+  const { result, usageFileGone } = await runCustomWithScript(`mkdir "$METABENCH_USAGE"`);
+  assert.equal(result.tokensIn, 0);
+  assert.match(String(result.usageFileError ?? ""), /not a regular file/);
+  assert.ok(usageFileGone, "a directory at the usage path must be removed");
 });

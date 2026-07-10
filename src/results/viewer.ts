@@ -239,6 +239,61 @@ const VIEWER_SCRIPT = `'use strict';
     var cacheWrite=(typeof p.cacheWrite==='number')?p.cacheWrite:p.input;
     return (c.tokens_in*p.input+c.tokens_out*p.output+c.cache_read_tokens*cacheRead+c.cache_creation_tokens*cacheWrite)/1000000;
   }
+  // Mirrors aggregate.ts modelBreakdownFor/computedRepeatCost/modelSummary: the
+  // repeat's per-model usage (persisted breakdown, else flat totals under
+  // harness.model), all-or-nothing per-model pricing, and the group rollup.
+  function modelBreakdownFor(r){
+    if(r.run_cost.models&&r.run_cost.models.length)return r.run_cost.models;
+    if(!r.harness.model)return [];
+    return [{model:r.harness.model,tokens_in:r.run_cost.tokens_in,tokens_out:r.run_cost.tokens_out,
+      cache_read_tokens:r.run_cost.cache_read_tokens,cache_creation_tokens:r.run_cost.cache_creation_tokens,
+      cost_usd:r.run_cost.cost_usd}];
+  }
+  function computedRepeatCost(r){
+    var models=r.run_cost.models;
+    if(!models||!models.length){
+      return computedCostFor(r.harness.model,{tokens_in:r.run_cost.tokens_in,tokens_out:r.run_cost.tokens_out,
+        cache_read_tokens:r.run_cost.cache_read_tokens,cache_creation_tokens:r.run_cost.cache_creation_tokens});
+    }
+    var total=0;
+    for(var i=0;i<models.length;i++){
+      var c=computedCostFor(models[i].model,models[i]);
+      if(typeof c!=='number')return null;
+      total+=c;
+    }
+    return total;
+  }
+  function modelSummaryFor(scored){
+    // Object.create(null): model ids are external data — a plain {} would make
+    // ids like "toString" hit inherited prototype keys and vanish.
+    var acc=Object.create(null),order=[],i,j;
+    for(i=0;i<scored.length;i++){
+      var breakdown=modelBreakdownFor(scored[i]);
+      for(j=0;j<breakdown.length;j++){
+        var m=breakdown[j];
+        if(!acc[m.model]){
+          acc[m.model]={model:m.model,tokens_in:0,tokens_out:0,cache_read_tokens:0,cache_creation_tokens:0,cost_usd:0};
+          order.push(m.model);
+        }
+        var a=acc[m.model];
+        a.tokens_in+=m.tokens_in||0;a.tokens_out+=m.tokens_out||0;
+        a.cache_read_tokens+=m.cache_read_tokens||0;a.cache_creation_tokens+=m.cache_creation_tokens||0;
+        a.cost_usd+=m.cost_usd||0;
+      }
+    }
+    order.sort();
+    var out=[];
+    for(i=0;i<order.length;i++){
+      var s=acc[order[i]];
+      s.tokens_in/=scored.length;s.tokens_out/=scored.length;
+      s.cache_read_tokens/=scored.length;s.cache_creation_tokens/=scored.length;
+      s.cost_usd/=scored.length;
+      var computed=computedCostFor(s.model,s);
+      if(typeof computed==='number')s.computed_cost_usd=computed;
+      out.push(s);
+    }
+    return out;
+  }
   function median(values){
     if(values.length===0)return 0;
     var s=values.slice().sort(function(a,b){return a-b;});
@@ -284,17 +339,20 @@ const VIEWER_SCRIPT = `'use strict';
       all_passed_count:allPassed
     };
     if(scoreLabel)correctness.score_label=scoreLabel;
+    var runCost={
+      wall_clock_seconds:statBlock(pick(scored,function(r){return r.run_cost.wall_clock_seconds;})),
+      tokens_in:statBlock(pick(scored,function(r){return r.run_cost.tokens_in;})),
+      tokens_out:statBlock(pick(scored,function(r){return r.run_cost.tokens_out;})),
+      cost_usd:statBlock(pick(scored,function(r){return r.run_cost.cost_usd;})),
+      computed_cost_usd:statBlock(pick(scored,computedRepeatCost)),
+      exit_reasons:exitReasons
+    };
+    var models=modelSummaryFor(scored);
+    if(models.length)runCost.models=models;
     return {
       schema:'metabench/summary/v1',run_id:head.run_id,benchmark:head.benchmark,harness:head.harness,host:head.host,
       execution:exec,repeats:runs.length,scored_repeats:scored.length,correctness:correctness,
-      run_cost:{
-        wall_clock_seconds:statBlock(pick(scored,function(r){return r.run_cost.wall_clock_seconds;})),
-        tokens_in:statBlock(pick(scored,function(r){return r.run_cost.tokens_in;})),
-        tokens_out:statBlock(pick(scored,function(r){return r.run_cost.tokens_out;})),
-        cost_usd:statBlock(pick(scored,function(r){return r.run_cost.cost_usd;})),
-        computed_cost_usd:statBlock(pick(scored,function(r){return computedCostFor(r.harness.model,{tokens_in:r.run_cost.tokens_in,tokens_out:r.run_cost.tokens_out,cache_read_tokens:r.run_cost.cache_read_tokens,cache_creation_tokens:r.run_cost.cache_creation_tokens});})),
-        exit_reasons:exitReasons
-      }
+      run_cost:runCost
     };
   }
   function deriveEntries(results){
@@ -354,6 +412,7 @@ const VIEWER_SCRIPT = `'use strict';
     var score=s.correctness.score.n>0?s.correctness.score.mean:undefined;
     var p={suite:e.suite,task:e.task,harness:e.harness,model:e.model,
       cost_usd:prefCost(s).mean,completion:s.correctness.completion.mean,source:e.source};
+    if(s.run_cost.models&&s.run_cost.models.length)p.models=s.run_cost.models;
     if(typeof score==='number')p.score=score;
     if(s.correctness.score.n>0)p.score_label=s.correctness.score_label||'score';
     return p;
@@ -551,6 +610,22 @@ const VIEWER_SCRIPT = `'use strict';
     '</article>'].join('');
   }
 
+  function fmtTokens(v){
+    if(!Number.isFinite(v))return '-';
+    if(v>=1e6)return (v/1e6).toFixed(1)+'M';
+    if(v>=1e3)return (v/1e3).toFixed(1)+'k';
+    return String(Math.round(v));
+  }
+  function renderModelTokens(models){
+    if(!models||!models.length)return '<td class="missing">-</td>';
+    var lines=[];
+    for(var i=0;i<models.length;i++){
+      var m=models[i];
+      lines.push('<div>'+esc(m.model)+' <span class="mute">'+
+        fmtTokens(m.tokens_in)+' in / '+fmtTokens(m.tokens_out)+' out</span></div>');
+    }
+    return '<td>'+lines.join('')+'</td>';
+  }
   function renderChartRow(p,hasScore){
     var tone=p.completion>=1?'ok':p.completion>0?'warn':'bad';
     var scoreCell='';
@@ -565,6 +640,7 @@ const VIEWER_SCRIPT = `'use strict';
       '<td>',esc(p.suite+'/'+p.task),'</td>',
       '<td>',esc(p.harness+' \\u00b7 '+p.model),'</td>',
       '<td>$',fmtNum(p.cost_usd,4),'</td>',
+      renderModelTokens(p.models),
       '<td class="',tone,'">',fmtNum(p.completion*100,1),'%</td>',
       scoreCell,
     '</tr>'].join('');
@@ -638,7 +714,7 @@ const VIEWER_SCRIPT = `'use strict';
           '<div class="report-title"><span class="rt-k">chart data</span><span class="rt-v">'+charts.cost_vs_completion.length+' point(s)</span></div>'+
           '<div class="report-table-wrap">'+
             '<table class="report-table">'+
-              '<thead><tr><th>Task</th><th>Harness</th><th>Cost</th><th>Completion</th>'+(hasScore?'<th>Score</th>':'')+'</tr></thead>'+
+              '<thead><tr><th>Task</th><th>Harness</th><th>Cost</th><th>Tokens by model</th><th>Completion</th>'+(hasScore?'<th>Score</th>':'')+'</tr></thead>'+
               '<tbody>'+chartRows.join('\\n')+'</tbody>'+
             '</table>'+
           '</div>'+

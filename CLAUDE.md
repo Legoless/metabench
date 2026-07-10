@@ -29,7 +29,14 @@ Each scored repeat exposes only:
 
 - `correctness.completion` — normalized 0.0–1.0 fraction.
 - `correctness.score` / `score_label` — optional deterministic benchmark metric.
-- `run_cost` — wall-clock seconds, tokens, and USD.
+- `run_cost` — wall-clock seconds, tokens, and USD, plus an optional per-model
+  `models` breakdown when the harness attributed usage to the models it invoked
+  (claude-code subagents, opencode multi-model steps, custom usage files).
+  Consumers fall back to the flat totals + `harness.model` when it is absent.
+
+Each non-infra repeat also writes the harness usage as its own artifact,
+`usage.json` (the `run_cost` block), next to `result.json` — extracted from the
+agent container run, registered under `artifacts.usage`.
 
 Score is not universal. The viewer derives cost-vs-completion points for every
 entry and cost-vs-score points only for summaries whose benchmark produced a score.
@@ -203,8 +210,14 @@ policy.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
   composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
   profile's root `command` (prompt piped to stdin, or substituted for a
-  `{{PROMPT}}` token). The CLI must print the completion JSON to stdout; token/USD
-  cost is not machine-readable, so cost is wall-clock only. Custom harnesses are
+  `{{PROMPT}}` token). The CLI must print the completion JSON to stdout. Token/USD
+  usage is not machine-readable across arbitrary CLIs, so custom harnesses have a
+  usage API instead: Metabench exports `$METABENCH_USAGE` (a path under the agent
+  workspace) and a script in the harness image may write
+  `{"models": [{"model", "input_tokens", "output_tokens", …, "cost_usd"?}]}`
+  there — validated after the run (`src/adapters/usage-file.ts`), reported per
+  model with `usage_source: "harness_usage_file"`, and removed from the workspace
+  so it never reaches grading. Without one, cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
   `Dockerfile`), not scaffolded by `harness create`. `harness validate` checks the
   Dockerfile exists and builds `FROM ${BASE_IMAGE}`; validating a custom harness by

@@ -164,6 +164,10 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
         { metric: "Score", value: score },
         { metric: "Cost", value: `$${formatStat(preferredCost(summary), 4)}` },
         { metric: "Tokens", value: `${Math.round(cost.tokens_in.mean)} in / ${Math.round(cost.tokens_out.mean)} out` },
+        ...(cost.models ?? []).map((m) => ({
+          metric: `  ${m.model}`,
+          value: `${Math.round(m.tokens_in)} in / ${Math.round(m.tokens_out)} out`,
+        })),
         { metric: "Wall", value: `${formatStat(cost.wall_clock_seconds, 1)}s` },
       ],
       [

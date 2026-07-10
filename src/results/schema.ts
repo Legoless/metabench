@@ -52,6 +52,17 @@ export interface HarnessPluginProvenance {
   config?: Record<string, unknown>;
 }
 
+// Usage attributed to one model the harness invoked. cost_usd is present only
+// when the harness reported a per-model dollar figure.
+export interface ModelUsageBreakdown {
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  cost_usd?: number;
+}
+
 export interface RunResult {
   schema: "metabench/result/v1";
   run_id: string;
@@ -135,12 +146,23 @@ export interface RunResult {
     cache_read_tokens: number;
     cache_creation_tokens: number;
     cost_usd: number;
+    // Per-model breakdown when the harness attributed usage to the models it
+    // invoked (claude-code subagents, opencode multi-model steps, custom usage
+    // files). The flat totals above stay authoritative; consumers fall back to
+    // them + harness.model when this is absent.
+    models?: ModelUsageBreakdown[];
     // Cross-harness comparable cost (tokens × a published price table) is NOT
     // persisted — it is derived at read time (the viewer/CLI price the raw
     // tokens against the active table). Persisted results stay raw.
     // Token/cost figures come from the harness under test; there is no
-    // independent measurement yet. Tagged so consumers know the trust level.
-    usage_source: "harness_reported";
+    // independent measurement yet. Tagged so consumers know the trust level:
+    // "harness_reported" was parsed from the CLI's own machine-readable stream;
+    // "harness_usage_file" came from the $METABENCH_USAGE file a custom harness
+    // wrote inside the agent container (agent-writable — weaker trust).
+    usage_source: "harness_reported" | "harness_usage_file";
+    // A $METABENCH_USAGE report existed but was rejected (bad JSON / contract
+    // violation / not a regular file); the token/cost figures stayed zero.
+    usage_file_error?: string;
     exit_reason: string;
   };
   agent_claim: AgentClaim;
@@ -159,6 +181,9 @@ export interface RunResult {
     test_raw: string;
     completion?: string;
     prompt_snapshot?: string;
+    // The harness usage extracted from the agent container as its own file
+    // (usage.json — the run_cost block); absent on infra-error repeats.
+    usage?: string;
   };
   // Present only on degenerate results recorded when a repeat failed with an
   // infra error (exit_reason "infra_error"); holds the error message.

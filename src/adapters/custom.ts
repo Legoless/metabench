@@ -1,7 +1,8 @@
 import { createWriteStream } from "node:fs";
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseCompletionFromText } from "./completion.js";
+import { parseUsageFile, USAGE_FILE_BASENAME, type ParsedUsageFile } from "./usage-file.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { launchHarness, toLaunchNetwork } from "./launch.js";
 import type {
@@ -51,7 +52,9 @@ export function planCustomInvocation(command: string[], prompt: string): CustomI
 // profile's own Dockerfile (in describe()) and here runs the profile's `command`
 // inside it. Correctness is graded the same as any harness — the CLI must print
 // the Metabench completion JSON block to stdout. Token/dollar usage is not
-// machine-readable across arbitrary CLIs, so cost is wall-clock only.
+// machine-readable across arbitrary CLIs; a bundle that wants it reported writes
+// the $METABENCH_USAGE file (see usage-file.ts). Without one, cost is
+// wall-clock only.
 export class CustomAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
@@ -89,7 +92,14 @@ export class CustomAdapter implements HarnessAdapter {
     const stderrPath = join(input.env.logDir, "custom.stderr.log");
     await mkdir(dirname(transcriptPath), { recursive: true });
 
-    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
+    // The usage API: the harness image may write validated usage JSON here
+    // (the container path is under /workspace so `docker cp` brings it back).
+    const usageHostPath = join(input.workspaceDir, USAGE_FILE_BASENAME);
+    const env: Record<string, string> = {
+      FORCE_COLOR: "0",
+      NO_COLOR: "1",
+      METABENCH_USAGE: containerize ? `/workspace/${USAGE_FILE_BASENAME}` : usageHostPath,
+    };
     let secretEnv: Record<string, string> | undefined;
     if (containerize && this.opts.authEnv?.length) {
       secretEnv = {};
@@ -153,24 +163,52 @@ export class CustomAdapter implements HarnessAdapter {
       : { errors: ["agent produced no stdout"] };
     const finalMessage = completionParse.raw ?? (stdout.trim() ? stdout.trim().slice(-FINAL_MESSAGE_MAX) : undefined);
 
+    // Read the optional $METABENCH_USAGE report the harness image wrote, then
+    // remove whatever sits at that path — it must never reach the workspace
+    // diff or grading. lstat first: only a regular file is read (a symlink
+    // would be followed on the HOST after copy-back, an agent-controlled read),
+    // and a directory/unreadable entry still gets removed. A malformed report
+    // does not fail the run (correctness is unaffected); it is surfaced as
+    // usage_file_error instead of silently dropping to zeros.
+    let usage: ParsedUsageFile | undefined;
+    let usageError: string | undefined;
+    const usageStat = await lstat(usageHostPath).catch(() => undefined);
+    if (usageStat) {
+      try {
+        if (!usageStat.isFile()) throw new Error("usage path is not a regular file");
+        usage = parseUsageFile(await readFile(usageHostPath, "utf8"));
+      } catch (e) {
+        usageError = (e as Error).message;
+        process.stderr.write(`[${this.name}] WARNING: ${usageError} — cost stays wall-clock only\n`);
+      }
+      await rm(usageHostPath, { recursive: true, force: true });
+    }
+
     const result: AdapterRunResult = {
       exitReason,
-      tokensIn: 0,
-      tokensOut: 0,
-      cacheReadTokens: 0,
-      cacheCreationTokens: 0,
-      // A generic custom CLI has no standard machine-readable usage; cost is
-      // wall-clock only. modelId (from the profile) still labels the report row.
-      costUsd: 0,
+      tokensIn: usage?.tokensIn ?? 0,
+      tokensOut: usage?.tokensOut ?? 0,
+      cacheReadTokens: usage?.cacheReadTokens ?? 0,
+      cacheCreationTokens: usage?.cacheCreationTokens ?? 0,
+      // Without a usage report a generic custom CLI has no machine-readable
+      // usage; cost is wall-clock only. modelId (from the profile) still labels
+      // the report row.
+      costUsd: usage?.costUsd ?? 0,
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
     };
+    if (usage) {
+      result.models = usage.models;
+      result.usageSource = "harness_usage_file";
+    }
+    if (usageError) result.usageFileError = usageError;
     if (this.opts.model) result.modelId = this.opts.model;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
     if (handle.containerImage) {
       result.extra = {
+        ...(result.extra ?? {}),
         harness_image_ref: handle.containerImage.ref,
         harness_image_id: handle.containerImage.id,
       };

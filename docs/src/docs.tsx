@@ -6,6 +6,7 @@ import "./docs.css";
 type ReferenceSlug =
   | "benchmark-json"
   | "harness-json"
+  | "usage-json"
   | "result-json"
   | "report-json";
 type TutorialSlug =
@@ -19,6 +20,7 @@ type Page = "overview" | "prerequisites" | "commands" | "tutorials" | "troublesh
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
   { slug: "benchmark-json", label: "benchmark.json", description: "Benchmark manifest fields and defaults." },
   { slug: "harness-json", label: "harness.json", description: "Harness profile fields for built-in and custom adapters." },
+  { slug: "usage-json", label: "usage.json", description: "Harness token usage — the $METABENCH_USAGE report and the per-repeat artifact." },
   { slug: "result-json", label: "result.json", description: "Judge output written to METABENCH_OUT for one repeat." },
   { slug: "report-json", label: "report.json", description: "Merged report entries the viewer derives charts from." },
 ];
@@ -45,6 +47,7 @@ const PAGE_DIR: Record<Page, string> = {
   reference: "reference",
   "benchmark-json": "reference/benchmark-json",
   "harness-json": "reference/harness-json",
+  "usage-json": "reference/usage-json",
   "result-json": "reference/result-json",
   "report-json": "reference/report-json",
 };
@@ -900,6 +903,126 @@ function ReferencePage() {
   "authEnv": ["CURSOR_API_KEY"],
   "allowHosts": ["api.cursor.com"]
 }`}</CodeBlock>
+        <p>
+          To report tokens/USD, have the command write the{" "}
+          <a href={hrefTo("usage-json")}>usage.json</a> report to <code>$METABENCH_USAGE</code>;
+          without it, cost is wall-clock only (measured by Metabench outside the harness).
+        </p>
+      </section>
+      )}
+
+      {page === "usage-json" && (
+      <section id="usage-json" className="doc-section">
+        <h2>usage.json</h2>
+        <p>
+          How a harness reports the tokens and dollars it spent, per model. Built-in harnesses
+          (<code>claude-code</code>, <code>codex</code>, <code>opencode</code>) report usage through
+          their CLI's own machine-readable output stream. A <strong>custom</strong> harness has no
+          standard stream, so it reports usage by writing this JSON to the path in{" "}
+          <code>$METABENCH_USAGE</code> before its <code>command</code> exits — typically from a
+          wrapper script baked into the harness image that runs the CLI and then computes the counts
+          from its logs.
+        </p>
+        <CodeBlock>{`{
+  "models": [
+    { "model": "gpt-5.5", "input_tokens": 1200, "output_tokens": 300,
+      "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.05 },
+    { "model": "gpt-5.4-mini", "input_tokens": 100, "output_tokens": 40, "cost_usd": 0.01 }
+  ]
+}`}</CodeBlock>
+        <FieldTable
+          rows={[
+            {
+              field: "models",
+              need: "required",
+              defaultValue: "none",
+              children: <>One entry per model the harness invoked. At least one entry is required.</>,
+              fields: [
+                {
+                  field: "model",
+                  need: "required",
+                  defaultValue: "none",
+                  children: <>Model id the usage belongs to. Priced models get a read-time comparable <code>computed_cost_usd</code> in reports, like every built-in harness.</>,
+                },
+                {
+                  field: "input_tokens",
+                  need: "required",
+                  defaultValue: "none",
+                  children: <><strong>Non-cached</strong> input tokens. Cached reads go in <code>cache_read_tokens</code>.</>,
+                },
+                {
+                  field: "output_tokens",
+                  need: "required",
+                  defaultValue: "none",
+                  children: <>Output tokens, including any reasoning tokens the provider bills as output.</>,
+                },
+                {
+                  field: "cache_read_tokens",
+                  need: "optional",
+                  defaultValue: "0",
+                  children: <>Prompt-cache read tokens.</>,
+                },
+                {
+                  field: "cache_creation_tokens",
+                  need: "optional",
+                  defaultValue: "0",
+                  children: <>Prompt-cache write tokens.</>,
+                },
+                {
+                  field: "cost_usd",
+                  need: "optional",
+                  defaultValue: "omitted",
+                  children: <>Dollar cost for this model, when the CLI reports one. The run's total cost is the sum of these.</>,
+                },
+              ],
+            },
+          ]}
+        />
+        <p>
+          There is <strong>no timing field</strong>: wall-clock time is measured by Metabench itself,
+          outside the harness, around the whole agent run — a harness cannot report its own clock.
+        </p>
+        <p>
+          Metabench validates the file after the run, records the counts with{" "}
+          <code>usage_source: "harness_usage_file"</code> (it is written inside the agent container,
+          a weaker trust level than a CLI's own stream), and removes it from the workspace so it
+          never reaches the workspace diff or grading. A malformed file does not fail the run — it
+          is logged, recorded as <code>usage_file_error</code> on the repeat's{" "}
+          <code>run_cost</code> (and thus in the <code>usage.json</code> artifact), and cost falls
+          back to wall-clock only.
+        </p>
+        <h4>The per-repeat artifact</h4>
+        <p>
+          Whatever the harness type, every scored repeat also ends with a <code>usage.json</code>{" "}
+          written by Metabench next to <code>result.json</code> (registered as{" "}
+          <code>artifacts.usage</code>): the normalized usage extracted from the container that ran
+          the harness — flat totals, the per-model breakdown when the harness attributed one, the
+          Metabench-measured wall clock, and the trust tag.
+        </p>
+        <CodeBlock>{`{
+  "wall_clock_seconds": 41.2,
+  "adapter_reported_wall_clock_seconds": 40.9,
+  "tokens_in": 1300,
+  "tokens_out": 340,
+  "cache_read_tokens": 0,
+  "cache_creation_tokens": 0,
+  "cost_usd": 0.06,
+  "models": [
+    { "model": "gpt-5.5", "tokens_in": 1200, "tokens_out": 300,
+      "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.05 },
+    { "model": "gpt-5.4-mini", "tokens_in": 100, "tokens_out": 40,
+      "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.01 }
+  ],
+  "usage_source": "harness_usage_file",
+  "exit_reason": "success"
+}`}</CodeBlock>
+        <p>
+          <code>wall_clock_seconds</code> is authoritative and measured by the orchestrator around
+          the agent run; the harness-reported figure is kept alongside as{" "}
+          <code>adapter_reported_wall_clock_seconds</code> for cross-checking only. Cross-harness
+          comparable cost is not persisted — reports derive it at read time from the raw tokens ×
+          the versioned price table.
+        </p>
       </section>
       )}
 

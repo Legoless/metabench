@@ -327,6 +327,16 @@ export class OpencodeAdapter implements HarnessAdapter {
       rawTranscriptPath: transcriptPath,
       extra: { reasoning_output_tokens: usage.reasoningTokens },
     };
+    if (usage.models.length > 0) {
+      result.models = usage.models.map((m) => ({
+        modelId: m.modelId,
+        tokensIn: m.tokensIn,
+        tokensOut: m.tokensOut,
+        cacheReadTokens: m.cacheReadTokens,
+        cacheCreationTokens: m.cacheCreationTokens,
+        costUsd: m.costUsd,
+      }));
+    }
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;
     if (completionParse.contract) result.completion = completionParse.contract;

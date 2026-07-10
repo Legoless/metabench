@@ -16,6 +16,7 @@ import { parseCompletionFromText } from "./completion.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
 import type {
+  AdapterModelUsage,
   AdapterRunInput,
   AdapterRunResult,
   DescribeContext,
@@ -53,6 +54,35 @@ interface UsageBlock {
   output_tokens?: number;
   cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
+}
+
+// Parse the result event's per-model usage map ({"claude-…": {inputTokens, …,
+// costUSD}}) into the adapter breakdown. Tolerates snake_case field names; any
+// non-record entry is skipped. Returns [] when the CLI predates modelUsage.
+export function parseClaudeModelUsage(v: unknown): AdapterModelUsage[] {
+  if (!isRecord(v)) return [];
+  const out: AdapterModelUsage[] = [];
+  for (const [modelId, entry] of Object.entries(v)) {
+    if (!isRecord(entry) || !modelId) continue;
+    const num = (...keys: string[]): number => {
+      for (const k of keys) {
+        const n = entry[k];
+        if (typeof n === "number" && Number.isFinite(n)) return n;
+      }
+      return 0;
+    };
+    const usage: AdapterModelUsage = {
+      modelId,
+      tokensIn: num("inputTokens", "input_tokens"),
+      tokensOut: num("outputTokens", "output_tokens"),
+      cacheReadTokens: num("cacheReadInputTokens", "cache_read_input_tokens"),
+      cacheCreationTokens: num("cacheCreationInputTokens", "cache_creation_input_tokens"),
+    };
+    const cost = entry.costUSD ?? entry.cost_usd;
+    if (typeof cost === "number" && Number.isFinite(cost)) usage.costUsd = cost;
+    out.push(usage);
+  }
+  return out;
 }
 
 export class ClaudeCodeAdapter implements HarnessAdapter {
@@ -273,6 +303,13 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let cacheReadTokens = 0;
     let cacheCreationTokens = 0;
     let costUsd = 0;
+    // Per-model breakdown, ONLY from the result event's authoritative modelUsage
+    // map. Reconstructing it from per-assistant events multi-counts repeated
+    // usage blocks (stream-json can emit one event per content block), and a
+    // wrong breakdown would poison the derived comparable cost — consumers
+    // prefer models[] over the corrected flat totals. Absent modelUsage,
+    // consumers fall back to the flat totals + modelId.
+    let resultModelUsage: AdapterModelUsage[] | undefined;
     let modelId: string | undefined;
     let terminalReason: string | undefined;
     let isError = false;
@@ -352,6 +389,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
           if (typeof usage.cache_read_input_tokens === "number") cacheReadTokens = usage.cache_read_input_tokens;
           if (typeof usage.cache_creation_input_tokens === "number") cacheCreationTokens = usage.cache_creation_input_tokens;
         }
+        const mu = parseClaudeModelUsage(event.modelUsage);
+        if (mu.length > 0) resultModelUsage = mu;
         if (typeof event.terminal_reason === "string") terminalReason = event.terminal_reason;
         if (event.is_error === true || event.subtype === "error") isError = true;
       }
@@ -412,6 +451,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
     };
+    if (resultModelUsage && resultModelUsage.length > 0) result.models = resultModelUsage;
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;
     if (completionParse.contract) result.completion = completionParse.contract;

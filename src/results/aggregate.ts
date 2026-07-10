@@ -1,4 +1,4 @@
-import type { RunResult } from "./schema.js";
+import type { ModelUsageBreakdown, RunResult } from "./schema.js";
 import { computedCostFor, type PriceRule } from "./pricing.js";
 
 export interface StatBlock {
@@ -48,8 +48,65 @@ export interface RunSummary {
     // Independently computed cost (tokens × price), over the scored repeats that
     // had a priced model — comparable across harnesses, unlike cost_usd.
     computed_cost_usd: StatBlock;
+    // Mean per-scored-repeat usage of each model the harness invoked. Repeats
+    // without a persisted breakdown contribute their flat totals under
+    // harness.model. Absent when no model is known at all.
+    models?: ModelUsageSummary[];
     exit_reasons: Record<string, number>;
   };
+}
+
+export interface ModelUsageSummary {
+  model: string;
+  tokens_in: number;
+  tokens_out: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  cost_usd: number;
+  computed_cost_usd?: number;
+}
+
+// The repeat's per-model usage: the harness breakdown when present, else the
+// flat totals attributed to the single harness.model.
+export function modelBreakdownFor(r: RunResult): ModelUsageBreakdown[] {
+  if (r.run_cost.models?.length) return r.run_cost.models;
+  if (!r.harness.model) return [];
+  return [
+    {
+      model: r.harness.model,
+      tokens_in: r.run_cost.tokens_in,
+      tokens_out: r.run_cost.tokens_out,
+      cache_read_tokens: r.run_cost.cache_read_tokens,
+      cache_creation_tokens: r.run_cost.cache_creation_tokens,
+      cost_usd: r.run_cost.cost_usd,
+    },
+  ];
+}
+
+// Read-time comparable cost for one repeat. With a per-model breakdown every
+// model must be priced (a partial sum would silently understate the total);
+// without one, price the flat totals against harness.model.
+export function computedRepeatCost(r: RunResult, rules: PriceRule[]): number | undefined {
+  const models = r.run_cost.models;
+  if (!models?.length) {
+    return computedCostFor(
+      r.harness.model,
+      {
+        tokens_in: r.run_cost.tokens_in,
+        tokens_out: r.run_cost.tokens_out,
+        cache_read_tokens: r.run_cost.cache_read_tokens,
+        cache_creation_tokens: r.run_cost.cache_creation_tokens,
+      },
+      rules,
+    );
+  }
+  let total = 0;
+  for (const m of models) {
+    const c = computedCostFor(m.model, m, rules);
+    if (c === undefined) return undefined;
+    total += c;
+  }
+  return total;
 }
 
 export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunSummary {
@@ -61,6 +118,7 @@ export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunS
   // exit_reasons histogram, but compute the stat blocks over scored runs only.
   const scored = runs.filter((r) => r.run_cost.exit_reason !== "infra_error");
   const head = scored[0] ?? runs[0]!;
+  const models = modelSummary(scored, priceRules);
   const exitReasons: Record<string, number> = {};
   for (const r of runs) {
     const reason = r.run_cost.exit_reason;
@@ -103,23 +161,49 @@ export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunS
       // computed_cost_usd is no longer persisted on each result.
       computed_cost_usd: stats(
         scored
-          .map((r) =>
-            computedCostFor(
-              r.harness.model,
-              {
-                tokens_in: r.run_cost.tokens_in,
-                tokens_out: r.run_cost.tokens_out,
-                cache_read_tokens: r.run_cost.cache_read_tokens,
-                cache_creation_tokens: r.run_cost.cache_creation_tokens,
-              },
-              priceRules,
-            ),
-          )
+          .map((r) => computedRepeatCost(r, priceRules))
           .filter((v): v is number => typeof v === "number"),
       ),
+      ...(models.length ? { models } : {}),
       exit_reasons: exitReasons,
     },
   };
+}
+
+// Mean per-scored-repeat usage of each model across the group, sorted by model.
+function modelSummary(scored: RunResult[], priceRules: PriceRule[]): ModelUsageSummary[] {
+  const perModel = new Map<string, ModelUsageSummary>();
+  for (const r of scored) {
+    for (const m of modelBreakdownFor(r)) {
+      const acc = perModel.get(m.model) ?? {
+        model: m.model,
+        tokens_in: 0,
+        tokens_out: 0,
+        cache_read_tokens: 0,
+        cache_creation_tokens: 0,
+        cost_usd: 0,
+      };
+      acc.tokens_in += m.tokens_in;
+      acc.tokens_out += m.tokens_out;
+      acc.cache_read_tokens += m.cache_read_tokens;
+      acc.cache_creation_tokens += m.cache_creation_tokens;
+      acc.cost_usd += m.cost_usd ?? 0;
+      perModel.set(m.model, acc);
+    }
+  }
+  // Code-unit compare (not localeCompare): deterministic across locales and
+  // identical to the viewer's Array#sort on the same names.
+  const out = [...perModel.values()].sort((a, b) => (a.model < b.model ? -1 : a.model > b.model ? 1 : 0));
+  for (const m of out) {
+    m.tokens_in /= scored.length;
+    m.tokens_out /= scored.length;
+    m.cache_read_tokens /= scored.length;
+    m.cache_creation_tokens /= scored.length;
+    m.cost_usd /= scored.length;
+    const computed = computedCostFor(m.model, m, priceRules);
+    if (computed !== undefined) m.computed_cost_usd = computed;
+  }
+  return out;
 }
 
 function firstScoreLabel(runs: RunResult[]): string | undefined {

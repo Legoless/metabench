@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { summarize } from "../results/aggregate.js";
-import type { RunResult } from "../results/schema.js";
+import type { ModelUsageBreakdown, RunResult } from "../results/schema.js";
+import type { PriceRule } from "../results/pricing.js";
 
 interface RunOverrides {
   repeat_index?: number;
@@ -9,6 +10,7 @@ interface RunOverrides {
   tokens_in?: number;
   tokens_out?: number;
   cost_usd?: number;
+  models?: ModelUsageBreakdown[];
   exit_reason?: string;
   // Completion as a 0.0–1.0 fraction.
   completion?: number;
@@ -49,6 +51,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
       cost_usd: overrides.cost_usd ?? 1,
+      ...(overrides.models ? { models: overrides.models } : {}),
       usage_source: "harness_reported",
       exit_reason: overrides.exit_reason ?? "success",
     },
@@ -146,6 +149,108 @@ test("infra_error repeats are excluded from the scored stat blocks", () => {
   assert.equal(summary.run_cost.cost_usd.mean, 3);
   // The infra repeat still shows up where it belongs.
   assert.equal(summary.run_cost.exit_reasons.infra_error, 1);
+});
+
+const TEST_PRICES: PriceRule[] = [
+  // Simple round prices so the expected dollars are exact.
+  { match: "big-model", price: { input: 10, output: 20 } },
+  { match: "small-model", price: { input: 1, output: 2 } },
+  { match: "test-model", price: { input: 4, output: 8 } },
+];
+
+test("per-model summary averages the breakdown over scored repeats", () => {
+  const breakdown = (tokens: number): ModelUsageBreakdown[] => [
+    {
+      model: "big-model",
+      tokens_in: tokens,
+      tokens_out: tokens / 2,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+    },
+    {
+      model: "small-model",
+      tokens_in: 100,
+      tokens_out: 10,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: 0.5,
+    },
+  ];
+  const runs = [
+    makeRun({ repeat_index: 0, models: breakdown(1000) }),
+    makeRun({ repeat_index: 1, models: breakdown(3000) }),
+  ];
+  const summary = summarize(runs, TEST_PRICES);
+  const models = summary.run_cost.models!;
+  assert.deepEqual(
+    models.map((m) => [m.model, m.tokens_in, m.tokens_out, m.cost_usd]),
+    [
+      ["big-model", 2000, 1000, 0],
+      ["small-model", 100, 10, 0.5],
+    ],
+  );
+  // Priced from the mean usage: 2000×$10/M + 1000×$20/M.
+  assert.ok(Math.abs(models[0]!.computed_cost_usd! - 0.04) < 1e-12);
+  // computed_cost_usd sums every model of each repeat.
+  // repeat 0: (1000×10 + 500×20 + 100×1 + 10×2)/1M = 0.02012
+  // repeat 1: (3000×10 + 1500×20 + 100×1 + 10×2)/1M = 0.06012
+  assert.ok(Math.abs(summary.run_cost.computed_cost_usd.mean - 0.04012) < 1e-12);
+});
+
+test("a repeat without a breakdown contributes its flat totals under harness.model", () => {
+  const runs = [
+    makeRun({
+      repeat_index: 0,
+      models: [
+        {
+          model: "big-model",
+          tokens_in: 500,
+          tokens_out: 50,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      ],
+    }),
+    // No breakdown: tokens_in/out default to 1000/500, harness.model is test-model.
+    makeRun({ repeat_index: 1 }),
+  ];
+  const summary = summarize(runs, TEST_PRICES);
+  assert.deepEqual(
+    summary.run_cost.models!.map((m) => [m.model, m.tokens_in, m.tokens_out]),
+    [
+      ["big-model", 250, 25],
+      ["test-model", 500, 250],
+    ],
+  );
+});
+
+test("computed cost is withheld when any breakdown model is unpriced", () => {
+  const runs = [
+    makeRun({
+      repeat_index: 0,
+      models: [
+        {
+          model: "big-model",
+          tokens_in: 1000,
+          tokens_out: 0,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+        {
+          model: "mystery-model",
+          tokens_in: 1000,
+          tokens_out: 0,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      ],
+    }),
+  ];
+  const summary = summarize(runs, TEST_PRICES);
+  // A partial per-model sum would silently understate the total.
+  assert.equal(summary.run_cost.computed_cost_usd.n, 0);
+  const mystery = summary.run_cost.models!.find((m) => m.model === "mystery-model")!;
+  assert.equal(mystery.computed_cost_usd, undefined);
 });
 
 test("summary identity comes from the first scored run when repeat 0 infra-failed", () => {

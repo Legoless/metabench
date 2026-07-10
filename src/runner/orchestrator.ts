@@ -487,9 +487,17 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         ...(adapterResult.rawTranscriptPath ? { transcript: adapterResult.rawTranscriptPath } : {}),
         ...(completionPath ? { completion: "completion.json" } : {}),
         prompt_snapshot: "prompt-snapshot.json",
+        usage: "usage.json",
       },
     };
 
+    // The harness usage as its own artifact, separate from the container that
+    // produced it and from result.json.
+    await writeFile(
+      join(repeatDir, "usage.json"),
+      JSON.stringify(result.run_cost, null, 2) + "\n",
+      "utf8",
+    );
     await writeResult(join(repeatDir, "result.json"), result);
     succeeded = true;
     return result;
@@ -619,7 +627,20 @@ function buildRunCost(
     cache_read_tokens: r.cacheReadTokens,
     cache_creation_tokens: r.cacheCreationTokens,
     cost_usd: r.costUsd,
-    usage_source: "harness_reported",
+    ...(r.models?.length
+      ? {
+          models: r.models.map((m) => ({
+            model: m.modelId,
+            tokens_in: m.tokensIn,
+            tokens_out: m.tokensOut,
+            cache_read_tokens: m.cacheReadTokens,
+            cache_creation_tokens: m.cacheCreationTokens,
+            ...(m.costUsd === undefined ? {} : { cost_usd: m.costUsd }),
+          })),
+        }
+      : {}),
+    usage_source: r.usageSource ?? "harness_reported",
+    ...(r.usageFileError ? { usage_file_error: r.usageFileError } : {}),
     exit_reason: exit,
   };
   // Cross-harness comparable cost is NOT persisted here — it is derived at read

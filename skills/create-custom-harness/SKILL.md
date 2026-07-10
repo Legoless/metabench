@@ -57,8 +57,9 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
 ```
 
 - `type` — must be `"custom"`.
-- `model` — optional; recorded as the report's model label (cost is wall-clock only —
-  a generic CLI has no standard machine-readable token stream, so tokens/USD are 0).
+- `model` — optional; recorded as the report's model label. A generic CLI has no
+  standard machine-readable token stream, so tokens/USD are 0 unless the bundle
+  reports them via the usage file (see "Reporting token usage" below).
 - `version` — optional; recorded as the harness version in provenance (`"custom"` if
   omitted). There is no npm CLI pin for a custom harness.
 - `dockerfile` — path relative to the bundle dir (default `"Dockerfile"`). Must
@@ -108,7 +109,35 @@ valid one wins):
 Every declared output must exist in `/workspace` and have been written by your run. If
 your CLI can be told to end with a specific final message, have it print this block.
 
-## 5. Validate
+## 5. Reporting token usage (optional)
+
+Without this, tokens/USD are 0 and cost is wall-clock only. To report usage, have a
+script in your image (run by `command`, e.g. a wrapper that invokes your CLI and then
+parses its logs) write a JSON file to the path in **`$METABENCH_USAGE`** before it exits:
+
+```json
+{
+  "models": [
+    { "model": "my-provider/my-model", "input_tokens": 1200, "output_tokens": 300,
+      "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.05 }
+  ]
+}
+```
+
+- `models` — one entry per model your CLI invoked. `input_tokens` is **non-cached**
+  input; `cache_read_tokens` / `cache_creation_tokens` default to 0; per-model
+  `cost_usd` is optional, and the run's total cost is the sum of them.
+- There is **no timing field**: wall-clock time is measured by Metabench itself, outside
+  the harness, around the whole agent run.
+
+Metabench validates the file after the run, reports the counts per model (tagged
+`usage_source: "harness_usage_file"` — it is agent-container-writable, a weaker trust
+level than a CLI's own stream), and removes it so it never reaches grading. A malformed
+file does not fail the run: it is logged, recorded as `usage_file_error` on the repeat's
+`run_cost` (and thus in the `usage.json` artifact), and cost falls back to wall-clock only. Priced models also get a read-time comparable
+`computed_cost_usd` from the token counts, like every built-in harness.
+
+## 6. Validate
 
 ```
 metabench harness validate my-harness
@@ -123,7 +152,7 @@ sweep across every profile.
 Tuning knobs: `METABENCH_HARNESS_SMOKE_BASE` (default `debian:bookworm-slim`) for the
 hello base image, `METABENCH_HARNESS_SMOKE_TIMEOUT_MS` (default 180000).
 
-## 6. Run it
+## 7. Run it
 
 ```
 metabench run --harness my-harness --benchmark <suite>/<task>
