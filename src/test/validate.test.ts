@@ -82,7 +82,6 @@ async function writeBenchmarkAt(
   };
 
   const manifest = {
-    schema: "metabench/benchmark/v1",
     suite: "examples",
     id: "demo",
     title: "Demo benchmark",

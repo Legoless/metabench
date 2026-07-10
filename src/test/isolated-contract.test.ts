@@ -90,7 +90,6 @@ async function writeBenchmark(
     join(dir, "benchmark.json"),
     JSON.stringify(
       {
-        schema: "metabench/benchmark/v1",
         suite: "contract",
         id: "isolated",
         title: "Isolated contract",

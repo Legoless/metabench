@@ -45,7 +45,6 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
 
 ```json
 {
-  "schema": "metabench/harness/v1",
   "name": "my-harness",
   "type": "custom",
   "model": "my-provider/my-model",

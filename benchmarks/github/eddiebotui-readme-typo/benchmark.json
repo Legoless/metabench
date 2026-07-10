@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "github",
   "id": "eddiebotui-readme-typo",
   "title": "EddieBotUI README typo from GitHub issue",

@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "examples",
   "id": "sha256-python",
   "title": "Iterated SHA-256 — Python (example)",

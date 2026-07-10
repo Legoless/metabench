@@ -7,8 +7,6 @@ import type { CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 
-export const USER_HARNESS_SCHEMA = "metabench/harness/v1" as const;
-
 export type UserHarnessType = "claude-code" | "codex" | "opencode" | "custom";
 
 export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
@@ -33,7 +31,6 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
 const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "opencode"]);
 
 export interface UserHarnessManifest {
-  schema: typeof USER_HARNESS_SCHEMA;
   name: string;
   type: UserHarnessType;
   model?: string;
@@ -282,7 +279,6 @@ export async function readJsonConfigOption(pathOrJson: string): Promise<Record<s
 
 function buildManifest(opts: CreateUserHarnessOptions): UserHarnessManifest {
   const base: UserHarnessManifest = {
-    schema: USER_HARNESS_SCHEMA,
     name: opts.name,
     type: opts.type,
   };
@@ -339,9 +335,6 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
     throw new Error(`[metabench] invalid user harness manifest ${path}: ${(e as Error).message}`);
   }
   if (!isRecord(parsed)) throw new Error(`[metabench] user harness manifest ${path} must be an object`);
-  if (parsed.schema !== USER_HARNESS_SCHEMA) {
-    throw new Error(`[metabench] user harness manifest ${path} has unsupported schema`);
-  }
   for (const field of ["homeDir", "source", "instructions", "resources", "claude", "codex", "opencode", "custom", "extensions"] as const) {
     if (field in parsed) throw new Error(`[metabench] user harness manifest ${path} uses removed field "${field}"`);
   }

@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "deepswe",
   "id": "anko-default-function-arguments",
   "title": "DeepSWE Anko default function arguments",

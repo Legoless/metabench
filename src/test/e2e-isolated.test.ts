@@ -102,7 +102,6 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
     join(dir, "benchmark.json"),
     JSON.stringify(
       {
-        schema: "metabench/benchmark/v1",
         suite: "smoke",
         id: "isolated",
         title: "Isolated smoke benchmark",
@@ -135,7 +134,6 @@ async function writeBrokenDockerBenchmark(root: string): Promise<void> {
     join(dir, "benchmark.json"),
     JSON.stringify(
       {
-        schema: "metabench/benchmark/v1",
         suite: "broken",
         id: "dockerfile",
         title: "Broken Dockerfile benchmark",

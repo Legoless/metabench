@@ -57,7 +57,6 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 
 ```jsonc
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "<suite>",
   "id": "<task>",
   "title": "...",

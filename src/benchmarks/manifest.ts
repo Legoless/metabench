@@ -143,7 +143,6 @@ const JudgeSchema = z.object({
 
 export const BenchmarkManifestSchema = z
   .object({
-    schema: z.literal("metabench/benchmark/v1").default("metabench/benchmark/v1"),
     suite: z.string().min(1),
     id: z.string().min(1),
     title: z.string().min(1),

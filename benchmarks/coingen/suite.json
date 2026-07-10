@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/suite/v1",
   "suite": "coingen",
   "title": "CoinGen mining algorithm implementations",
   "description": "Implement mining algorithms from the CoinGen project. Each task asks the agent to produce a Swift implementation of one algorithm; correctness is verified against CoinGen's parity fixtures.",

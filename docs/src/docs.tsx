@@ -4,7 +4,6 @@ import "./index.css";
 import "./docs.css";
 
 type ReferenceSlug =
-  | "commands"
   | "benchmark-json"
   | "harness-json"
   | "result-json"
@@ -14,11 +13,10 @@ type TutorialSlug =
   | "tutorial-benchmark"
   | "tutorial-judge"
   | "tutorial-harness";
-type Page = "overview" | "prerequisites" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
+type Page = "overview" | "prerequisites" | "commands" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
 
 // Each reference topic is its own page under /docs/reference/<slug>/.
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
-  { slug: "commands", label: "Commands", description: "CLI groups and common invocations." },
   { slug: "benchmark-json", label: "benchmark.json", description: "Benchmark manifest fields and defaults." },
   { slug: "harness-json", label: "harness.json", description: "Harness profile fields for built-in and custom adapters." },
   { slug: "result-json", label: "result.json", description: "Judge output written to METABENCH_OUT for one repeat." },
@@ -37,6 +35,7 @@ const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string }> 
 const PAGE_DIR: Record<Page, string> = {
   overview: "",
   prerequisites: "prerequisites",
+  commands: "commands",
   tutorials: "tutorials",
   troubleshooting: "troubleshooting",
   "tutorial-compare": "tutorials/compare",
@@ -44,7 +43,6 @@ const PAGE_DIR: Record<Page, string> = {
   "tutorial-judge": "tutorials/judge",
   "tutorial-harness": "tutorials/harness",
   reference: "reference",
-  commands: "reference/commands",
   "benchmark-json": "reference/benchmark-json",
   "harness-json": "reference/harness-json",
   "result-json": "reference/result-json",
@@ -112,6 +110,7 @@ function docsToc(): TocGroup[] {
       links: [
         { href: link("prerequisites", "prerequisites"), label: "Prerequisites", page: "prerequisites" },
         { href: link("overview", "quick-start"), label: "Install", page: "overview" },
+        { href: link("commands", "commands"), label: "Commands", page: "commands" },
         { href: link("troubleshooting", "troubleshooting"), label: "Troubleshooting", page: "troubleshooting" },
       ],
     },
@@ -349,7 +348,6 @@ metabench report merge results --out results/report`}</CodeBlock>
           <code>Dockerfile</code>
         </div>
         <CodeBlock>{`{
-  "schema": "metabench/benchmark/v1",
   "suite": "examples",
   "id": "sha256-node",
   "language": "javascript",
@@ -450,12 +448,11 @@ function ReferenceIndexPage() {
   );
 }
 
-function ReferencePage() {
+function CommandsPage() {
   return (
     <DocsShell>
-      <PageIntro kicker="reference" title={referenceLabel()} />
+      <PageIntro kicker="docs" title="Commands" />
 
-      {page === "commands" && (
       <section id="commands" className="doc-section">
         <h2>Commands</h2>
         <p>
@@ -617,7 +614,14 @@ function ReferencePage() {
           ]}
         />
       </section>
-      )}
+    </DocsShell>
+  );
+}
+
+function ReferencePage() {
+  return (
+    <DocsShell>
+      <PageIntro kicker="reference" title={referenceLabel()} />
 
       {page === "benchmark-json" && (
       <section id="benchmark-json" className="doc-section">
@@ -627,7 +631,6 @@ function ReferencePage() {
           judge command, Docker image, and agent network policy.
         </p>
         <CodeBlock>{`{
-  "schema": "metabench/benchmark/v1",
   "suite": "examples",
   "id": "sha256-node",
   "title": "Iterated SHA-256 - Node.js",
@@ -636,12 +639,6 @@ function ReferencePage() {
 }`}</CodeBlock>
         <FieldTable
           rows={[
-            {
-              field: "schema",
-              need: "optional",
-              defaultValue: "metabench/benchmark/v1",
-              children: <>Defaults to <code>metabench/benchmark/v1</code>; must be that value when set.</>,
-            },
             {
               field: "suite",
               need: "optional",
@@ -749,7 +746,6 @@ function ReferencePage() {
           <code>.metabench/harnesses/</code>, or <code>~/.metabench/harnesses/</code>.
         </p>
         <CodeBlock>{`{
-  "schema": "metabench/harness/v1",
   "name": "codex",
   "type": "codex",
   "model": "gpt-5.5",
@@ -758,12 +754,6 @@ function ReferencePage() {
 }`}</CodeBlock>
         <FieldTable
           rows={[
-            {
-              field: "schema",
-              need: "required",
-              defaultValue: "none",
-              children: <>Must be <code>metabench/harness/v1</code>.</>,
-            },
             {
               field: "name",
               need: "required",
@@ -863,6 +853,53 @@ function ReferencePage() {
             },
           ]}
         />
+
+        <h3>Examples</h3>
+        <p>Each <code>type</code> uses the shared fields plus its own settings.</p>
+
+        <h4>Claude Code</h4>
+        <p>Built-in CLI with a pinned model, version, and extra CLI args.</p>
+        <CodeBlock>{`{
+  "name": "claude-code",
+  "type": "claude-code",
+  "model": "claude-opus-4-8",
+  "allowHosts": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
+  "version": "2.1.197",
+  "extraArgs": ["--effort", "max"]
+}`}</CodeBlock>
+
+        <h4>Claude Code with a plugin</h4>
+        <p>Add a marketplace source, then install a plugin from it.</p>
+        <CodeBlock>{`{
+  "name": "claude-code-omc",
+  "type": "claude-code",
+  "model": "claude-opus-4-8",
+  "version": "2.1.197",
+  "marketplaces": ["https://github.com/Yeachan-Heo/oh-my-claudecode.git#v4.15.1"],
+  "plugins": ["oh-my-claudecode@omc"]
+}`}</CodeBlock>
+
+        <h4>opencode</h4>
+        <p>The top-level <code>model</code> is passed as opencode's <code>-m</code> in <code>provider/model</code> form; <code>agent</code> sets the default opencode agent. For anything else, pass an <code>opencode.json</code> object as <code>config</code>.</p>
+        <CodeBlock>{`{
+  "name": "opencode",
+  "type": "opencode",
+  "model": "openai/gpt-5",
+  "agent": "build"
+}`}</CodeBlock>
+
+        <h4>Custom</h4>
+        <p>A self-contained bundle that ships its own <code>Dockerfile</code> and invocation <code>command</code>. <code>{"{{PROMPT}}"}</code> is replaced with the prompt; <code>authEnv</code> names the secrets forwarded into the container.</p>
+        <CodeBlock>{`{
+  "name": "cursor",
+  "type": "custom",
+  "model": "gpt-5.5",
+  "version": "2026.07.01",
+  "dockerfile": "Dockerfile",
+  "command": ["cursor-agent", "--print", "--model", "gpt-5.5", "{{PROMPT}}"],
+  "authEnv": ["CURSOR_API_KEY"],
+  "allowHosts": ["api.cursor.com"]
+}`}</CodeBlock>
       </section>
       )}
 
@@ -1029,6 +1066,7 @@ function App() {
   }
   if (page === "overview") return <OverviewPage />;
   if (page === "prerequisites") return <PrerequisitesPage />;
+  if (page === "commands") return <CommandsPage />;
   if (page === "troubleshooting") return <TroubleshootingPage />;
   if (page === "reference") return <ReferenceIndexPage />;
   return <ReferencePage />;

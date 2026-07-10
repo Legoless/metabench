@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/suite/v1",
   "suite": "github",
   "title": "GitHub issue benchmarks",
   "description": "Small real-world README issue fixes backed by pinned GitHub repositories. Prompts are rendered from committed GitHub issue snapshots, and workspaces are cloned from pinned commits with git history stripped before the agent runs."

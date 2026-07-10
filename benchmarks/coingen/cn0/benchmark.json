@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "coingen",
   "id": "cn0",
   "title": "Implement CryptoNight v0 hashing in Swift",

@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/suite/v1",
   "suite": "deepswe",
   "title": "DeepSWE-derived benchmarks",
   "description": "Metabench adaptations of DeepSWE tasks that source their starting workspaces from pinned upstream Git repositories with history stripped before the agent runs."

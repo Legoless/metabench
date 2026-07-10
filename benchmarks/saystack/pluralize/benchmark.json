@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "saystack",
   "id": "pluralize",
   "title": "Improve Saystack's Pluralize behavior-preserving implementation",

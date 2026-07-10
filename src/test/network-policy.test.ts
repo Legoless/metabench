@@ -8,7 +8,6 @@ import { buildAllowlist, defaultAllowFor } from "../runner/network-allowlist.js"
 
 function makeManifest(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    schema: "metabench/benchmark/v1",
     suite: "examples",
     id: "demo",
     title: "Demo",

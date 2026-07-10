@@ -18,7 +18,6 @@ async function writeBenchmark(root: string, suite: string, task: string, prompt:
     join(dir, "benchmark.json"),
     JSON.stringify(
       {
-        schema: "metabench/benchmark/v1",
         suite,
         id: task,
         title: `${suite}/${task}`,

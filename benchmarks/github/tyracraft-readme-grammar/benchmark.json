@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "github",
   "id": "tyracraft-readme-grammar",
   "title": "TyraCraft README grammar from GitHub issue",

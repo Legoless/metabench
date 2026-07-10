@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "mining",
   "id": "randomx",
   "title": "Implement RandomX hashing in Swift",

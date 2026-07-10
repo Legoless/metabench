@@ -24,7 +24,6 @@ const VALID_DOCKERFILE = "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\nRUN echo custom-ag
 
 function manifest(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
-    schema: "metabench/harness/v1",
     name: "mycli",
     type: "custom",
     model: "my-model-1",

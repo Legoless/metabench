@@ -89,7 +89,6 @@ Other useful flags: `--agent <name>` (opencode default agent) and
 ```json
 // claude-code variant with a plugin marketplace + MCP + skills
 {
-  "schema": "metabench/harness/v1",
   "name": "claude-code-omc",
   "type": "claude-code",
   "model": "claude-opus-4-8",
@@ -105,7 +104,6 @@ Other useful flags: `--agent <name>` (opencode default agent) and
 ```json
 // codex variant that only overrides reasoning effort
 {
-  "schema": "metabench/harness/v1",
   "name": "codex",
   "type": "codex",
   "model": "gpt-5.5",

@@ -20,6 +20,7 @@
 .doc-section{padding:42px 0;border-top:1px solid var(--line)}
 .doc-section h2{font-family:var(--serif);font-weight:400;font-size:clamp(1.9rem,3.8vw,2.8rem);line-height:1.06;letter-spacing:0;margin-bottom:14px}
 .doc-section h3{font-size:1.05rem;margin:8px 0 6px;color:var(--bone)}
+.doc-section h4{font-size:.92rem;margin:18px 0 4px;color:var(--bone);font-weight:500}
 .doc-section p,.doc-section li{max-width:780px;color:var(--bone-dim);font-weight:300;font-size:1rem;line-height:1.68}
 .doc-section p a{color:var(--signal);text-decoration:underline;text-underline-offset:2px}
 .doc-section code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.06em .38em;border-radius:3px}

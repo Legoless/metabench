@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/harness/v1",
   "name": "codex",
   "type": "codex",
   "model": "gpt-5.5",

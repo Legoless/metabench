@@ -60,7 +60,6 @@ async function withCustomBundle(
     await writeFile(
       join(dir, "harness.json"),
       JSON.stringify({
-        schema: "metabench/harness/v1",
         name: "smoke-cli",
         type: "custom",
         version: "0.0.0",

@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/benchmark/v1",
   "suite": "terminal-bench",
   "id": "swe-bench-astropy-separability",
   "title": "Terminal-Bench Astropy separability fix",

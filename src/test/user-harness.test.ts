@@ -6,7 +6,6 @@ import { join, resolve } from "node:path";
 import { harnessImageKey } from "../adapters/harness-images.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
 import {
-  USER_HARNESS_SCHEMA,
   createUserHarnessProfile,
   listHarnessProfilesSync,
   listUserHarnessesSync,
@@ -224,7 +223,7 @@ test("user harness profiles merge project-local before home", async () => {
     await mkdir(profileDir, { recursive: true });
     await writeFile(
       join(profileDir, "harness.json"),
-      JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex", model }, null, 2) + "\n",
+      JSON.stringify({ name, type: "codex", model }, null, 2) + "\n",
       "utf8",
     );
   };
@@ -273,7 +272,7 @@ test("CLI harness list labels CLI and profile location type", async () => {
     await mkdir(profileDir, { recursive: true });
     await writeFile(
       join(profileDir, "harness.json"),
-      JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex", model }, null, 2) + "\n",
+      JSON.stringify({ name, type: "codex", model }, null, 2) + "\n",
       "utf8",
     );
   };
@@ -322,7 +321,7 @@ test("CLI harness remove deletes project and user profiles but refuses built-ins
     await mkdir(profileDir, { recursive: true });
     await writeFile(
       join(profileDir, "harness.json"),
-      JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex" }, null, 2) + "\n",
+      JSON.stringify({ name, type: "codex" }, null, 2) + "\n",
       "utf8",
     );
   };
@@ -421,7 +420,7 @@ test("CLI --root-dir points metabench at a custom home without .metabench suffix
   await mkdir(profileDir, { recursive: true });
   await writeFile(
     join(profileDir, "harness.json"),
-    JSON.stringify({ schema: USER_HARNESS_SCHEMA, name: "codex-root-dir", type: "codex", model: "gpt-5.5" }, null, 2) +
+    JSON.stringify({ name: "codex-root-dir", type: "codex", model: "gpt-5.5" }, null, 2) +
       "\n",
     "utf8",
   );
@@ -457,12 +456,12 @@ test("CLI --root-dir wins over METABENCH_HOME env var", async () => {
   await mkdir(cliProfile, { recursive: true });
   await writeFile(
     join(envProfile, "harness.json"),
-    JSON.stringify({ schema: USER_HARNESS_SCHEMA, name: "env-profile", type: "codex" }, null, 2) + "\n",
+    JSON.stringify({ name: "env-profile", type: "codex" }, null, 2) + "\n",
     "utf8",
   );
   await writeFile(
     join(cliProfile, "harness.json"),
-    JSON.stringify({ schema: USER_HARNESS_SCHEMA, name: "cli-profile", type: "codex" }, null, 2) + "\n",
+    JSON.stringify({ name: "cli-profile", type: "codex" }, null, 2) + "\n",
     "utf8",
   );
 
@@ -568,7 +567,6 @@ test("CLI harness --show renders the full manifest in human mode", async () => {
     await main(["node", "metabench", "harness", "--show", "show-codex"]);
     const stdout = captured.join("\n");
     assert.match(stdout, /Harness manifest/);
-    assert.match(stdout, /schema\s+metabench\/harness\/v1/);
     assert.match(stdout, /name\s+show-codex/);
     assert.match(stdout, /config\s+\{"approval_policy":"never"\}/);
     assert.match(stdout, /extraArgs\s+\["--flag"\]/);
@@ -609,7 +607,7 @@ test("user harness profiles reject removed manifest fields", async () => {
       await mkdir(profileDir, { recursive: true });
       await writeFile(
         join(profileDir, "harness.json"),
-        JSON.stringify({ schema: USER_HARNESS_SCHEMA, name, type: "codex", [field]: {} }, null, 2) + "\n",
+        JSON.stringify({ name, type: "codex", [field]: {} }, null, 2) + "\n",
         "utf8",
       );
       assert.throws(() => loadUserHarnessSync(name, env), new RegExp(`removed field "${field}"`));

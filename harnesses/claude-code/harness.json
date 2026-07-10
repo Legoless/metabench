@@ -1,5 +1,4 @@
 {
-  "schema": "metabench/harness/v1",
   "name": "claude-code",
   "type": "claude-code",
   "model": "claude-opus-4-8",
