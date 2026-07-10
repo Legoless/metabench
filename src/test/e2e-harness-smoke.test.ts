@@ -64,7 +64,8 @@ async function withCustomBundle(
         name: "smoke-cli",
         type: "custom",
         version: "0.0.0",
-        custom: { dockerfile: "Dockerfile", command },
+        dockerfile: "Dockerfile",
+        command,
       }),
       "utf8",
     );

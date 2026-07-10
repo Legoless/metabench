@@ -199,7 +199,7 @@ policy.
 - `opencode` builds isolated config/data homes and runs `opencode run`.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
   composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
-  profile's `custom.command` (prompt piped to stdin, or substituted for a
+  profile's root `command` (prompt piped to stdin, or substituted for a
   `{{PROMPT}}` token). The CLI must print the completion JSON to stdout; token/USD
   cost is not machine-readable, so cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +

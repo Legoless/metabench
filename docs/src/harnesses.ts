@@ -63,8 +63,8 @@ function bundleOmcVersion(key: string): string | null {
   const f = (bundleFiles[key] ?? []).find((x) => x.path.endsWith("harness.json"));
   if (!f?.content) return null;
   try {
-    const j = JSON.parse(f.content) as { extensions?: { marketplaces?: unknown } };
-    const mkts = j.extensions?.marketplaces;
+    const j = JSON.parse(f.content) as { marketplaces?: unknown };
+    const mkts = j.marketplaces;
     if (!Array.isArray(mkts)) return null;
     for (const m of mkts) {
       if (typeof m !== "string") continue;

@@ -145,7 +145,7 @@ export async function ensureComposedAgentImage(
   // toolchain exactly like the built-in CLIs — the Dockerfile must FROM ${BASE_IMAGE}.
   const profile = loadHarnessProfileSync(harness, env);
   if (profile?.manifest.type === "custom") {
-    const dockerfileRel = profile.manifest.custom?.dockerfile ?? "Dockerfile";
+    const dockerfileRel = profile.manifest.dockerfile ?? "Dockerfile";
     return buildImage(profile.profileDir, dockerfileRel, agentImageTag(harness, benchmarkSlug), {
       BASE_IMAGE: baseImage.ref,
     });

@@ -31,11 +31,11 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 
 ## Adapters and their spec types
 
-| Harness | Adapter | Manifest block | Auth (explicit env only) |
+| Harness | Adapter | Manifest fields | Auth (explicit env only) |
 |---|---|---|---|
-| `claude-code` | `ClaudeCodeAdapter` | `skills`, `extensions`, `plugins` | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` |
-| `codex` | `CodexAdapter` | `skills`, `extensions`, `plugins` | `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` |
-| `opencode` | `OpencodeAdapter` | `skills`, `extensions`, `plugins` | any provider key (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …) |
+| `claude-code` | `ClaudeCodeAdapter` | root harness settings | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` |
+| `codex` | `CodexAdapter` | root harness settings | `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` |
+| `opencode` | `OpencodeAdapter` | root harness settings | any provider key (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …) |
 | `echo` | `EchoAdapter` | — (trusted; copies the reference) | none |
 
 The isolated config dir is built from the spec at `describe()` time (outside the timed
@@ -95,11 +95,9 @@ Other useful flags: `--agent <name>` (opencode default agent) and
   "model": "claude-opus-4-8",
   "version": "2.1.197",
   "skills": [{ "source": "./skills/create-benchmark" }],
-  "extensions": {
-    "extraArgs": ["--effort", "max"],
-    "marketplaces": ["https://github.com/ruvnet/ruflo.git#v1.2.3"],
-    "mcpServers": [{ "name": "ruflo", "command": "npx", "args": ["ruflo@latest", "mcp", "start"] }]
-  },
+  "extraArgs": ["--effort", "max"],
+  "marketplaces": ["https://github.com/ruvnet/ruflo.git#v1.2.3"],
+  "mcpServers": [{ "name": "ruflo", "command": "npx", "args": ["ruflo@latest", "mcp", "start"] }],
   "plugins": ["ruflo-core@ruflo"]
 }
 ```
@@ -113,16 +111,16 @@ Other useful flags: `--agent <name>` (opencode default agent) and
   "model": "gpt-5.5",
   "version": "0.142.5",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  "extensions": { "config": { "model_reasoning_effort": "xhigh" } }
+  "config": { "model_reasoning_effort": "xhigh" }
 }
 ```
 
 The root fields are translated according to `type`:
 
 - All three use root `skills` and `plugins` arrays.
-- `extensions.marketplaces` and `extensions.mcpServers`: Claude Code and Codex.
-- `extensions.config`: Codex TOML overrides or an opencode `opencode.json` object.
-- `extensions.agent`: opencode only. `extensions.extraArgs`: all three.
+- `marketplaces` and `mcpServers`: Claude Code and Codex.
+- `config`: Codex TOML overrides or an opencode `opencode.json` object.
+- `agent`: opencode only. `extraArgs`: all three.
 - Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), and `allowHosts` (model/auth egress for `network: model-apis`).
 - Prefer **pinning** plugin/CLI versions (via the manifest `version` or `METABENCH_RUFLO_PLUGIN`-style env) for reproducibility.
 
@@ -152,8 +150,7 @@ prebuilt image via `METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_IMAGE`.
 
 1. Decide **env** (tweak the bare harness) vs **bundle** (a distinct, reusable, reportable
    variant). Most named variants want a bundle.
-2. Pick the base `--type` (claude-code / codex / opencode) and fill root `skills`,
-   `extensions`, and `plugins` as needed.
+2. Pick the base `--type` (claude-code / codex / opencode) and fill the root settings needed.
 3. Scaffold with `metabench harness create` or hand-author `harness.json` (under
    `.metabench/harnesses/<name>/` for a personal one, or `harnesses/<name>/` to commit it).
 4. Provide auth in the environment (the isolated dir never reads the host); the adapter

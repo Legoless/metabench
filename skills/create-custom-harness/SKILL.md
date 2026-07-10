@@ -7,7 +7,7 @@ description: >
   wrapper, your own runner) can be benchmarked like the built-ins. Use when the
   agent is NOT claude-code / codex / opencode. For configuring a variant of one of
   those three (model, plugins, MCP, skills, auth), use create-harness-config
-  instead. Source of truth: src/adapters/user-harness.ts (CustomHarnessSpec),
+  instead. Source of truth: src/adapters/user-harness.ts (UserHarnessManifest),
   src/adapters/harness-images.ts, src/adapters/custom.ts, and CLAUDE.md (Harnesses).
 ---
 
@@ -23,7 +23,7 @@ with the exact same benchmark used for every other harness.
 Custom harnesses are **not** scaffolded by `metabench harness create`; that command
 creates named variants of the built-in CLI types. You author the bundle by hand.
 
-Read first: `CLAUDE.md` section **Harnesses**, and the `CustomHarnessSpec` type in
+Read first: `CLAUDE.md` section **Harnesses**, and the `UserHarnessManifest` type in
 `src/adapters/user-harness.ts` (the authoritative field list).
 
 ## 1. Create the bundle directory
@@ -50,12 +50,10 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
   "type": "custom",
   "model": "my-provider/my-model",
   "version": "1.0.0",
-  "custom": {
-    "dockerfile": "Dockerfile",
-    "command": ["my-agent", "run", "--prompt", "{{PROMPT}}"],
-    "authEnv": ["MY_AGENT_API_KEY"],
-    "allowHosts": ["api.my-provider.com"]
-  }
+  "dockerfile": "Dockerfile",
+  "command": ["my-agent", "run", "--prompt", "{{PROMPT}}"],
+  "authEnv": ["MY_AGENT_API_KEY"],
+  "allowHosts": ["api.my-provider.com"]
 }
 ```
 
@@ -64,16 +62,16 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
   a generic CLI has no standard machine-readable token stream, so tokens/USD are 0).
 - `version` — optional; recorded as the harness version in provenance (`"custom"` if
   omitted). There is no npm CLI pin for a custom harness.
-- `custom.dockerfile` — path relative to the bundle dir (default `"Dockerfile"`). Must
+- `dockerfile` — path relative to the bundle dir (default `"Dockerfile"`). Must
   be a bundle-relative path (no absolute / `~` / `..`).
-- `custom.command` — the argv run inside the composed agent container (working dir
+- `command` — the argv run inside the composed agent container (working dir
   `/workspace`, only `/workspace` mounted). **Prompt delivery**: the task prompt is
   piped to the CLI's **stdin**, unless any token equals `{{PROMPT}}`, in which case it
   is substituted in place (and stdin stays closed) — for CLIs that take the prompt as
   an argument. Prefer stdin for large prompts.
-- `custom.authEnv` — optional env var names forwarded (as secrets) into the container,
+- `authEnv` — optional env var names forwarded (as secrets) into the container,
   e.g. your provider API key. Nothing else from the host is forwarded.
-- `custom.allowHosts` — optional model hosts to allow under restricted network modes
+- `allowHosts` — optional model hosts to allow under restricted network modes
   (`model-apis` / `none`); without these a restricted-network custom run has no egress.
 
 ## 3. Write the `Dockerfile`

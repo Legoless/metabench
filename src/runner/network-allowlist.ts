@@ -44,7 +44,6 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
   // A custom harness declares its own model hosts (it could call any provider);
   // without them a restricted-network custom run has no default egress.
   if (profile?.manifest.type === "custom") {
-    hosts.push(...(profile.manifest.custom?.allowHosts ?? []));
     return cleanHosts(hosts);
   }
   const family = harnessFamily(harness, profile);

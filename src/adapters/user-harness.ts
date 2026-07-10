@@ -30,28 +30,6 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
   ],
 };
 
-// A fully custom, self-contained harness. Unlike the CLI-typed harnesses (which
-// layer a known npm CLI onto the benchmark image), a custom harness ships its own
-// Dockerfile: Metabench builds the composed agent image FROM that Dockerfile and
-// runs `command` inside it. Grading is unchanged (the benchmark's respond/judge).
-export interface CustomHarnessSpec {
-  // Path to the bundled Dockerfile, relative to the profile dir (default
-  // "Dockerfile"). It MUST declare `ARG BASE_IMAGE` and `FROM ${BASE_IMAGE}` so
-  // the agent image layers on the benchmark's agent-stage image, exactly like the
-  // built-in CLI harnesses (`harness validate` checks this).
-  dockerfile?: string;
-  // The argv run inside the composed agent container (working dir /workspace,
-  // with the workspace copied into the runtime image). The prompt is piped to the CLI's stdin, or — if any
-  // token equals "{{PROMPT}}" — substituted in place of that token (stdin stays
-  // closed). The CLI must print the metabench completion JSON block to stdout.
-  command: string[];
-  // Env var names forwarded (as secrets) into the agent container, e.g. an API key.
-  authEnv?: string[];
-  // Model hosts to allow for restricted network modes (model-apis/none). Without
-  // these a custom harness has no default egress in restricted modes.
-  allowHosts?: string[];
-}
-
 const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "opencode"]);
 
 export interface UserHarnessManifest {
@@ -65,23 +43,22 @@ export interface UserHarnessManifest {
   // agent image (build-arg CLI_VERSION) and recorded as the harness version. Bump
   // it here to upgrade a bundled harness. Falls back to HARNESS_CLI_VERSION.
   version?: string;
+  // Custom harness fields. `command` is required when type === "custom";
+  // `dockerfile` defaults to "Dockerfile".
+  command?: string[];
+  dockerfile?: string;
+  authEnv?: string[];
   skills?: ClaudeCodeSkill[];
-  extensions?: UserHarnessExtensions;
   plugins?: string[];
-  // Present only when type === "custom".
-  custom?: CustomHarnessSpec;
-}
-
-export interface UserHarnessMcpServer extends ClaudeCodeMcpServer {
-  bearerTokenEnvVar?: string;
-}
-
-export interface UserHarnessExtensions {
   marketplaces?: string[];
   mcpServers?: UserHarnessMcpServer[];
   config?: Record<string, unknown>;
   agent?: string;
   extraArgs?: string[];
+}
+
+export interface UserHarnessMcpServer extends ClaudeCodeMcpServer {
+  bearerTokenEnvVar?: string;
 }
 
 export interface LoadedUserHarness {
@@ -210,14 +187,13 @@ export function resolveClaudePluginSpec(
   manifest: UserHarnessManifest,
   profileDir: string,
 ): ClaudeCodePluginSpec | undefined {
-  const spec = manifest.extensions;
-  if (!spec?.marketplaces?.length && !manifest.plugins?.length && !spec?.mcpServers?.length && !manifest.skills?.length) {
+  if (!manifest.marketplaces?.length && !manifest.plugins?.length && !manifest.mcpServers?.length && !manifest.skills?.length) {
     return undefined;
   }
   return {
-    marketplaces: resolveMarketplaceSources(spec?.marketplaces, profileDir),
+    marketplaces: resolveMarketplaceSources(manifest.marketplaces, profileDir),
     install: manifest.plugins,
-    mcpServers: spec?.mcpServers,
+    mcpServers: manifest.mcpServers,
     skills: resolveSkills(manifest.skills, profileDir),
   };
 }
@@ -226,35 +202,33 @@ export function resolveCodexExtensionSpec(
   manifest: UserHarnessManifest,
   profileDir: string,
 ): CodexExtensionSpec | undefined {
-  const spec = manifest.extensions;
   if (
-    !spec?.marketplaces?.length &&
+    !manifest.marketplaces?.length &&
     !manifest.plugins?.length &&
-    !spec?.mcpServers?.length &&
+    !manifest.mcpServers?.length &&
     !manifest.skills?.length &&
-    !Object.keys(spec?.config ?? {}).length
+    !Object.keys(manifest.config ?? {}).length
   ) {
     return undefined;
   }
   return {
-    marketplaces: resolveMarketplaceSources(spec?.marketplaces, profileDir),
+    marketplaces: resolveMarketplaceSources(manifest.marketplaces, profileDir),
     plugins: manifest.plugins,
-    mcpServers: spec?.mcpServers,
+    mcpServers: manifest.mcpServers,
     skills: resolveSkills(manifest.skills, profileDir),
-    config: spec?.config ? stringifyConfigValues(spec.config) : undefined,
+    config: manifest.config ? stringifyConfigValues(manifest.config) : undefined,
   };
 }
 
 export function resolveOpencodeSpec(manifest: UserHarnessManifest, profileDir: string): OpencodeSpec | undefined {
-  const spec = manifest.extensions;
-  if (!manifest.plugins?.length && !manifest.skills?.length && !Object.keys(spec?.config ?? {}).length && !spec?.agent) {
+  if (!manifest.plugins?.length && !manifest.skills?.length && !Object.keys(manifest.config ?? {}).length && !manifest.agent) {
     return undefined;
   }
   return {
-    config: spec?.config,
+    config: manifest.config,
     skills: resolveSkills(manifest.skills, profileDir),
     plugins: manifest.plugins,
-    agent: spec?.agent,
+    agent: manifest.agent,
   };
 }
 
@@ -269,7 +243,7 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
     throw new Error(
       "[metabench] a custom harness is authored as a bundle, not scaffolded: create a directory " +
         "harnesses/<name>/ (or under a .metabench home) with a harness.json (type \"custom\", a " +
-        "\"custom.command\", and \"custom.dockerfile\") plus the Dockerfile it names. See the docs.",
+        "root \"command\", and optional root \"dockerfile\") plus the Dockerfile it names. See the docs.",
     );
   }
   const profileDir = userHarnessProfileDir(opts.name, env);
@@ -317,13 +291,11 @@ function buildManifest(opts: CreateUserHarnessOptions): UserHarnessManifest {
 
   const skills = (opts.skills ?? []).map((source) => ({ source }));
   if (skills.length) base.skills = skills;
-  const extensions: UserHarnessExtensions = {};
-  if (opts.type !== "opencode" && opts.marketplaces?.length) extensions.marketplaces = opts.marketplaces;
-  if (opts.type === "codex" && opts.config) extensions.config = stringifyConfigValues(opts.config);
-  if (opts.type === "opencode" && opts.config) extensions.config = opts.config;
-  if (opts.type === "opencode" && opts.agent) extensions.agent = opts.agent;
-  if (opts.extraArgs?.length) extensions.extraArgs = opts.extraArgs;
-  if (Object.keys(extensions).length) base.extensions = extensions;
+  if (opts.type !== "opencode" && opts.marketplaces?.length) base.marketplaces = opts.marketplaces;
+  if (opts.type === "codex" && opts.config) base.config = stringifyConfigValues(opts.config);
+  if (opts.type === "opencode" && opts.config) base.config = opts.config;
+  if (opts.type === "opencode" && opts.agent) base.agent = opts.agent;
+  if (opts.extraArgs?.length) base.extraArgs = opts.extraArgs;
   if (opts.plugins?.length) base.plugins = opts.plugins;
   return base;
 }
@@ -370,7 +342,7 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   if (parsed.schema !== USER_HARNESS_SCHEMA) {
     throw new Error(`[metabench] user harness manifest ${path} has unsupported schema`);
   }
-  for (const field of ["homeDir", "source", "instructions", "resources", "claude", "codex", "opencode"] as const) {
+  for (const field of ["homeDir", "source", "instructions", "resources", "claude", "codex", "opencode", "custom", "extensions"] as const) {
     if (field in parsed) throw new Error(`[metabench] user harness manifest ${path} uses removed field "${field}"`);
   }
   if (typeof parsed.name !== "string" || !parsed.name.trim()) {
@@ -380,56 +352,44 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   if (!isHarnessType(parsed.type)) {
     throw new Error(`[metabench] user harness manifest ${path} has unsupported type "${String(parsed.type)}"`);
   }
-  if (parsed.extensions !== undefined && !isRecord(parsed.extensions)) {
-    throw new Error(`[metabench] user harness manifest ${path} "extensions" must be an object`);
-  }
-  if (isRecord(parsed.extensions)) {
-    for (const field of ["skills", "plugins"] as const) {
-      if (field in parsed.extensions) {
-        throw new Error(`[metabench] user harness manifest ${path} uses removed field "extensions.${field}"`);
-      }
-    }
-  }
   if (
     parsed.allowHosts !== undefined &&
     (!Array.isArray(parsed.allowHosts) || parsed.allowHosts.some((v) => typeof v !== "string"))
   ) {
     throw new Error(`[metabench] user harness manifest ${path} "allowHosts" must be a string[]`);
   }
-  if (parsed.type === "custom") validateCustomSpec(parsed.custom, path);
+  if (parsed.type === "custom") validateCustomManifest(parsed, path);
   return parsed as unknown as UserHarnessManifest;
 }
 
 // A custom harness must declare how Metabench invokes it: a non-empty `command`
 // argv and an optional Dockerfile path. Validated at load time so a malformed
 // bundle fails fast (before any run) instead of at container launch.
-function validateCustomSpec(custom: unknown, path: string): void {
-  if (!isRecord(custom)) {
-    throw new Error(`[metabench] custom harness manifest ${path} needs a "custom" object with a "command"`);
-  }
-  const command = custom.command;
+function validateCustomManifest(manifest: Record<string, unknown>, path: string): void {
+  const command = manifest.command;
   if (!Array.isArray(command) || command.length === 0 || command.some((c) => typeof c !== "string" || !c.trim())) {
-    throw new Error(`[metabench] custom harness manifest ${path} "custom.command" must be a non-empty string[]`);
+    throw new Error(`[metabench] custom harness manifest ${path} "command" must be a non-empty string[]`);
   }
-  if (custom.dockerfile !== undefined) {
-    if (typeof custom.dockerfile !== "string" || !custom.dockerfile.trim()) {
-      throw new Error(`[metabench] custom harness manifest ${path} "custom.dockerfile" must be a non-empty string`);
+  if (manifest.dockerfile !== undefined) {
+    if (typeof manifest.dockerfile !== "string" || !manifest.dockerfile.trim()) {
+      throw new Error(`[metabench] custom harness manifest ${path} "dockerfile" must be a non-empty string`);
     }
     // The composed image is built with the profile dir as the Docker context, so
     // the Dockerfile must live inside the bundle. Reject absolute/~/.. paths — they
     // would validate against one location but fail (or escape) at build time.
-    const df = custom.dockerfile;
+    const df = manifest.dockerfile;
     if (isAbsolute(df) || df.startsWith("~") || df.split(/[\\/]/).includes("..")) {
       throw new Error(
-        `[metabench] custom harness manifest ${path} "custom.dockerfile" must be a bundle-relative path ` +
+        `[metabench] custom harness manifest ${path} "dockerfile" must be a bundle-relative path ` +
           "inside the profile dir (no absolute, ~, or .. paths)",
       );
     }
   }
-  for (const [field, value] of [["authEnv", custom.authEnv], ["allowHosts", custom.allowHosts]] as const) {
-    if (value !== undefined && (!Array.isArray(value) || value.some((v) => typeof v !== "string"))) {
-      throw new Error(`[metabench] custom harness manifest ${path} "custom.${field}" must be a string[]`);
-    }
+  if (
+    manifest.authEnv !== undefined &&
+    (!Array.isArray(manifest.authEnv) || manifest.authEnv.some((v) => typeof v !== "string"))
+  ) {
+    throw new Error(`[metabench] custom harness manifest ${path} "authEnv" must be a string[]`);
   }
 }
 

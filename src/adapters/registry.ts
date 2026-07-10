@@ -52,7 +52,7 @@ registry.set("claude-code", (opts: AdapterOptions) => {
   const model = opts.model ?? process.env.METABENCH_CLAUDE_MODEL ?? profile?.manifest.model;
   if (model) ccOpts.model = model;
   const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
-  const profileExtraArgs = profile?.manifest.extensions?.extraArgs ?? [];
+  const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length || extraArgs.length) ccOpts.extraArgs = [...profileExtraArgs, ...extraArgs];
   const profilePlugins = profile ? resolveClaudePluginSpec(profile.manifest, profile.profileDir) : undefined;
   const plugins = mergeClaudePluginSpec(profilePlugins, { skills: envSkills() });
@@ -102,7 +102,7 @@ registry.set("codex", (opts: AdapterOptions) => {
   const cOpts: CodexAdapterOptions = {};
   const model = opts.model ?? process.env.METABENCH_CODEX_MODEL ?? profile?.manifest.model;
   if (model) cOpts.model = model;
-  const profileExtraArgs = profile?.manifest.extensions?.extraArgs ?? [];
+  const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
   const envExt: CodexExtensionSpec = {
     skills: parseSkillsEnv(process.env.METABENCH_CODEX_SKILLS),
@@ -128,7 +128,7 @@ registry.set("opencode", (opts: AdapterOptions) => {
   const cOpts: OpencodeAdapterOptions = {};
   const model = opts.model ?? process.env.METABENCH_OPENCODE_MODEL ?? profile?.manifest.model;
   if (model) cOpts.model = model;
-  const profileExtraArgs = profile?.manifest.extensions?.extraArgs ?? [];
+  const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
   const envSpec: OpencodeSpec = { skills: parseOcSkillsEnv(process.env.METABENCH_OPENCODE_SKILLS) };
   const cfg = loadOpencodeConfigEnv(process.env.METABENCH_OPENCODE_CONFIG);
@@ -237,7 +237,7 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
   if (manifest.type === "claude-code") {
     const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };
     if (model) ccOpts.model = model;
-    if (manifest.extensions?.extraArgs?.length) ccOpts.extraArgs = manifest.extensions.extraArgs;
+    if (manifest.extraArgs?.length) ccOpts.extraArgs = manifest.extraArgs;
     const plugins = resolveClaudePluginSpec(manifest, profileDir);
     if (plugins) ccOpts.plugins = plugins;
     return new ClaudeCodeAdapter(ccOpts);
@@ -245,22 +245,21 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
   if (manifest.type === "codex") {
     const cOpts: CodexAdapterOptions = { name: manifest.name };
     if (model) cOpts.model = model;
-    if (manifest.extensions?.extraArgs?.length) cOpts.extraArgs = manifest.extensions.extraArgs;
+    if (manifest.extraArgs?.length) cOpts.extraArgs = manifest.extraArgs;
     const extensions = resolveCodexExtensionSpec(manifest, profileDir);
     if (extensions) cOpts.extensions = extensions;
     return new CodexAdapter(cOpts);
   }
   if (manifest.type === "custom") {
-    // The manifest loader guarantees a validated custom spec (command present).
-    const custom = manifest.custom!;
-    const cOpts: CustomAdapterOptions = { name: manifest.name, command: custom.command };
+    // The manifest loader guarantees a validated root command.
+    const cOpts: CustomAdapterOptions = { name: manifest.name, command: manifest.command! };
     if (model) cOpts.model = model;
-    if (custom.authEnv?.length) cOpts.authEnv = custom.authEnv;
+    if (manifest.authEnv?.length) cOpts.authEnv = manifest.authEnv;
     return new CustomAdapter(cOpts);
   }
   const oOpts: OpencodeAdapterOptions = { name: manifest.name };
   if (model) oOpts.model = model;
-  if (manifest.extensions?.extraArgs?.length) oOpts.extraArgs = manifest.extensions.extraArgs;
+  if (manifest.extraArgs?.length) oOpts.extraArgs = manifest.extraArgs;
   const spec = resolveOpencodeSpec(manifest, profileDir);
   if (spec) oOpts.spec = spec;
   return new OpencodeAdapter(oOpts);

@@ -527,16 +527,16 @@ async function validateHarnessCommand(name: string | undefined, json: boolean): 
 async function validateHarnessProfile(profile: LoadedUserHarness): Promise<string[]> {
   const issues: string[] = [];
   if (profile.manifest.type === "custom") {
-    const dockerfileRel = profile.manifest.custom?.dockerfile ?? "Dockerfile";
+    const dockerfileRel = profile.manifest.dockerfile ?? "Dockerfile";
     const abs = resolveProfilePath(profile.profileDir, dockerfileRel);
     if (!(await isFile(abs))) {
-      issues.push(`custom.dockerfile is not a file: ${dockerfileRel}`);
+      issues.push(`dockerfile is not a file: ${dockerfileRel}`);
     } else if (!customDockerfileLayersOnBaseImage(await readFile(abs, "utf8"))) {
       // The composed agent image must layer on the benchmark image, so the
       // Dockerfile must declare ARG BASE_IMAGE and its FINAL stage must be
       // FROM ${BASE_IMAGE} (a non-final reference does not become the agent image).
       issues.push(
-        `custom.dockerfile (${dockerfileRel}) must declare "ARG BASE_IMAGE" and its final stage must be ` +
+        `dockerfile (${dockerfileRel}) must declare "ARG BASE_IMAGE" and its final stage must be ` +
           '"FROM ${BASE_IMAGE}" so the agent image layers on the benchmark image',
       );
     }

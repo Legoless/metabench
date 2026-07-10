@@ -5,9 +5,7 @@
   "model": "gpt-5.5",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
   "version": "0.142.5",
-  "extensions": {
-    "config": {
-      "model_reasoning_effort": "xhigh"
-    }
+  "config": {
+    "model_reasoning_effort": "xhigh"
   }
 }

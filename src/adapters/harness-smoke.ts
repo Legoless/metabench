@@ -44,8 +44,10 @@ export async function smokeTestCustomHarness(
   profile: LoadedUserHarness,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<SmokeResult> {
-  const custom = profile.manifest.custom;
-  if (!custom) return { ok: false, detail: "not a custom harness (no custom spec)" };
+  const manifest = profile.manifest;
+  if (manifest.type !== "custom" || !manifest.command) {
+    return { ok: false, detail: "not a custom harness (no command)" };
+  }
 
   try {
     await ensureDockerAvailable();
@@ -59,9 +61,9 @@ export async function smokeTestCustomHarness(
     const image = await ensureComposedAgentImage(profile.manifest.name, { ref: baseRef, id: baseRef }, env, "smoke");
     workspaceDir = await mkdtemp(join(tmpdir(), "metabench-smoke-ws-"));
 
-    const { bin, args, promptInArgv } = planCustomInvocation(custom.command, HARNESS_SMOKE_PROMPT);
+    const { bin, args, promptInArgv } = planCustomInvocation(manifest.command, HARNESS_SMOKE_PROMPT);
     const secretEnv: Record<string, string> = {};
-    for (const key of custom.authEnv ?? []) {
+    for (const key of manifest.authEnv ?? []) {
       const value = env[key];
       if (value) secretEnv[key] = value;
     }

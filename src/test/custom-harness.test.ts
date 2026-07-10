@@ -29,12 +29,10 @@ function manifest(overrides: Record<string, unknown> = {}): string {
     type: "custom",
     model: "my-model-1",
     version: "1.2.3",
-    custom: {
-      dockerfile: "Dockerfile",
-      command: ["my-agent", "run", "--prompt", "{{PROMPT}}"],
-      authEnv: ["MY_API_KEY"],
-      allowHosts: ["api.myprovider.dev"],
-    },
+    dockerfile: "Dockerfile",
+    command: ["my-agent", "run", "--prompt", "{{PROMPT}}"],
+    authEnv: ["MY_API_KEY"],
+    allowHosts: ["api.myprovider.dev"],
     ...overrides,
   });
 }
@@ -145,9 +143,7 @@ test("customDockerfileLayersOnBaseImage requires ARG + a final FROM ${BASE_IMAGE
 
 test("custom harness manifest rejects a non-bundle-relative dockerfile path", async () => {
   for (const bad of ["/abs/Dockerfile", "~/x/Dockerfile", "../escape/Dockerfile"]) {
-    const json = manifest({
-      custom: { dockerfile: bad, command: ["a"] },
-    });
+    const json = manifest({ dockerfile: bad, command: ["a"] });
     await withCustomHome({ name: "mycli", harnessJson: json }, () => {
       assert.throws(() => loadHarnessProfileSync("mycli"), /bundle-relative/, `expected rejection for ${bad}`);
     });
@@ -159,7 +155,7 @@ test("custom harness profile resolves to a CustomAdapter and keys to no CLI imag
     const profile = loadHarnessProfileSync("mycli");
     assert.ok(profile);
     assert.equal(profile.manifest.type, "custom");
-    assert.deepEqual(profile.manifest.custom?.command, ["my-agent", "run", "--prompt", "{{PROMPT}}"]);
+    assert.deepEqual(profile.manifest.command, ["my-agent", "run", "--prompt", "{{PROMPT}}"]);
 
     const raw = getAdapter("mycli");
     assert.ok(raw instanceof CustomAdapter);
@@ -192,9 +188,16 @@ test("custom harness version defaults to 'custom' when the profile omits it", as
 });
 
 test("custom harness manifest without a command is rejected at load", async () => {
-  const json = manifest({ custom: { dockerfile: "Dockerfile" } });
+  const json = manifest({ command: undefined });
   await withCustomHome({ name: "mycli", harnessJson: json }, () => {
-    assert.throws(() => loadHarnessProfileSync("mycli"), /custom\.command/);
+    assert.throws(() => loadHarnessProfileSync("mycli"), /"command"/);
+  });
+});
+
+test("custom harness manifest rejects the removed custom wrapper", async () => {
+  const json = manifest({ custom: { command: ["my-agent", "run"] } });
+  await withCustomHome({ name: "mycli", harnessJson: json }, () => {
+    assert.throws(() => loadHarnessProfileSync("mycli"), /removed field "custom"/);
   });
 });
 
@@ -246,6 +249,6 @@ test("harness validate flags a missing custom Dockerfile", async () => {
     assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
     const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
     assert.equal(out.ok, false);
-    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /custom\.dockerfile is not a file/);
+    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /dockerfile is not a file/);
   });
 });

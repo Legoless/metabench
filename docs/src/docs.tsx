@@ -786,7 +786,7 @@ function ReferencePage() {
               field: "allowHosts",
               need: "optional",
               defaultValue: "CLI family defaults",
-              children: <>Model/auth hosts allowed when a benchmark uses <code>network.mode: "model-apis"</code>. Custom harnesses should also set <code>custom.allowHosts</code>.</>,
+              children: <>Model/auth hosts allowed when a benchmark uses <code>network.mode: "model-apis"</code>. Custom harnesses have no defaults.</>,
             },
             {
               field: "version",
@@ -794,11 +794,29 @@ function ReferencePage() {
               defaultValue: "locked built-in CLI pin",
               children: <>CLI version installed into the composed agent image and recorded in provenance. Env overrides can still win for built-in CLI harnesses.</>,
             },
+            {
+              field: "command",
+              need: "required for custom",
+              defaultValue: "none",
+              children: <>Non-empty argv run in the agent container. The prompt is piped to stdin unless an argv token contains <code>{"{{PROMPT}}"}</code>.</>,
+            },
+            {
+              field: "dockerfile",
+              need: "custom only",
+              defaultValue: "Dockerfile",
+              children: <>Bundle-relative Dockerfile. It must declare <code>ARG BASE_IMAGE</code> and finish from <code>{"${BASE_IMAGE}"}</code>.</>,
+            },
+            {
+              field: "authEnv",
+              need: "custom only",
+              defaultValue: "[]",
+              children: <>Environment variable names forwarded as secrets into the container.</>,
+            },
           ]}
         />
 
-        <h3>Extension fields</h3>
-        <p><code>skills</code>, <code>extensions</code>, and <code>plugins</code> are independent root fields. The profile's <code>type</code> determines how they are applied.</p>
+        <h3>Harness settings</h3>
+        <p>These are independent root fields. The profile's <code>type</code> determines how they are applied.</p>
         <FieldTable
           rows={[
             {
@@ -808,35 +826,40 @@ function ReferencePage() {
               children: <>Skill directories containing <code>SKILL.md</code>. <code>name</code> defaults to the source basename.</>,
             },
             {
-              field: "extensions",
+              field: "marketplaces",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Claude Code and Codex marketplace URLs, local paths, or GitHub selectors.</>,
+            },
+            {
+              field: "mcpServers",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Named Claude Code or Codex stdio or remote MCP server definitions.</>,
+            },
+            {
+              field: "config",
+              need: "optional",
+              defaultValue: "{}",
+              children: <>Codex TOML overrides or an arbitrary opencode config object.</>,
+            },
+            {
+              field: "agent",
               need: "optional",
               defaultValue: "omitted",
-              children: <>Marketplace, MCP, config, and CLI settings for the selected harness type.</>,
-              fields: [
-                { field: "marketplaces", need: "optional", defaultValue: "[]", children: <>Claude Code and Codex marketplace URLs, local paths, or GitHub selectors.</> },
-                { field: "mcpServers", need: "optional", defaultValue: "[]", children: <>Named Claude Code or Codex stdio or remote MCP server definitions.</> },
-                { field: "config", need: "optional", defaultValue: "{}", children: <>Codex TOML overrides or an arbitrary opencode config object.</> },
-                { field: "agent", need: "optional", defaultValue: "omitted", children: <>Default opencode agent passed as <code>--agent</code>.</> },
-                { field: "extraArgs", need: "optional", defaultValue: "[]", children: <>Extra argv appended to the selected CLI invocation.</> },
-              ],
+              children: <>Default opencode agent passed as <code>--agent</code>.</>,
+            },
+            {
+              field: "extraArgs",
+              need: "optional",
+              defaultValue: "[]",
+              children: <>Extra argv appended to the selected CLI invocation.</>,
             },
             {
               field: "plugins",
               need: "optional",
               defaultValue: "[]",
               children: <>Plugin selectors or modules installed by the selected CLI.</>,
-            },
-            {
-              field: "custom",
-              need: "required for custom",
-              defaultValue: "omitted",
-              children: <>Self-contained custom harness block. Required when <code>type</code> is <code>custom</code>.</>,
-              fields: [
-                { field: "command", need: "required", defaultValue: "none", children: <>Non-empty argv run in the agent container. The prompt is piped to stdin unless an argv token contains <code>{"{{PROMPT}}"}</code>.</> },
-                { field: "dockerfile", need: "optional", defaultValue: "Dockerfile", children: <>Bundle-relative Dockerfile. It must declare <code>ARG BASE_IMAGE</code> and finish from <code>{"${BASE_IMAGE}"}</code>.</> },
-                { field: "authEnv", need: "optional", defaultValue: "[]", children: <>Environment variable names forwarded as secrets into the container.</> },
-                { field: "allowHosts", need: "optional", defaultValue: "[]", children: <>Model/API hosts for restricted network modes. Without these, a custom harness has no default egress.</> },
-              ],
             },
           ]}
         />
