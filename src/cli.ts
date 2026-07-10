@@ -747,7 +747,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
   reportCommand
     .command("merge")
     .description("Create report.json from result files")
-    .argument("<paths...>", "Paths to scan for result.json files, or direct report.json files")
+    .argument("<paths...>", "Paths to scan for judge.json result files, or direct report.json files")
     .option("--out <dir>", "Output directory for report.json", ".")
     .action(async (paths, opts) => {
       const results = await loadReportSources(paths.map((p: string) => resolve(p)));

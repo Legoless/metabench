@@ -22,7 +22,7 @@ import {
   type TestResultJson,
   type RunResult,
 } from "../results/schema.js";
-import { writeResult } from "../results/writer.js";
+import { readRunArtifact, writeResult, writeRunArtifact } from "../results/writer.js";
 import { generateRunId, hostInfo } from "../util/env.js";
 import { exec, type ExecResult } from "../util/exec.js";
 import {
@@ -234,6 +234,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact).catch(
           () => undefined,
         );
+        // Join the harness-run cost record if the agent ran before the crash —
+        // that spend was real even though grading never completed.
+        const usage = await readRunArtifact(join(repeatDir, "run.json"));
         const result = infraErrorResult({
           ctx,
           adapterName: adapter.name,
@@ -246,9 +249,10 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           benchmarkFingerprint,
           manifestSha,
           materializedRepo,
+          usage,
           error: message,
         });
-        await writeResult(join(repeatDir, "result.json"), result);
+        await writeResult(join(repeatDir, "judge.json"), result);
         runs.push(result);
         process.stderr.write(
           `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}\n`,
@@ -359,6 +363,13 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     // is kept alongside for cross-checking but is not the scored number.
     const measuredWallClockSeconds = Number(process.hrtime.bigint() - adapterStart) / 1e9;
 
+    // The harness-run cost record, written BEFORE grading so the spend is on
+    // disk even if a judge stage infra-errors this repeat; rewritten below once
+    // the final exit_reason is known. judge.json (the judge-run record) joins
+    // this file at report time.
+    const runCost = buildRunCost(adapterResult, measuredWallClockSeconds);
+    await writeRunArtifact(join(repeatDir, "run.json"), runCost);
+
     // Tamper check: trusted adapters can receive benchmarkDir, and adapters still
     // run inside this process. If benchmark files changed during the run, the
     // judge scripts and answers can no longer be trusted — skip grading.
@@ -419,6 +430,13 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 
     const measurementSkip = skipReason ?? testJson.skipped_reason;
 
+    // Promote a successful adapter run to agent_error when measurement could
+    // not proceed: invalid contract, tamper-check failure, missing required
+    // files, or an agent-stage contract violation.
+    if (runCost.exit_reason === "success" && (!agentClaim.contract_valid || measurementSkip)) {
+      runCost.exit_reason = "agent_error";
+    }
+
     const completion = deriveCompletion(testJson);
 
     // Agent-phase network provenance (read the proxy audit log for the DENY count).
@@ -469,12 +487,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         ...(adapterResult.plugins ? { plugins: adapterResult.plugins } : {}),
       },
       execution: buildExecution(ctx, isolated, fingerprintOk, opts.materializedRepo, networkProv),
-      run_cost: buildRunCost(
-        adapterResult,
-        agentClaim,
-        measurementSkip,
-        measuredWallClockSeconds,
-      ),
+      run_cost: runCost,
       agent_claim: agentClaim,
       correctness: {
         completion,
@@ -487,18 +500,14 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         ...(adapterResult.rawTranscriptPath ? { transcript: adapterResult.rawTranscriptPath } : {}),
         ...(completionPath ? { completion: "completion.json" } : {}),
         prompt_snapshot: "prompt-snapshot.json",
-        usage: "usage.json",
+        run: "run.json",
       },
     };
 
-    // The harness usage as its own artifact, separate from the container that
-    // produced it and from result.json.
-    await writeFile(
-      join(repeatDir, "usage.json"),
-      JSON.stringify(result.run_cost, null, 2) + "\n",
-      "utf8",
-    );
-    await writeResult(join(repeatDir, "result.json"), result);
+    // Rewrite the harness-run record with the final exit_reason so the two
+    // artifacts agree on completed repeats.
+    await writeRunArtifact(join(repeatDir, "run.json"), result.run_cost);
+    await writeResult(join(repeatDir, "judge.json"), result);
     succeeded = true;
     return result;
   } finally {
@@ -606,19 +615,12 @@ function buildExecution(
   };
 }
 
+// The harness-run cost record. exit_reason starts as the adapter's own;
+// runOnce promotes it to agent_error once grading decisions are known.
 function buildRunCost(
   r: AdapterRunResult,
-  claim: AgentClaim,
-  skippedReason: string | undefined,
   measuredWallClockSeconds: number,
 ): RunResult["run_cost"] {
-  let exit: string = r.exitReason;
-  // Promote a successful adapter run to agent_error when measurement could not
-  // proceed: invalid contract, tamper-check failure, missing required files, or
-  // an agent-stage contract violation.
-  if (exit === "success" && (!claim.contract_valid || skippedReason)) {
-    exit = "agent_error";
-  }
   const cost: RunResult["run_cost"] = {
     wall_clock_seconds: measuredWallClockSeconds,
     adapter_reported_wall_clock_seconds: r.wallClockSeconds,
@@ -640,8 +642,8 @@ function buildRunCost(
         }
       : {}),
     usage_source: r.usageSource ?? "harness_reported",
-    ...(r.usageFileError ? { usage_file_error: r.usageFileError } : {}),
-    exit_reason: exit,
+    ...(r.runReportError ? { run_report_error: r.runReportError } : {}),
+    exit_reason: r.exitReason,
   };
   // Cross-harness comparable cost is NOT persisted here — it is derived at read
   // time from these raw tokens × the active price table (see aggregate.ts).
@@ -660,6 +662,9 @@ function infraErrorResult(params: {
   benchmarkFingerprint: string;
   manifestSha: string;
   materializedRepo: MaterializedRepo | undefined;
+  // The repeat's harness-run cost record (run.json), when the agent ran
+  // before the infra error hit.
+  usage: RunResult["run_cost"] | undefined;
   error: string;
 }): RunResult {
   const { ctx } = params;
@@ -700,17 +705,22 @@ function infraErrorResult(params: {
       params.materializedRepo,
       networkBlock(ctx, { proxyDenied: 0 }),
     ),
-    run_cost: {
-      wall_clock_seconds: 0,
-      adapter_reported_wall_clock_seconds: 0,
-      tokens_in: 0,
-      tokens_out: 0,
-      cache_read_tokens: 0,
-      cache_creation_tokens: 0,
-      cost_usd: 0,
-      usage_source: "harness_reported",
-      exit_reason: "infra_error",
-    },
+    // Preserve the real spend from the harness-run record when the agent ran;
+    // exit_reason stays infra_error so the repeat is still excluded from the
+    // scored stat blocks.
+    run_cost: params.usage
+      ? { ...params.usage, exit_reason: "infra_error" }
+      : {
+          wall_clock_seconds: 0,
+          adapter_reported_wall_clock_seconds: 0,
+          tokens_in: 0,
+          tokens_out: 0,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+          cost_usd: 0,
+          usage_source: "harness_reported",
+          exit_reason: "infra_error",
+        },
     agent_claim: {
       contract_present: false,
       contract_valid: false,
@@ -723,7 +733,11 @@ function infraErrorResult(params: {
       completion: 0,
       missing_required_files: [],
     },
-    artifacts: { test_raw: "test-result.json", prompt_snapshot: "prompt-snapshot.json" },
+    artifacts: {
+      test_raw: "test-result.json",
+      prompt_snapshot: "prompt-snapshot.json",
+      ...(params.usage ? { run: "run.json" } : {}),
+    },
     error: params.error.slice(0, 4000),
   };
 }

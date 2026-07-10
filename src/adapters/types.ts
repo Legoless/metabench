@@ -84,13 +84,13 @@ export interface AdapterRunResult {
   // above stay authoritative; consumers fall back to them + modelId when absent.
   models?: AdapterModelUsage[];
   // Where the usage figures came from: the CLI's machine-readable stream
-  // (default) or the $METABENCH_USAGE file written inside the agent container
+  // (default) or the $METABENCH_RUN_REPORT file written inside the agent container
   // (custom harnesses — agent-writable, so a weaker trust level).
-  usageSource?: "harness_reported" | "harness_usage_file";
-  // A $METABENCH_USAGE report existed but was rejected (bad JSON / contract
+  usageSource?: "harness_reported" | "run_report";
+  // A $METABENCH_RUN_REPORT report existed but was rejected (bad JSON / contract
   // violation / not a regular file); usage stayed zero. Persisted so a missing
   // cost is debuggable from the results.
-  usageFileError?: string;
+  runReportError?: string;
   modelId?: string;
   rawTranscriptPath?: string;
   completion?: CompletionContract;

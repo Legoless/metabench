@@ -254,7 +254,7 @@ test("harness validate flags a missing custom Dockerfile", async () => {
 });
 
 // The usage API, end to end on the open launch path (no docker): the command
-// sees $METABENCH_USAGE, its report becomes tokens/cost/models, and the file is
+// sees $METABENCH_RUN_REPORT, its report becomes tokens/cost/models, and the file is
 // removed from the workspace so it never reaches the diff or grading.
 async function runCustomWithScript(script: string) {
   const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-ws-"));
@@ -268,39 +268,39 @@ async function runCustomWithScript(script: string) {
       instruction: {} as never,
       env: { runId: "test-run", logDir },
     });
-    return { result, usageFileGone: !existsSync(join(workspaceDir, ".metabench-usage.json")) };
+    return { result, runReportGone: !existsSync(join(workspaceDir, ".metabench-run-report.json")) };
   } finally {
     await rm(workspaceDir, { recursive: true, force: true });
     await rm(logDir, { recursive: true, force: true });
   }
 }
 
-test("custom adapter reports tokens per model from the $METABENCH_USAGE file", async () => {
-  const { result, usageFileGone } = await runCustomWithScript(
-    `printf '%s' '{"models":[{"model":"my-model-1","input_tokens":120,"output_tokens":30,"cost_usd":0.25}]}' > "$METABENCH_USAGE"`,
+test("custom adapter reports tokens per model from the $METABENCH_RUN_REPORT file", async () => {
+  const { result, runReportGone } = await runCustomWithScript(
+    `printf '%s' '{"models":[{"model":"my-model-1","input_tokens":120,"output_tokens":30,"cost_usd":0.25}]}' > "$METABENCH_RUN_REPORT"`,
   );
   assert.equal(result.exitReason, "success");
   assert.equal(result.tokensIn, 120);
   assert.equal(result.tokensOut, 30);
   assert.equal(result.costUsd, 0.25);
-  assert.equal(result.usageSource, "harness_usage_file");
+  assert.equal(result.usageSource, "run_report");
   assert.deepEqual(result.models, [
     { modelId: "my-model-1", tokensIn: 120, tokensOut: 30, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.25 },
   ]);
-  assert.ok(usageFileGone, "usage file must be removed from the workspace");
+  assert.ok(runReportGone, "run report must be removed from the workspace");
 });
 
 test("custom adapter surfaces a malformed usage file without failing the run", async () => {
-  const { result, usageFileGone } = await runCustomWithScript(
-    `printf 'not json' > "$METABENCH_USAGE"`,
+  const { result, runReportGone } = await runCustomWithScript(
+    `printf 'not json' > "$METABENCH_RUN_REPORT"`,
   );
   assert.equal(result.exitReason, "success");
   assert.equal(result.tokensIn, 0);
   assert.equal(result.costUsd, 0);
   assert.equal(result.models, undefined);
   assert.equal(result.usageSource, undefined);
-  assert.match(String(result.usageFileError ?? ""), /not valid JSON/);
-  assert.ok(usageFileGone, "a malformed usage file must still be removed");
+  assert.match(String(result.runReportError ?? ""), /not valid JSON/);
+  assert.ok(runReportGone, "a malformed run report must still be removed");
 });
 
 test("custom adapter reports zero usage when no usage file is written", async () => {
@@ -309,12 +309,12 @@ test("custom adapter reports zero usage when no usage file is written", async ()
   assert.equal(result.costUsd, 0);
   assert.equal(result.models, undefined);
   assert.equal(result.usageSource, undefined);
-  assert.equal(result.usageFileError, undefined);
+  assert.equal(result.runReportError, undefined);
 });
 
 test("custom adapter removes a directory left at the usage path without reading it", async () => {
-  const { result, usageFileGone } = await runCustomWithScript(`mkdir "$METABENCH_USAGE"`);
+  const { result, runReportGone } = await runCustomWithScript(`mkdir "$METABENCH_RUN_REPORT"`);
   assert.equal(result.tokensIn, 0);
-  assert.match(String(result.usageFileError ?? ""), /not a regular file/);
-  assert.ok(usageFileGone, "a directory at the usage path must be removed");
+  assert.match(String(result.runReportError ?? ""), /not a regular file/);
+  assert.ok(runReportGone, "a directory at the run report path must be removed");
 });

@@ -2,7 +2,7 @@ import { createWriteStream } from "node:fs";
 import { appendFile, lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseCompletionFromText } from "./completion.js";
-import { parseUsageFile, USAGE_FILE_BASENAME, type ParsedUsageFile } from "./usage-file.js";
+import { parseRunReport, RUN_REPORT_BASENAME, type ParsedRunReport } from "./run-report.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { launchHarness, toLaunchNetwork } from "./launch.js";
 import type {
@@ -53,7 +53,7 @@ export function planCustomInvocation(command: string[], prompt: string): CustomI
 // inside it. Correctness is graded the same as any harness — the CLI must print
 // the Metabench completion JSON block to stdout. Token/dollar usage is not
 // machine-readable across arbitrary CLIs; a bundle that wants it reported writes
-// the $METABENCH_USAGE file (see usage-file.ts). Without one, cost is
+// the $METABENCH_RUN_REPORT file (see run-report.ts). Without one, cost is
 // wall-clock only.
 export class CustomAdapter implements HarnessAdapter {
   readonly name: string;
@@ -92,13 +92,13 @@ export class CustomAdapter implements HarnessAdapter {
     const stderrPath = join(input.env.logDir, "custom.stderr.log");
     await mkdir(dirname(transcriptPath), { recursive: true });
 
-    // The usage API: the harness image may write validated usage JSON here
+    // The run-report API: the harness image may write its validated usage JSON here
     // (the container path is under /workspace so `docker cp` brings it back).
-    const usageHostPath = join(input.workspaceDir, USAGE_FILE_BASENAME);
+    const runReportHostPath = join(input.workspaceDir, RUN_REPORT_BASENAME);
     const env: Record<string, string> = {
       FORCE_COLOR: "0",
       NO_COLOR: "1",
-      METABENCH_USAGE: containerize ? `/workspace/${USAGE_FILE_BASENAME}` : usageHostPath,
+      METABENCH_RUN_REPORT: containerize ? `/workspace/${RUN_REPORT_BASENAME}` : runReportHostPath,
     };
     let secretEnv: Record<string, string> | undefined;
     if (containerize && this.opts.authEnv?.length) {
@@ -163,25 +163,25 @@ export class CustomAdapter implements HarnessAdapter {
       : { errors: ["agent produced no stdout"] };
     const finalMessage = completionParse.raw ?? (stdout.trim() ? stdout.trim().slice(-FINAL_MESSAGE_MAX) : undefined);
 
-    // Read the optional $METABENCH_USAGE report the harness image wrote, then
+    // Read the optional $METABENCH_RUN_REPORT report the harness image wrote, then
     // remove whatever sits at that path — it must never reach the workspace
     // diff or grading. lstat first: only a regular file is read (a symlink
     // would be followed on the HOST after copy-back, an agent-controlled read),
     // and a directory/unreadable entry still gets removed. A malformed report
     // does not fail the run (correctness is unaffected); it is surfaced as
-    // usage_file_error instead of silently dropping to zeros.
-    let usage: ParsedUsageFile | undefined;
+    // run_report_error instead of silently dropping to zeros.
+    let usage: ParsedRunReport | undefined;
     let usageError: string | undefined;
-    const usageStat = await lstat(usageHostPath).catch(() => undefined);
-    if (usageStat) {
+    const runReportStat = await lstat(runReportHostPath).catch(() => undefined);
+    if (runReportStat) {
       try {
-        if (!usageStat.isFile()) throw new Error("usage path is not a regular file");
-        usage = parseUsageFile(await readFile(usageHostPath, "utf8"));
+        if (!runReportStat.isFile()) throw new Error("run report path is not a regular file");
+        usage = parseRunReport(await readFile(runReportHostPath, "utf8"));
       } catch (e) {
         usageError = (e as Error).message;
         process.stderr.write(`[${this.name}] WARNING: ${usageError} — cost stays wall-clock only\n`);
       }
-      await rm(usageHostPath, { recursive: true, force: true });
+      await rm(runReportHostPath, { recursive: true, force: true });
     }
 
     const result: AdapterRunResult = {
@@ -199,9 +199,9 @@ export class CustomAdapter implements HarnessAdapter {
     };
     if (usage) {
       result.models = usage.models;
-      result.usageSource = "harness_usage_file";
+      result.usageSource = "run_report";
     }
-    if (usageError) result.usageFileError = usageError;
+    if (usageError) result.runReportError = usageError;
     if (this.opts.model) result.modelId = this.opts.model;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;

@@ -138,10 +138,92 @@ async function writeSummary(dir: string, summary: unknown): Promise<string> {
 
 async function writeRun(dir: string, run: unknown): Promise<string> {
   await mkdir(dir, { recursive: true });
-  const path = join(dir, "result.json");
+  const path = join(dir, "judge.json");
   await writeFile(path, JSON.stringify(run, null, 2), "utf8");
   return path;
 }
+
+test("loadReportSources joins the sibling run.json onto the judge record's run_cost", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  const run = makeRun();
+  run.run_cost.exit_reason = "agent_error"; // judge-run outcome must survive the join
+  await writeRun(join(root, "0"), run);
+  await writeFile(
+    join(root, "0", "run.json"),
+    JSON.stringify({
+      wall_clock_seconds: 41.2,
+      adapter_reported_wall_clock_seconds: 40.9,
+      tokens_in: 999,
+      tokens_out: 111,
+      cache_read_tokens: 5,
+      cache_creation_tokens: 6,
+      cost_usd: 0.25,
+      models: [
+        {
+          model: "gpt-5.5",
+          tokens_in: 999,
+          tokens_out: 111,
+          cache_read_tokens: 5,
+          cache_creation_tokens: 6,
+          cost_usd: 0.25,
+        },
+      ],
+      usage_source: "run_report",
+      exit_reason: "success",
+    }),
+    "utf8",
+  );
+
+  const results = await loadReportSources([root]);
+  assert.equal(results.length, 1);
+  const cost = results[0]!.run_cost;
+  // Usage fields come from the harness-run record...
+  assert.equal(cost.tokens_in, 999);
+  assert.equal(cost.cost_usd, 0.25);
+  assert.equal(cost.usage_source, "run_report");
+  assert.equal(cost.models?.[0]?.model, "gpt-5.5");
+  // ...but exit_reason stays the judge-run result's.
+  assert.equal(cost.exit_reason, "agent_error");
+});
+
+test("loadReportSources keeps the embedded run_cost when run.json is missing or corrupt", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  await writeRun(join(root, "0"), makeRun({ repeatIndex: 0 }));
+  await writeRun(join(root, "1"), makeRun({ repeatIndex: 1 }));
+  await writeFile(join(root, "1", "run.json"), "not json", "utf8");
+
+  const results = await loadReportSources([root]);
+  assert.equal(results.length, 2);
+  for (const r of results) {
+    assert.equal(r.run_cost.tokens_in, 100, "embedded run_cost must survive a missing/corrupt run.json");
+  }
+});
+
+test("loadReportSources still reads pre-rename result.json and joins its usage.json", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
+  const dir = join(root, "0");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "result.json"), JSON.stringify(makeRun()), "utf8");
+  await writeFile(
+    join(dir, "usage.json"),
+    JSON.stringify({
+      wall_clock_seconds: 1,
+      adapter_reported_wall_clock_seconds: 1,
+      tokens_in: 777,
+      tokens_out: 42,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: 0.5,
+      usage_source: "harness_reported",
+      exit_reason: "success",
+    }),
+    "utf8",
+  );
+
+  const results = await loadReportSources([root]);
+  assert.equal(results.length, 1);
+  assert.equal(results[0]!.run_cost.tokens_in, 777, "legacy usage.json must still join");
+});
 
 // (a) Direct file path. On the pre-fix code the readdir(file) ENOTDIR was
 // swallowed and direct-file arguments produced zero entries.
@@ -212,7 +294,7 @@ test("loadReportSources returns raw repeats that deriveEntries groups into a rep
   assert.ok(Math.abs(entries[0]!.summary.run_cost.cost_usd.mean - 0.3) < 1e-12);
 });
 
-test("loadReportSources reads raw result.json and ignores pre-aggregated summary.json", async () => {
+test("loadReportSources reads raw judge.json and ignores pre-aggregated summary.json", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-report-"));
   await writeSummary(join(root, "leaf"), makeSummary({ model: "summary-model", repeats: 3 }));
   await writeRun(join(root, "leaf", "0"), makeRun({ model: "raw-model" }));

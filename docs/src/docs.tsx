@@ -6,7 +6,7 @@ import "./docs.css";
 type ReferenceSlug =
   | "benchmark-json"
   | "harness-json"
-  | "usage-json"
+  | "run-json"
   | "result-json"
   | "report-json";
 type TutorialSlug =
@@ -20,7 +20,7 @@ type Page = "overview" | "prerequisites" | "commands" | "tutorials" | "troublesh
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
   { slug: "benchmark-json", label: "benchmark.json", description: "Benchmark manifest fields and defaults." },
   { slug: "harness-json", label: "harness.json", description: "Harness profile fields for built-in and custom adapters." },
-  { slug: "usage-json", label: "usage.json", description: "Harness token usage — the $METABENCH_USAGE report and the per-repeat artifact." },
+  { slug: "run-json", label: "run.json", description: "Harness-run cost record — the $METABENCH_RUN_REPORT report and the per-repeat artifact." },
   { slug: "result-json", label: "result.json", description: "Judge output written to METABENCH_OUT for one repeat." },
   { slug: "report-json", label: "report.json", description: "Merged report entries the viewer derives charts from." },
 ];
@@ -47,7 +47,7 @@ const PAGE_DIR: Record<Page, string> = {
   reference: "reference",
   "benchmark-json": "reference/benchmark-json",
   "harness-json": "reference/harness-json",
-  "usage-json": "reference/usage-json",
+  "run-json": "reference/run-json",
   "result-json": "reference/result-json",
   "report-json": "reference/report-json",
 };
@@ -524,7 +524,7 @@ function CommandsPage() {
               usage: "metabench report merge <paths...> --out results/report",
               children: <>Merge saved benchmark results into the <code>report.json</code> consumed by the viewer.</>,
               rows: [
-                { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for <code>result.json</code> files, or direct <code>report.json</code> files.</> },
+                { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for <code>judge.json</code> files, or direct <code>report.json</code> files.</> },
                 { field: "--out <dir>", need: "optional", defaultValue: ".", children: <>Output directory for <code>report.json</code>.</> },
               ],
             },
@@ -905,21 +905,21 @@ function ReferencePage() {
 }`}</CodeBlock>
         <p>
           To report tokens/USD, have the command write the{" "}
-          <a href={hrefTo("usage-json")}>usage.json</a> report to <code>$METABENCH_USAGE</code>;
+          <a href={hrefTo("run-json")}>usage report</a> to <code>$METABENCH_RUN_REPORT</code>;
           without it, cost is wall-clock only (measured by Metabench outside the harness).
         </p>
       </section>
       )}
 
-      {page === "usage-json" && (
-      <section id="usage-json" className="doc-section">
-        <h2>usage.json</h2>
+      {page === "run-json" && (
+      <section id="run-json" className="doc-section">
+        <h2>run.json</h2>
         <p>
           How a harness reports the tokens and dollars it spent, per model. Built-in harnesses
           (<code>claude-code</code>, <code>codex</code>, <code>opencode</code>) report usage through
           their CLI's own machine-readable output stream. A <strong>custom</strong> harness has no
           standard stream, so it reports usage by writing this JSON to the path in{" "}
-          <code>$METABENCH_USAGE</code> before its <code>command</code> exits — typically from a
+          <code>$METABENCH_RUN_REPORT</code> before its <code>command</code> exits — typically from a
           wrapper script baked into the harness image that runs the CLI and then computes the counts
           from its logs.
         </p>
@@ -984,20 +984,31 @@ function ReferencePage() {
         </p>
         <p>
           Metabench validates the file after the run, records the counts with{" "}
-          <code>usage_source: "harness_usage_file"</code> (it is written inside the agent container,
+          <code>usage_source: "run_report"</code> (it is written inside the agent container,
           a weaker trust level than a CLI's own stream), and removes it from the workspace so it
           never reaches the workspace diff or grading. A malformed file does not fail the run — it
-          is logged, recorded as <code>usage_file_error</code> on the repeat's{" "}
-          <code>run_cost</code> (and thus in the <code>usage.json</code> artifact), and cost falls
+          is logged, recorded as <code>run_report_error</code> on the repeat's{" "}
+          <code>run_cost</code> (and thus in the <code>run.json</code> artifact), and cost falls
           back to wall-clock only.
         </p>
         <h4>The per-repeat artifact</h4>
         <p>
-          Whatever the harness type, every scored repeat also ends with a <code>usage.json</code>{" "}
-          written by Metabench next to <code>result.json</code> (registered as{" "}
-          <code>artifacts.usage</code>): the normalized usage extracted from the container that ran
-          the harness — flat totals, the per-model breakdown when the harness attributed one, the
-          Metabench-measured wall clock, and the trust tag.
+          Whatever the harness type, Metabench writes <code>run.json</code> — the{" "}
+          <strong>harness-run</strong> cost record — into the repeat directory{" "}
+          <em>right after the agent run, before grading</em>, so the spend is on disk even if a
+          judge stage later fails; it is rewritten with the final <code>exit_reason</code> when
+          grading completes and registered as <code>artifacts.run</code>. It holds the normalized
+          usage extracted from the container that ran the harness: flat totals, the per-model
+          breakdown when the harness attributed one, the Metabench-measured wall clock, and the
+          trust tag.
+        </p>
+        <p>
+          The <strong>judge-run</strong> record is <code>judge.json</code>. Report collection joins
+          the two per repeat: usage fields come from <code>run.json</code>, while{" "}
+          <code>exit_reason</code> and correctness come from <code>judge.json</code> — the merge
+          operation carries the joined repeats into <code>report.json</code>. An infra-errored
+          repeat whose agent ran still recovers its real spend from <code>run.json</code> instead
+          of reporting zeros.
         </p>
         <CodeBlock>{`{
   "wall_clock_seconds": 41.2,
@@ -1013,7 +1024,7 @@ function ReferencePage() {
     { "model": "gpt-5.4-mini", "tokens_in": 100, "tokens_out": 40,
       "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.01 }
   ],
-  "usage_source": "harness_usage_file",
+  "usage_source": "run_report",
   "exit_reason": "success"
 }`}</CodeBlock>
         <p>
@@ -1075,9 +1086,12 @@ function ReferencePage() {
         <h2>report.json</h2>
         <p>
           <code>metabench report merge</code> writes this file. It holds only the raw per-repeat
-          <code>result.json</code> objects — no summaries, no cost, no charts. The viewer aggregates the
-          repeats, prices cost from the raw tokens, and builds the cost-vs-completion and cost-vs-score
-          charts when you open it.
+          <code>judge.json</code> objects — no summaries, no cost, no charts. While collecting, the
+          merge joins each <code>judge.json</code> (the judge-run record) with its sibling{" "}
+          <code>run.json</code> (the harness-run cost record): usage fields from the harness
+          record, <code>exit_reason</code> from the judge record. The viewer aggregates the joined
+          repeats, prices cost from the raw tokens, and builds the cost-vs-completion and
+          cost-vs-score charts when you open it.
         </p>
         <CodeBlock>{`{
   "schema": "metabench/report/v1",
@@ -1102,7 +1116,7 @@ function ReferencePage() {
               field: "results",
               need: "required",
               defaultValue: "[]",
-              children: <>The raw per-repeat <code>result.json</code> objects (each a <code>metabench/result/v1</code>), deduped. Every derived view — per-benchmark aggregates, cross-harness cost, and chart points — is computed from these at read time, so nothing derived is persisted here.</>,
+              children: <>The raw per-repeat <code>judge.json</code> objects (each a <code>metabench/result/v1</code>, already joined with its sibling <code>run.json</code>), deduped. Every derived view — per-benchmark aggregates, cross-harness cost, and chart points — is computed from these at read time, so nothing derived is persisted here.</>,
             },
           ]}
         />

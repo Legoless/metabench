@@ -226,7 +226,7 @@ export default defineConfig({
         "docs-reference": path.resolve(import.meta.dirname, "docs/reference/index.html"),
         "docs-reference-benchmark-json": path.resolve(import.meta.dirname, "docs/reference/benchmark-json/index.html"),
         "docs-reference-harness-json": path.resolve(import.meta.dirname, "docs/reference/harness-json/index.html"),
-        "docs-reference-usage-json": path.resolve(import.meta.dirname, "docs/reference/usage-json/index.html"),
+        "docs-reference-run-json": path.resolve(import.meta.dirname, "docs/reference/run-json/index.html"),
         "docs-reference-result-json": path.resolve(import.meta.dirname, "docs/reference/result-json/index.html"),
         "docs-reference-report-json": path.resolve(import.meta.dirname, "docs/reference/report-json/index.html"),
       },

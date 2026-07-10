@@ -113,7 +113,7 @@ your CLI can be told to end with a specific final message, have it print this bl
 
 Without this, tokens/USD are 0 and cost is wall-clock only. To report usage, have a
 script in your image (run by `command`, e.g. a wrapper that invokes your CLI and then
-parses its logs) write a JSON file to the path in **`$METABENCH_USAGE`** before it exits:
+parses its logs) write a JSON file to the path in **`$METABENCH_RUN_REPORT`** before it exits:
 
 ```json
 {
@@ -131,10 +131,10 @@ parses its logs) write a JSON file to the path in **`$METABENCH_USAGE`** before 
   the harness, around the whole agent run.
 
 Metabench validates the file after the run, reports the counts per model (tagged
-`usage_source: "harness_usage_file"` — it is agent-container-writable, a weaker trust
+`usage_source: "run_report"` — it is agent-container-writable, a weaker trust
 level than a CLI's own stream), and removes it so it never reaches grading. A malformed
-file does not fail the run: it is logged, recorded as `usage_file_error` on the repeat's
-`run_cost` (and thus in the `usage.json` artifact), and cost falls back to wall-clock only. Priced models also get a read-time comparable
+file does not fail the run: it is logged, recorded as `run_report_error` on the repeat's
+`run_cost` (and thus in the `run.json` artifact), and cost falls back to wall-clock only. Priced models also get a read-time comparable
 `computed_cost_usd` from the token counts, like every built-in harness.
 
 ## 6. Validate

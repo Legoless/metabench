@@ -34,9 +34,16 @@ Each scored repeat exposes only:
   (claude-code subagents, opencode multi-model steps, custom usage files).
   Consumers fall back to the flat totals + `harness.model` when it is absent.
 
-Each non-infra repeat also writes the harness usage as its own artifact,
-`usage.json` (the `run_cost` block), next to `result.json` — extracted from the
-agent container run, registered under `artifacts.usage`.
+Each repeat writes `run.json` — the harness-run cost record (the `run_cost`
+block) — right after the agent run, BEFORE grading, so the spend is on disk
+even if a judge stage infra-errors; it is rewritten with the final exit_reason
+when grading completes and registered under `artifacts.run`. `judge.json` is
+the judge-run record; report collection joins the two per repeat (usage fields
+from `run.json`, `exit_reason`/correctness from `judge.json`) and the merge
+carries the joined repeats into `report.json`. An infra-errored repeat whose
+agent ran recovers its real spend from `run.json` instead of zeros. The
+pre-rename names (`usage.json`/`result.json`) are still read for existing
+results on disk.
 
 Score is not universal. The viewer derives cost-vs-completion points for every
 entry and cost-vs-score points only for summaries whose benchmark produced a score.
@@ -127,7 +134,8 @@ For every configured harness and benchmark:
    from `$METABENCH_INPUTS` and writing the test result to `$METABENCH_OUT`.
 6. Write completion, optional score, and cost results.
 
-Matrix runs then write `report.json` with the raw per-repeat results; the viewer
+Matrix runs then write `report.json` with the raw per-repeat results — each
+`judge.json` joined with its sibling `run.json` at collection time; the viewer
 aggregates them and derives the cost-vs-completion and cost-vs-score points when
 opened.
 
@@ -212,11 +220,11 @@ policy.
   profile's root `command` (prompt piped to stdin, or substituted for a
   `{{PROMPT}}` token). The CLI must print the completion JSON to stdout. Token/USD
   usage is not machine-readable across arbitrary CLIs, so custom harnesses have a
-  usage API instead: Metabench exports `$METABENCH_USAGE` (a path under the agent
+  usage API instead: Metabench exports `$METABENCH_RUN_REPORT` (a path under the agent
   workspace) and a script in the harness image may write
   `{"models": [{"model", "input_tokens", "output_tokens", …, "cost_usd"?}]}`
-  there — validated after the run (`src/adapters/usage-file.ts`), reported per
-  model with `usage_source: "harness_usage_file"`, and removed from the workspace
+  there — validated after the run (`src/adapters/run-report.ts`), reported per
+  model with `usage_source: "run_report"`, and removed from the workspace
   so it never reaches grading. Without one, cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
   `Dockerfile`), not scaffolded by `harness create`. `harness validate` checks the
