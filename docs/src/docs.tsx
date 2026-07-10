@@ -20,7 +20,7 @@ const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description:
   { slug: "benchmark-json", label: "benchmark.json", description: "Benchmark manifest fields and defaults." },
   { slug: "harness-json", label: "harness.json", description: "Harness profile fields for built-in and custom adapters." },
   { slug: "result-json", label: "result.json", description: "Judge output written to METABENCH_OUT for one repeat." },
-  { slug: "report-json", label: "report.json", description: "Merged report consumed by the viewer and chart renderer." },
+  { slug: "report-json", label: "report.json", description: "Merged report entries the viewer derives charts from." },
 ];
 
 const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string }> = [
@@ -951,17 +951,13 @@ function ReferencePage() {
       <section id="report-json" className="doc-section">
         <h2>report.json</h2>
         <p>
-          <code>metabench report merge</code> writes this aggregate file. The viewer reads it directly and
-          uses the chart blocks for cost-vs-completion and cost-vs-score plots.
+          <code>metabench report merge</code> writes this aggregate file. It holds only the entries; the
+          viewer derives the cost-vs-completion and cost-vs-score points from them when you open it.
         </p>
         <CodeBlock>{`{
   "schema": "metabench/report/v1",
   "generated_at": "2026-07-08T12:00:00.000Z",
-  "entries": [],
-  "charts": {
-    "cost_vs_completion": [],
-    "cost_vs_score": []
-  }
+  "entries": []
 }`}</CodeBlock>
         <FieldTable
           rows={[
@@ -989,16 +985,6 @@ function ReferencePage() {
                 { field: "model", need: "required", defaultValue: "none", children: <>Model id, or <code>&lt;unknown&gt;</code> when unpinned.</> },
                 { field: "summary", need: "required", defaultValue: "none", children: <>The saved <code>summary.json</code> object for that row, including correctness, cost, benchmark, harness, and execution metadata.</> },
                 { field: "source", need: "required", defaultValue: "none", children: <>Path the summary was loaded from.</> },
-              ],
-            },
-            {
-              field: "charts",
-              need: "required",
-              defaultValue: "none",
-              children: <>Chart-ready point arrays consumed by the viewer.</>,
-              fields: [
-                { field: "cost_vs_completion", need: "required", defaultValue: "[]", children: <>Chart points for every entry: <code>suite</code>, <code>task</code>, <code>harness</code>, <code>model</code>, <code>cost_usd</code>, <code>completion</code>, and <code>source</code>.</> },
-                { field: "cost_vs_score", need: "required", defaultValue: "[]", children: <>Chart points only for entries whose benchmark emitted a deterministic <code>score</code>. Each point may include <code>score_label</code>.</> },
               ],
             },
           ]}

@@ -1,5 +1,4 @@
 import type { RunSummary } from "./aggregate.js";
-import { preferredCost } from "./cost.js";
 
 export interface ReportEntry {
   suite: string;
@@ -10,54 +9,19 @@ export interface ReportEntry {
   source: string;
 }
 
-export interface ReportChartPoint {
-  suite: string;
-  task: string;
-  harness: string;
-  model: string;
-  cost_usd: number;
-  completion: number;
-  score?: number;
-  score_label?: string;
-  source: string;
-}
-
+// The report file carries only entries; the viewer derives chart points from
+// them at open time (see the client-side chartPoint in the embedded script).
 export interface Report {
   schema: "metabench/report/v1";
   generated_at: string;
   entries: ReportEntry[];
-  charts: {
-    cost_vs_completion: ReportChartPoint[];
-    cost_vs_score: ReportChartPoint[];
-  };
 }
 
 export function buildReport(entries: ReportEntry[]): Report {
-  const points = entries.map(chartPoint);
   return {
     schema: "metabench/report/v1",
     generated_at: new Date().toISOString(),
     entries,
-    charts: {
-      cost_vs_completion: points,
-      cost_vs_score: points.filter((p) => typeof p.score === "number"),
-    },
-  };
-}
-
-function chartPoint(e: ReportEntry): ReportChartPoint {
-  const s = e.summary;
-  const score = s.correctness.score.n > 0 ? s.correctness.score.mean : undefined;
-  return {
-    suite: e.suite,
-    task: e.task,
-    harness: e.harness,
-    model: e.model,
-    cost_usd: preferredCost(s).mean,
-    completion: s.correctness.completion.mean,
-    ...(typeof score === "number" ? { score } : {}),
-    ...(s.correctness.score.n > 0 ? { score_label: s.correctness.score_label ?? "score" } : {}),
-    source: e.source,
   };
 }
 

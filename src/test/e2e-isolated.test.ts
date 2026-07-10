@@ -285,18 +285,20 @@ test("e2e: matrix run writes chart-ready report data", { timeout: 100_000 }, asy
 
   const report = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
     schema: string;
-    charts: {
-      cost_vs_completion: { suite: string; task: string; completion: number }[];
-      cost_vs_score: { suite: string; task: string; score: number }[];
-    };
+    charts?: unknown;
+    entries: {
+      suite: string;
+      task: string;
+      summary: { correctness: { completion: { mean: number }; score: { n: number; mean: number } } };
+    }[];
   };
   assert.equal(report.schema, "metabench/report/v1");
-  assert.equal(report.charts.cost_vs_completion.length, 1);
-  assert.equal(report.charts.cost_vs_completion[0]!.suite, "smoke");
-  assert.equal(report.charts.cost_vs_completion[0]!.task, "isolated");
-  assert.equal(report.charts.cost_vs_completion[0]!.completion, 1);
-  assert.equal(report.charts.cost_vs_score.length, 1);
-  assert.equal(report.charts.cost_vs_score[0]!.score, 100);
+  assert.equal(report.charts, undefined, "report.json must not embed charts; the viewer derives them from entries");
+  assert.equal(report.entries.length, 1);
+  assert.equal(report.entries[0]!.suite, "smoke");
+  assert.equal(report.entries[0]!.task, "isolated");
+  assert.equal(report.entries[0]!.summary.correctness.completion.mean, 1);
+  assert.equal(report.entries[0]!.summary.correctness.score.mean, 100);
 
   await assert.rejects(stat(join(reportDir, "report.md")), "report.md should not be written");
 

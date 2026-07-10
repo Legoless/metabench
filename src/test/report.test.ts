@@ -286,7 +286,7 @@ test("renderViewerHtml returns a static viewer that loads report.json client-sid
   assert.ok(!html.includes("codex . gpt-5"), "viewer must not contain baked harness/model labels");
 });
 
-test("buildReport exposes chart points for completion and explicit scores", () => {
+test("buildReport returns entries without embedding charts (viewer derives them)", () => {
   const summary = makeSummary({
     suite: "kingdomslashers",
     task: "pathways",
@@ -298,18 +298,10 @@ test("buildReport exposes chart points for completion and explicit scores", () =
   });
   const report = buildReport([entryFor(summary, "/tmp/summary.json")]);
 
-  assert.deepEqual(report.charts.cost_vs_completion, [
-    {
-      suite: "kingdomslashers",
-      task: "pathways",
-      harness: "echo",
-      model: "m1",
-      cost_usd: 0.25,
-      completion: 0.82,
-      score: 77.5,
-      score_label: "geometry",
-      source: "/tmp/summary.json",
-    },
-  ]);
-  assert.deepEqual(report.charts.cost_vs_score, report.charts.cost_vs_completion);
+  assert.ok(!("charts" in report), "report.json must not embed charts");
+  assert.equal(report.entries.length, 1);
+  const c = report.entries[0]!.summary.correctness;
+  assert.equal(c.completion.mean, 0.82);
+  assert.equal(c.score.mean, 77.5);
+  assert.equal(c.score_label, "geometry");
 });

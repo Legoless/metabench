@@ -194,7 +194,6 @@ test("report view serves a report directory", async () => {
         schema: "metabench/report/v1",
         generated_at: "2026-01-01T00:00:00.000Z",
         entries: [],
-        charts: { cost_vs_completion: [], cost_vs_score: [] },
       },
       null,
       2,

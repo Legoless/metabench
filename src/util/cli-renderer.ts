@@ -196,7 +196,7 @@ export function renderReportSummary(report: Report, options: CliRenderOptions = 
         { label: "Generated", value: report.generated_at },
         { label: "Summaries", value: report.entries.length },
         { label: "Tasks", value: tasks.size },
-        { label: "Score charts", value: report.charts.cost_vs_score.length },
+        { label: "Score rows", value: report.entries.filter((e) => e.summary.correctness.score.n > 0).length },
       ],
       options,
     ),

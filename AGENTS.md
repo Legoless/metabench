@@ -31,8 +31,8 @@ Each scored repeat exposes only:
 - `correctness.score` / `score_label` — optional deterministic benchmark metric.
 - `run_cost` — wall-clock seconds, tokens, and USD.
 
-Score is not universal. Reports always emit cost-vs-completion chart points and
-emit cost-vs-score points only for summaries whose benchmark produced a score.
+Score is not universal. The viewer derives cost-vs-completion points for every
+entry and cost-vs-score points only for summaries whose benchmark produced a score.
 
 ## Shell Contracts
 
@@ -120,8 +120,8 @@ For every configured harness and benchmark:
    from `$METABENCH_INPUTS` and writing the test result to `$METABENCH_OUT`.
 6. Write completion, optional score, and cost results.
 
-Matrix runs then write `report.json` and `report.md` with cost-vs-completion and
-cost-vs-score chart data.
+Matrix runs then write `report.json` with the merged entries; the viewer derives
+the cost-vs-completion and cost-vs-score points from them when opened.
 
 ## Isolation
 

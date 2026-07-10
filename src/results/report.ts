@@ -6,11 +6,10 @@ import {
   buildReport as buildReportFromViewer,
   renderViewerHtml,
   type ReportEntry,
-  type ReportChartPoint,
   type Report,
 } from "./viewer.js";
 
-export type { ReportEntry, ReportChartPoint, Report };
+export type { ReportEntry, Report };
 export { renderViewerHtml };
 export const buildReport = buildReportFromViewer;
 
