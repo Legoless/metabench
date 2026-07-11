@@ -69,6 +69,38 @@
 .doc-subfield-head b{color:var(--bone-dim);font-weight:500;font-size:.78rem}
 .doc-subfield-head span{font-family:var(--mono);font-size:.6rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .doc-subfield p{margin:5px 0 0;max-width:none;color:var(--bone-dim);font-weight:300;font-size:.92rem;line-height:1.6}
+.doc-docker-flow{display:grid;gap:18px;margin:28px 0 34px}
+.doc-image-card{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;align-items:center;
+  border:1px solid var(--line-2);border-radius:5px;background:var(--ink-2);padding:18px 20px;
+}
+.doc-system-label{font-family:var(--mono);font-size:.6rem;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+.doc-image-card h3,.doc-container-card h3{margin:0;color:var(--bone);font-size:1rem}
+.doc-image-card p,.doc-container-card p{max-width:none;margin:3px 0 0;font-size:.88rem;line-height:1.5}
+.doc-image-layers{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.doc-image-layers code,.doc-layer-stack code,.doc-result-strip code,.doc-container-transfer code{font-size:.72rem}
+.doc-flow-down{height:34px;position:relative;display:grid;place-items:start center}
+.doc-flow-down span{font-family:var(--mono);font-size:.58rem;letter-spacing:.08em;color:var(--mute)}
+.doc-flow-down::after{content:"";position:absolute;top:18px;bottom:0;width:1px;background:var(--line-2)}
+.doc-container-grid{display:grid;grid-template-columns:minmax(0,1fr) 116px minmax(0,1fr);gap:14px;align-items:center}
+.doc-container-card{position:relative;min-height:286px;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:26px 20px 18px}
+.doc-container-card--agent{border-color:rgba(205,242,74,.42);background:linear-gradient(145deg,rgba(205,242,74,.1),rgba(16,19,22,.74) 58%);box-shadow:0 16px 50px -28px rgba(205,242,74,.5)}
+.doc-container-card--judge{border-color:rgba(91,199,255,.36);background:linear-gradient(145deg,rgba(91,199,255,.08),rgba(16,19,22,.74) 58%)}
+.doc-container-card--agent .container-tab{color:var(--signal);border-color:rgba(205,242,74,.3);background:rgba(205,242,74,.06)}
+.doc-container-card--judge .container-tab{color:var(--score);border-color:rgba(91,199,255,.35);background:rgba(91,199,255,.06)}
+.doc-container-head{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.doc-room-letter{display:grid;place-items:center;width:34px;height:34px;border:1px solid currentColor;border-radius:50%;font-family:var(--mono);font-size:.76rem}
+.doc-container-card--agent .doc-room-letter,.doc-container-card--agent .doc-container-head h3{color:var(--signal)}
+.doc-container-card--judge .doc-room-letter,.doc-container-card--judge .doc-container-head h3{color:var(--score)}
+.doc-layer-stack{list-style:none;display:grid;gap:7px;margin:0;padding:0}
+.doc-layer-stack li{max-width:none;border:1px solid var(--line);border-radius:3px;background:rgba(10,11,13,.58);padding:9px 10px;font-size:.8rem;line-height:1.35}
+.doc-container-boundary{margin-top:14px!important;border-top:1px dashed var(--line-2);padding-top:12px;color:var(--mute)!important}
+.doc-container-transfer{display:grid;justify-items:center;gap:4px;text-align:center;font-family:var(--mono)}
+.doc-container-transfer span{font-size:.58rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.doc-container-transfer b{font-size:1.8rem;line-height:1;color:var(--line-2);font-weight:400}
+.doc-result-strip{display:flex;align-items:center;justify-content:center;gap:9px;flex-wrap:wrap;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:12px 16px}
+.doc-result-strip span{font-family:var(--mono);font-size:.58rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
+.doc-result-strip b{color:var(--mute);font-weight:400}
 .doc-footer-links{position:relative;justify-content:flex-end}
 @media(max-width:840px){
   .doc-header{position:relative;align-items:flex-start;flex-direction:column}
@@ -79,4 +111,12 @@
   .doc-columns,.doc-columns--three,.doc-table div,.doc-field-row,.doc-option-row{grid-template-columns:1fr}
   .doc-file-grid{grid-template-columns:1fr 1fr}
   .doc-footer-links{justify-content:flex-start}
+}
+@media(max-width:760px){
+  .doc-image-card{grid-template-columns:1fr;gap:10px}
+  .doc-image-layers{justify-content:flex-start}
+  .doc-container-grid{grid-template-columns:1fr}
+  .doc-container-card{min-height:0}
+  .doc-container-transfer{padding:4px 0}
+  .doc-container-transfer b{transform:rotate(90deg)}
 }

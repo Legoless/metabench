@@ -10,11 +10,12 @@ type ReferenceSlug =
   | "judge-json"
   | "report-json";
 type TutorialSlug =
+  | "tutorial-run"
   | "tutorial-compare"
   | "tutorial-benchmark"
   | "tutorial-judge"
   | "tutorial-harness";
-type Page = "overview" | "prerequisites" | "commands" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
+type Page = "overview" | "prerequisites" | "docker" | "commands" | "tutorials" | "troubleshooting" | "reference" | ReferenceSlug | TutorialSlug;
 
 // Each reference topic is its own page under /docs/reference/<slug>/.
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
@@ -27,10 +28,10 @@ const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description:
 
 const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string; description: string }> = [
   {
-    slug: "tutorial-harness",
-    id: "harness",
-    label: "Add a harness",
-    description: "Add a named built-in CLI profile or bundle another agent CLI, including authentication.",
+    slug: "tutorial-run",
+    id: "run",
+    label: "Run benchmarks",
+    description: "Run one benchmark with one harness, then compare that task across several harnesses.",
   },
   {
     slug: "tutorial-compare",
@@ -50,6 +51,12 @@ const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string; de
     label: "Write a judge",
     description: "Turn observable behavior into an isolated completion result.",
   },
+  {
+    slug: "tutorial-harness",
+    id: "harness",
+    label: "Add a harness",
+    description: "Add a named built-in CLI profile or bundle another agent CLI, including authentication.",
+  },
 ];
 
 // Directory of each page relative to the docs root (/docs/); reference topics
@@ -57,9 +64,11 @@ const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string; de
 const PAGE_DIR: Record<Page, string> = {
   overview: "",
   prerequisites: "prerequisites",
+  docker: "docker",
   commands: "commands",
   tutorials: "tutorials",
   troubleshooting: "troubleshooting",
+  "tutorial-run": "tutorials/run",
   "tutorial-compare": "tutorials/compare",
   "tutorial-benchmark": "tutorials/benchmark",
   "tutorial-judge": "tutorials/judge",
@@ -133,6 +142,7 @@ function docsToc(): TocGroup[] {
       links: [
         { href: link("prerequisites", "prerequisites"), label: "Prerequisites", page: "prerequisites" },
         { href: link("overview", "quick-start"), label: "Install", page: "overview" },
+        { href: link("docker", "docker-isolation"), label: "Docker isolation", page: "docker" },
         { href: link("commands", "commands"), label: "Commands", page: "commands" },
         { href: link("troubleshooting", "troubleshooting"), label: "Troubleshooting", page: "troubleshooting" },
       ],
@@ -317,7 +327,7 @@ function TutorialsIndexPage() {
       <PageIntro
         kicker="tutorials"
         title="Tutorials"
-        text="Start with the comparison to see the complete loop. Use the authoring tutorials when you need your own task or harness configuration."
+        text="Start by running one benchmark, then expand to comparisons and authoring when you need more control."
       />
 
       <section className="doc-section">
@@ -340,6 +350,7 @@ function TutorialsIndexPage() {
 
 function TutorialPage() {
   if (
+    page !== "tutorial-run" &&
     page !== "tutorial-compare" &&
     page !== "tutorial-benchmark" &&
     page !== "tutorial-judge" &&
@@ -355,6 +366,63 @@ function TutorialPage() {
         title={tutorialTitle(page)}
         text={TUTORIAL_TOPICS.find((topic) => topic.slug === page)?.description}
       />
+
+      {page === "tutorial-run" && (
+        <section id="run" className="doc-section">
+          <h2>Run one task, then make it a matrix</h2>
+          <p>
+            A Metabench run pairs a harness with a benchmark. Start with one pair so failures are easy to diagnose,
+            then repeat <code>--harness</code> to run the same task through multiple configured agents.
+          </p>
+
+          <h3>1. Check what is available</h3>
+          <CodeBlock>{`docker info
+metabench benchmark list
+metabench harness list`}</CodeBlock>
+          <p>
+            Docker must be running. Use the bundled <code>examples/sha256-node</code> benchmark for this tutorial and
+            choose harnesses that are authenticated on your machine.
+          </p>
+
+          <h3>2. Run one benchmark</h3>
+          <CodeBlock>{`metabench run \\
+  --harness codex \\
+  --benchmark examples/sha256-node \\
+  --results-dir results/first-run`}</CodeBlock>
+          <div className="doc-columns">
+            <article>
+              <span>one harness</span>
+              <p><code>codex × sha256-node</code> produces one result lane.</p>
+            </article>
+            <article>
+              <span>output</span>
+              <p>Run, judge, and summary artifacts land beneath <code>results/first-run/</code>.</p>
+            </article>
+          </div>
+
+          <h3>3. Run the same benchmark with multiple harnesses</h3>
+          <CodeBlock>{`metabench run \\
+  --harness codex \\
+  --harness claude-code \\
+  --benchmark examples/sha256-node \\
+  --results-dir results/multi-harness`}</CodeBlock>
+          <p>
+            Each repeated <code>--harness</code> adds a matrix lane. Both harnesses receive the same prompt, starting
+            workspace, benchmark image, judge, and network policy; only the configured harness changes.
+          </p>
+
+          <h3>4. Open the report</h3>
+          <CodeBlock>{`metabench report view results/multi-harness/report`}</CodeBlock>
+          <p>
+            Compare completion first, then cost and any benchmark-specific score. A matrix currently records one run
+            per combination; rerun the fixed setup and merge saved results when you need more observations.
+          </p>
+          <p>
+            Next: <a href={hrefTo("tutorial-compare")}>read a fair comparison</a> or learn how the{" "}
+            <a href={hrefTo("docker")}>two Docker rooms stay isolated</a>.
+          </p>
+        </section>
+      )}
 
       {page === "tutorial-compare" && (
         <section id="compare" className="doc-section">
@@ -1450,6 +1518,117 @@ function PrerequisitesPage() {
           </a>{" "}
           (or your engine) and try again.
         </p>
+        <p>Next: <a href={hrefTo("docker")}>see how each run is split across two isolated Docker rooms</a>.</p>
+      </section>
+    </DocsShell>
+  );
+}
+
+function DockerPage() {
+  return (
+    <DocsShell>
+      <PageIntro
+        kicker="start"
+        title="Two clean rooms. One benchmark image."
+        text="Metabench gives the agent and the judge the same pinned toolchain without letting them share trust or workspace state."
+      />
+      <section id="docker-isolation" className="doc-section">
+        <h2>How a benchmark becomes two containers</h2>
+        <p>
+          The benchmark <code>Dockerfile</code> produces one base image. Metabench uses that image twice: Room A adds
+          the harness and lets the agent solve; Room B stays harness-free and grades only the declared output.
+        </p>
+
+        <div className="doc-docker-flow" role="group" aria-label="Metabench Docker isolation flow">
+          <article className="doc-image-card">
+            <span className="doc-system-label">build once</span>
+            <div>
+              <h3>Benchmark image</h3>
+              <p>Pinned operating system, compilers, dependencies, and language toolchain.</p>
+            </div>
+            <div className="doc-image-layers" role="group" aria-label="Benchmark image inputs">
+              <code>Dockerfile</code>
+              <code>OS + packages</code>
+              <code>toolchain</code>
+            </div>
+          </article>
+
+          <div className="doc-flow-down" aria-hidden="true">
+            <span>same benchmark image · separate runtime roles</span>
+          </div>
+
+          <div className="doc-container-grid">
+            <article className="doc-container-card doc-container-card--agent">
+              <span className="container-tab">room A · agent</span>
+              <header className="doc-container-head">
+                <span className="doc-room-letter">A</span>
+                <div>
+                  <span className="doc-system-label">solve</span>
+                  <h3>Harness container</h3>
+                </div>
+              </header>
+              <ul className="doc-layer-stack">
+                <li>Benchmark agent-stage image</li>
+                <li>Harness CLI + isolated auth/config</li>
+                <li>Per-repeat <code>/workspace</code></li>
+              </ul>
+              <p className="doc-container-boundary">No judge folder, fixtures, or <code>/benchmark</code> mount.</p>
+            </article>
+
+            <div className="doc-container-transfer" role="group" aria-label="Only declared output files move from Room A to Room B">
+              <span>copy only</span>
+              <b aria-hidden="true">→</b>
+              <code>output.files</code>
+            </div>
+
+            <article className="doc-container-card doc-container-card--judge">
+              <span className="container-tab">room B · judge</span>
+              <header className="doc-container-head">
+                <span className="doc-room-letter">B</span>
+                <div>
+                  <span className="doc-system-label">measure</span>
+                  <h3>Judge container</h3>
+                </div>
+              </header>
+              <ul className="doc-layer-stack">
+                <li>Same benchmark image, no harness CLI</li>
+                <li>Fresh scaffolding + declared outputs</li>
+                <li>Judge + fixtures under <code>/benchmark</code></li>
+              </ul>
+              <p className="doc-container-boundary">Network is disabled by default; the agent's workspace is absent.</p>
+            </article>
+          </div>
+
+          <div className="doc-result-strip" role="group" aria-label="Run and judge records are joined into a report">
+            <span>records</span>
+            <code>run.json</code>
+            <b>+</b>
+            <code>judge.json</code>
+            <b>→</b>
+            <code>report.json</code>
+          </div>
+        </div>
+
+        <h3>What the boundary guarantees</h3>
+        <div className="doc-columns doc-columns--three">
+          <article>
+            <span>blind solve</span>
+            <p>The agent cannot read the judge, fixtures, or reference answers while it works.</p>
+          </article>
+          <article>
+            <span>clean grade</span>
+            <p>The judge sees a fresh workspace containing only the files the benchmark accepts.</p>
+          </article>
+          <article>
+            <span>same toolchain</span>
+            <p>Both roles derive from the benchmark image, so build dependencies stay comparable.</p>
+          </article>
+        </div>
+        <p>
+          Benchmarks can opt into <code>output.includeWorkspace</code> for multi-file solutions, but that deliberately
+          weakens the file boundary by copying Room A's full workspace. Fixtures still remain outside agent control.
+        </p>
+        <p>Next: <a href={hrefTo("tutorial-run")}>run one benchmark and expand it to multiple harnesses</a>.</p>
       </section>
     </DocsShell>
   );
@@ -1475,6 +1654,7 @@ function TroubleshootingPage() {
 function App() {
   if (page === "tutorials") return <TutorialsIndexPage />;
   if (
+    page === "tutorial-run" ||
     page === "tutorial-compare" ||
     page === "tutorial-benchmark" ||
     page === "tutorial-judge" ||
@@ -1484,6 +1664,7 @@ function App() {
   }
   if (page === "overview") return <OverviewPage />;
   if (page === "prerequisites") return <PrerequisitesPage />;
+  if (page === "docker") return <DockerPage />;
   if (page === "commands") return <CommandsPage />;
   if (page === "troubleshooting") return <TroubleshootingPage />;
   if (page === "reference") return <ReferenceIndexPage />;
