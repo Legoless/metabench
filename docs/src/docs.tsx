@@ -19,7 +19,7 @@ type Page = "overview" | "prerequisites" | "commands" | "tutorials" | "troublesh
 // Each reference topic is its own page under /docs/reference/<slug>/.
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
   { slug: "benchmark-json", label: "benchmark.json", description: "Benchmark manifest fields and defaults." },
-  { slug: "harness-json", label: "harness.json", description: "Harness profile fields for built-in and custom adapters." },
+  { slug: "harness-json", label: "harness.json", description: "Built-in harness behavior, authentication, and profile fields." },
   { slug: "run-json", label: "run.json", description: "Harness-run metadata and canonical token/cost metrics." },
   { slug: "judge-json", label: "judge.json", description: "Exact judge output written to METABENCH_OUT for one repeat." },
   { slug: "report-json", label: "report.json", description: "Merged report entries the viewer derives charts from." },
@@ -964,8 +964,8 @@ function ReferencePage() {
             {
               field: "version",
               need: "optional",
-              defaultValue: "locked built-in CLI pin",
-              children: <>CLI version installed into the composed agent image and recorded in provenance. Env overrides can still win for built-in CLI harnesses.</>,
+              defaultValue: "built-in pin; custom for custom harnesses",
+              children: <>For built-in CLI types, the version installed into the composed image and recorded in provenance; a built-in version env override can still win. For custom harnesses, this is a provenance label only.</>,
             },
             {
               field: "command",
@@ -1037,41 +1037,102 @@ function ReferencePage() {
           ]}
         />
 
-        <h3>Examples</h3>
-        <p>Each <code>type</code> uses the shared fields plus its own settings.</p>
+        <h3 id="built-in-harnesses">Built-in harnesses</h3>
+        <p>
+          Every built-in runs in Room A inside the benchmark image with its pinned CLI layered on top. Metabench
+          prepares an isolated CLI home before the timed repeats, runs the CLI in <code>/workspace</code>, and parses
+          its event stream for completion and usage. The Room B judge image does not receive the harness CLI layer.
+        </p>
+        <div className="doc-table">
+          <div>
+            <b><code>codex</code></b>
+            <p>
+              A stored profile for <code>codex exec</code>. It defaults to <code>gpt-5.5</code> with xhigh reasoning,
+              creates a fresh <code>CODEX_HOME</code>, and installs only extensions declared by the profile or environment.
+            </p>
+          </div>
+          <div>
+            <b><code>claude-code</code></b>
+            <p>
+              A stored profile for <code>claude -p</code>. It defaults to <code>claude-opus-4-8</code> at max effort,
+              creates an isolated <code>CLAUDE_CONFIG_DIR</code>, and bundles no plugins or skills. Explicit settings
+              can still add them.
+            </p>
+          </div>
+          <div>
+            <b><code>claude-code-omc</code></b>
+            <p>
+              The Claude Code adapter plus the pinned <code>oh-my-claudecode</code> marketplace and plugin. Metabench
+              installs the plugin into the isolated config directory before timed repeats.
+            </p>
+          </div>
+          <div>
+            <b><code>claude-code-ruflo</code></b>
+            <p>
+              A registry-only Claude Code variant that adds the ruflo marketplace, plugin, and MCP server. Its defaults
+              follow ruflo's current install unless the <code>METABENCH_RUFLO_*</code> variables override them.
+            </p>
+          </div>
+          <div>
+            <b><code>opencode</code></b>
+            <p>
+              A registry-only adapter for <code>opencode run --format json</code>. It creates isolated config and data
+              directories, applies the supplied <code>opencode.json</code>, skills, plugins, and agent, and has no
+              bundled model default.
+            </p>
+          </div>
+        </div>
+        <p>
+          <code>metabench harness list</code> shows stored profiles. The registry-only names are still accepted by
+          <code>metabench run</code> and included when a run selects all adapters.
+        </p>
 
-        <h4>Claude Code</h4>
-        <p>Built-in CLI with a pinned model, version, and extra CLI args.</p>
-        <CodeBlock>{`{
-  "name": "claude-code",
-  "type": "claude-code",
-  "model": "claude-opus-4-8",
-  "allowHosts": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
-  "version": "2.1.197",
-  "extraArgs": ["--effort", "max"]
-}`}</CodeBlock>
+        <h3 id="authentication">Authentication</h3>
+        <p>
+          Metabench does not copy the default host CLI login. It loads credentials from exported variables and then
+          fills any unset values from <code>.env</code> in the current directory, or from the file named by
+          <code>METABENCH_ENV_FILE</code>. Exported values win. Keep credential files out of version control.
+        </p>
+        <div className="doc-table">
+          <div>
+            <b>Codex</b>
+            <p>
+              Set <code>OPENAI_API_KEY</code> for API billing or <code>CODEX_ACCESS_TOKEN</code> for a ChatGPT plan.
+              If both exist, the API key wins. When either is set, Metabench runs <code>codex login</code> to seed the
+              isolated home; an authenticated explicit home needs no login step.
+            </p>
+          </div>
+          <div>
+            <b>Claude Code variants</b>
+            <p>
+              Set <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, or
+              <code>CLAUDE_CODE_OAUTH_TOKEN</code>. Bedrock and Vertex opt-ins are also recognized through
+              <code>CLAUDE_CODE_USE_BEDROCK</code> and <code>CLAUDE_CODE_USE_VERTEX</code>.
+            </p>
+          </div>
+          <div>
+            <b>opencode</b>
+            <p>
+              Set the selected provider's key, such as <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>,
+              <code>OPENROUTER_API_KEY</code>, or <code>GEMINI_API_KEY</code>, or define provider configuration that
+              resolves credentials from the environment. Other recognized providers include Groq, xAI, Mistral,
+              DeepSeek, Cerebras, Together, and Fireworks.
+            </p>
+          </div>
+        </div>
+        <CodeBlock>{`# .env — do not commit
+OPENAI_API_KEY=...
+ANTHROPIC_API_KEY=...
+OPENROUTER_API_KEY=...`}</CodeBlock>
+        <p>
+          Container runs forward only recognized, present credential variables through a temporary mode-0600 env file,
+          rather than placing secret values in CLI arguments. Once a container launches, run cleanup removes that file.
+          To opt into an existing prepared home instead, set
+          <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or
+          <code>METABENCH_OPENCODE_HOME</code>. Never put secrets in <code>harness.json</code>.
+        </p>
 
-        <h4>Claude Code with a plugin</h4>
-        <p>Add a marketplace source, then install a plugin from it.</p>
-        <CodeBlock>{`{
-  "name": "claude-code-omc",
-  "type": "claude-code",
-  "model": "claude-opus-4-8",
-  "version": "2.1.197",
-  "marketplaces": ["https://github.com/Yeachan-Heo/oh-my-claudecode.git#v4.15.1"],
-  "plugins": ["oh-my-claudecode@omc"]
-}`}</CodeBlock>
-
-        <h4>opencode</h4>
-        <p>The top-level <code>model</code> is passed as opencode's <code>-m</code> in <code>provider/model</code> form; <code>agent</code> sets the default opencode agent. For anything else, pass an <code>opencode.json</code> object as <code>config</code>.</p>
-        <CodeBlock>{`{
-  "name": "opencode",
-  "type": "opencode",
-  "model": "openai/gpt-5",
-  "agent": "build"
-}`}</CodeBlock>
-
-        <h4>Custom</h4>
+        <h3>Custom harness</h3>
         <p>A self-contained bundle that ships its own <code>Dockerfile</code> and invocation <code>command</code>. <code>{"{{PROMPT}}"}</code> is replaced with the prompt; <code>authEnv</code> names the secrets forwarded into the container.</p>
         <CodeBlock>{`{
   "name": "cursor",
