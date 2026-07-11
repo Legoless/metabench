@@ -19,10 +19,10 @@
 .doc-hero p{max-width:760px;color:var(--bone-dim);font-size:clamp(1.08rem,1.6vw,1.26rem);font-weight:300}
 .doc-section{padding:42px 0;border-top:1px solid var(--line)}
 .doc-section h2{font-family:var(--serif);font-weight:400;font-size:clamp(1.9rem,3.8vw,2.8rem);line-height:1.06;letter-spacing:0;margin-bottom:14px}
-.doc-section h3{font-size:1.05rem;margin:8px 0 6px;color:var(--bone)}
+.doc-section h3{font-size:1.05rem;margin:28px 0 6px;color:var(--bone)}
 .doc-section h4{font-size:.92rem;margin:18px 0 4px;color:var(--bone);font-weight:500}
 .doc-section p,.doc-section li{max-width:780px;color:var(--bone-dim);font-weight:300;font-size:1rem;line-height:1.68}
-.doc-section p a{color:var(--signal);text-decoration:underline;text-underline-offset:2px}
+.doc-section p a,.doc-list a{color:var(--signal);text-decoration:underline;text-underline-offset:2px}
 .doc-section code{font-family:var(--mono);font-size:.84em;color:var(--signal);background:rgba(205,242,74,.08);padding:.06em .38em;border-radius:3px}
 .doc-code{margin:18px 0;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);overflow-x:auto}
 .doc-code code{display:block;color:var(--bone);background:none;padding:16px 18px;line-height:1.65;white-space:pre;font-size:.8rem}
@@ -59,7 +59,7 @@
 .doc-field-list{display:grid;gap:10px;margin:18px 0 28px}
 .doc-field-row{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:18px;border:1px solid var(--line);border-radius:5px;background:var(--ink-2);padding:16px}
 .doc-field-key{display:grid;align-content:start;gap:8px}
-.doc-field-key code{width:max-content;max-width:100%;word-break:break-word}
+.doc-field-key code{display:block;width:max-content;max-width:100%;word-break:break-word}
 .doc-field-key span{font-family:var(--mono);font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .doc-field-copy b{display:block;margin-bottom:6px;color:var(--bone);font-size:.88rem;font-weight:500}
 .doc-field-copy p{margin:0;max-width:none}

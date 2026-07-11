@@ -25,11 +25,31 @@ const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description:
   { slug: "report-json", label: "report.json", description: "Merged report entries the viewer derives charts from." },
 ];
 
-const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string }> = [
-  { slug: "tutorial-compare", id: "compare", label: "Compare harnesses" },
-  { slug: "tutorial-benchmark", id: "benchmark", label: "Create a benchmark" },
-  { slug: "tutorial-judge", id: "judge", label: "Write a judge" },
-  { slug: "tutorial-harness", id: "harness", label: "Pin a harness" },
+const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string; description: string }> = [
+  {
+    slug: "tutorial-compare",
+    id: "compare",
+    label: "Compare harnesses",
+    description: "Run one benchmark through two harnesses and read the report.",
+  },
+  {
+    slug: "tutorial-benchmark",
+    id: "benchmark",
+    label: "Create a benchmark",
+    description: "Build a minimal task from prompt to validated result.",
+  },
+  {
+    slug: "tutorial-judge",
+    id: "judge",
+    label: "Write a judge",
+    description: "Turn observable behavior into an isolated completion result.",
+  },
+  {
+    slug: "tutorial-harness",
+    id: "harness",
+    label: "Create a harness profile",
+    description: "Optional: save a model and CLI settings under a reusable name.",
+  },
 ];
 
 // Directory of each page relative to the docs root (/docs/); reference topics
@@ -292,17 +312,22 @@ function TutorialsIndexPage() {
       <PageIntro
         kicker="tutorials"
         title="Tutorials"
-        text="Start with one harness and one benchmark. Add matrix runs, new benchmarks, judges, and harness profiles only when the simple run works."
+        text="Start with the comparison to see the complete loop. Use the authoring tutorials when you need your own task or harness configuration."
       />
 
       <section className="doc-section">
-        <ul className="doc-list">
+        <p>
+          Complete the <a href={`${hrefTo("overview")}#quick-start`}>install</a> and{" "}
+          <a href={hrefTo("prerequisites")}>prerequisites</a> first.
+        </p>
+        <ol className="doc-list">
           {TUTORIAL_TOPICS.map((t) => (
             <li key={t.slug}>
               <a href={hrefTo(t.slug)}>{t.label}</a>
+              <span>{t.description}</span>
             </li>
           ))}
-        </ul>
+        </ol>
       </section>
     </DocsShell>
   );
@@ -320,100 +345,261 @@ function TutorialPage() {
 
   return (
     <DocsShell>
-      <PageIntro kicker="tutorials" title={tutorialTitle(page)} />
+      <PageIntro
+        kicker="tutorials"
+        title={tutorialTitle(page)}
+        text={TUTORIAL_TOPICS.find((topic) => topic.slug === page)?.description}
+      />
 
       {page === "tutorial-compare" && (
-      <section id="compare" className="doc-section">
-        <h2>Compare Harnesses</h2>
-        <p>Run the same benchmark against each harness, then build a report from the saved results.</p>
-        <CodeBlock>{`metabench run --harness codex --benchmark examples/sha256-node
-metabench run --harness claude-code --benchmark examples/sha256-node
-metabench report merge results --out results/report`}</CodeBlock>
-        <p>
-          Run <code>metabench report view results/report</code>. Compare completion first; compare score only on
-          score-bearing benchmarks.
-        </p>
-      </section>
+        <section id="compare" className="doc-section">
+          <h2>Run one fair comparison</h2>
+          <p>
+            A comparison is fair only when every harness receives the same benchmark. This matrix runs Codex and
+            Claude Code once each against the bundled Node.js example. It compares the complete configured profiles —
+            CLI, model, and settings — rather than the CLIs in isolation.
+          </p>
+
+          <h3>1. Check the prerequisites</h3>
+          <p>
+            Docker must be running. Each harness also needs explicit authentication because Metabench never reads
+            your host CLI login: use <code>OPENAI_API_KEY</code> or <code>CODEX_ACCESS_TOKEN</code> for Codex, and
+            {" "}<code>ANTHROPIC_API_KEY</code> or <code>CLAUDE_CODE_OAUTH_TOKEN</code> for Claude Code. Shell exports and
+            values in the current directory's <code>.env</code> are supported. Do not commit <code>.env</code>.
+          </p>
+          <CodeBlock>{`docker info
+metabench harness list
+metabench benchmark list`}</CodeBlock>
+
+          <h3>2. Run the matrix</h3>
+          <CodeBlock>{`metabench run \\
+  --harness codex \\
+  --harness claude-code \\
+  --benchmark examples/sha256-node \\
+  --results-dir results/tutorial-compare`}</CodeBlock>
+          <p>
+            Repeating <code>--harness</code> selects matrix mode. Metabench runs both combinations and writes the
+            report to <code>results/tutorial-compare/report/report.json</code>; no separate merge is needed.
+          </p>
+
+          <h3>3. Open the report</h3>
+          <CodeBlock>{`metabench report view results/tutorial-compare/report`}</CodeBlock>
+          <p>The command prints a local URL and keeps the viewer running until you press <code>Ctrl+C</code>.</p>
+
+          <h3>4. Read the result</h3>
+          <ul className="doc-list">
+            <li><code>Completion</code> is the judge's correctness fraction. Compare this first.</li>
+            <li><code>Cost</code> shows time, token usage, and priced USD when the harness reports tokens.</li>
+            <li><code>Score</code> appears only when that benchmark defines a meaningful extra metric.</li>
+          </ul>
+          <p>
+            One run is a smoke test, not a stable ranking. Keep the benchmark, model, profile, and network policy
+            fixed when you collect more results. Use <code>metabench report merge</code> only to combine previously
+            saved runs.
+          </p>
+          <p>
+            Next: <a href={hrefTo("tutorial-benchmark")}>create a benchmark</a> for your own task.
+          </p>
+        </section>
       )}
 
       {page === "tutorial-benchmark" && (
-      <section id="benchmark" className="doc-section">
-        <h2>Create A Benchmark</h2>
-        <p>
-          Put project benchmarks under <code>.metabench/benchmarks/&lt;suite&gt;/&lt;task&gt;/</code>.
-          A minimal benchmark has these files:
-        </p>
-        <div className="doc-file-grid">
-          <code>benchmark.json</code>
-          <code>prompt.md</code>
-          <code>workspace/</code>
-          <code>judge/run.sh</code>
-          <code>Dockerfile</code>
-        </div>
-        <CodeBlock>{`{
-  "suite": "examples",
-  "id": "sha256-node",
-  "language": "javascript",
-  "output": { "files": ["build.sh"] }
+        <section id="benchmark" className="doc-section">
+          <h2>Build the smallest complete benchmark</h2>
+          <p>
+            A benchmark combines the task prompt, the agent's starting workspace, a Docker toolchain, and an
+            independent judge. This example asks the agent to create one text file and grades its exact content.
+          </p>
+
+          <h3>1. Create the folder</h3>
+          <CodeBlock>{`mkdir -p .metabench/benchmarks/tutorial/hello/workspace \\
+  .metabench/benchmarks/tutorial/hello/judge`}</CodeBlock>
+          <div className="doc-file-grid">
+            <code>benchmark.json</code>
+            <code>prompt.md</code>
+            <code>workspace/</code>
+            <code>judge/run.sh</code>
+            <code>Dockerfile</code>
+          </div>
+          <p>
+            Metabench discovers project tasks under <code>.metabench/benchmarks/&lt;suite&gt;/&lt;task&gt;/</code>. The
+            directory names must match the manifest's <code>suite</code> and <code>id</code>.
+          </p>
+
+          <h3>2. Define the task</h3>
+          <h4>benchmark.json</h4>
+          <CodeBlock>{`{
+  "suite": "tutorial",
+  "id": "hello",
+  "title": "Write a hello file",
+  "description": "Creates one file with exact text.",
+  "output": { "files": ["answer.txt"] }
 }`}</CodeBlock>
-        <p>
-          Validate before running:{" "}
-          <code>metabench benchmark validate examples/sha256-node</code>.
-        </p>
-      </section>
+          <p>
+            <code>output.files</code> is the trust boundary: only <code>answer.txt</code> crosses from the agent's Room A
+            workspace into the clean Room B grading workspace. The prompt, workspace, judge command, and Dockerfile
+            use their default paths, so the manifest does not repeat them.
+          </p>
+
+          <h4>prompt.md</h4>
+          <CodeBlock>{`Create a file named answer.txt in the workspace root.
+It must contain the word hello followed by one newline and no other content.`}</CodeBlock>
+
+          <h4>Dockerfile</h4>
+          <CodeBlock>{`FROM debian:bookworm-slim`}</CodeBlock>
+          <p>
+            The same benchmark image supplies the task's toolchain to the agent and the judge. Choose a versioned base
+            image that contains everything the submitted output and judge need.
+          </p>
+
+          <h3>3. Add the judge</h3>
+          <h4>judge/run.sh</h4>
+          <CodeBlock>{`#!/usr/bin/env bash
+set -euo pipefail
+
+workspace="\${METABENCH_WORKSPACE:?METABENCH_WORKSPACE is required}"
+out="\${METABENCH_OUT:?METABENCH_OUT is required}"
+answer="$workspace/answer.txt"
+
+completion=0
+if [[ -f "$answer" ]] && cmp -s "$answer" <(printf 'hello\\n'); then
+  completion=1
+fi
+
+printf '{"completion":%s}\\n' "$completion" > "$out"`}</CodeBlock>
+          <p>
+            A wrong or missing answer writes <code>completion: 0</code> and still exits cleanly. A broken judge exits
+            non-zero. Metabench runs this script in Room B, where the agent cannot change it.
+          </p>
+
+          <h3>4. Validate, then run</h3>
+          <CodeBlock>{`chmod +x .metabench/benchmarks/tutorial/hello/judge/run.sh
+metabench benchmark validate tutorial/hello --deep
+metabench run --harness codex --benchmark tutorial/hello`}</CodeBlock>
+          <p>
+            Validation checks the manifest, paths, executable judge, and basic isolation rules. A successful run
+            reports <code>100%</code> completion when the harness creates the requested file.
+          </p>
+          <p>
+            Next: <a href={hrefTo("tutorial-judge")}>write a judge</a> for real behavior and edge cases, or inspect the
+            full <a href={hrefTo("benchmark-json")}>benchmark.json reference</a>.
+          </p>
+        </section>
       )}
 
       {page === "tutorial-judge" && (
-      <section id="judge" className="doc-section">
-        <h2>Write The Judge</h2>
-        <p>
-          The judge builds or runs the agent output and writes JSON to <code>$METABENCH_OUT</code>.
-          Exit zero when the judge ran cleanly, even if the answer failed.
-        </p>
-        <CodeBlock>{`{
-  "completion": 0.77,
-  "score": 78,
-  "duration": 0.12
-}`}</CodeBlock>
-        <FieldTable
-          rows={[
-            {
-              field: "completion",
-              need: "required",
-              defaultValue: "none",
-              children: <>Correctness as a <code>0.0</code>–<code>1.0</code> fraction (<code>1.0</code> = perfect, <code>0.0</code> = total failure). The judge's sole required signal.</>,
-            },
-            {
-              field: "score",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Benchmark-specific deterministic scalar. Include it only when the task has a meaningful extra metric; otherwise omit it.</>,
-            },
-            {
-              field: "duration",
-              need: "optional",
-              defaultValue: "0",
-              children: <>Judge-measured duration for the checks, in seconds.</>,
-            },
-          ]}
-        />
-        <p>
-          Read fixtures from <code>$METABENCH_INPUTS</code>. The solver never sees that folder in Room A.
-        </p>
-      </section>
+        <section id="judge" className="doc-section">
+          <h2>Grade observable behavior</h2>
+          <p>
+            A judge answers one question: how much of the task did this output complete? Test files, commands, and
+            behavior the prompt promises. Avoid implementation-shape checks unless the task explicitly requires a
+            particular edit.
+          </p>
+
+          <h3>1. Use the Room B contract</h3>
+          <ul className="doc-list">
+            <li><code>$METABENCH_WORKSPACE</code> is the grading workspace. By default, only declared outputs are overlaid; <code>output.includeWorkspace</code> opts into the full agent workspace.</li>
+            <li><code>$METABENCH_OUT</code> is the file where the judge must write its JSON result.</li>
+            <li><code>/benchmark</code> is the read-only benchmark directory containing the judge.</li>
+            <li><code>judge/run.sh</code> must grade the declared output and be executable. Build or run it when it is code.</li>
+          </ul>
+          <p>
+            If the benchmark contains <code>judge/fixtures.json</code> or the suite contains
+            {" "}<code>_shared/parity-fixtures.json</code>, Metabench also mounts that file read-only and exposes its path
+            as <code>$METABENCH_INPUTS</code>. Room A never receives the fixture file.
+          </p>
+
+          <h3>2. Start with a binary result</h3>
+          <p>
+            The <a href={hrefTo("tutorial-benchmark")}>hello benchmark</a> includes a complete <code>judge/run.sh</code>.
+            It checks the declared output and writes only the required field:
+          </p>
+          <CodeBlock>{`{"completion":1}`}</CodeBlock>
+          <p>
+            <code>completion</code> is required and ranges from <code>0</code> to <code>1</code>. For independent checks,
+            use <code>passed / total</code> so partial work receives partial credit. Add <code>score</code> only when the
+            benchmark has a separate deterministic metric; <code>duration</code> is optional.
+          </p>
+
+          <h3>3. Check both outcomes</h3>
+          <CodeBlock>{`tmp="$(mktemp -d)"
+printf 'hello\\n' > "$tmp/answer.txt"
+METABENCH_WORKSPACE="$tmp" METABENCH_OUT="$tmp/judge.json" \\
+  .metabench/benchmarks/tutorial/hello/judge/run.sh
+cat "$tmp/judge.json"
+rm -rf "$tmp"`}</CodeBlock>
+          <p>
+            The result should be <code>{'{"completion":1}'}</code>. Repeat with the wrong text and confirm it writes
+            {" "}<code>completion: 0</code> while the script still exits zero.
+          </p>
+
+          <h3>4. Keep failure meanings separate</h3>
+          <ul className="doc-list">
+            <li>An incorrect solution writes a lower completion and exits zero.</li>
+            <li>A judge that cannot build, run, or grade exits non-zero; Metabench records completion zero.</li>
+            <li>A judge that exits zero but writes missing or invalid JSON is an infrastructure error.</li>
+          </ul>
+
+          <h3>5. Scale to real tasks</h3>
+          <p>
+            Keep hidden cases in a recognized fixture file and calculate completion from independent checks. When the
+            output is runnable code, build and run it inside <code>judge/run.sh</code>. Finish with{" "}
+            <code>metabench benchmark validate tutorial/hello --deep</code>, then run the benchmark end to end.
+          </p>
+          <p>
+            See the <a href={hrefTo("judge-json")}>judge.json reference</a> for the exact result schema.
+          </p>
+        </section>
       )}
 
       {page === "tutorial-harness" && (
-      <section id="harness" className="doc-section">
-        <h2>Pin A Harness Profile</h2>
-        <p>
-          Built-ins cover Codex, Claude Code, and opencode. Create a profile when you need a pinned model,
-          skills, plugins, config, or extra CLI args.
-        </p>
-        <CodeBlock>{`metabench harness create codex-local --type codex --model gpt-5.5
-metabench harness validate codex-local
-metabench run --harness codex-local --benchmark examples/sha256-node`}</CodeBlock>
-      </section>
+        <section id="harness" className="doc-section">
+          <h2>Save a reusable configuration</h2>
+          <p>
+            A harness type chooses the agent CLI. A harness profile gives one configuration a stable name. Use
+            {" "}<code>--model</code> on <code>metabench run</code> for a one-off override; create a profile when you will
+            reuse the model or add skills, plugins, config, or extra CLI arguments.
+          </p>
+
+          <h3>1. Inspect available profiles</h3>
+          <CodeBlock>{`metabench harness list`}</CodeBlock>
+          <p>
+            Metabench has adapters for <code>codex</code>, <code>claude-code</code>, and <code>opencode</code>. The list
+            shows the named profiles currently available. By default, it searches the project, your home directory,
+            and the bundled profiles.
+          </p>
+
+          <h3>2. Create and inspect a profile</h3>
+          <CodeBlock>{`metabench harness create codex-local --type codex --model gpt-5.5
+metabench harness --show codex-local
+metabench harness validate codex-local`}</CodeBlock>
+          <p>
+            By default, the create command writes <code>.metabench/harnesses/codex-local/harness.json</code> in the
+            current project. <code>METABENCH_HOME</code> or <code>--root-dir</code> changes that root. Validation checks
+            the profile structure; the first benchmark run verifies the CLI, authentication, and runtime. Keep secrets
+            in exported environment variables or <code>.env</code>, never in the profile.
+          </p>
+
+          <h3>3. Run the named configuration</h3>
+          <CodeBlock>{`metabench run \\
+  --harness codex-local \\
+  --benchmark examples/sha256-node \\
+  --results-dir results/codex-local`}</CodeBlock>
+          <p>
+            The saved run and summary identify this configuration as <code>codex-local</code>. Use separate profile names
+            for settings you intend to compare so later runs remain understandable.
+          </p>
+
+          <h3>4. Add only the settings you need</h3>
+          <p>
+            <code>metabench harness create --help</code> lists flags for skills, plugins, marketplaces, config, agents,
+            and extra arguments. For a different agent CLI, run <code>metabench harness install-skill</code> and follow
+            the custom harness authoring workflow instead of forcing it into a built-in type.
+          </p>
+          <p>
+            See the <a href={hrefTo("harness-json")}>harness.json reference</a> for every profile field.
+          </p>
+        </section>
       )}
     </DocsShell>
   );
