@@ -27,6 +27,12 @@ const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description:
 
 const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string; description: string }> = [
   {
+    slug: "tutorial-harness",
+    id: "harness",
+    label: "Add a harness",
+    description: "Add a named built-in CLI profile or bundle another agent CLI, including authentication.",
+  },
+  {
     slug: "tutorial-compare",
     id: "compare",
     label: "Compare harnesses",
@@ -43,12 +49,6 @@ const TUTORIAL_TOPICS: Array<{ slug: TutorialSlug; id: string; label: string; de
     id: "judge",
     label: "Write a judge",
     description: "Turn observable behavior into an isolated completion result.",
-  },
-  {
-    slug: "tutorial-harness",
-    id: "harness",
-    label: "Create a harness profile",
-    description: "Optional: save a model and CLI settings under a reusable name.",
   },
 ];
 
@@ -240,7 +240,12 @@ function DocsShell({ children }: { children: ReactNode }) {
             <div className="doc-toc-group" key={group.title}>
               <b>{group.title}</b>
               {group.links.map((item) => (
-                <a className={item.page === page ? "active" : ""} key={item.href} href={item.href}>
+                <a
+                  aria-current={item.page === page ? "page" : undefined}
+                  className={item.page === page ? "active" : ""}
+                  key={item.href}
+                  href={item.href}
+                >
                   {item.label}
                 </a>
               ))}
@@ -554,50 +559,133 @@ rm -rf "$tmp"`}</CodeBlock>
 
       {page === "tutorial-harness" && (
         <section id="harness" className="doc-section">
-          <h2>Save a reusable configuration</h2>
+          <h2>Add the right kind of harness</h2>
           <p>
-            A harness type chooses the agent CLI. A harness profile gives one configuration a stable name. Use
-            {" "}<code>--model</code> on <code>metabench run</code> for a one-off override; create a profile when you will
-            reuse the model or add skills, plugins, config, or extra CLI arguments.
+            A harness is the agent CLI and its configuration. Add a named profile when the CLI is already supported;
+            add a custom bundle only when you need a different CLI. Both paths run in the same isolated Room A and use
+            the same benchmark and judge pipeline.
           </p>
 
-          <h3>1. Inspect available profiles</h3>
-          <CodeBlock>{`metabench harness list`}</CodeBlock>
+          <h3>1. Choose a path</h3>
+          <div className="doc-columns">
+            <article>
+              <h4>Built-in CLI profile</h4>
+              <p>
+                Choose <code>claude-code</code>, <code>codex</code>, or <code>opencode</code> when you only need a stable
+                name for a model, skills, plugins, config, agent, or extra arguments. Use
+                <code>metabench harness create</code>.
+              </p>
+            </article>
+            <article>
+              <h4>Custom CLI bundle</h4>
+              <p>
+                Choose <code>custom</code> for any other agent CLI. Author a <code>harness.json</code> and
+                <code>Dockerfile</code> by hand; <code>harness create --type custom</code> is intentionally unsupported.
+              </p>
+            </article>
+          </div>
+
+          <h3>2. Provide authentication</h3>
           <p>
-            Metabench has adapters for <code>codex</code>, <code>claude-code</code>, and <code>opencode</code>. The list
-            shows the named profiles currently available. By default, it searches the project, your home directory,
-            and the bundled profiles.
+            Metabench does not read the default host CLI login. Export credentials or put them in the current
+            directory's <code>.env</code>; exported values win. Set <code>METABENCH_ENV_FILE</code> to load another file.
+            Do not commit credential files.
+          </p>
+          <CodeBlock>{`# .env — keep this out of version control
+# Codex: choose one
+OPENAI_API_KEY=...
+# CODEX_ACCESS_TOKEN=...
+
+# Claude Code: choose one
+ANTHROPIC_API_KEY=...
+# CLAUDE_CODE_OAUTH_TOKEN=...
+
+# opencode: use the key for the configured provider
+# OPENROUTER_API_KEY=...`}</CodeBlock>
+          <p>
+            Claude Code also accepts <code>ANTHROPIC_AUTH_TOKEN</code>. Bedrock and Vertex flags satisfy its auth
+            preflight, but the flags are not credentials: cloud credentials must already be available inside the
+            container. opencode receives only its recognized provider-key variables; provider config does not forward
+            arbitrary credential variables. A custom harness lists variable names in <code>authEnv</code>, and Metabench
+            forwards only those values. Under <code>network.mode: "model-apis"</code>, it must also declare its provider
+            hosts in <code>allowHosts</code>. Keep every secret out of <code>harness.json</code>.
           </p>
 
-          <h3>2. Create and inspect a profile</h3>
-          <CodeBlock>{`metabench harness create codex-local --type codex --model gpt-5.5
-metabench harness --show codex-local
-metabench harness validate codex-local`}</CodeBlock>
+          <h3>3. Add a built-in CLI profile</h3>
+          <CodeBlock>{`metabench harness create my-codex \\
+  --type codex \\
+  --model gpt-5.5 \\
+  --config '{"model_reasoning_effort":"high"}'
+
+metabench harness --show my-codex
+metabench harness validate my-codex
+metabench run --harness my-codex --benchmark examples/sha256-node`}</CodeBlock>
           <p>
-            By default, the create command writes <code>.metabench/harnesses/codex-local/harness.json</code> in the
-            current project. <code>METABENCH_HOME</code> or <code>--root-dir</code> changes that root. Validation checks
-            the profile structure; the first benchmark run verifies the CLI, authentication, and runtime. Keep secrets
-            in exported environment variables or <code>.env</code>, never in the profile.
+            This writes <code>.metabench/harnesses/my-codex/harness.json</code>. Use <code>METABENCH_HOME</code> or the
+            global <code>--root-dir</code> option to change the profile root. Commit the same bundle under
+            <code>harnesses/my-codex/</code> only when it should ship with Metabench. The profile validator checks its
+            structure; the first benchmark run verifies the CLI, authentication, skills, and runtime.
+          </p>
+          <p>
+            Codex token setup invokes <code>codex login</code> on the host before the container starts, so install a
+            compatible Codex CLI or point <code>METABENCH_CODEX_BIN</code> at one. Alternatively, set
+            <code>METABENCH_CODEX_HOME</code> to an explicit home that already contains <code>auth.json</code>.
+          </p>
+          <p>
+            Repeat <code>--skill</code>, <code>--plugin</code>, <code>--marketplace</code>, or <code>--extra-arg</code> as
+            needed. <code>--config</code> configures Codex or opencode; <code>--agent</code> is opencode-only. Use
+            <code>metabench run --model</code> for a one-off model override instead of creating another profile.
           </p>
 
-          <h3>3. Run the named configuration</h3>
-          <CodeBlock>{`metabench run \\
-  --harness codex-local \\
-  --benchmark examples/sha256-node \\
-  --results-dir results/codex-local`}</CodeBlock>
+          <h3>4. Or add a different agent CLI</h3>
           <p>
-            The saved run and summary identify this configuration as <code>codex-local</code>. Use separate profile names
-            for settings you intend to compare so later runs remain understandable.
+            Start with <code>metabench harness install-skill</code> when you want an agent to author the bundle, or create
+            these two files yourself:
+          </p>
+          <CodeBlock>{`.metabench/harnesses/my-cli/
+├── harness.json
+└── Dockerfile`}</CodeBlock>
+
+          <h4>harness.json</h4>
+          <CodeBlock>{`{
+  "name": "my-cli",
+  "type": "custom",
+  "model": "provider/model",
+  "version": "1.2.3",
+  "command": ["my-cli", "--print", "{{PROMPT}}"],
+  "authEnv": ["MY_CLI_API_KEY"],
+  "allowHosts": ["api.example.com"]
+}`}</CodeBlock>
+
+          <h4>Dockerfile</h4>
+          <CodeBlock>{`ARG BASE_IMAGE
+FROM \${BASE_IMAGE}
+# Install a pinned version of my-cli here.`}</CodeBlock>
+          <p>
+            Replace the placeholder command, host, and install step with the real CLI. The directory and manifest names
+            must match. The Dockerfile must declare <code>ARG BASE_IMAGE</code>, and its final <code>FROM</code> instruction
+            must use <code>{"${BASE_IMAGE}"}</code> so the CLI layers onto each benchmark image. The prompt goes to stdin
+            unless a command token contains <code>{"{{PROMPT}}"}</code>. The CLI must print the completion JSON block
+            that Metabench appends to the task prompt.
+          </p>
+          <p>
+            The manifest's <code>model</code> value labels the report; it does not configure the custom CLI. Select the
+            actual model in the CLI command or its installed configuration, and keep the label aligned with that choice.
           </p>
 
-          <h3>4. Add only the settings you need</h3>
+          <h3>5. Validate the custom bundle, then run it</h3>
+          <CodeBlock>{`export MY_CLI_API_KEY=...
+metabench harness validate my-cli
+metabench run --harness my-cli --benchmark examples/sha256-node`}</CodeBlock>
           <p>
-            <code>metabench harness create --help</code> lists flags for skills, plugins, marketplaces, config, agents,
-            and extra arguments. For a different agent CLI, run <code>metabench harness install-skill</code> and follow
-            the custom harness authoring workflow instead of forcing it into a built-in type.
+            Named custom validation checks the manifest and Dockerfile, builds against a generic Debian image, and runs
+            one hello prompt. It proves that the CLI launches and exits zero; the benchmark run proves prompt handling,
+            output files, authentication, and the completion contract against the real benchmark image.
           </p>
           <p>
-            See the <a href={hrefTo("harness-json")}>harness.json reference</a> for every profile field.
+            Review the <a href={`${hrefTo("harness-json")}#built-in-harnesses`}>built-in harness behavior</a>,
+            {" "}<a href={`${hrefTo("harness-json")}#authentication`}>authentication rules</a>, and the full
+            {" "}<a href={hrefTo("harness-json")}>harness.json field reference</a> when you need another option.
           </p>
         </section>
       )}
@@ -1099,24 +1187,26 @@ function ReferencePage() {
             <p>
               Set <code>OPENAI_API_KEY</code> for API billing or <code>CODEX_ACCESS_TOKEN</code> for a ChatGPT plan.
               If both exist, the API key wins. When either is set, Metabench runs <code>codex login</code> to seed the
-              isolated home; an authenticated explicit home needs no login step.
+              isolated home, so a compatible host Codex CLI must be on <code>PATH</code> or named by
+              <code>METABENCH_CODEX_BIN</code>. An authenticated explicit home needs no login step.
             </p>
           </div>
           <div>
             <b>Claude Code variants</b>
             <p>
               Set <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, or
-              <code>CLAUDE_CODE_OAUTH_TOKEN</code>. Bedrock and Vertex opt-ins are also recognized through
-              <code>CLAUDE_CODE_USE_BEDROCK</code> and <code>CLAUDE_CODE_USE_VERTEX</code>.
+              <code>CLAUDE_CODE_OAUTH_TOKEN</code>. <code>CLAUDE_CODE_USE_BEDROCK</code> and
+              <code>CLAUDE_CODE_USE_VERTEX</code> satisfy preflight, but do not forward AWS or Google credentials;
+              those credentials must already be available inside the container.
             </p>
           </div>
           <div>
             <b>opencode</b>
             <p>
               Set the selected provider's key, such as <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>,
-              <code>OPENROUTER_API_KEY</code>, or <code>GEMINI_API_KEY</code>, or define provider configuration that
-              resolves credentials from the environment. Other recognized providers include Groq, xAI, Mistral,
-              DeepSeek, Cerebras, Together, and Fireworks.
+              <code>OPENROUTER_API_KEY</code>, or <code>GEMINI_API_KEY</code>. Other forwarded provider variables include
+              Groq, xAI, Mistral, DeepSeek, Cerebras, Together, and Fireworks. Provider configuration can select a
+              provider, but it does not forward an arbitrary credential variable into the container.
             </p>
           </div>
         </div>
