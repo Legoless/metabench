@@ -211,7 +211,7 @@ function outputExampleReportRow(ex: OutputExample) {
   };
 }
 
-// Synthesize one raw result.json per sample row. The report embeds these raw
+// Synthesize one joined raw result per sample row. The report embeds these raw
 // results and the viewer derives the per-benchmark aggregates + charts, exactly
 // as it does for a real report.
 function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResult[] {
@@ -244,7 +244,6 @@ function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResu
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
       cost_usd: row.costUsd ?? 0,
-      usage_source: "harness_reported",
       exit_reason: "success",
     },
     agent_claim: {
@@ -263,7 +262,7 @@ function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResu
       ...(scored(row) && ex.testResult.scoreLabel ? { score_label: ex.testResult.scoreLabel } : {}),
       missing_required_files: [],
     },
-    artifacts: { test_raw: "test-result.json" },
+    artifacts: { judge: "judge.json" },
   }));
 }
 

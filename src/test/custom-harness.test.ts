@@ -253,8 +253,8 @@ test("harness validate flags a missing custom Dockerfile", async () => {
   });
 });
 
-// The usage API, end to end on the open launch path (no docker): the command
-// sees $METABENCH_RUN_REPORT, its report becomes tokens/cost/models, and the file is
+// The run.json API, end to end on the open launch path (no docker): the command
+// sees $METABENCH_RUN, its metrics become the adapter result, and the file is
 // removed from the workspace so it never reaches the diff or grading.
 async function runCustomWithScript(script: string) {
   const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-ws-"));
@@ -268,53 +268,58 @@ async function runCustomWithScript(script: string) {
       instruction: {} as never,
       env: { runId: "test-run", logDir },
     });
-    return { result, runReportGone: !existsSync(join(workspaceDir, ".metabench-run-report.json")) };
+    return {
+      result,
+      runJsonGone: !existsSync(join(workspaceDir, ".metabench", "run.json")),
+      siblingPreserved: existsSync(join(workspaceDir, ".metabench", "keep.txt")),
+    };
   } finally {
     await rm(workspaceDir, { recursive: true, force: true });
     await rm(logDir, { recursive: true, force: true });
   }
 }
 
-test("custom adapter reports tokens per model from the $METABENCH_RUN_REPORT file", async () => {
-  const { result, runReportGone } = await runCustomWithScript(
-    `printf '%s' '{"models":[{"model":"my-model-1","input_tokens":120,"output_tokens":30,"cost_usd":0.25}]}' > "$METABENCH_RUN_REPORT"`,
+test("custom adapter reports canonical metrics from $METABENCH_RUN", async () => {
+  const { result, runJsonGone } = await runCustomWithScript(
+    `mkdir -p "$(dirname "$METABENCH_RUN")"; printf '%s' '{"tokens_in":120,"tokens_out":30,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.25,"models":[{"model":"my-model-1","tokens_in":120,"tokens_out":30,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.25}]}' > "$METABENCH_RUN"`,
   );
   assert.equal(result.exitReason, "success");
   assert.equal(result.tokensIn, 120);
   assert.equal(result.tokensOut, 30);
   assert.equal(result.costUsd, 0.25);
-  assert.equal(result.usageSource, "run_report");
   assert.deepEqual(result.models, [
     { modelId: "my-model-1", tokensIn: 120, tokensOut: 30, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.25 },
   ]);
-  assert.ok(runReportGone, "run report must be removed from the workspace");
+  assert.ok(runJsonGone, "run.json must be removed from the workspace");
 });
 
-test("custom adapter surfaces a malformed usage file without failing the run", async () => {
-  const { result, runReportGone } = await runCustomWithScript(
-    `printf 'not json' > "$METABENCH_RUN_REPORT"`,
+test("custom adapter ignores malformed run.json without failing the run", async () => {
+  const { result, runJsonGone } = await runCustomWithScript(
+    `mkdir -p "$(dirname "$METABENCH_RUN")"; printf 'not json' > "$METABENCH_RUN"`,
   );
   assert.equal(result.exitReason, "success");
   assert.equal(result.tokensIn, 0);
   assert.equal(result.costUsd, 0);
   assert.equal(result.models, undefined);
-  assert.equal(result.usageSource, undefined);
-  assert.match(String(result.runReportError ?? ""), /not valid JSON/);
-  assert.ok(runReportGone, "a malformed run report must still be removed");
+  assert.ok(runJsonGone, "a malformed run.json must still be removed");
 });
 
-test("custom adapter reports zero usage when no usage file is written", async () => {
+test("custom adapter reports zero usage when no run.json is written", async () => {
   const { result } = await runCustomWithScript("true");
   assert.equal(result.tokensIn, 0);
   assert.equal(result.costUsd, 0);
   assert.equal(result.models, undefined);
-  assert.equal(result.usageSource, undefined);
-  assert.equal(result.runReportError, undefined);
 });
 
-test("custom adapter removes a directory left at the usage path without reading it", async () => {
-  const { result, runReportGone } = await runCustomWithScript(`mkdir "$METABENCH_RUN_REPORT"`);
+test("custom adapter removes a directory left at the run.json path without reading it", async () => {
+  const { result, runJsonGone } = await runCustomWithScript(`mkdir -p "$METABENCH_RUN"`);
   assert.equal(result.tokensIn, 0);
-  assert.match(String(result.runReportError ?? ""), /not a regular file/);
-  assert.ok(runReportGone, "a directory at the run report path must be removed");
+  assert.ok(runJsonGone, "a directory at the run.json path must be removed");
+});
+
+test("custom adapter preserves siblings beside the reserved run.json path", async () => {
+  const { siblingPreserved } = await runCustomWithScript(
+    `mkdir -p "$(dirname "$METABENCH_RUN")"; printf keep > "$(dirname "$METABENCH_RUN")/keep.txt"; printf '%s' '{"tokens_in":0,"tokens_out":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0}' > "$METABENCH_RUN"`,
+  );
+  assert.ok(siblingPreserved);
 });

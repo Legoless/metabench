@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadManifest } from "../benchmarks/manifest.js";
@@ -66,9 +66,10 @@ async function writeBenchmark(
       "const fs = require('fs');",
       "const response = JSON.parse(fs.readFileSync(process.env.METABENCH_RESPONSES, 'utf8'));",
       "const ok = response.answer === true;",
+      "const isolatedOut = !fs.existsSync('/out/run.json');",
       "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
       "  duration: 0,",
-      "  completion: ok ? 1 : 0",
+      "  completion: ok && isolatedOut ? 1 : 0",
       "}, null, 2));",
       "",
     ].join("\n"),
@@ -146,7 +147,7 @@ test("static-output benchmarks do not require fixtures", async (t) => {
 
   const manifestPath = await writeBenchmark({ noFixtures: true });
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
-  const { runs } = await runFixture(
+  const { runs, resultDir } = await runFixture(
     manifestPath,
     { success: true, outputs: ["answer.txt"] },
     resultsRoot,
@@ -154,6 +155,14 @@ test("static-output benchmarks do not require fixtures", async (t) => {
 
   assert.equal(runs[0]!.run_cost.exit_reason, "success");
   assert.equal(runs[0]!.correctness.completion, 1);
+
+  const repeatDir = join(resultDir, "0");
+  const runJson = JSON.parse(await readFile(join(repeatDir, "run.json"), "utf8")) as Record<string, unknown>;
+  const judgeJson = JSON.parse(await readFile(join(repeatDir, "judge.json"), "utf8")) as Record<string, unknown>;
+  assert.equal(runJson.schema, "metabench/run/v1");
+  assert.equal("correctness" in runJson, false, "judge output must not be copied into run.json");
+  assert.deepEqual(judgeJson, { duration: 0, completion: 1 });
+  assert.equal((await readdir(repeatDir)).includes("test-result.json"), false);
 });
 
 test("failure completion contract is valid and scored as agent failure", async (t) => {

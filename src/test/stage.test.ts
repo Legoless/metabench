@@ -21,7 +21,7 @@ import { TestResultSchema } from "../results/schema.js";
 
 const BENCHMARK_DIR = "/host/benchmarks/suite/task";
 const WORKSPACE_DIR = "/host/tmp/workspace-abc123";
-const OUT_PATH = "/host/tmp/repeat-0/test-result.json";
+const OUT_PATH = "/host/tmp/judge-output-abc/judge.json";
 
 function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanRequest {
   return {
@@ -97,11 +97,11 @@ test("respond profile mounts /benchmark readonly and uses image workspace", () =
   assert.equal(plan.env.METABENCH_WORKSPACE, "/workspace");
 });
 
-test("respond profile points METABENCH_OUT at /out/<basename of outPath>", () => {
+test("respond profile points METABENCH_OUT at the isolated judge.json output", () => {
   const plan = planStage(makeRequest({ isolation: RESPOND_ISOLATION }));
-  assert.equal(plan.env.METABENCH_OUT, "/out/test-result.json");
+  assert.equal(plan.env.METABENCH_OUT, "/out/judge.json");
   const out = findMount(plan, "/out");
-  assert.equal(out.host, "/host/tmp/repeat-0");
+  assert.equal(out.host, "/host/tmp/judge-output-abc");
   assert.equal(out.readonly, false);
 });
 

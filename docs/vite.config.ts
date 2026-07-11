@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import fs from "node:fs";
 import path from "node:path";
@@ -203,13 +203,28 @@ function harnessBundleFilesPlugin(): Plugin {
   };
 }
 
+function docsRedirectPlugin(): Plugin {
+  const redirect = (middlewares: Connect.Server) => {
+    middlewares.use((req, res, next) => {
+      if (req.url !== "/docs" && !req.url?.startsWith("/docs?")) return next();
+      res.writeHead(308, { Location: `/docs/${req.url.slice(5)}` });
+      res.end();
+    });
+  };
+  return {
+    name: "metabench-docs-redirect",
+    configureServer: (server) => redirect(server.middlewares),
+    configurePreviewServer: (server) => redirect(server.middlewares),
+  };
+}
+
 // ── config ─────────────────────────────────────────────────────────────────
 // The landing app lives in docs/ but reads the *real* benchmark files in
 // ../benchmarks, so the page is always sourced from them — and `vite dev`
 // hot-reloads whenever any of those files change.
 export default defineConfig({
   base: "./",
-  plugins: [react(), benchmarkFilesPlugin(), harnessBundleFilesPlugin()],
+  plugins: [react(), docsRedirectPlugin(), benchmarkFilesPlugin(), harnessBundleFilesPlugin()],
   build: {
     rollupOptions: {
       input: {
@@ -228,6 +243,7 @@ export default defineConfig({
         "docs-reference-harness-json": path.resolve(import.meta.dirname, "docs/reference/harness-json/index.html"),
         "docs-reference-run-json": path.resolve(import.meta.dirname, "docs/reference/run-json/index.html"),
         "docs-reference-result-json": path.resolve(import.meta.dirname, "docs/reference/result-json/index.html"),
+        "docs-reference-judge-json": path.resolve(import.meta.dirname, "docs/reference/judge-json/index.html"),
         "docs-reference-report-json": path.resolve(import.meta.dirname, "docs/reference/report-json/index.html"),
       },
     },

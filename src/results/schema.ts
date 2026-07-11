@@ -63,31 +63,30 @@ export interface ModelUsageBreakdown {
   cost_usd?: number;
 }
 
-// The persisted run.json artifact — the harness-run cost record, one per
-// repeat, the same shape as RunResult["run_cost"]. Validated on read so the
-// report join and infra-error recovery never ingest a corrupt block.
-export const RunArtifactSchema = z.object({
-  wall_clock_seconds: z.number().finite().nonnegative(),
-  adapter_reported_wall_clock_seconds: z.number().finite().nonnegative(),
+const ModelUsageSchema = z.object({
+  model: z.string().min(1),
+  tokens_in: z.number().finite().nonnegative(),
+  tokens_out: z.number().finite().nonnegative(),
+  cache_read_tokens: z.number().finite().nonnegative(),
+  cache_creation_tokens: z.number().finite().nonnegative(),
+  cost_usd: z.number().finite().nonnegative().optional(),
+});
+
+// Canonical token/cost payload. Custom harnesses write this shape to
+// $METABENCH_RUN; built-in adapters produce the same fields from their CLI
+// streams. The final run.json adds timing, status, and run metadata around it.
+export const RunMetricsSchema = z.object({
   tokens_in: z.number().finite().nonnegative(),
   tokens_out: z.number().finite().nonnegative(),
   cache_read_tokens: z.number().finite().nonnegative(),
   cache_creation_tokens: z.number().finite().nonnegative(),
   cost_usd: z.number().finite().nonnegative(),
-  models: z
-    .array(
-      z.object({
-        model: z.string().min(1),
-        tokens_in: z.number().finite().nonnegative(),
-        tokens_out: z.number().finite().nonnegative(),
-        cache_read_tokens: z.number().finite().nonnegative(),
-        cache_creation_tokens: z.number().finite().nonnegative(),
-        cost_usd: z.number().finite().nonnegative().optional(),
-      }),
-    )
-    .optional(),
-  usage_source: z.enum(["harness_reported", "run_report"]),
-  run_report_error: z.string().optional(),
+  models: z.array(ModelUsageSchema).optional(),
+});
+
+export const RunCostSchema = RunMetricsSchema.extend({
+  wall_clock_seconds: z.number().finite().nonnegative(),
+  adapter_reported_wall_clock_seconds: z.number().finite().nonnegative(),
   exit_reason: z.string(),
 });
 
@@ -182,15 +181,6 @@ export interface RunResult {
     // Cross-harness comparable cost (tokens × a published price table) is NOT
     // persisted — it is derived at read time (the viewer/CLI price the raw
     // tokens against the active table). Persisted results stay raw.
-    // Token/cost figures come from the harness under test; there is no
-    // independent measurement yet. Tagged so consumers know the trust level:
-    // "harness_reported" was parsed from the CLI's own machine-readable stream;
-    // "run_report" came from the $METABENCH_RUN_REPORT file a custom harness
-    // wrote inside the agent container (agent-writable — weaker trust).
-    usage_source: "harness_reported" | "run_report";
-    // A $METABENCH_RUN_REPORT report existed but was rejected (bad JSON / contract
-    // violation / not a regular file); the token/cost figures stayed zero.
-    run_report_error?: string;
     exit_reason: string;
   };
   agent_claim: AgentClaim;
@@ -202,20 +192,25 @@ export interface RunResult {
     // pure pass/fail benchmarks that only expose completion.
     score?: number;
     score_label?: string;
+    duration?: number;
+    skipped_reason?: string;
     missing_required_files: string[];
   };
   artifacts: {
     transcript?: string;
-    test_raw: string;
+    judge: string;
     completion?: string;
     prompt_snapshot?: string;
-    // The harness-run cost record (run.json — the run_cost block), written
-    // right after the agent run and joined with this result at report time.
-    // Present on infra-error repeats too when the agent ran before the crash;
-    // absent only when the repeat died before the agent finished.
-    run?: string;
   };
   // Present only on degenerate results recorded when a repeat failed with an
   // infra error (exit_reason "infra_error"); holds the error message.
   error?: string;
 }
+
+// Persisted harness-run record. It owns all host/run provenance; judge.json is
+// deliberately only the judge container's TestResultSchema output. Consumers
+// join the sibling pair into RunResult at read time.
+export type RunArtifact = Omit<RunResult, "schema" | "correctness"> & {
+  schema: "metabench/run/v1";
+  missing_required_files: string[];
+};

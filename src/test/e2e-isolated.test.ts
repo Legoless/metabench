@@ -253,10 +253,10 @@ test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, asy
   assert.equal(summary.correctness.completion.mean, 0);
 
   const repeatDir = join(dir, "0");
-  const testResult = JSON.parse(await readFile(join(repeatDir, "test-result.json"), "utf8")) as {
+  const judge = JSON.parse(await readFile(join(repeatDir, "judge.json"), "utf8")) as {
     skipped_reason?: string;
   };
-  assert.ok(testResult.skipped_reason?.startsWith("grading failed"));
+  assert.ok(judge.skipped_reason?.startsWith("grading failed"));
   await assert.rejects(stat(join(repeatDir, "workspace")), "workspace/ must not be preserved for scored agent errors");
 });
 

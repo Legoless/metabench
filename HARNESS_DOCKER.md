@@ -257,10 +257,10 @@ container for the benchmark's judge command:
 docker run --rm --name metabench-<rand> \
   -v <gradeWorkspaceDir>:/workspace \
   -v <benchmarkDir>:/benchmark:ro \
-  -v <repeatDir>:/out \
+  -v <privateJudgeOutputDir>:/out \
   -v <suiteDir>/_shared:/_shared:ro \
   -v <fixtures.json>:/inputs/<file>:ro \             # judge/fixtures.json or _shared/parity-fixtures.json
-  -e METABENCH_OUT=/out/test-result.json \
+  -e METABENCH_OUT=/out/judge.json \
   -e METABENCH_WORKSPACE=/workspace \
   -e METABENCH_INPUTS=/inputs/<file> \
   -w /benchmark --network=none \
@@ -270,7 +270,9 @@ docker run --rm --name metabench-<rand> \
 Mount order and env come from `planStage` (`stage.ts:65-124`); the judge command
 comes from the loaded manifest defaults. A non-zero exit here scores completion 0
 (the agent's output failed to build/run/grade). `--network=none` is appended last
-so it wins over any manifest `run_args`.
+so it wins over any manifest `run_args`. The private output directory contains
+only `judge.json`, so agent-controlled code executed during grading cannot rewrite
+the repeat's `run.json` or other diagnostics.
 
 ---
 

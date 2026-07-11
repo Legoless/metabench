@@ -175,9 +175,8 @@ runtime image.
 
 ## Cost And Stats
 
-Cost is computed independently when the model is known:
-`run_cost.computed_cost_usd = tokens * price table`. Set
-`METABENCH_PRICES_FILE` to override pricing.
+Comparable cost is derived at read time when the model is known: tokens × the
+price table. Set `METABENCH_PRICES_FILE` to override pricing.
 
 Every `StatBlock` carries `mean`, `median`, `stddev`, `mad`, `cv`, `min`, `max`,
 and `n`. Reports warn when rows for the same task mix benchmark content, Docker
@@ -189,16 +188,17 @@ isolation, or network policy.
 results/<runId>/<suite>/<task>/
 ├── summary.json
 ├── 0/
-│   ├── result.json
-│   ├── test-result.json
+│   ├── run.json
+│   ├── judge.json
 │   ├── workspace-diff.json
 │   └── transcript.ndjson
 ├── 1/
 └── ...
 ```
 
-`result.json` records execution provenance, harness/model identity, cost,
-completion, optional score, the agent's completion claim, and artifacts.
+`run.json` records run provenance, harness/model identity, cost, and the agent's
+completion claim. `judge.json` is exactly the judge's completion/optional score
+output. Reports join each sibling pair.
 
 ## Adding A Benchmark
 

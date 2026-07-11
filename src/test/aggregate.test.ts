@@ -52,7 +52,6 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       cache_creation_tokens: 0,
       cost_usd: overrides.cost_usd ?? 1,
       ...(overrides.models ? { models: overrides.models } : {}),
-      usage_source: "harness_reported",
       exit_reason: overrides.exit_reason ?? "success",
     },
     agent_claim: {
@@ -69,7 +68,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       ...(overrides.score_label ? { score_label: overrides.score_label } : {}),
       missing_required_files: [],
     },
-    artifacts: { test_raw: "test-result.json" },
+    artifacts: { judge: "judge.json" },
   };
 }
 

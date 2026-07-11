@@ -34,16 +34,14 @@ Each scored repeat exposes only:
   (claude-code subagents, opencode multi-model steps, custom usage files).
   Consumers fall back to the flat totals + `harness.model` when it is absent.
 
-Each repeat writes `run.json` — the harness-run cost record (the `run_cost`
-block) — right after the agent run, BEFORE grading, so the spend is on disk
-even if a judge stage infra-errors; it is rewritten with the final exit_reason
-when grading completes and registered under `artifacts.run`. `judge.json` is
-the judge-run record; report collection joins the two per repeat (usage fields
-from `run.json`, `exit_reason`/correctness from `judge.json`) and the merge
-carries the joined repeats into `report.json`. An infra-errored repeat whose
-agent ran recovers its real spend from `run.json` instead of zeros. The
-pre-rename names (`usage.json`/`result.json`) are still read for existing
-results on disk.
+Each repeat writes exactly two reporting records. `run.json` is finalized from
+the harness adapter's output before grading and owns run identity, provenance, the agent
+claim, and `run_cost`; it is rewritten with the final `exit_reason` after
+grading. `judge.json` is only the judge's `$METABENCH_OUT` payload
+(`completion`, optional `score` / `score_label`, and optional `duration`) with no
+host provenance added. Report collection joins the sibling files into the raw
+`metabench/result/v1` repeat carried by `report.json`. An infra-errored repeat
+whose agent finished keeps its real spend in `run.json` instead of zeros.
 
 Score is not universal. The viewer derives cost-vs-completion points for every
 entry and cost-vs-score points only for summaries whose benchmark produced a score.
@@ -131,11 +129,12 @@ For every configured harness and benchmark:
 5. Copy the Room B grading workspace into a per-repeat judge runtime image, then
    run the single `judge.command` — which builds/runs the agent's output AND
    grades it — over that image workspace and the judge folder, reading fixtures
-   from `$METABENCH_INPUTS` and writing the test result to `$METABENCH_OUT`.
+   from `$METABENCH_INPUTS` and writing `judge.json` to `$METABENCH_OUT` in a
+   private output directory.
 6. Write completion, optional score, and cost results.
 
 Matrix runs then write `report.json` with the raw per-repeat results — each
-`judge.json` joined with its sibling `run.json` at collection time; the viewer
+`run.json` is joined with its sibling `judge.json` at collection time; the viewer
 aggregates them and derives the cost-vs-completion and cost-vs-score points when
 opened.
 
@@ -154,7 +153,7 @@ the agent never sees the judge folder, so it cannot hardcode fixtures:
   harness/build scaffolding. The single `judge.command` then runs over that
   image workspace, building/running the agent's output AND grading it, with the
   judge folder and committed fixtures from `/benchmark` present (fixtures at
-  `$METABENCH_INPUTS`, test result to `$METABENCH_OUT`). `judge.sandbox`
+  `$METABENCH_INPUTS`, `judge.json` to `$METABENCH_OUT`). `judge.sandbox`
   (default true) runs it in a `--network=none` container.
 
 An instruction's `output.includeWorkspace` picks how Room B is assembled: false
@@ -220,12 +219,12 @@ policy.
   profile's root `command` (prompt piped to stdin, or substituted for a
   `{{PROMPT}}` token). The CLI must print the completion JSON to stdout. Token/USD
   usage is not machine-readable across arbitrary CLIs, so custom harnesses have a
-  usage API instead: Metabench exports `$METABENCH_RUN_REPORT` (a path under the agent
-  workspace) and a script in the harness image may write
-  `{"models": [{"model", "input_tokens", "output_tokens", …, "cost_usd"?}]}`
-  there — validated after the run (`src/adapters/run-report.ts`), reported per
-  model with `usage_source: "run_report"`, and removed from the workspace
-  so it never reaches grading. Without one, cost is wall-clock only. Custom harnesses are
+  usage API instead: Metabench exports `$METABENCH_RUN` (a reserved `run.json`
+  path under the agent workspace) and a script in the harness image may write
+  canonical flat `tokens_in`, `tokens_out`, cache-token, and `cost_usd` fields,
+  plus an optional `models` breakdown using the same names. Metabench validates
+  that payload with `RunMetricsSchema` and removes the reserved file before
+  diffing or grading. Without one, cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
   `Dockerfile`), not scaffolded by `harness create`. `harness validate` checks the
   Dockerfile exists and builds `FROM ${BASE_IMAGE}`; validating a custom harness by

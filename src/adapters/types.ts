@@ -83,14 +83,6 @@ export interface AdapterRunResult {
   // invoked (subagents, multi-model steps, custom usage files). The flat totals
   // above stay authoritative; consumers fall back to them + modelId when absent.
   models?: AdapterModelUsage[];
-  // Where the usage figures came from: the CLI's machine-readable stream
-  // (default) or the $METABENCH_RUN_REPORT file written inside the agent container
-  // (custom harnesses — agent-writable, so a weaker trust level).
-  usageSource?: "harness_reported" | "run_report";
-  // A $METABENCH_RUN_REPORT report existed but was rejected (bad JSON / contract
-  // violation / not a regular file); usage stayed zero. Persisted so a missing
-  // cost is debuggable from the results.
-  runReportError?: string;
   modelId?: string;
   rawTranscriptPath?: string;
   completion?: CompletionContract;

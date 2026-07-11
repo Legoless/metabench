@@ -1,8 +1,7 @@
 import { createWriteStream } from "node:fs";
-import { appendFile, lstat, mkdir, readFile, rm } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, rm, rmdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseCompletionFromText } from "./completion.js";
-import { parseRunReport, RUN_REPORT_BASENAME, type ParsedRunReport } from "./run-report.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { launchHarness, toLaunchNetwork } from "./launch.js";
 import type {
@@ -13,6 +12,7 @@ import type {
   HarnessAdapter,
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
+import { RunMetricsSchema } from "../results/schema.js";
 
 // A token in `command` that, if present, is replaced with the full prompt (and
 // stdin is left closed) — for CLIs that take the prompt as an argument rather
@@ -21,6 +21,8 @@ export const CUSTOM_PROMPT_TOKEN = "{{PROMPT}}";
 
 // Cap the recorded final message so a chatty CLI cannot bloat the result.
 const FINAL_MESSAGE_MAX = 8192;
+const RUN_JSON_DIR = ".metabench";
+const RUN_JSON_BASENAME = "run.json";
 
 export interface CustomAdapterOptions {
   name: string;
@@ -53,7 +55,7 @@ export function planCustomInvocation(command: string[], prompt: string): CustomI
 // inside it. Correctness is graded the same as any harness — the CLI must print
 // the Metabench completion JSON block to stdout. Token/dollar usage is not
 // machine-readable across arbitrary CLIs; a bundle that wants it reported writes
-// the $METABENCH_RUN_REPORT file (see run-report.ts). Without one, cost is
+// the canonical token/cost payload to $METABENCH_RUN. Without one, cost is
 // wall-clock only.
 export class CustomAdapter implements HarnessAdapter {
   readonly name: string;
@@ -92,13 +94,18 @@ export class CustomAdapter implements HarnessAdapter {
     const stderrPath = join(input.env.logDir, "custom.stderr.log");
     await mkdir(dirname(transcriptPath), { recursive: true });
 
-    // The run-report API: the harness image may write its validated usage JSON here
-    // (the container path is under /workspace so `docker cp` brings it back).
-    const runReportHostPath = join(input.workspaceDir, RUN_REPORT_BASENAME);
+    // The harness writes canonical metrics to a reserved workspace path so the
+    // container copy-back brings run.json to the adapter without colliding with
+    // benchmark output files.
+    const runJsonDir = join(input.workspaceDir, RUN_JSON_DIR);
+    const runJsonHostPath = join(runJsonDir, RUN_JSON_BASENAME);
+    await mkdir(runJsonDir, { recursive: true });
     const env: Record<string, string> = {
       FORCE_COLOR: "0",
       NO_COLOR: "1",
-      METABENCH_RUN_REPORT: containerize ? `/workspace/${RUN_REPORT_BASENAME}` : runReportHostPath,
+      METABENCH_RUN: containerize
+        ? `/workspace/${RUN_JSON_DIR}/${RUN_JSON_BASENAME}`
+        : runJsonHostPath,
     };
     let secretEnv: Record<string, string> | undefined;
     if (containerize && this.opts.authEnv?.length) {
@@ -163,45 +170,54 @@ export class CustomAdapter implements HarnessAdapter {
       : { errors: ["agent produced no stdout"] };
     const finalMessage = completionParse.raw ?? (stdout.trim() ? stdout.trim().slice(-FINAL_MESSAGE_MAX) : undefined);
 
-    // Read the optional $METABENCH_RUN_REPORT report the harness image wrote, then
-    // remove whatever sits at that path — it must never reach the workspace
-    // diff or grading. lstat first: only a regular file is read (a symlink
-    // would be followed on the HOST after copy-back, an agent-controlled read),
-    // and a directory/unreadable entry still gets removed. A malformed report
-    // does not fail the run (correctness is unaffected); it is surfaced as
-    // run_report_error instead of silently dropping to zeros.
-    let usage: ParsedRunReport | undefined;
-    let usageError: string | undefined;
-    const runReportStat = await lstat(runReportHostPath).catch(() => undefined);
-    if (runReportStat) {
+    // Read the optional run.json, then remove it before the workspace diff and
+    // grading. lstat prevents following an agent-controlled
+    // symlink on the host. Malformed metrics do not affect correctness; cost
+    // stays wall-clock only and the warning remains in the harness log.
+    let usage: ReturnType<typeof RunMetricsSchema.parse> | undefined;
+    const runJsonStat = await lstat(runJsonHostPath).catch(() => undefined);
+    if (runJsonStat) {
       try {
-        if (!runReportStat.isFile()) throw new Error("run report path is not a regular file");
-        usage = parseRunReport(await readFile(runReportHostPath, "utf8"));
+        if (!runJsonStat.isFile()) throw new Error("run.json path is not a regular file");
+        let raw: unknown;
+        try {
+          raw = JSON.parse(await readFile(runJsonHostPath, "utf8"));
+        } catch (e) {
+          throw new Error(`run.json is not valid JSON: ${(e as Error).message}`);
+        }
+        const parsed = RunMetricsSchema.safeParse(raw);
+        if (!parsed.success) throw new Error(`run.json violates the contract: ${parsed.error.message}`);
+        usage = parsed.data;
       } catch (e) {
-        usageError = (e as Error).message;
-        process.stderr.write(`[${this.name}] WARNING: ${usageError} — cost stays wall-clock only\n`);
+        process.stderr.write(`[${this.name}] WARNING: ${(e as Error).message} — cost stays wall-clock only\n`);
       }
-      await rm(runReportHostPath, { recursive: true, force: true });
     }
+    await rm(runJsonHostPath, { recursive: true, force: true });
+    await rmdir(runJsonDir).catch(() => {});
 
     const result: AdapterRunResult = {
       exitReason,
-      tokensIn: usage?.tokensIn ?? 0,
-      tokensOut: usage?.tokensOut ?? 0,
-      cacheReadTokens: usage?.cacheReadTokens ?? 0,
-      cacheCreationTokens: usage?.cacheCreationTokens ?? 0,
+      tokensIn: usage?.tokens_in ?? 0,
+      tokensOut: usage?.tokens_out ?? 0,
+      cacheReadTokens: usage?.cache_read_tokens ?? 0,
+      cacheCreationTokens: usage?.cache_creation_tokens ?? 0,
       // Without a usage report a generic custom CLI has no machine-readable
       // usage; cost is wall-clock only. modelId (from the profile) still labels
       // the report row.
-      costUsd: usage?.costUsd ?? 0,
+      costUsd: usage?.cost_usd ?? 0,
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
     };
-    if (usage) {
-      result.models = usage.models;
-      result.usageSource = "run_report";
+    if (usage?.models?.length) {
+      result.models = usage.models.map((model) => ({
+        modelId: model.model,
+        tokensIn: model.tokens_in,
+        tokensOut: model.tokens_out,
+        cacheReadTokens: model.cache_read_tokens,
+        cacheCreationTokens: model.cache_creation_tokens,
+        ...(model.cost_usd === undefined ? {} : { costUsd: model.cost_usd }),
+      }));
     }
-    if (usageError) result.runReportError = usageError;
     if (this.opts.model) result.modelId = this.opts.model;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;

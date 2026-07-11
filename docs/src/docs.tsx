@@ -7,7 +7,7 @@ type ReferenceSlug =
   | "benchmark-json"
   | "harness-json"
   | "run-json"
-  | "result-json"
+  | "judge-json"
   | "report-json";
 type TutorialSlug =
   | "tutorial-compare"
@@ -20,8 +20,8 @@ type Page = "overview" | "prerequisites" | "commands" | "tutorials" | "troublesh
 const REFERENCE_TOPICS: Array<{ slug: ReferenceSlug; label: string; description: string }> = [
   { slug: "benchmark-json", label: "benchmark.json", description: "Benchmark manifest fields and defaults." },
   { slug: "harness-json", label: "harness.json", description: "Harness profile fields for built-in and custom adapters." },
-  { slug: "run-json", label: "run.json", description: "Harness-run cost record — the $METABENCH_RUN_REPORT report and the per-repeat artifact." },
-  { slug: "result-json", label: "result.json", description: "Judge output written to METABENCH_OUT for one repeat." },
+  { slug: "run-json", label: "run.json", description: "Harness-run metadata and canonical token/cost metrics." },
+  { slug: "judge-json", label: "judge.json", description: "Exact judge output written to METABENCH_OUT for one repeat." },
   { slug: "report-json", label: "report.json", description: "Merged report entries the viewer derives charts from." },
 ];
 
@@ -48,7 +48,7 @@ const PAGE_DIR: Record<Page, string> = {
   "benchmark-json": "reference/benchmark-json",
   "harness-json": "reference/harness-json",
   "run-json": "reference/run-json",
-  "result-json": "reference/result-json",
+  "judge-json": "reference/judge-json",
   "report-json": "reference/report-json",
 };
 
@@ -524,7 +524,7 @@ function CommandsPage() {
               usage: "metabench report merge <paths...> --out results/report",
               children: <>Merge saved benchmark results into the <code>report.json</code> consumed by the viewer.</>,
               rows: [
-                { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for <code>judge.json</code> files, or direct <code>report.json</code> files.</> },
+                { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for sibling <code>run.json</code> / <code>judge.json</code> pairs, or direct <code>report.json</code> files.</> },
                 { field: "--out <dir>", need: "optional", defaultValue: ".", children: <>Output directory for <code>report.json</code>.</> },
               ],
             },
@@ -905,7 +905,7 @@ function ReferencePage() {
 }`}</CodeBlock>
         <p>
           To report tokens/USD, have the command write the{" "}
-          <a href={hrefTo("run-json")}>usage report</a> to <code>$METABENCH_RUN_REPORT</code>;
+          <a href={hrefTo("run-json")}>run metrics</a> to <code>$METABENCH_RUN</code>;
           without it, cost is wall-clock only (measured by Metabench outside the harness).
         </p>
       </section>
@@ -915,117 +915,73 @@ function ReferencePage() {
       <section id="run-json" className="doc-section">
         <h2>run.json</h2>
         <p>
-          How a harness reports the tokens and dollars it spent, per model. Built-in harnesses
-          (<code>claude-code</code>, <code>codex</code>, <code>opencode</code>) report usage through
-          their CLI's own machine-readable output stream. A <strong>custom</strong> harness has no
-          standard stream, so it reports usage by writing this JSON to the path in{" "}
-          <code>$METABENCH_RUN_REPORT</code> before its <code>command</code> exits — typically from a
-          wrapper script baked into the harness image that runs the CLI and then computes the counts
-          from its logs.
+          Metabench finalizes one <code>run.json</code> from every harness adapter before grading.
+          Built-in adapters derive metrics from their CLI stream. A custom harness writes the same
+          canonical metrics to <code>$METABENCH_RUN</code>; Metabench adds timing, status, identity,
+          and provenance around them.
         </p>
         <CodeBlock>{`{
-  "models": [
-    { "model": "gpt-5.5", "input_tokens": 1200, "output_tokens": 300,
-      "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.05 },
-    { "model": "gpt-5.4-mini", "input_tokens": 100, "output_tokens": 40, "cost_usd": 0.01 }
-  ]
-}`}</CodeBlock>
-        <FieldTable
-          rows={[
-            {
-              field: "models",
-              need: "required",
-              defaultValue: "none",
-              children: <>One entry per model the harness invoked. At least one entry is required.</>,
-              fields: [
-                {
-                  field: "model",
-                  need: "required",
-                  defaultValue: "none",
-                  children: <>Model id the usage belongs to. Priced models get a read-time comparable <code>computed_cost_usd</code> in reports, like every built-in harness.</>,
-                },
-                {
-                  field: "input_tokens",
-                  need: "required",
-                  defaultValue: "none",
-                  children: <><strong>Non-cached</strong> input tokens. Cached reads go in <code>cache_read_tokens</code>.</>,
-                },
-                {
-                  field: "output_tokens",
-                  need: "required",
-                  defaultValue: "none",
-                  children: <>Output tokens, including any reasoning tokens the provider bills as output.</>,
-                },
-                {
-                  field: "cache_read_tokens",
-                  need: "optional",
-                  defaultValue: "0",
-                  children: <>Prompt-cache read tokens.</>,
-                },
-                {
-                  field: "cache_creation_tokens",
-                  need: "optional",
-                  defaultValue: "0",
-                  children: <>Prompt-cache write tokens.</>,
-                },
-                {
-                  field: "cost_usd",
-                  need: "optional",
-                  defaultValue: "omitted",
-                  children: <>Dollar cost for this model, when the CLI reports one. The run's total cost is the sum of these.</>,
-                },
-              ],
-            },
-          ]}
-        />
-        <p>
-          There is <strong>no timing field</strong>: wall-clock time is measured by Metabench itself,
-          outside the harness, around the whole agent run — a harness cannot report its own clock.
-        </p>
-        <p>
-          Metabench validates the file after the run, records the counts with{" "}
-          <code>usage_source: "run_report"</code> (it is written inside the agent container,
-          a weaker trust level than a CLI's own stream), and removes it from the workspace so it
-          never reaches the workspace diff or grading. A malformed file does not fail the run — it
-          is logged, recorded as <code>run_report_error</code> on the repeat's{" "}
-          <code>run_cost</code> (and thus in the <code>run.json</code> artifact), and cost falls
-          back to wall-clock only.
-        </p>
-        <h4>The per-repeat artifact</h4>
-        <p>
-          Whatever the harness type, Metabench writes <code>run.json</code> — the{" "}
-          <strong>harness-run</strong> cost record — into the repeat directory{" "}
-          <em>right after the agent run, before grading</em>, so the spend is on disk even if a
-          judge stage later fails; it is rewritten with the final <code>exit_reason</code> when
-          grading completes and registered as <code>artifacts.run</code>. It holds the normalized
-          usage extracted from the container that ran the harness: flat totals, the per-model
-          breakdown when the harness attributed one, the Metabench-measured wall clock, and the
-          trust tag.
-        </p>
-        <p>
-          The <strong>judge-run</strong> record is <code>judge.json</code>. Report collection joins
-          the two per repeat: usage fields come from <code>run.json</code>, while{" "}
-          <code>exit_reason</code> and correctness come from <code>judge.json</code> — the merge
-          operation carries the joined repeats into <code>report.json</code>. An infra-errored
-          repeat whose agent ran still recovers its real spend from <code>run.json</code> instead
-          of reporting zeros.
-        </p>
-        <CodeBlock>{`{
-  "wall_clock_seconds": 41.2,
-  "adapter_reported_wall_clock_seconds": 40.9,
   "tokens_in": 1300,
   "tokens_out": 340,
-  "cache_read_tokens": 0,
-  "cache_creation_tokens": 0,
+  "cache_read_tokens": 500,
+  "cache_creation_tokens": 20,
   "cost_usd": 0.06,
   "models": [
     { "model": "gpt-5.5", "tokens_in": 1200, "tokens_out": 300,
       "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.05 },
     { "model": "gpt-5.4-mini", "tokens_in": 100, "tokens_out": 40,
-      "cache_read_tokens": 0, "cache_creation_tokens": 0, "cost_usd": 0.01 }
-  ],
-  "usage_source": "run_report",
-  "exit_reason": "success"
+      "cache_read_tokens": 500, "cache_creation_tokens": 20, "cost_usd": 0.01 }
+  ]
+}`}</CodeBlock>
+        <FieldTable
+          rows={[
+            {
+              field: "tokens_in / tokens_out",
+              need: "required",
+              defaultValue: "none",
+              children: <><code>tokens_in</code> is non-cached input; output includes provider-billed reasoning tokens.</>,
+            },
+            {
+              field: "cache_read_tokens / cache_creation_tokens / cost_usd",
+              need: "required",
+              defaultValue: "none",
+              children: <>Authoritative flat totals for the run.</>,
+            },
+            {
+              field: "models",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Per-model breakdown using the same token fields. Only per-model <code>cost_usd</code> may be omitted.</>,
+            },
+          ]}
+        />
+        <p>
+          Metabench validates the custom payload and removes its reserved workspace file before
+          diffing or grading. A missing or malformed payload leaves token/USD totals at zero; wall
+          clock is always measured outside the harness.
+        </p>
+        <h4>The per-repeat artifact</h4>
+        <p>
+          The persisted record owns all non-judge data. It is written before grading so spend
+          survives a judge infrastructure error, then rewritten with the final exit reason.
+        </p>
+        <CodeBlock>{`{
+  "schema": "metabench/run/v1",
+  "run_id": "20260710-...",
+  "repeat_index": 0,
+  "benchmark": { "suite": "examples", "task": "sha256-node", "instruction": "default", "...": "..." },
+  "harness": { "name": "codex", "version": "0.106.0", "model": "gpt-5.5" },
+  "run_cost": {
+    "wall_clock_seconds": 41.2,
+    "adapter_reported_wall_clock_seconds": 40.9,
+    "tokens_in": 1300,
+    "tokens_out": 340,
+    "cache_read_tokens": 500,
+    "cache_creation_tokens": 20,
+    "cost_usd": 0.06,
+    "exit_reason": "success"
+  },
+  "artifacts": { "judge": "judge.json" }
 }`}</CodeBlock>
         <p>
           <code>wall_clock_seconds</code> is authoritative and measured by the orchestrator around
@@ -1037,12 +993,13 @@ function ReferencePage() {
       </section>
       )}
 
-      {page === "result-json" && (
-      <section id="result-json" className="doc-section">
-        <h2>result.json</h2>
+      {page === "judge-json" && (
+      <section id="judge-json" className="doc-section">
+        <h2>judge.json</h2>
         <p>
-          The judge writes this JSON shape to <code>$METABENCH_OUT</code>. Metabench reads it as the
-          benchmark result for the repeat.
+          The judge writes this JSON shape to <code>$METABENCH_OUT</code> in a private output
+          directory. Metabench copies it to the repeat directory unchanged; no host provenance is
+          added.
         </p>
         <CodeBlock>{`{
   "completion": 0.775,
@@ -1086,12 +1043,10 @@ function ReferencePage() {
         <h2>report.json</h2>
         <p>
           <code>metabench report merge</code> writes this file. It holds only the raw per-repeat
-          <code>judge.json</code> objects — no summaries, no cost, no charts. While collecting, the
-          merge joins each <code>judge.json</code> (the judge-run record) with its sibling{" "}
-          <code>run.json</code> (the harness-run cost record): usage fields from the harness
-          record, <code>exit_reason</code> from the judge record. The viewer aggregates the joined
-          repeats, prices cost from the raw tokens, and builds the cost-vs-completion and
-          cost-vs-score charts when you open it.
+          joined results — no summaries, derived cost, or charts. Collection joins each
+          <code>run.json</code> metadata/cost record with its sibling <code>judge.json</code>
+          correctness output. The viewer aggregates those results, prices cost from raw tokens,
+          and builds charts when opened.
         </p>
         <CodeBlock>{`{
   "schema": "metabench/report/v1",
@@ -1116,7 +1071,7 @@ function ReferencePage() {
               field: "results",
               need: "required",
               defaultValue: "[]",
-              children: <>The raw per-repeat <code>judge.json</code> objects (each a <code>metabench/result/v1</code>, already joined with its sibling <code>run.json</code>), deduped. Every derived view — per-benchmark aggregates, cross-harness cost, and chart points — is computed from these at read time, so nothing derived is persisted here.</>,
+              children: <>Raw <code>metabench/result/v1</code> repeats produced by joining sibling <code>run.json</code> and <code>judge.json</code> records, deduped. Every derived view is computed from these at read time.</>,
             },
           ]}
         />
@@ -1163,7 +1118,7 @@ function TroubleshootingPage() {
         <ul className="doc-list">
           <li>Docker must be running. Metabench does not support host-only benchmark execution.</li>
           <li>Missing declared output files become agent errors. Check <code>output.files</code>.</li>
-          <li>Invalid <code>result.json</code> from the judge is an infra error. Failed answers belong in the JSON, not the exit code.</li>
+          <li>Invalid <code>judge.json</code> is an infra error. Failed answers belong in the JSON, not the exit code.</li>
           <li>Mixed benchmark content, network policy, or model identity makes report rows less comparable.</li>
         </ul>
       </section>

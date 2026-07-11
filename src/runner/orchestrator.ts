@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
@@ -19,10 +19,16 @@ import {
   TestResultSchema,
   type AgentClaim,
   type HarnessPluginProvenance,
+  type RunArtifact,
   type TestResultJson,
   type RunResult,
 } from "../results/schema.js";
-import { readRunArtifact, writeResult, writeRunArtifact } from "../results/writer.js";
+import {
+  joinRunAndJudge,
+  readRunArtifact,
+  writeJudgeArtifact,
+  writeRunArtifact,
+} from "../results/writer.js";
 import { generateRunId, hostInfo } from "../util/env.js";
 import { exec, type ExecResult } from "../util/exec.js";
 import {
@@ -234,25 +240,38 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact).catch(
           () => undefined,
         );
-        // Join the harness-run cost record if the agent ran before the crash —
-        // that spend was real even though grading never completed.
-        const usage = await readRunArtifact(join(repeatDir, "run.json"));
-        const result = infraErrorResult({
-          ctx,
-          adapterName: adapter.name,
-          pluginProvenance: adapter.plugins,
-          runId,
-          repeatIndex: i,
-          metabenchVersion: opts.metabenchVersion,
-          harnessVersion,
-          benchmarkCommit,
-          benchmarkFingerprint,
-          manifestSha,
-          materializedRepo,
-          usage,
-          error: message,
-        });
-        await writeResult(join(repeatDir, "judge.json"), result);
+        // Preserve a completed harness run and its real spend when grading or a
+        // later host step fails. If the adapter never finished, create the same
+        // deterministic zero-cost run record.
+        const existingRun = await readRunArtifact(join(repeatDir, "run.json"));
+        const run = existingRun
+          ? {
+              ...existingRun,
+              run_cost: { ...existingRun.run_cost, exit_reason: "infra_error" },
+              error: message.slice(0, 4000),
+            }
+          : infraErrorRunArtifact({
+              ctx,
+              adapterName: adapter.name,
+              pluginProvenance: adapter.plugins,
+              runId,
+              repeatIndex: i,
+              metabenchVersion: opts.metabenchVersion,
+              harnessVersion,
+              benchmarkCommit,
+              benchmarkFingerprint,
+              manifestSha,
+              materializedRepo,
+              error: message,
+            });
+        const judge: TestResultJson = {
+          completion: 0,
+          duration: 0,
+          skipped_reason: "infrastructure error before valid judge output",
+        };
+        await writeRunArtifact(join(repeatDir, "run.json"), run);
+        await writeJudgeArtifact(join(repeatDir, "judge.json"), judge);
+        const result = joinRunAndJudge(run, judge);
         runs.push(result);
         process.stderr.write(
           `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}\n`,
@@ -363,83 +382,11 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     // is kept alongside for cross-checking but is not the scored number.
     const measuredWallClockSeconds = Number(process.hrtime.bigint() - adapterStart) / 1e9;
 
-    // The harness-run cost record, written BEFORE grading so the spend is on
-    // disk even if a judge stage infra-errors this repeat; rewritten below once
-    // the final exit_reason is known. judge.json (the judge-run record) joins
-    // this file at report time.
+    // Build the complete harness-run record now. It is written before grading
+    // so real spend survives a judge infrastructure failure, then finalized
+    // with the post-run claim and exit status below.
     const runCost = buildRunCost(adapterResult, measuredWallClockSeconds);
-    await writeRunArtifact(join(repeatDir, "run.json"), runCost);
 
-    // Tamper check: trusted adapters can receive benchmarkDir, and adapters still
-    // run inside this process. If benchmark files changed during the run, the
-    // judge scripts and answers can no longer be trusted — skip grading.
-    const postFingerprint = await fingerprintBenchmarkContext(loaded);
-    const fingerprintOk = postFingerprint === opts.benchmarkFingerprint;
-
-    const diff = await diffWorkspace(workspace.workDir, preSnapshot);
-    await writeFile(join(repeatDir, "workspace-diff.json"), JSON.stringify(diff, null, 2), "utf8");
-
-    const missingOnDisk: string[] = [];
-    for (const rel of instruction.output.files) {
-      try {
-        await stat(join(workspace.workDir, rel));
-      } catch {
-        missingOnDisk.push(rel);
-      }
-    }
-
-    const agentClaim = await evaluateAgentClaim(
-      adapterResult,
-      instruction,
-      diff,
-      workspace.workDir,
-      repeatDir,
-    );
-
-    const testRawPath = join(repeatDir, "test-result.json");
-    const completionPath = adapterResult.completion
-      ? join(repeatDir, "completion.json")
-      : undefined;
-
-    // Only a "no outputs at all" guard when specific files are required; with
-    // includeWorkspace the whole workspace is graded so an empty files list is fine.
-    const allMissing = instruction.output.files.length > 0 && missingOnDisk.length === instruction.output.files.length;
-    const isolated = true;
-    const skipReason = !fingerprintOk
-      ? "benchmark directory modified during the agent run (tamper check failed)"
-      : !agentClaim.contract_valid
-        ? `completion contract invalid: ${agentClaim.errors.join("; ")}`
-        : !agentClaim.success
-          ? `harness reported failure: ${agentClaim.error ?? "success=false"}`
-        : allMissing
-          ? "no output.files exist after run"
-          : undefined;
-
-    let testJson: TestResultJson;
-    if (skipReason) {
-      testJson = await writeSkippedTest(testRawPath, skipReason);
-    } else {
-      testJson = await runJudge(ctx, {
-        agentWorkspaceDir: workspace.workDir,
-        repeatDir,
-        testOutPath: testRawPath,
-        materializedRepo: opts.materializedRepo,
-        gradeId: `${opts.runId}-${opts.repeatIndex}-grade`,
-      });
-    }
-
-    const measurementSkip = skipReason ?? testJson.skipped_reason;
-
-    // Promote a successful adapter run to agent_error when measurement could
-    // not proceed: invalid contract, tamper-check failure, missing required
-    // files, or an agent-stage contract violation.
-    if (runCost.exit_reason === "success" && (!agentClaim.contract_valid || measurementSkip)) {
-      runCost.exit_reason = "agent_error";
-    }
-
-    const completion = deriveCompletion(testJson);
-
-    // Agent-phase network provenance (read the proxy audit log for the DENY count).
     const proxyDenied = ctx.gateway
       ? countDenied(await readFile(ctx.gateway.auditLogPath, "utf8").catch(() => ""))
       : 0;
@@ -456,9 +403,8 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       ...(harnessImageRef ? { imageRef: harnessImageRef } : {}),
       ...(harnessImageId ? { imageId: harnessImageId } : {}),
     });
-
-    const result: RunResult = {
-      schema: "metabench/result/v1",
+    const run: RunArtifact = {
+      schema: "metabench/run/v1",
       run_id: opts.runId,
       repeat_index: opts.repeatIndex,
       timestamp: new Date().toISOString(),
@@ -486,28 +432,95 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         ...(adapterResult.extra?.model_unrecognized === true ? { model_unrecognized: true } : {}),
         ...(adapterResult.plugins ? { plugins: adapterResult.plugins } : {}),
       },
-      execution: buildExecution(ctx, isolated, fingerprintOk, opts.materializedRepo, networkProv),
+      execution: buildExecution(ctx, true, undefined, opts.materializedRepo, networkProv),
       run_cost: runCost,
-      agent_claim: agentClaim,
-      correctness: {
-        completion,
-        ...(typeof testJson.score === "number" ? { score: testJson.score } : {}),
-        ...(testJson.score_label ? { score_label: testJson.score_label } : {}),
-        missing_required_files: missingOnDisk,
+      agent_claim: {
+        contract_present: false,
+        contract_valid: false,
+        success: false,
+        errors: [],
+        outputs: [],
+        files_unverified: [],
       },
+      missing_required_files: [],
       artifacts: {
-        test_raw: "test-result.json",
+        judge: "judge.json",
         ...(adapterResult.rawTranscriptPath ? { transcript: adapterResult.rawTranscriptPath } : {}),
-        ...(completionPath ? { completion: "completion.json" } : {}),
+        ...(adapterResult.completion ? { completion: "completion.json" } : {}),
         prompt_snapshot: "prompt-snapshot.json",
-        run: "run.json",
       },
     };
+    await writeRunArtifact(join(repeatDir, "run.json"), run);
 
-    // Rewrite the harness-run record with the final exit_reason so the two
-    // artifacts agree on completed repeats.
-    await writeRunArtifact(join(repeatDir, "run.json"), result.run_cost);
-    await writeResult(join(repeatDir, "judge.json"), result);
+    // Tamper check: trusted adapters can receive benchmarkDir, and adapters still
+    // run inside this process. If benchmark files changed during the run, the
+    // judge scripts and answers can no longer be trusted — skip grading.
+    const postFingerprint = await fingerprintBenchmarkContext(loaded);
+    const fingerprintOk = postFingerprint === opts.benchmarkFingerprint;
+
+    const diff = await diffWorkspace(workspace.workDir, preSnapshot);
+    await writeFile(join(repeatDir, "workspace-diff.json"), JSON.stringify(diff, null, 2), "utf8");
+
+    const missingOnDisk: string[] = [];
+    for (const rel of instruction.output.files) {
+      try {
+        await stat(join(workspace.workDir, rel));
+      } catch {
+        missingOnDisk.push(rel);
+      }
+    }
+
+    const agentClaim = await evaluateAgentClaim(
+      adapterResult,
+      instruction,
+      diff,
+      workspace.workDir,
+      repeatDir,
+    );
+
+    run.execution = buildExecution(ctx, true, fingerprintOk, opts.materializedRepo, networkProv);
+    run.agent_claim = agentClaim;
+    run.missing_required_files = missingOnDisk;
+    await writeRunArtifact(join(repeatDir, "run.json"), run);
+
+    const judgePath = join(repeatDir, "judge.json");
+
+    // Only a "no outputs at all" guard when specific files are required; with
+    // includeWorkspace the whole workspace is graded so an empty files list is fine.
+    const allMissing = instruction.output.files.length > 0 && missingOnDisk.length === instruction.output.files.length;
+    const skipReason = !fingerprintOk
+      ? "benchmark directory modified during the agent run (tamper check failed)"
+      : !agentClaim.contract_valid
+        ? `completion contract invalid: ${agentClaim.errors.join("; ")}`
+        : !agentClaim.success
+          ? `harness reported failure: ${agentClaim.error ?? "success=false"}`
+        : allMissing
+          ? "no output.files exist after run"
+          : undefined;
+
+    let judge: TestResultJson;
+    if (skipReason) {
+      judge = await writeSkippedJudge(judgePath, skipReason);
+    } else {
+      judge = await runJudge(ctx, {
+        agentWorkspaceDir: workspace.workDir,
+        judgeOutPath: judgePath,
+        materializedRepo: opts.materializedRepo,
+        gradeId: `${opts.runId}-${opts.repeatIndex}-grade`,
+      });
+    }
+
+    const measurementSkip = skipReason ?? judge.skipped_reason;
+
+    // Promote a successful adapter run to agent_error when measurement could
+    // not proceed: invalid contract, tamper-check failure, missing required
+    // files, or an agent-stage contract violation.
+    if (runCost.exit_reason === "success" && (!agentClaim.contract_valid || measurementSkip)) {
+      runCost.exit_reason = "agent_error";
+    }
+
+    await writeRunArtifact(join(repeatDir, "run.json"), run);
+    const result = joinRunAndJudge(run, judge);
     succeeded = true;
     return result;
   } finally {
@@ -641,8 +654,6 @@ function buildRunCost(
           })),
         }
       : {}),
-    usage_source: r.usageSource ?? "harness_reported",
-    ...(r.runReportError ? { run_report_error: r.runReportError } : {}),
     exit_reason: r.exitReason,
   };
   // Cross-harness comparable cost is NOT persisted here — it is derived at read
@@ -650,7 +661,7 @@ function buildRunCost(
   return cost;
 }
 
-function infraErrorResult(params: {
+function infraErrorRunArtifact(params: {
   ctx: RunCtx;
   adapterName: string;
   pluginProvenance: HarnessPluginProvenance | undefined;
@@ -662,17 +673,11 @@ function infraErrorResult(params: {
   benchmarkFingerprint: string;
   manifestSha: string;
   materializedRepo: MaterializedRepo | undefined;
-  // The repeat's harness-run cost record (run.json), when the agent ran
-  // before the infra error hit.
-  usage: RunResult["run_cost"] | undefined;
   error: string;
-}): RunResult {
+}): RunArtifact {
   const { ctx } = params;
-  // Grading always runs the agent's output in an isolated judge container now.
-  const isolated = true;
-  void ctx;
   return {
-    schema: "metabench/result/v1",
+    schema: "metabench/run/v1",
     run_id: params.runId,
     repeat_index: params.repeatIndex,
     timestamp: new Date().toISOString(),
@@ -700,27 +705,21 @@ function infraErrorResult(params: {
     },
     execution: buildExecution(
       ctx,
-      isolated,
+      true,
       undefined,
       params.materializedRepo,
       networkBlock(ctx, { proxyDenied: 0 }),
     ),
-    // Preserve the real spend from the harness-run record when the agent ran;
-    // exit_reason stays infra_error so the repeat is still excluded from the
-    // scored stat blocks.
-    run_cost: params.usage
-      ? { ...params.usage, exit_reason: "infra_error" }
-      : {
-          wall_clock_seconds: 0,
-          adapter_reported_wall_clock_seconds: 0,
-          tokens_in: 0,
-          tokens_out: 0,
-          cache_read_tokens: 0,
-          cache_creation_tokens: 0,
-          cost_usd: 0,
-          usage_source: "harness_reported",
-          exit_reason: "infra_error",
-        },
+    run_cost: {
+      wall_clock_seconds: 0,
+      adapter_reported_wall_clock_seconds: 0,
+      tokens_in: 0,
+      tokens_out: 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: 0,
+      exit_reason: "infra_error",
+    },
     agent_claim: {
       contract_present: false,
       contract_valid: false,
@@ -729,14 +728,10 @@ function infraErrorResult(params: {
       outputs: [],
       files_unverified: [],
     },
-    correctness: {
-      completion: 0,
-      missing_required_files: [],
-    },
+    missing_required_files: [],
     artifacts: {
-      test_raw: "test-result.json",
+      judge: "judge.json",
       prompt_snapshot: "prompt-snapshot.json",
-      ...(params.usage ? { run: "run.json" } : {}),
     },
     error: params.error.slice(0, 4000),
   };
@@ -883,8 +878,7 @@ async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResul
 
 interface GradeOptions {
   agentWorkspaceDir: string;                    // Room A output (agent's full workspace)
-  repeatDir: string;
-  testOutPath: string;
+  judgeOutPath: string;
   materializedRepo: MaterializedRepo | undefined;
   gradeId: string;
 }
@@ -900,7 +894,7 @@ interface GradeOptions {
 // stops hardcoding, not runtime reads). A non-zero exit scores completion 0.
 async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson> {
   const { loaded, instruction } = ctx;
-  const { agentWorkspaceDir, testOutPath } = opts;
+  const { agentWorkspaceDir, judgeOutPath } = opts;
 
   const grade = await provisionWorkspace(
     {
@@ -911,6 +905,11 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     },
     opts.gradeId,
   );
+  // Only this empty directory is mounted read-write at /out. The untrusted
+  // program executed by judge.command cannot see or overwrite sibling run
+  // artifacts in repeatDir.
+  const judgeOutputDir = await mkdtemp(join(tmpdir(), "metabench-judge-out-"));
+  const containerJudgePath = join(judgeOutputDir, "judge.json");
   try {
     if (instruction.output.includeWorkspace) {
       // Grade the agent's FULL post-run workspace (for multi-file solutions): copy
@@ -944,7 +943,7 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     // fixtures. The assembled Room B workspace is copied into a throwaway image,
     // so the judge reads /workspace from its container filesystem, not a host mount.
     // The stage provides $METABENCH_WORKSPACE (/workspace), $METABENCH_OUT
-    // (test-result), and $METABENCH_INPUTS (fixtures). sandbox (default true) adds
+    // (judge.json), and $METABENCH_INPUTS (fixtures). sandbox (default true) adds
     // --network=none.
     const fixturesPath = await resolveFixturesPath(loaded);
     const judgeImage = await createWorkspaceImage(ctx.image, grade.workDir, ephemeralImageTag("judge-workspace"));
@@ -955,7 +954,7 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
         image: judgeImage,
         hostWorkspaceDir: grade.workDir,
         command: instruction.judge.command,
-        outPath: testOutPath,
+        outPath: containerJudgePath,
         timeoutMs: stageTimeoutMs(instruction, "judge"),
         isolation: {
           mountWorkspace: false,
@@ -968,13 +967,19 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     } catch (err) {
       if (!(err instanceof StageError)) throw err;
       // Non-zero exit: the agent's output failed to build/run/grade. Score 0.
-      return writeSkippedTest(testOutPath, `grading failed: ${err.message}`);
+      return writeSkippedJudge(judgeOutPath, `grading failed: ${err.message}`);
     } finally {
       await removeImage(judgeImage.ref).catch(() => {});
     }
-    return parseOutput(testOutPath, res, TestResultSchema, "judge");
+    const judge = await parseOutput(containerJudgePath, res, TestResultSchema, "judge");
+    await copyFile(containerJudgePath, judgeOutPath);
+    return judge;
   } finally {
-    await grade.cleanup();
+    try {
+      await grade.cleanup();
+    } finally {
+      await rm(judgeOutputDir, { recursive: true, force: true });
+    }
   }
 }
 
@@ -994,18 +999,14 @@ async function resolveFixturesPath(loaded: LoadedManifest): Promise<string | und
   return undefined;
 }
 
-function deriveCompletion(testJson: TestResultJson): number {
-  return Math.max(0, Math.min(1, testJson.completion));
-}
-
-async function writeSkippedTest(outPath: string, reason: string): Promise<TestResultJson> {
-  const testJson: TestResultJson = {
+async function writeSkippedJudge(outPath: string, reason: string): Promise<TestResultJson> {
+  const judge: TestResultJson = {
     completion: 0,
     duration: 0,
     skipped_reason: reason,
   };
-  await writeFile(outPath, JSON.stringify(testJson, null, 2) + "\n", "utf8");
-  return testJson;
+  await writeJudgeArtifact(outPath, judge);
+  return judge;
 }
 
 async function preserveFailedWorkspace(
