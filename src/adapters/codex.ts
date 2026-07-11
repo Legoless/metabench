@@ -27,6 +27,7 @@ import type {
   HarnessAdapter,
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
+import { copyStandardAuthFile } from "./auth-files.js";
 
 // Where the host-built CODEX_HOME (incl. seeded auth.json) is mounted in the
 // agent container, and where the codex last-message lands (under the copied
@@ -136,35 +137,35 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   private async doSetup(): Promise<void> {
-    // The codex harness is always hermetic: build the isolated CODEX_HOME for
-    // every run (never the host ~/.codex) and only install the extensions the
-    // spec actually defines. See codexSetupPlan.
+    // The codex harness always builds an isolated CODEX_HOME and installs only
+    // the extensions the spec defines. Host state is excluded except for the
+    // optional auth.json-only copy. See codexSetupPlan.
     const plan = codexSetupPlan(this.opts.extensions);
     if (plan.prepareHome) await this.prepareCodexHome();
     if (plan.installExtensions) await this.installExtensions(this.opts.extensions!);
   }
 
-  // Build the isolated CODEX_HOME and seed auth.json from the env token. Run for
-  // EVERY codex run (bare or augmented, host or containerized) so the harness is
-  // hermetic and never reads the host ~/.codex — auth comes only from the env.
+  // Build the isolated CODEX_HOME and seed auth.json from explicit env auth or
+  // the standard host login. Only auth.json is copied; host config stays isolated.
   private async prepareCodexHome(): Promise<void> {
     const bin = this.bin();
 
-    // The harness config is built entirely from the spec and never reads the
-    // host ~/.codex — so identity must come from the environment. codex exec
-    // authenticates from CODEX_HOME/auth.json, so fail fast (before any install)
-    // if there is no token to seed it with.
+    // Explicit env auth wins. Otherwise reuse only the standard auth.json from
+    // CODEX_HOME/~/.codex; never copy the rest of the host home.
     const operatorDir = process.env.METABENCH_CODEX_HOME;
     const codexHome = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-codex-")));
     this.codexHome = codexHome;
 
     const login = codexLoginPlan(process.env);
+    if (!operatorDir && !login) {
+      const copied = await copyStandardAuthFile("codex", codexHome);
+      if (copied) process.stderr.write("[codex] setup: auth.json from standard host login\n");
+    }
     const hasHomeAuth = await fileExists(join(codexHome, "auth.json"));
     if ((!login || !hasCodexAuth(process.env)) && !hasHomeAuth) {
       throw new Error(
-        "[codex] no Codex auth in the environment. The harness CODEX_HOME is built from the spec and " +
-          "never reads ~/.codex, so authentication must be supplied explicitly: set OPENAI_API_KEY " +
-          "(API billing) or CODEX_ACCESS_TOKEN (ChatGPT plan) before running a Codex harness.",
+        "[codex] no Codex auth found. Log in with Codex (auth.json under CODEX_HOME/~/.codex), set " +
+          "OPENAI_API_KEY or CODEX_ACCESS_TOKEN, or provide METABENCH_CODEX_HOME.",
       );
     }
 

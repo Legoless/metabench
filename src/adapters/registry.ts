@@ -14,6 +14,7 @@ import {
   resolveClaudePluginSpec,
   resolveCodexExtensionSpec,
   resolveOpencodeSpec,
+  resolveProfilePath,
   type LoadedUserHarness,
 } from "./user-harness.js";
 
@@ -95,8 +96,8 @@ registry.set("claude-code-ruflo", (opts: AdapterOptions) => {
 // plugins/skills/config — are configurable on the bare harness via env so it is
 // usable without a code change; register a named variant in code for a full
 // CodexExtensionSpec (incl. MCP). An isolated CODEX_HOME is ALWAYS built from the
-// spec for every codex run (never the host ~/.codex), with auth from
-// OPENAI_API_KEY / CODEX_ACCESS_TOKEN; extensions are only installed when set.
+// spec for every codex run; auth prefers OPENAI_API_KEY / CODEX_ACCESS_TOKEN and
+// otherwise copies only standard auth.json. Extensions install only when set.
 registry.set("codex", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("codex");
   const cOpts: CodexAdapterOptions = {};
@@ -120,9 +121,9 @@ registry.set("codex", (opts: AdapterOptions) => {
 // sst/opencode CLI harness (CLI only, via `opencode run`). Config-file driven,
 // so the spec's centerpiece is an arbitrary opencode.json (METABENCH_OPENCODE_CONFIG,
 // a JSON file path or inline JSON) plus skills (METABENCH_OPENCODE_SKILLS) — all
-// installed into an isolated config/data home (never the host ~/.config/opencode);
-// auth comes from provider env keys. Register a named variant in code for a fuller
-// OpencodeSpec.
+// installed into an isolated config/data home. Auth prefers provider env keys and
+// otherwise copies only standard auth.json. Register a named variant in code for
+// a fuller OpencodeSpec.
 registry.set("opencode", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("opencode");
   const cOpts: OpencodeAdapterOptions = {};
@@ -255,6 +256,7 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     const cOpts: CustomAdapterOptions = { name: manifest.name, command: manifest.command! };
     if (model) cOpts.model = model;
     if (manifest.authEnv?.length) cOpts.authEnv = manifest.authEnv;
+    if (manifest.envFile) cOpts.envFile = resolveProfilePath(profileDir, manifest.envFile);
     return new CustomAdapter(cOpts);
   }
   const oOpts: OpencodeAdapterOptions = { name: manifest.name };

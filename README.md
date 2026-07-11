@@ -63,6 +63,33 @@ keeps the built-in root harnesses available. The global CLI flag
 from `/path/to/configs/harnesses/` without requiring a `.metabench` suffix.
 Profiles can carry a default model, skills, plugins, marketplaces, and config.
 
+## Authentication
+
+Built-in harness auth precedence is: exported environment, `.env` in the directory
+where `metabench` was invoked (unset values only), then the CLI's standard credential
+file. Set `METABENCH_ENV_FILE` to use another dotenv file.
+
+| Harness | Explicit variables | Automatic credential file |
+|---|---|---|
+| Codex | `OPENAI_API_KEY`, `CODEX_ACCESS_TOKEN` | `${CODEX_HOME:-~/.codex}/auth.json` |
+| Claude Code | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
+| OpenCode | provider keys such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` | `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
+
+Metabench copies only that credential artifact into the isolated Room A harness
+home with mode `0600`; it never copies host settings, plugins, history, or credentials
+into Room B/results. Claude macOS Keychain-only and Codex keyring-only logins cannot
+be copied because those private formats are not portable; use an environment token,
+or point `METABENCH_*_HOME` at a home containing the file-backed credential.
+Under `network.mode: "model-apis"`, stored OpenCode auth enables the built-in provider
+host set because Metabench does not inspect the credential file to infer its provider.
+
+A custom harness can list selected variables in `authEnv` and/or name an `envFile` in
+`harness.json`. Relative paths resolve from the harness bundle; `~` and absolute paths
+are supported. The whole dotenv file is forwarded through a temporary mode-0600 file,
+with declared `authEnv` values taking precedence. Prefer an external secret file; a
+bundle-relative file is part of the Docker build context and must be excluded with
+`.dockerignore` if the Dockerfile uses broad `COPY` instructions.
+
 ## Pipeline
 
 For every configured harness and benchmark:

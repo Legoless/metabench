@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,12 +16,12 @@ interface CliResult {
   stderr: string;
 }
 
-function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
+function runCli(args: string[], env: NodeJS.ProcessEnv, cwd: string = repoRoot): Promise<CliResult> {
   return new Promise((resolveRun, rejectRun) => {
     execFile(
       process.execPath,
       [cliPath, ...args],
-      { cwd: repoRoot, env, timeout: 10_000 },
+      { cwd, env, timeout: 10_000 },
       (err, stdout, stderr) => {
         if (!err) {
           resolveRun({ exitCode: 0, stdout, stderr });
@@ -53,6 +53,29 @@ test("CLI loads METABENCH_ENV_FILE without printing loaded variable names", asyn
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   assert.match(res.stdout, /^0\.1\.0\n$/);
   assert.equal(res.stderr, "");
+});
+
+test("CLI loads .env from the invocation directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cli-cwd-env-"));
+  const home = join(root, "home");
+  const profileDir = join(home, "harnesses", "from-cwd-dotenv");
+  try {
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(join(root, ".env"), `METABENCH_HOME=${home}\n`, "utf8");
+    await writeFile(
+      join(profileDir, "harness.json"),
+      JSON.stringify({ name: "from-cwd-dotenv", type: "codex" }),
+      "utf8",
+    );
+    const env = { ...process.env };
+    delete env.METABENCH_HOME;
+    const res = await runCli(["--json", "harness", "list"], env, root);
+    assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const profiles = JSON.parse(res.stdout) as Array<{ name: string }>;
+    assert.ok(profiles.some((profile) => profile.name === "from-cwd-dotenv"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("top-level help omits redundant and internal commands", async () => {

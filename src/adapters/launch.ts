@@ -43,7 +43,7 @@ export interface LaunchSpec {
   env: Record<string, string>;
   // Auth/provider env forwarded via a temporary docker --env-file in container
   // mode, so secret values do not appear in docker client argv. Trusted/manual
-  // open subprocess callers inherit process.env, so this is unused there.
+  // open subprocess callers receive the same values through their child env.
   secretEnv?: Record<string, string>;
   workspaceDir: string;
   network: LaunchNetwork;
@@ -86,10 +86,10 @@ export function toLaunchNetwork(network: AdapterNetwork | undefined): LaunchNetw
   };
 }
 
-// Host-path env: process.env overlaid with the spec's env and secrets (the exact
-// object today's adapters build inline).
+// Host-path env: explicit harness env wins over file/secret values, matching the
+// container path and protecting reserved variables such as METABENCH_RUN.
 export function mergeHostEnv(spec: LaunchSpec): NodeJS.ProcessEnv {
-  return { ...process.env, ...spec.env, ...(spec.secretEnv ?? {}) };
+  return { ...process.env, ...(spec.secretEnv ?? {}), ...spec.env };
 }
 
 function currentDockerUser(): string | undefined {
@@ -134,6 +134,7 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile
   }
   const net = spec.network;
   const args = ["run", "-i", "--name", name];
+  if (secretEnvFile) args.push("--env-file", secretEnvFile);
   const user = currentDockerUser();
   if (user) args.push("--user", user);
   // Egress gateway (restricted): attach to the internal network and point the
@@ -154,7 +155,6 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile
   for (const m of spec.configMounts ?? []) args.push("-v", `${m.hostDir}:${m.containerDir}`);
   args.push("-w", "/workspace");
   for (const [k, v] of Object.entries(spec.env)) args.push("-e", `${k}=${v}`);
-  if (secretEnvFile) args.push("--env-file", secretEnvFile);
   args.push(spec.image.ref, spec.bin, ...spec.args);
   return args;
 }
@@ -238,14 +238,23 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
   }
   const name = spec.containerName ?? `metabench-harness-${randomBytes(6).toString("hex")}`;
   const secretFile = writeSecretEnvFile(spec.secretEnv ?? {});
-  if (!spec.image) throw new Error("containerized launch requires a harness image");
+  if (!spec.image) {
+    secretFile?.cleanup();
+    throw new Error("containerized launch requires a harness image");
+  }
   const owner = currentDockerUser();
-  const runtimeImage = await createWorkspaceImage(
-    spec.image,
-    spec.workspaceDir,
-    ephemeralImageTag("agent-workspace"),
-    owner,
-  );
+  let runtimeImage: DockerImageIdentity;
+  try {
+    runtimeImage = await createWorkspaceImage(
+      spec.image,
+      spec.workspaceDir,
+      ephemeralImageTag("agent-workspace"),
+      owner,
+    );
+  } catch (error) {
+    secretFile?.cleanup();
+    throw error;
+  }
   let killed = false;
   const runSpec: LaunchSpec = { ...spec, image: runtimeImage };
   const argv = buildDockerRunArgs(runSpec, name, secretFile?.path);

@@ -15,8 +15,9 @@ description: >
 
 A "harness" is the agent CLI under test plus its loaded extensions. Configuration is
 the agent's **identity** — model, plugins, MCP servers, skills, auth — built into an
-**isolated config dir per run** (it never reads the host `~/.claude` / `~/.codex` /
-`~/.config/opencode`). Provenance lands in `result.harness.plugins`.
+**isolated config dir per run**. It may copy the CLI's standard credential file,
+but never host settings, plugins, history, or other config. Provenance lands in
+`result.harness.plugins`.
 
 This skill covers **variants of the three built-in CLIs** (`claude-code`, `codex`,
 `opencode`). For a brand-new CLI that isn't one of those three (Cursor, Kilo Code,
@@ -31,15 +32,17 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 
 ## Adapters and their spec types
 
-| Harness | Adapter | Manifest fields | Auth (explicit env only) |
+| Harness | Adapter | Manifest fields | Auth |
 |---|---|---|---|
-| `claude-code` | `ClaudeCodeAdapter` | root harness settings | `ANTHROPIC_API_KEY` / `CLAUDE_CODE_OAUTH_TOKEN` |
-| `codex` | `CodexAdapter` | root harness settings | `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` |
-| `opencode` | `OpencodeAdapter` | root harness settings | any provider key (`OPENAI_API_KEY`, `OPENROUTER_API_KEY`, …) |
+| `claude-code` | `ClaudeCodeAdapter` | root harness settings | env/caller `.env`, then `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
+| `codex` | `CodexAdapter` | root harness settings | env/caller `.env`, then `${CODEX_HOME:-~/.codex}/auth.json` |
+| `opencode` | `OpencodeAdapter` | root harness settings | provider env/caller `.env`, then `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 | `echo` | `EchoAdapter` | — (trusted; copies the reference) | none |
 
 The isolated config dir is built from the spec at `describe()` time (outside the timed
-run), so install time is never charged to a repeat. No host credential is ever copied.
+run), so install time is never charged to a repeat. Copied credentials are mode `0600`.
+Claude macOS Keychain-only and Codex keyring-only logins cannot be copied; use an
+environment token, or an explicit `METABENCH_*_HOME` containing file-backed auth.
 
 ## Two ways to configure
 
@@ -151,8 +154,8 @@ prebuilt image via `METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_IMAGE`.
 2. Pick the base `--type` (claude-code / codex / opencode) and fill the root settings needed.
 3. Scaffold with `metabench harness create` or hand-author `harness.json` (under
    `.metabench/harnesses/<name>/` for a personal one, or `harnesses/<name>/` to commit it).
-4. Provide auth in the environment (the isolated dir never reads the host); the adapter
-   fails fast before install if auth is missing.
+4. Log in with the CLI normally or provide auth in the shell/caller `.env`; explicit
+   environment values win, and the adapter fails fast before install if none is usable.
 5. **Verify:**
    ```
    metabench harness list                         # your variant appears with its model

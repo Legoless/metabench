@@ -48,6 +48,10 @@ test("buildDockerRunArgs emits the airtight docker run flags", () => {
   assert.ok(eVals.includes("CLAUDE_CONFIG_DIR=/harness-config"));
   assert.ok(!eVals.some((v) => v.startsWith("ANTHROPIC_API_KEY=")), "auth must not be forwarded via argv -e");
   assert.equal(flagValues(argv, "--env-file")[0], "/tmp/metabench-secrets.env");
+  assert.ok(
+    argv.indexOf("/tmp/metabench-secrets.env") < argv.indexOf("CLAUDE_CONFIG_DIR=/harness-config"),
+    "explicit harness env must override dotenv values",
+  );
   assert.ok(!argv.some((v) => v.includes("sk-test")), "secret value must not appear in docker argv");
   if (typeof process.getuid === "function" && process.getuid() !== 0) {
     assert.ok(eVals.includes("HOME=/tmp"), "non-root containers need a writable HOME");
@@ -126,8 +130,8 @@ test("toLaunchNetwork maps the orchestrator field (or its absence) to a LaunchNe
   );
 });
 
-test("mergeHostEnv overlays spec env + secrets onto process.env", () => {
-  const merged = mergeHostEnv(restrictedSpec({ env: { FOO: "bar" }, secretEnv: { SEC: "x" } }));
+test("mergeHostEnv lets explicit harness env override dotenv/secret values", () => {
+  const merged = mergeHostEnv(restrictedSpec({ env: { FOO: "bar" }, secretEnv: { FOO: "file", SEC: "x" } }));
   assert.equal(merged.FOO, "bar");
   assert.equal(merged.SEC, "x");
   assert.ok("PATH" in merged, "inherits process.env");

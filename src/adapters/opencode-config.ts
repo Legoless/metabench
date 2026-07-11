@@ -35,11 +35,9 @@ export function hasOpencodeWork(spec: OpencodeSpec | undefined): boolean {
 }
 
 // What the one-time opencode setup must do for a given spec. The opencode harness
-// is always hermetic: it builds an isolated config/data home (XDG redirected) so
-// the host ~/.config/opencode + ~/.local/share/opencode (incl. any stored auth)
-// never bleed in — so the home is prepared for EVERY run (bare or augmented; a
-// previous bug skipped this for bare runs and silently used the operator's host
-// config/auth). Extensions install only when configured.
+// is always hermetic: it builds an isolated config/data home (XDG redirected),
+// optionally copying only the standard auth.json so host config never bleeds in.
+// The home is prepared for EVERY run; extensions install only when configured.
 export function opencodeSetupPlan(spec: OpencodeSpec | undefined): {
   prepareHome: boolean;
   installExtensions: boolean;
@@ -60,9 +58,8 @@ export function planOpencodePlugins(spec: OpencodeSpec): OpencodeSetupCommand[] 
   }));
 }
 
-// Common provider credential env vars opencode auto-detects (auth is env-based;
-// the isolated data dir holds no host credentials). Not exhaustive — opencode
-// supports more — but enough for a useful fail-fast check.
+// Common provider credential env vars opencode auto-detects. Not exhaustive, but
+// enough for explicit-env precedence and a useful fail-fast check.
 export const OPENCODE_PROVIDER_ENV = [
   "OPENAI_API_KEY",
   "ANTHROPIC_API_KEY",
@@ -84,7 +81,7 @@ export function detectedProviderAuth(env: NodeJS.ProcessEnv): string[] {
 
 // True when the run can plausibly authenticate from the environment: a known
 // provider key is set, or the config defines its own provider (which may carry
-// credentials via {env:…}/options). The isolated data dir never reads host auth.
+// credentials via {env:…}/options). Stored auth is checked separately.
 export function hasOpencodeAuth(env: NodeJS.ProcessEnv, spec: OpencodeSpec | undefined): boolean {
   if (detectedProviderAuth(env).length > 0) return true;
   return Boolean(spec?.config && "provider" in spec.config);

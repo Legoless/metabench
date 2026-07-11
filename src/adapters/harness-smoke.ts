@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { ensureDockerAvailable } from "../runner/docker.js";
 import { ensureComposedAgentImage } from "./harness-images.js";
 import { launchHarness } from "./launch.js";
-import { planCustomInvocation } from "./custom.js";
-import type { LoadedUserHarness } from "./user-harness.js";
+import { customHarnessEnv, planCustomInvocation } from "./custom.js";
+import { resolveProfilePath, type LoadedUserHarness } from "./user-harness.js";
 
 // The prompt sent during a smoke test: a trivial "hello" that asks the harness to
 // launch, respond briefly, and stop — enough to prove the composed image builds
@@ -62,11 +62,10 @@ export async function smokeTestCustomHarness(
     workspaceDir = await mkdtemp(join(tmpdir(), "metabench-smoke-ws-"));
 
     const { bin, args, promptInArgv } = planCustomInvocation(manifest.command, HARNESS_SMOKE_PROMPT);
-    const secretEnv: Record<string, string> = {};
-    for (const key of manifest.authEnv ?? []) {
-      const value = env[key];
-      if (value) secretEnv[key] = value;
-    }
+    const envFile = manifest.envFile
+      ? resolveProfilePath(profile.profileDir, manifest.envFile, env)
+      : undefined;
+    const secretEnv = await customHarnessEnv(envFile, manifest.authEnv, env);
 
     const handle = await launchHarness({
       bin,

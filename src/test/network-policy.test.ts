@@ -86,3 +86,11 @@ test("defaultAllowFor maps opencode provider keys to their hosts + catalog", () 
   assert.ok(hosts.includes("openrouter.ai"));
   assert.ok(hosts.includes("models.dev"));
 });
+
+test("defaultAllowFor permits built-in opencode providers for standard stored auth", () => {
+  const hosts = defaultAllowFor("opencode", {});
+  assert.ok(hosts.includes("api.openai.com"));
+  assert.ok(hosts.includes("api.anthropic.com"));
+  assert.ok(hosts.includes("openrouter.ai"));
+  assert.ok(hosts.includes("models.dev"));
+});

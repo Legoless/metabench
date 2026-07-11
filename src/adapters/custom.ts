@@ -13,6 +13,7 @@ import type {
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
 import { RunMetricsSchema } from "../results/schema.js";
+import { parseDotenv } from "../util/dotenv.js";
 
 // A token in `command` that, if present, is replaced with the full prompt (and
 // stdin is left closed) — for CLIs that take the prompt as an argument rather
@@ -29,8 +30,30 @@ export interface CustomAdapterOptions {
   // argv run inside the composed agent container (working dir /workspace).
   command: string[];
   model?: string;
-  // Env var names forwarded (as secrets) into the container in container mode.
+  // Env var names forwarded to the harness without exposing values in argv.
   authEnv?: string[];
+  // Dotenv values forwarded to the harness. Resolved before adapter construction.
+  envFile?: string;
+}
+
+export async function customHarnessEnv(
+  envFile: string | undefined,
+  authEnv: string[] | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Record<string, string>> {
+  let values: Record<string, string> = {};
+  if (envFile) {
+    try {
+      values = parseDotenv(await readFile(envFile, "utf8"));
+    } catch (error) {
+      throw new Error(`[custom] envFile is not readable: ${envFile}: ${(error as Error).message}`);
+    }
+  }
+  for (const key of authEnv ?? []) {
+    const value = env[key];
+    if (value !== undefined) values[key] = value;
+  }
+  return values;
 }
 
 // The invocation plan for a custom harness: how the prompt is delivered. Pure so
@@ -107,14 +130,8 @@ export class CustomAdapter implements HarnessAdapter {
         ? `/workspace/${RUN_JSON_DIR}/${RUN_JSON_BASENAME}`
         : runJsonHostPath,
     };
-    let secretEnv: Record<string, string> | undefined;
-    if (containerize && this.opts.authEnv?.length) {
-      secretEnv = {};
-      for (const key of this.opts.authEnv) {
-        const value = process.env[key];
-        if (value) secretEnv[key] = value;
-      }
-    }
+    const customEnv = await customHarnessEnv(this.opts.envFile, this.opts.authEnv);
+    const secretEnv = Object.keys(customEnv).length ? customEnv : undefined;
 
     const start = process.hrtime.bigint();
 

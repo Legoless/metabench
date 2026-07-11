@@ -24,6 +24,7 @@ import type {
   HarnessAdapter,
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
+import { copyStandardAuthFile } from "./auth-files.js";
 
 // Where the host-built CLAUDE_CONFIG_DIR is mounted inside the agent container.
 const CONTAINER_CLAUDE_CONFIG_DIR = "/harness-config";
@@ -162,26 +163,24 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     }
   }
 
-  // Synthesize the isolated config dir + onboarding marker, requiring explicit
-  // env auth. Always needed in containerize mode (even bare) and whenever plugins
-  // are configured. The host's ~/.claude is never read or copied.
+  // Synthesize the isolated config dir + onboarding marker. Explicit env auth
+  // wins; otherwise copy only the standard credential file from the host login.
   private async prepareConfigDir(containerize: boolean): Promise<void> {
-    // Identity must come from the environment: the isolated config dir never
-    // reads ~/.claude, and in containerize mode the container has no host login at
-    // all. Fail fast (before any install) if no token is provided.
-    const configuredDir = this.opts.configDir ?? process.env.METABENCH_CLAUDE_CONFIG_DIR;
-    const hasConfigAuth = configuredDir ? await hasClaudeConfigAuth(configuredDir) : false;
-    if ((containerize || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env) && !hasConfigAuth) {
-      throw new Error(
-        "[claude-code] no Claude auth in the environment. The harness config dir is built from the " +
-          "spec and never reads ~/.claude, so authentication must be supplied explicitly: set " +
-          "ANTHROPIC_API_KEY, or CLAUDE_CODE_OAUTH_TOKEN (run `claude setup-token` once on a machine " +
-          "with a browser), before running a plugin/skill-augmented or network-containerize harness.",
-      );
-    }
-
     const operatorDir = this.opts.configDir ?? process.env.METABENCH_CLAUDE_CONFIG_DIR;
     const configDir = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-claude-")));
+    if (!operatorDir && !hasExplicitAuth(process.env)) {
+      const copied = await copyStandardAuthFile("claude-code", configDir);
+      if (copied) process.stderr.write("[claude-code] setup: credentials from standard host login\n");
+    }
+    const hasConfigAuth = await hasClaudeConfigAuth(configDir);
+    if ((containerize || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env) && !hasConfigAuth) {
+      if (!operatorDir) rmSync(configDir, { recursive: true, force: true });
+      throw new Error(
+        "[claude-code] no Claude auth found. Use a standard file-backed Claude login, set " +
+          "ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or CLAUDE_CODE_OAUTH_TOKEN, or provide " +
+          "METABENCH_CLAUDE_CONFIG_DIR. macOS Keychain-only logins need an environment token.",
+      );
+    }
     this.pluginConfigDir = configDir;
     // We created an ephemeral dir for the harness config — best-effort remove it
     // on exit. An operator-supplied dir is left for reuse/inspection.

@@ -531,6 +531,10 @@ async function validateHarnessProfile(profile: LoadedUserHarness): Promise<strin
           '"FROM ${BASE_IMAGE}" so the agent image layers on the benchmark image',
       );
     }
+    if (profile.manifest.envFile) {
+      const envFile = resolveProfilePath(profile.profileDir, profile.manifest.envFile);
+      if (!(await isFile(envFile))) issues.push(`envFile is not a file: ${profile.manifest.envFile}`);
+    }
   }
   return issues;
 }

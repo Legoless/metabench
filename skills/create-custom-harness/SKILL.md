@@ -51,6 +51,7 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
   "version": "1.0.0",
   "dockerfile": "Dockerfile",
   "command": ["my-agent", "run", "--prompt", "{{PROMPT}}"],
+  "envFile": "~/.config/my-agent/metabench.env",
   "authEnv": ["MY_AGENT_API_KEY"],
   "allowHosts": ["api.my-provider.com"]
 }
@@ -70,7 +71,12 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
   is substituted in place (and stdin stays closed) — for CLIs that take the prompt as
   an argument. Prefer stdin for large prompts.
 - `authEnv` — optional env var names forwarded (as secrets) into the container,
-  e.g. your provider API key. Nothing else from the host is forwarded.
+  e.g. your provider API key. Values from the shell or Metabench's caller-CWD
+  `.env` override matching keys in `envFile`.
+- `envFile` — optional dotenv file forwarded in full. Relative paths resolve from
+  the bundle; `~` and absolute paths are supported. Use an external secret file when
+  possible. A bundle-relative file is inside the Docker build context, so add it to
+  `.dockerignore` before using broad `COPY` instructions.
 - `allowHosts` — optional model hosts to allow under restricted network modes
   (`model-apis` / `none`); without these a restricted-network custom run has no egress.
 
@@ -147,11 +153,11 @@ cost from the token counts, like every built-in harness.
 metabench harness validate my-harness
 ```
 
-Validating a custom harness by **name** runs the static checks (schema, Dockerfile
-exists + bundle-relative + final `FROM ${BASE_IMAGE}`), then **builds the image and runs
-your command once with a hello prompt** to confirm it launches (Docker + the harness auth
-in `authEnv` required). `metabench harness validate` with no name stays a fast static
-sweep across every profile.
+Validating a custom harness by **name** runs the static checks (schema, Dockerfile and
+`envFile` exist, Dockerfile is bundle-relative + final `FROM ${BASE_IMAGE}`), then
+**builds the image and runs your command once with a hello prompt** to confirm it
+launches (Docker + usable harness auth required). `metabench harness validate` with no
+name stays a fast static sweep across every profile.
 
 Tuning knobs: `METABENCH_HARNESS_SMOKE_BASE` (default `debian:bookworm-slim`) for the
 hello base image, `METABENCH_HARNESS_SMOKE_TIMEOUT_MS` (default 180000).

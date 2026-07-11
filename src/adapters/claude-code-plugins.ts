@@ -87,11 +87,9 @@ export function planSkillInstalls(skills: ClaudeCodeSkill[], configDir: string):
   });
 }
 
-// The isolated harness config dir is built from the spec and never reads
-// ~/.claude, so authentication must be supplied via the environment (no
-// credential is seeded from the host). True when any config-dir-independent
-// auth strategy is present: an API key / bearer / OAuth token, or an opt-in to
-// a cloud provider's ambient credentials (Bedrock/Vertex).
+// True when a config-dir-independent auth strategy is present: an API key /
+// bearer / OAuth token, or an opt-in to ambient Bedrock/Vertex credentials.
+// Standard file-backed login discovery is handled by the adapter separately.
 export function hasExplicitAuth(env: NodeJS.ProcessEnv): boolean {
   const flag = (v: string | undefined): boolean =>
     !!v && v !== "0" && v.toLowerCase() !== "false";

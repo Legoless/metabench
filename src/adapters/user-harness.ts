@@ -45,6 +45,8 @@ export interface UserHarnessManifest {
   command?: string[];
   dockerfile?: string;
   authEnv?: string[];
+  // Custom-only dotenv file. Relative paths resolve from the harness bundle.
+  envFile?: string;
   skills?: ClaudeCodeSkill[];
   plugins?: string[];
   marketplaces?: string[];
@@ -175,8 +177,12 @@ function loadUserHarnessFromProfileDir(name: string, profileDir: string): Loaded
   return { manifest, profileDir, manifestPath };
 }
 
-export function resolveProfilePath(profileDir: string, path: string): string {
-  const expanded = expandHome(path);
+export function resolveProfilePath(
+  profileDir: string,
+  path: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const expanded = expandHome(path, env);
   return isAbsolute(expanded) ? expanded : join(profileDir, expanded);
 }
 
@@ -383,6 +389,9 @@ function validateCustomManifest(manifest: Record<string, unknown>, path: string)
     (!Array.isArray(manifest.authEnv) || manifest.authEnv.some((v) => typeof v !== "string"))
   ) {
     throw new Error(`[metabench] custom harness manifest ${path} "authEnv" must be a string[]`);
+  }
+  if (manifest.envFile !== undefined && (typeof manifest.envFile !== "string" || !manifest.envFile.trim())) {
+    throw new Error(`[metabench] custom harness manifest ${path} "envFile" must be a non-empty string`);
   }
 }
 

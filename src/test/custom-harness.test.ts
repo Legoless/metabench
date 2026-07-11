@@ -15,7 +15,7 @@ import {
   resolveHarnessCliVersion,
 } from "../adapters/harness-images.js";
 import { defaultAllowFor } from "../runner/network-allowlist.js";
-import { CustomAdapter, planCustomInvocation } from "../adapters/custom.js";
+import { CustomAdapter, customHarnessEnv, planCustomInvocation } from "../adapters/custom.js";
 import { HARNESS_SMOKE_PROMPT, resolveSmokeBaseImage } from "../adapters/harness-smoke.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -101,6 +101,24 @@ test("planCustomInvocation rejects an empty command", () => {
   assert.throws(() => planCustomInvocation([], "x"), /non-empty argv/);
 });
 
+test("customHarnessEnv loads a dotenv file and lets declared process env win", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-custom-env-"));
+  const envFile = join(root, ".env");
+  try {
+    await writeFile(envFile, "FROM_FILE=yes\nOVERRIDE=from-file\n", "utf8");
+    assert.deepEqual(
+      await customHarnessEnv(envFile, ["OVERRIDE", "FROM_PROCESS"], {
+        OVERRIDE: "",
+        FROM_PROCESS: "yes",
+      }),
+      { FROM_FILE: "yes", OVERRIDE: "", FROM_PROCESS: "yes" },
+    );
+    await assert.rejects(() => customHarnessEnv(join(root, "missing.env"), undefined, {}), /envFile is not readable/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("resolveSmokeBaseImage defaults to debian and honors the env override", () => {
   assert.equal(resolveSmokeBaseImage({}), "debian:bookworm-slim");
   assert.equal(resolveSmokeBaseImage({ METABENCH_HARNESS_SMOKE_BASE: "node:22-slim" }), "node:22-slim");
@@ -148,6 +166,19 @@ test("custom harness manifest rejects a non-bundle-relative dockerfile path", as
       assert.throws(() => loadHarnessProfileSync("mycli"), /bundle-relative/, `expected rejection for ${bad}`);
     });
   }
+});
+
+test("custom harness envFile resolves relative to the bundle", async () => {
+  await withCustomHome({ name: "mycli", harnessJson: manifest({ envFile: "secrets/.env" }) }, (home) => {
+    const raw = getAdapter("mycli") as unknown as { opts: { envFile?: string } };
+    assert.equal(raw.opts.envFile, join(home, "harnesses", "mycli", "secrets", ".env"));
+  });
+});
+
+test("custom harness envFile must be a non-empty string", async () => {
+  await withCustomHome({ name: "mycli", harnessJson: manifest({ envFile: "" }) }, () => {
+    assert.throws(() => loadHarnessProfileSync("mycli"), /"envFile" must be a non-empty string/);
+  });
 });
 
 test("custom harness profile resolves to a CustomAdapter and keys to no CLI image", async () => {
@@ -250,6 +281,15 @@ test("harness validate flags a missing custom Dockerfile", async () => {
     const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ ok: boolean; issues: string[] }> };
     assert.equal(out.ok, false);
     assert.match(out.profiles[0]?.issues.join(" ") ?? "", /dockerfile is not a file/);
+  });
+});
+
+test("harness validate flags a missing custom envFile", async () => {
+  await withCustomHome({ name: "mycli", harnessJson: manifest({ envFile: "missing.env" }) }, async (home) => {
+    const res = await runCli(["--json", "harness", "validate", "mycli"], { ...process.env, METABENCH_HOME: home });
+    assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; profiles: Array<{ issues: string[] }> };
+    assert.match(out.profiles[0]?.issues.join(" ") ?? "", /envFile is not a file/);
   });
 });
 

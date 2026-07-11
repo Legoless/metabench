@@ -61,11 +61,9 @@ export function hasCodexWork(spec: CodexExtensionSpec | undefined): boolean {
 }
 
 // What the one-time codex setup must do for a given spec. The codex harness is
-// always hermetic: it builds an isolated CODEX_HOME seeded from env auth and
-// NEVER reads the host ~/.codex — so the home is prepared for EVERY run (bare or
-// augmented; a previous bug skipped this for bare runs and silently fell back to
-// the operator's ~/.codex). Extensions are only *installed* when the spec
-// actually defines work.
+// always hermetic: it builds an isolated CODEX_HOME, optionally copying only the
+// standard auth.json, so host settings/extensions never bleed in. The home is
+// prepared for EVERY run; extensions are only installed when the spec defines work.
 export function codexSetupPlan(spec: CodexExtensionSpec | undefined): {
   prepareHome: boolean;
   installExtensions: boolean;
@@ -164,9 +162,9 @@ export function codexEventMessage(event: Record<string, unknown>): string | unde
   return undefined;
 }
 
-// Codex exec authenticates from CODEX_HOME/auth.json, not from the bare env var,
-// so an isolated home must be seeded via `codex login`. The token is taken from
-// the environment only (never the host's auth.json), keeping the run hermetic.
+// Codex exec authenticates from CODEX_HOME/auth.json, not from the bare env var.
+// Explicit env auth therefore seeds the isolated home via `codex login`; when
+// env auth is absent, the adapter may instead copy only the standard auth.json.
 export function hasCodexAuth(env: NodeJS.ProcessEnv): boolean {
   return Boolean(env.OPENAI_API_KEY || env.CODEX_ACCESS_TOKEN);
 }

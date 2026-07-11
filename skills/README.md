@@ -28,8 +28,10 @@ install target) — run `--project` after cloning to get in-repo auto-load.
 
 - **create-benchmark** — scaffold `benchmarks/<suite>/<task>/`: manifest, respond/judge
   (/oracle) + perf shell contracts, Docker isolation, network/sandbox, and validation.
-- **create-harness-config** — configure/register a harness: plugins, MCP, skills, model,
-  auth (env or a named variant in `src/adapters/registry.ts`).
+- **create-harness-config** — configure/register a built-in harness: plugins, MCP,
+  skills, model, and automatic auth from environment, caller `.env`, or a standard CLI login.
+- **create-custom-harness** — bundle another agent CLI, including its Dockerfile,
+  command, provider allowlist, and optional secret `envFile`/`authEnv` inputs.
 
 ## Adding a skill to the bundle
 

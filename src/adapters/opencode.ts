@@ -8,6 +8,7 @@ import { parseCompletionFromText } from "./completion.js";
 import {
   accumulateOpencodeUsage,
   buildOpencodeProvenance,
+  detectedProviderAuth,
   extractOpencodeText,
   hasOpencodeAuth,
   hasOpencodeError,
@@ -28,6 +29,7 @@ import type {
   HarnessAdapter,
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
+import { copyStandardAuthFile } from "./auth-files.js";
 
 // Where the host-built opencode home (config/, data/, opencode.json) is mounted
 // in the agent container.
@@ -107,39 +109,34 @@ export class OpencodeAdapter implements HarnessAdapter {
   }
 
   private async doSetup(): Promise<void> {
-    // The opencode harness is always hermetic: build the isolated config/data
-    // home for every run (never the host ~/.config/opencode) and only install the
-    // extensions the spec actually defines. See opencodeSetupPlan.
+    // The opencode harness always builds an isolated config/data home and
+    // installs only the extensions the spec defines. Host state is excluded
+    // except for the optional auth.json-only copy. See opencodeSetupPlan.
     const plan = opencodeSetupPlan(this.opts.spec);
     if (plan.prepareHome) await this.prepareHome();
     if (plan.installExtensions) await this.installExtensions(this.opts.spec!);
   }
 
   // Build the isolated home (config/, data/, opencode.json). Run for EVERY
-  // opencode run so the harness is hermetic and never reads the host
-  // ~/.config/opencode + ~/.local/share/opencode (config, sessions, stored auth).
+  // opencode run so host config/sessions stay isolated; only standard auth.json
+  // may be copied into the fresh data home.
   private async prepareHome(): Promise<void> {
     const spec = this.opts.spec;
 
-    // The harness config + data dirs are built from the spec and isolated from
-    // the host (~/.config/opencode, ~/.local/share/opencode) — so the config
-    // under test is the harness's. Identity must come from the environment;
-    // fail fast if no provider auth is plausibly available.
+    // The harness config stays isolated. Explicit provider env wins; otherwise
+    // copy only the standard opencode auth.json into the isolated data home.
     const operatorDir = process.env.METABENCH_OPENCODE_HOME;
-    if (!operatorDir && !hasOpencodeAuth(process.env, spec)) {
-      throw new Error(
-        "[opencode] no provider auth in the environment. The harness config is built from the spec " +
-          "and isolated from the host ~/.config/opencode, so auth must be supplied explicitly: set a " +
-          `provider key (one of ${OPENCODE_PROVIDER_ENV.slice(0, 4).join(", ")}, …) or define a ` +
-          "provider in the config.",
-      );
-    }
-
     const home = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-opencode-")));
-    if (operatorDir && !hasOpencodeAuth(process.env, spec) && !(await hasOpencodeHomeAuth(home))) {
+    if (!operatorDir && detectedProviderAuth(process.env).length === 0) {
+      const copied = await copyStandardAuthFile("opencode", home);
+      if (copied) process.stderr.write("[opencode] setup: auth.json from standard host login\n");
+    }
+    if (!hasOpencodeAuth(process.env, spec) && !(await hasOpencodeHomeAuth(home))) {
+      if (!operatorDir) rmSync(home, { recursive: true, force: true });
       throw new Error(
-        "[opencode] no provider auth in the environment or configured home. Set a provider key or " +
-          "define a provider in the configured home.",
+        "[opencode] no provider auth found. Log in with opencode, set a provider key " +
+          `(one of ${OPENCODE_PROVIDER_ENV.slice(0, 4).join(", ")}, …), define a provider, or provide ` +
+          "METABENCH_OPENCODE_HOME.",
       );
     }
     this.opencodeHome = home;

@@ -3,6 +3,7 @@
 // free so the host-selection logic is unit-tested without docker.
 import type { ResolvedNetworkPolicy } from "../benchmarks/manifest.js";
 import {
+  DEFAULT_ALLOW_HOSTS_BY_HARNESS,
   loadHarnessProfileSync,
   type LoadedUserHarness,
 } from "../adapters/user-harness.js";
@@ -66,9 +67,14 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     if (env.CODEX_ACCESS_TOKEN && !env.OPENAI_API_KEY) hosts.push("chatgpt.com", "auth.openai.com");
     else hosts.push("api.openai.com");
   } else if (family === "opencode") {
+    let detectedProvider = false;
     for (const [key, host] of Object.entries(OPENCODE_PROVIDER_HOST)) {
-      if (env[key]) hosts.push(host);
+      if (env[key]) {
+        hosts.push(host);
+        detectedProvider = true;
+      }
     }
+    if (!detectedProvider) hosts.push(...DEFAULT_ALLOW_HOSTS_BY_HARNESS.opencode);
     hosts.push("models.dev");
     const base = hostOf(env.OPENAI_BASE_URL) ?? hostOf(env.ANTHROPIC_BASE_URL);
     if (base) hosts.push(base);

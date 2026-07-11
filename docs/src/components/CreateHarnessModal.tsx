@@ -84,8 +84,9 @@ export function CreateHarnessModal() {
                 <div className="cb-step-desc">
                   A <code>harness.json</code> with <code>type: "custom"</code> and a <code>command</code> — the
                   argv Metabench runs in the container. The task prompt is piped to your CLI's stdin, or
-                  substituted for a <code>{"{{PROMPT}}"}</code> token. Optional <code>authEnv</code> forwards
-                  your API key; <code>allowHosts</code> opens egress under restricted network modes.
+                  substituted for a <code>{"{{PROMPT}}"}</code> token. Optional <code>envFile</code> and
+                  <code>authEnv</code> forward credentials; <code>allowHosts</code> opens egress under restricted
+                  network modes.
                 </div>
               </li>
               <li>

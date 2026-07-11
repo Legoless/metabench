@@ -208,11 +208,12 @@ policy.
 ## Harnesses
 
 - `echo` copies a reference solution into the workspace and is trusted.
-- `claude-code` builds an isolated `CLAUDE_CONFIG_DIR` for plugin/skill/MCP runs
-  and requires explicit auth env.
-- `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env, and runs
-  `codex exec`.
-- `opencode` builds isolated config/data homes and runs `opencode run`.
+- `claude-code` builds an isolated `CLAUDE_CONFIG_DIR`, using explicit auth env
+  first and otherwise copying only a standard file-backed Claude credential.
+- `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env or the
+  standard `CODEX_HOME`/`~/.codex/auth.json`, and runs `codex exec`.
+- `opencode` builds isolated config/data homes, using provider env first and
+  otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
   composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
   profile's root `command` (prompt piped to stdin, or substituted for a
@@ -225,10 +226,12 @@ policy.
   that payload with `RunMetricsSchema` and removes the reserved file before
   diffing or grading. Without one, cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
-  `Dockerfile`), not scaffolded by `harness create`. `harness validate` checks the
-  Dockerfile exists and builds `FROM ${BASE_IMAGE}`; validating a custom harness by
-  name additionally builds the composed image and runs the harness once with a hello
-  prompt (no benchmark) to confirm it launches (Docker + harness auth required),
+  `Dockerfile`), not scaffolded by `harness create`. A custom manifest can name an
+  `envFile`; its values plus declared `authEnv` overrides are forwarded through a
+  temporary mode-0600 env file. `harness validate` checks the Dockerfile and env
+  file exist and that the Dockerfile builds `FROM ${BASE_IMAGE}`; validating a
+  custom harness by name additionally builds the composed image and runs the harness
+  once with a hello prompt (no benchmark) to confirm it launches (Docker + harness auth required),
   while `harness validate` with no name stays a fast static sweep. Author one with
   the bundled `create-custom-harness` skill (`metabench harness install-skill`).
 
@@ -236,8 +239,11 @@ Each real harness runs in the composed agent image — the benchmark's agent-sta
 image with the harness CLI layered on, built once per benchmark in `describe()`
 and captured for provenance. Trusted `echo` is not containerized and runs no CLI.
 
-Bare and augmented harness runs must not silently read host credentials or host
-config; explicit authentication and configuration environment variables are the supported path.
+Built-in auth precedence is exported environment, caller-CWD `.env`, then the
+standard credential file. Only the auth artifact is copied into the isolated home;
+host settings, plugins, history, and other config are never copied. Claude macOS
+Keychain-only and Codex keyring-only logins cannot be copied; use an environment
+token, or an explicit `METABENCH_*_HOME` containing file-backed auth.
 
 ## Constraints
 

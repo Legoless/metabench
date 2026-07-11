@@ -367,10 +367,10 @@ function TutorialPage() {
 
           <h3>1. Check the prerequisites</h3>
           <p>
-            Docker must be running. Each harness also needs explicit authentication because Metabench never reads
-            your host CLI login: use <code>OPENAI_API_KEY</code> or <code>CODEX_ACCESS_TOKEN</code> for Codex, and
-            {" "}<code>ANTHROPIC_API_KEY</code> or <code>CLAUDE_CODE_OAUTH_TOKEN</code> for Claude Code. Shell exports and
-            values in the current directory's <code>.env</code> are supported. Do not commit <code>.env</code>.
+            Docker must be running. Metabench checks shell exports, then the current directory's <code>.env</code>,
+            then each CLI's standard file-backed login. Codex accepts <code>OPENAI_API_KEY</code> or
+            <code>CODEX_ACCESS_TOKEN</code>; Claude Code accepts <code>ANTHROPIC_API_KEY</code> or
+            <code>CLAUDE_CODE_OAUTH_TOKEN</code>. Do not commit <code>.env</code>.
           </p>
           <CodeBlock>{`docker info
 metabench harness list
@@ -587,9 +587,9 @@ rm -rf "$tmp"`}</CodeBlock>
 
           <h3>2. Provide authentication</h3>
           <p>
-            Metabench does not read the default host CLI login. Export credentials or put them in the current
-            directory's <code>.env</code>; exported values win. Set <code>METABENCH_ENV_FILE</code> to load another file.
-            Do not commit credential files.
+            Export credentials or put them in the current directory's <code>.env</code>; exported values win. Set
+            <code>METABENCH_ENV_FILE</code> to load another file. When neither supplies built-in auth, Metabench copies
+            only the CLI's standard credential file into its isolated home. Do not commit credential files.
           </p>
           <CodeBlock>{`# .env — keep this out of version control
 # Codex: choose one
@@ -606,9 +606,9 @@ ANTHROPIC_API_KEY=...
             Claude Code also accepts <code>ANTHROPIC_AUTH_TOKEN</code>. Bedrock and Vertex flags satisfy its auth
             preflight, but the flags are not credentials: cloud credentials must already be available inside the
             container. opencode receives only its recognized provider-key variables; provider config does not forward
-            arbitrary credential variables. A custom harness lists variable names in <code>authEnv</code>, and Metabench
-            forwards only those values. Under <code>network.mode: "model-apis"</code>, it must also declare its provider
-            hosts in <code>allowHosts</code>. Keep every secret out of <code>harness.json</code>.
+            arbitrary credential variables. A custom harness can name an <code>envFile</code> and/or list overrides in
+            <code>authEnv</code>. Under <code>network.mode: "model-apis"</code>, it must also declare provider hosts in
+            <code>allowHosts</code>. Keep secret values out of <code>harness.json</code>.
           </p>
 
           <h3>3. Add a built-in CLI profile</h3>
@@ -627,8 +627,9 @@ metabench run --harness my-codex --benchmark examples/sha256-node`}</CodeBlock>
             structure; the first benchmark run verifies the CLI, authentication, skills, and runtime.
           </p>
           <p>
-            Codex token setup invokes <code>codex login</code> on the host before the container starts, so install a
-            compatible Codex CLI or point <code>METABENCH_CODEX_BIN</code> at one. Alternatively, set
+            Environment-token setup invokes <code>codex login</code> on the host before the container starts, so install
+            a compatible Codex CLI or point <code>METABENCH_CODEX_BIN</code> at one. A standard host
+            <code>auth.json</code> is copied directly when no environment token is set; alternatively, set
             <code>METABENCH_CODEX_HOME</code> to an explicit home that already contains <code>auth.json</code>.
           </p>
           <p>
@@ -653,6 +654,7 @@ metabench run --harness my-codex --benchmark examples/sha256-node`}</CodeBlock>
   "model": "provider/model",
   "version": "1.2.3",
   "command": ["my-cli", "--print", "{{PROMPT}}"],
+  "envFile": "~/.config/my-cli/metabench.env",
   "authEnv": ["MY_CLI_API_KEY"],
   "allowHosts": ["api.example.com"]
 }`}</CodeBlock>
@@ -678,9 +680,9 @@ FROM \${BASE_IMAGE}
 metabench harness validate my-cli
 metabench run --harness my-cli --benchmark examples/sha256-node`}</CodeBlock>
           <p>
-            Named custom validation checks the manifest and Dockerfile, builds against a generic Debian image, and runs
-            one hello prompt. It proves that the CLI launches and exits zero; the benchmark run proves prompt handling,
-            output files, authentication, and the completion contract against the real benchmark image.
+            Named custom validation checks the manifest, Dockerfile, and optional <code>envFile</code>, builds against a
+            generic Debian image, and runs one hello prompt. It proves that the CLI launches and exits zero; the
+            benchmark run proves prompt handling, output files, authentication, and the completion contract.
           </p>
           <p>
             Review the <a href={`${hrefTo("harness-json")}#built-in-harnesses`}>built-in harness behavior</a>,
@@ -1071,7 +1073,13 @@ function ReferencePage() {
               field: "authEnv",
               need: "custom only",
               defaultValue: "[]",
-              children: <>Environment variable names forwarded as secrets into the container.</>,
+              children: <>Environment variable names forwarded as secrets. Their shell/caller-dotenv values override matching <code>envFile</code> entries.</>,
+            },
+            {
+              field: "envFile",
+              need: "custom only",
+              defaultValue: "none",
+              children: <>Dotenv file forwarded in full. Relative paths resolve from the bundle; <code>~</code> and absolute paths are supported.</>,
             },
           ]}
         />
@@ -1136,15 +1144,16 @@ function ReferencePage() {
             <b><code>codex</code></b>
             <p>
               A stored profile for <code>codex exec</code>. It defaults to <code>gpt-5.5</code> with xhigh reasoning,
-              creates a fresh <code>CODEX_HOME</code>, and installs only extensions declared by the profile or environment.
+              creates a fresh <code>CODEX_HOME</code>, copies only standard auth when explicit auth is absent, and installs
+              only extensions declared by the profile or environment.
             </p>
           </div>
           <div>
             <b><code>claude-code</code></b>
             <p>
               A stored profile for <code>claude -p</code>. It defaults to <code>claude-opus-4-8</code> at max effort,
-              creates an isolated <code>CLAUDE_CONFIG_DIR</code>, and bundles no plugins or skills. Explicit settings
-              can still add them.
+              creates an isolated <code>CLAUDE_CONFIG_DIR</code>, copies only a standard file-backed credential when
+              needed, and bundles no plugins or skills. Explicit settings can still add them.
             </p>
           </div>
           <div>
@@ -1165,8 +1174,8 @@ function ReferencePage() {
             <b><code>opencode</code></b>
             <p>
               A registry-only adapter for <code>opencode run --format json</code>. It creates isolated config and data
-              directories, applies the supplied <code>opencode.json</code>, skills, plugins, and agent, and has no
-              bundled model default.
+              directories, copies standard stored auth when provider env is absent, applies the supplied
+              <code>opencode.json</code>, skills, plugins, and agent, and has no bundled model default.
             </p>
           </div>
         </div>
@@ -1177,9 +1186,10 @@ function ReferencePage() {
 
         <h3 id="authentication">Authentication</h3>
         <p>
-          Metabench does not copy the default host CLI login. It loads credentials from exported variables and then
-          fills any unset values from <code>.env</code> in the current directory, or from the file named by
-          <code>METABENCH_ENV_FILE</code>. Exported values win. Keep credential files out of version control.
+          Built-in precedence is exported variables, then unset values from <code>.env</code> in the invocation
+          directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file. Metabench copies only
+          that file into the isolated Room A home with mode 0600; settings, plugins, history, Room B, and results never
+          receive it. Keep credential files out of version control.
         </p>
         <div className="doc-table">
           <div>
@@ -1188,7 +1198,8 @@ function ReferencePage() {
               Set <code>OPENAI_API_KEY</code> for API billing or <code>CODEX_ACCESS_TOKEN</code> for a ChatGPT plan.
               If both exist, the API key wins. When either is set, Metabench runs <code>codex login</code> to seed the
               isolated home, so a compatible host Codex CLI must be on <code>PATH</code> or named by
-              <code>METABENCH_CODEX_BIN</code>. An authenticated explicit home needs no login step.
+              <code>METABENCH_CODEX_BIN</code>. Otherwise it copies <code>{"${CODEX_HOME:-~/.codex}/auth.json"}</code>.
+              An authenticated explicit <code>METABENCH_CODEX_HOME</code> needs no login step.
             </p>
           </div>
           <div>
@@ -1197,7 +1208,9 @@ function ReferencePage() {
               Set <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, or
               <code>CLAUDE_CODE_OAUTH_TOKEN</code>. <code>CLAUDE_CODE_USE_BEDROCK</code> and
               <code>CLAUDE_CODE_USE_VERTEX</code> satisfy preflight, but do not forward AWS or Google credentials;
-              those credentials must already be available inside the container.
+              those credentials must already be available inside the container. Without explicit auth, Metabench
+              copies <code>{"${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"}</code> when present. macOS
+              Keychain-only login needs an environment token because the private Keychain schema is not portable.
             </p>
           </div>
           <div>
@@ -1206,7 +1219,10 @@ function ReferencePage() {
               Set the selected provider's key, such as <code>OPENAI_API_KEY</code>, <code>ANTHROPIC_API_KEY</code>,
               <code>OPENROUTER_API_KEY</code>, or <code>GEMINI_API_KEY</code>. Other forwarded provider variables include
               Groq, xAI, Mistral, DeepSeek, Cerebras, Together, and Fireworks. Provider configuration can select a
-              provider, but it does not forward an arbitrary credential variable into the container.
+              provider, but it does not forward an arbitrary credential variable. Without provider env, Metabench
+              copies <code>{"${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json"}</code>. Under
+              <code>network.mode: "model-apis"</code>, stored auth enables the built-in provider host set because
+              Metabench does not inspect the credential file to infer its provider.
             </p>
           </div>
         </div>
@@ -1215,15 +1231,15 @@ OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
 OPENROUTER_API_KEY=...`}</CodeBlock>
         <p>
-          Container runs forward only recognized, present credential variables through a temporary mode-0600 env file,
-          rather than placing secret values in CLI arguments. Once a container launches, run cleanup removes that file.
-          To opt into an existing prepared home instead, set
+          Container runs forward explicit credentials through a temporary mode-0600 env file rather than CLI arguments;
+          cleanup removes it even if runtime image creation fails. To opt into an existing prepared home instead, set
           <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or
-          <code>METABENCH_OPENCODE_HOME</code>. Never put secrets in <code>harness.json</code>.
+          <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only login needs an environment token, or an explicit home
+          containing <code>auth.json</code>.
         </p>
 
         <h3>Custom harness</h3>
-        <p>A self-contained bundle that ships its own <code>Dockerfile</code> and invocation <code>command</code>. <code>{"{{PROMPT}}"}</code> is replaced with the prompt; <code>authEnv</code> names the secrets forwarded into the container.</p>
+        <p>A self-contained bundle that ships its own <code>Dockerfile</code> and invocation <code>command</code>. <code>{"{{PROMPT}}"}</code> is replaced with the prompt; <code>envFile</code> forwards a dotenv file and <code>authEnv</code> names shell/caller-dotenv overrides.</p>
         <CodeBlock>{`{
   "name": "cursor",
   "type": "custom",
@@ -1231,9 +1247,15 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
   "version": "2026.07.01",
   "dockerfile": "Dockerfile",
   "command": ["cursor-agent", "--print", "--model", "gpt-5.5", "{{PROMPT}}"],
+  "envFile": "~/.config/cursor/metabench.env",
   "authEnv": ["CURSOR_API_KEY"],
   "allowHosts": ["api.cursor.com"]
 }`}</CodeBlock>
+        <p>
+          Relative <code>envFile</code> paths resolve from the harness bundle; <code>~</code> and absolute paths are
+          supported. Prefer an external secret file. A bundle-relative file enters the Docker build context and should
+          be excluded with <code>.dockerignore</code> before broad <code>COPY</code> instructions.
+        </p>
         <p>
           To report tokens/USD, have the command write the{" "}
           <a href={hrefTo("run-json")}>run metrics</a> to <code>$METABENCH_RUN</code>;
