@@ -29,7 +29,6 @@ cat >"$out" <<JSON
 {
   "duration": 0,
   "completion": $completion,
-  "score": $score,
-  "score_label": "readme_grammar"
+  "score": $score
 }
 JSON

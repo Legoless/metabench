@@ -49,7 +49,6 @@ function main() {
   const payload = {
     completion,
     score: Math.round(completion * 100),
-    score_label: "correctness",
     duration: durationSeconds,
   };
   writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");

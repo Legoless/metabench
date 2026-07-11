@@ -200,7 +200,6 @@ function main() {
   const result = {
     completion: total === 0 ? 0 : passed / total,
     score: Math.round(Math.max(0, Math.min(100, score))),
-    score_label: "path geometry",
     duration: Number(process.hrtime.bigint() - start) / 1e9,
   };
   writeFileSync(outPath, JSON.stringify(result, null, 2), "utf8");

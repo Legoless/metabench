@@ -26,7 +26,6 @@ type result struct {
 	DurationSeconds float64 `json:"duration"`
 	Completion      float64 `json:"completion"`
 	Score           int     `json:"score"`
-	ScoreLabel      string  `json:"score_label"`
 }
 
 func main() {
@@ -113,7 +112,6 @@ func main() {
 		DurationSeconds: duration,
 		Completion:      float64(passed),
 		Score:           passed * 100,
-		ScoreLabel:      "deepswe_static_contract",
 	}
 	out, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {

@@ -137,10 +137,7 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
   const c = palette(options);
   const correctness = summary.correctness;
   const cost = summary.run_cost;
-  const score =
-    correctness.score.n > 0
-      ? `${formatStat(correctness.score)} ${correctness.score_label ?? "score"}`
-      : "-";
+  const score = correctness.score.n > 0 ? formatStat(correctness.score) : "-";
   const exitReasons = Object.entries(cost.exit_reasons)
     .map(([reason, count]) => `${reason}:${count}`)
     .join(", ");

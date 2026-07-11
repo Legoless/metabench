@@ -259,7 +259,6 @@ function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResu
       // a 0.0–1.0 fraction.
       completion: row.completion / 100,
       ...(scored(row) ? { score: row.score as number } : {}),
-      ...(scored(row) && ex.testResult.scoreLabel ? { score_label: ex.testResult.scoreLabel } : {}),
       missing_required_files: [],
     },
     artifacts: { judge: "judge.json" },

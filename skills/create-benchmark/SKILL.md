@@ -85,7 +85,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 ## 4. Shell contracts (enforced: exit 0 = clean; else the stage fails)
 
 The `judge.command` writes the test JSON to `$METABENCH_OUT`:
-- **Test JSON:** `{completion, score?, score_label?, duration?}` — `completion` is a required 0.0–1.0 fraction (1.0 = perfect, 0.0 = total failure), the sole correctness signal; `passed`/`failed`/`total`/`failures` are no longer part of the contract.
+- **Test JSON:** `{completion, score?, duration?}` — `completion` is a required 0.0–1.0 fraction (1.0 = perfect, 0.0 = total failure), the sole correctness signal; `passed`/`failed`/`total`/`failures` are no longer part of the contract.
 - Every benchmark must include an executable `judge/run.sh`; `metabench validate`
   fails without it.
 - If `language` is set to a concrete code stack (Swift, Go, Ruby,

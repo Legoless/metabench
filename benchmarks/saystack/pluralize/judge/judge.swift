@@ -58,7 +58,6 @@ struct ResponseVector: Decodable {
 struct Payload: Encodable {
     let completion: Double
     let score: Int
-    let score_label: String
     let duration: Double
 }
 
@@ -109,7 +108,6 @@ let completion = total == 0 ? 0.0 : Double(passed) / Double(total)
 let payload = Payload(
     completion: completion,
     score: Int((completion * 100).rounded()),
-    score_label: "correctness",
     duration: Date().timeIntervalSince(start)
 )
 

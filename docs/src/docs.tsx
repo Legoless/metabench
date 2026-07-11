@@ -390,12 +390,6 @@ metabench report merge results --out results/report`}</CodeBlock>
               children: <>Benchmark-specific deterministic scalar. Include it only when the task has a meaningful extra metric; otherwise omit it.</>,
             },
             {
-              field: "score_label",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Human-readable label for <code>score</code>, such as <code>geometry</code>.</>,
-            },
-            {
               field: "duration",
               need: "optional",
               defaultValue: "0",
@@ -1004,7 +998,6 @@ function ReferencePage() {
         <CodeBlock>{`{
   "completion": 0.775,
   "score": 77.5,
-  "score_label": "geometry",
   "duration": 0.12
 }`}</CodeBlock>
         <FieldTable
@@ -1020,12 +1013,6 @@ function ReferencePage() {
               need: "optional",
               defaultValue: "omitted",
               children: <>Benchmark-specific deterministic scalar. Only include it when the task has a meaningful extra metric.</>,
-            },
-            {
-              field: "score_label",
-              need: "optional",
-              defaultValue: "omitted",
-              children: <>Human-readable label for <code>score</code>, such as <code>geometry</code> or <code>quality</code>.</>,
             },
             {
               field: "duration",

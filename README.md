@@ -140,16 +140,14 @@ Test JSON:
 {
   "completion": 0.775,
   "score": 78,
-  "score_label": "geometry",
   "duration": 0.12
 }
 ```
 
 `completion` is required — correctness as a `0.0`–`1.0` fraction (`1.0` = perfect,
 `0.0` = total failure), the sole correctness signal the judge emits. `score` is a
-float or integer; `score`, `score_label`, and `duration` are optional and
-`score` should be emitted only when the benchmark has a meaningful deterministic
-scalar.
+float or integer; `score` and `duration` are optional, and `score` should be
+emitted only when the benchmark has a meaningful deterministic scalar.
 
 If the agent stage exits non-zero or times out, the repeat is scored as
 `agent_error` with completion zero. If the judge stage fails (e.g. emits invalid

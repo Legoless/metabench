@@ -36,7 +36,6 @@ export interface RunSummary {
     // Completion as a 0.0–1.0 fraction across the scored repeats.
     completion: StatBlock;
     score: StatBlock;
-    score_label?: string;
     // Repeats that fully completed (completion === 1).
     all_passed_count: number;
   };
@@ -149,7 +148,6 @@ export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunS
           .map((r) => r.correctness.score)
           .filter((v): v is number => typeof v === "number"),
       ),
-      ...(firstScoreLabel(scored) ? { score_label: firstScoreLabel(scored) } : {}),
       all_passed_count: scored.filter((r) => r.correctness.completion === 1).length,
     },
     run_cost: {
@@ -204,10 +202,6 @@ function modelSummary(scored: RunResult[], priceRules: PriceRule[]): ModelUsageS
     if (computed !== undefined) m.computed_cost_usd = computed;
   }
   return out;
-}
-
-function firstScoreLabel(runs: RunResult[]): string | undefined {
-  return runs.find((r) => r.correctness.score_label)?.correctness.score_label;
 }
 
 function median(values: number[]): number {

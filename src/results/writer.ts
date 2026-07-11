@@ -50,7 +50,6 @@ export function joinRunAndJudge(run: RunArtifact, judge: TestResultJson): RunRes
     correctness: {
       completion: judge.completion,
       ...(typeof judge.score === "number" ? { score: judge.score } : {}),
-      ...(judge.score_label ? { score_label: judge.score_label } : {}),
       duration: judge.duration,
       ...(judge.skipped_reason ? { skipped_reason: judge.skipped_reason } : {}),
       missing_required_files,

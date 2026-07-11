@@ -37,7 +37,6 @@ def main() -> int:
     payload = {
         "completion": completion,
         "score": int(round(completion * 100)),
-        "score_label": "correctness",
         "duration": time.monotonic() - start,
     }
     with open(out_path, "w", encoding="utf-8") as f:

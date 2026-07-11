@@ -8,13 +8,12 @@ export const TestResultSchema = z.object({
   // meaningful.
   completion: z.number().finite().min(0).max(1),
   score: z.number().finite().optional(),
-  score_label: z.string().min(1).optional(),
   duration: z.number().nonnegative().default(0),
   // Set by the orchestrator (not benchmark scripts) when grading was skipped:
   // invalid completion contract, missing required files, tamper-check failure,
   // or an agent-stage (respond/test) contract violation.
   skipped_reason: z.string().optional(),
-});
+}).strict();
 
 export type TestResultJson = z.infer<typeof TestResultSchema>;
 
@@ -191,7 +190,6 @@ export interface RunResult {
     // Optional deterministic score emitted by the benchmark judge. Absent for
     // pure pass/fail benchmarks that only expose completion.
     score?: number;
-    score_label?: string;
     duration?: number;
     skipped_reason?: string;
     missing_required_files: string[];

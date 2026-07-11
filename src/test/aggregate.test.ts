@@ -15,7 +15,6 @@ interface RunOverrides {
   // Completion as a 0.0–1.0 fraction.
   completion?: number;
   score?: number;
-  score_label?: string;
   isolated?: boolean;
 }
 
@@ -65,7 +64,6 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
     correctness: {
       completion: overrides.completion ?? 1,
       ...(typeof overrides.score === "number" ? { score: overrides.score } : {}),
-      ...(overrides.score_label ? { score_label: overrides.score_label } : {}),
       missing_required_files: [],
     },
     artifacts: { judge: "judge.json" },
@@ -274,15 +272,14 @@ test("all_passed_count counts only runs with completion exactly 1", () => {
 
 test("completion and deterministic scores are summarized separately", () => {
   const summary = summarize([
-    makeRun({ repeat_index: 0, completion: 0.8, score: 72, score_label: "geometry" }),
-    makeRun({ repeat_index: 1, completion: 0.9, score: 84, score_label: "geometry" }),
+    makeRun({ repeat_index: 0, completion: 0.8, score: 72 }),
+    makeRun({ repeat_index: 1, completion: 0.9, score: 84 }),
     makeRun({ repeat_index: 2, completion: 1 }),
   ]);
   assert.ok(Math.abs(summary.correctness.completion.mean - 0.9) < 1e-9);
   assert.equal(summary.correctness.completion.n, 3);
   assert.equal(summary.correctness.score.mean, 78);
   assert.equal(summary.correctness.score.n, 2, "only score-bearing repeats contribute to score stats");
-  assert.equal(summary.correctness.score_label, "geometry");
 });
 
 test("summary.execution is copied from the head run", () => {

@@ -97,7 +97,6 @@ export interface OutputExample {
     total: number;
     completion: number;
     score?: number;
-    scoreLabel?: string;
     failures: string[];
   };
 }
@@ -282,7 +281,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "codex-cli 0.142.0", completion: 42, score: 42, costUsd: 0, wallClockSeconds: 138.1, tokensIn: 29410, tokensOut: 3677 },
         { harness: "claude-code", model: "claude-opus-4-8", completion: 70.6, score: 71, costUsd: 3.48, wallClockSeconds: 1029.0, tokensIn: 3224, tokensOut: 59414 },
       ],
-      testResult: { passed: 3, failed: 2, total: 5, completion: 70.6, score: 71, scoreLabel: "path geometry", failures: ["map 3: path count mismatch (2 vs 3)", "map 5: polyline distance 41.2% off"] },
+      testResult: { passed: 3, failed: 2, total: 5, completion: 70.6, score: 71, failures: ["map 3: path count mismatch (2 vs 3)", "map 5: polyline distance 41.2% off"] },
     },
   },
   [DEEPSWE_ANKO_ID]: {

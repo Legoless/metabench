@@ -328,8 +328,6 @@ const VIEWER_SCRIPT = `'use strict';
     var head=scored[0]||runs[0];
     var exitReasons={};
     for(i=0;i<runs.length;i++){var reason=runs[i].run_cost.exit_reason;exitReasons[reason]=(exitReasons[reason]||0)+1;}
-    var scoreLabel;
-    for(i=0;i<scored.length;i++){if(scored[i].correctness.score_label){scoreLabel=scored[i].correctness.score_label;break;}}
     var allPassed=0;for(i=0;i<scored.length;i++){if(scored[i].correctness.completion===1)allPassed++;}
     var exec={isolated:head.execution.isolated};
     if(head.execution.network){exec.network_mode=head.execution.network.mode;exec.network_enforced=head.execution.network.enforced;}
@@ -338,7 +336,6 @@ const VIEWER_SCRIPT = `'use strict';
       score:statBlock(pick(scored,function(r){return r.correctness.score;})),
       all_passed_count:allPassed
     };
-    if(scoreLabel)correctness.score_label=scoreLabel;
     var runCost={
       wall_clock_seconds:statBlock(pick(scored,function(r){return r.run_cost.wall_clock_seconds;})),
       tokens_in:statBlock(pick(scored,function(r){return r.run_cost.tokens_in;})),
@@ -414,7 +411,6 @@ const VIEWER_SCRIPT = `'use strict';
       cost_usd:prefCost(s).mean,completion:s.correctness.completion.mean,source:e.source};
     if(s.run_cost.models&&s.run_cost.models.length)p.models=s.run_cost.models;
     if(typeof score==='number')p.score=score;
-    if(s.correctness.score.n>0)p.score_label=s.correctness.score_label||'score';
     return p;
   }
 
@@ -523,7 +519,7 @@ const VIEWER_SCRIPT = `'use strict';
 
   function metricLabel(key,value,point){
     if(key==='completion')return fmtNum(value*100,1)+'% completion';
-    return fmtAxis(value)+' '+(point.score_label||'score');
+    return fmtAxis(value)+' score';
   }
 
   function chartHarnessLabel(point){
@@ -631,7 +627,7 @@ const VIEWER_SCRIPT = `'use strict';
     var scoreCell='';
     if(hasScore){
       if(typeof p.score==='number'){
-        scoreCell='<td>'+fmtNum(p.score,3)+' <span class="mute">'+esc(p.score_label||'score')+'</span></td>';
+        scoreCell='<td>'+fmtNum(p.score,3)+'</td>';
       }else{
         scoreCell='<td class="missing">-</td>';
       }

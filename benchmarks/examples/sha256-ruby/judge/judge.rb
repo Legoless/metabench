@@ -37,7 +37,6 @@ completion = total.zero? ? 0.0 : passed.to_f / total
 payload = {
   "completion" => completion,
   "score" => (completion * 100).round,
-  "score_label" => "correctness",
   "duration" => Process.clock_gettime(Process::CLOCK_MONOTONIC) - start,
 }
 File.write(out_path, JSON.pretty_generate(payload) + "\n", encoding: "UTF-8")

@@ -53,7 +53,6 @@ result = {
     "duration": round(time.time() - start, 6),
     "completion": 1.0 if passed else 0.0,
     "score": 100 if passed else 0,
-    "score_label": "terminal_bench_static_contract",
 }
 Path(os.environ["METABENCH_OUT"]).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
 PY

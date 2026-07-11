@@ -283,6 +283,16 @@ test("parseOutput rejects JSON that does not match the schema", async () => {
   );
 });
 
+test("parseOutput rejects removed judge fields", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-stage-"));
+  const outPath = join(dir, "removed.json");
+  await writeFile(outPath, JSON.stringify({ completion: 1, score_label: "geometry" }), "utf8");
+  await assert.rejects(
+    parseOutput(outPath, execResult(), TestResultSchema, "test"),
+    /did not match schema/,
+  );
+});
+
 test("parseOutput resolves valid JSON and applies zod defaults", async () => {
   const dir = await mkdtemp(join(tmpdir(), "metabench-stage-"));
   const outPath = join(dir, "good.json");

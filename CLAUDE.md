@@ -28,7 +28,7 @@ generated output as completion plus an optional deterministic score.
 Each scored repeat exposes only:
 
 - `correctness.completion` — normalized 0.0–1.0 fraction.
-- `correctness.score` / `score_label` — optional deterministic benchmark metric.
+- `correctness.score` — optional deterministic benchmark metric.
 - `run_cost` — wall-clock seconds, tokens, and USD, plus an optional per-model
   `models` breakdown when the harness attributed usage to the models it invoked
   (claude-code subagents, opencode multi-model steps, custom usage files).
@@ -38,7 +38,7 @@ Each repeat writes exactly two reporting records. `run.json` is finalized from
 the harness adapter's output before grading and owns run identity, provenance, the agent
 claim, and `run_cost`; it is rewritten with the final `exit_reason` after
 grading. `judge.json` is only the judge's `$METABENCH_OUT` payload
-(`completion`, optional `score` / `score_label`, and optional `duration`) with no
+(`completion`, optional `score`, and optional `duration`) with no
 host provenance added. Report collection joins the sibling files into the raw
 `metabench/result/v1` repeat carried by `report.json`. An infra-errored repeat
 whose agent finished keeps its real spend in `run.json` instead of zeros.
@@ -58,14 +58,13 @@ Test JSON:
 {
   "completion": 0.775,
   "score": 77.5,
-  "score_label": "geometry",
   "duration": 0.12
 }
 ```
 
 `completion` is required — correctness as a `0.0`–`1.0` fraction (`1.0` = perfect,
-`0.0` = total failure), the sole correctness signal. `score`, `score_label`, and
-`duration` are optional; score is included only when the benchmark has a
+`0.0` = total failure), the sole correctness signal. `score` and `duration` are
+optional; score is included only when the benchmark has a
 meaningful deterministic scalar.
 
 The agent phase (Room A) runs the agent's CLI and is scored separately. Grading

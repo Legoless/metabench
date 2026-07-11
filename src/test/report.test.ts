@@ -29,7 +29,6 @@ interface SummaryOpts {
   repeats?: number;
   completion?: StatBlock;
   score?: StatBlock;
-  scoreLabel?: string;
   costUsd?: StatBlock;
   computedCostUsd?: StatBlock;
   wallClockSeconds?: StatBlock;
@@ -44,7 +43,6 @@ interface RunOpts {
   harness?: string;
   model?: string;
   score?: number;
-  scoreLabel?: string;
 }
 
 // Fully-typed fixture so this test breaks loudly if RunSummary's shape drifts
@@ -68,7 +66,6 @@ function makeSummary(opts: SummaryOpts = {}): RunSummary {
     correctness: {
       completion: opts.completion ?? stat(1, 0, 3),
       score: opts.score ?? stat(0, 0, 0),
-      ...(opts.scoreLabel ? { score_label: opts.scoreLabel } : {}),
       all_passed_count: 3,
     },
     run_cost: {
@@ -121,7 +118,6 @@ function makeRun(opts: RunOpts = {}): RunResult {
     correctness: {
       completion,
       ...(typeof opts.score === "number" ? { score: opts.score } : {}),
-      ...(opts.scoreLabel ? { score_label: opts.scoreLabel } : {}),
       missing_required_files: [],
     },
     artifacts: { judge: "judge.json" },
@@ -153,7 +149,6 @@ async function writeArtifacts(dir: string, result: RunResult): Promise<string> {
     JSON.stringify({
       completion: correctness.completion,
       ...(typeof correctness.score === "number" ? { score: correctness.score } : {}),
-      ...(correctness.score_label ? { score_label: correctness.score_label } : {}),
       duration: 0,
     }, null, 2),
     "utf8",
@@ -184,7 +179,7 @@ test("loadReportSources joins minimal judge.json output onto sibling run.json me
     ],
     exit_reason: "agent_error",
   };
-  run.correctness = { completion: 0.75, score: 77.5, score_label: "geometry", missing_required_files: [] };
+  run.correctness = { completion: 0.75, score: 77.5, missing_required_files: [] };
   const judgePath = await writeArtifacts(join(root, "0"), run);
 
   const results = await loadReportSources([judgePath]);
@@ -194,7 +189,6 @@ test("loadReportSources joins minimal judge.json output onto sibling run.json me
   assert.equal(results[0]!.run_cost.exit_reason, "agent_error");
   assert.equal(results[0]!.correctness.completion, 0.75);
   assert.equal(results[0]!.correctness.score, 77.5);
-  assert.equal(results[0]!.correctness.score_label, "geometry");
   assert.equal(results[0]!.correctness.duration, 0);
 });
 
@@ -360,7 +354,6 @@ test("buildReport wraps raw results without deriving aggregates, cost, or charts
     model: "gpt-5",
     completion: 0.82,
     score: 77.5,
-    scoreLabel: "geometry",
   });
   const report = buildReport([run]);
 
@@ -374,7 +367,6 @@ test("buildReport wraps raw results without deriving aggregates, cost, or charts
   const c = entries[0]!.summary.correctness;
   assert.equal(c.completion.mean, 0.82);
   assert.equal(c.score.mean, 77.5);
-  assert.equal(c.score_label, "geometry");
   // gpt-5 is priced, so computed_cost_usd is derived from the raw tokens.
   assert.ok(entries[0]!.summary.run_cost.computed_cost_usd.n > 0, "priced model yields a derived cost");
 });
