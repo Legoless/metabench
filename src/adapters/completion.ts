@@ -29,7 +29,8 @@ export interface CompletionParse {
  *
  * Tolerant of:
  *   - fenced ```json ... ``` blocks (last one wins)
- *   - fenced ``` ... ``` blocks without language tag
+ *   - fenced ``` ... ``` blocks with any language tag (```python, ```sh, …)
+ *     so a code fence before the contract does not mis-pair the fences
  *   - whole-message JSON (no fence)
  *
  * Returns the parsed contract plus the raw text that was parsed, or any
@@ -43,7 +44,10 @@ export function parseCompletionFromText(text: string): CompletionParse {
   }
 
   const candidates: string[] = [];
-  const fenceRegex = /```(?:json)?\s*\n([\s\S]*?)```/g;
+  // Accept any info string (```json, ```python, bare ```). Anchoring only on
+  // ```json mis-paired the fences whenever a language-tagged code block
+  // preceded the contract, dropping a valid final JSON block.
+  const fenceRegex = /```[^\n`]*\n([\s\S]*?)```/g;
   let m: RegExpExecArray | null;
   while ((m = fenceRegex.exec(text)) !== null) {
     candidates.push(m[1]!.trim());

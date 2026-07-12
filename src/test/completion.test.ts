@@ -34,6 +34,22 @@ test("fenced block without language tag parses", () => {
   assert.deepEqual(result.contract, CONTRACT);
 });
 
+test("language-tagged code fence before the contract still parses", () => {
+  // Regression: a ```python (or any language-tagged) block before the contract
+  // used to mis-pair the fences so the trailing ```json contract was dropped
+  // and the run spuriously failed as agent_error.
+  const text = [
+    "Here is the one-line fix:",
+    fenced("cright[-right.shape[0]:, -right.shape[1]:] = right", "python"),
+    "Verification passed. Contract:",
+    fenced(JSON.stringify(CONTRACT, null, 2)),
+  ].join("\n\n");
+
+  const result = parseCompletionFromText(text);
+  assert.deepEqual(result.errors, [], "a code fence before the contract must not break parsing");
+  assert.deepEqual(result.contract, CONTRACT);
+});
+
 test("whole-message bare JSON parses", () => {
   const text = "  " + JSON.stringify(CONTRACT, null, 2) + "\n";
 
