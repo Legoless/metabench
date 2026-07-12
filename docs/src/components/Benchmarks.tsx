@@ -6,7 +6,7 @@ import { BenchmarkModal } from "./BenchmarkModal";
 export function Benchmarks() {
   const route = usePopupRoute();
   const openKey = route?.kind === "benchmark" ? canonicalBenchmarkId(route.key) : null;
-  const openBenchmark = (key: string) => navigatePopup({ kind: "benchmark", key, report: false }, "push");
+  const openBenchmark = (key: string) => navigatePopup({ kind: "benchmark", key, report: null }, "push");
 
   useEffect(() => {
     if (route?.kind !== "benchmark") return;

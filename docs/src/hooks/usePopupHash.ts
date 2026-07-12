@@ -17,7 +17,7 @@ import { useEffect, useState } from "react";
 export type PopupRoute =
   | { kind: "create" }
   | { kind: "create-harness" }
-  | { kind: "benchmark"; key: string; report: boolean }
+  | { kind: "benchmark"; key: string; report: string | null }
   | { kind: "harness"; key: string }
   | null;
 
@@ -34,7 +34,7 @@ export function parsePopupHash(hash: string): PopupRoute {
   if (raw === CREATE_HARNESS_HASH) return { kind: "create-harness" };
   const params = new URLSearchParams(raw);
   const benchmark = params.get("benchmark");
-  if (benchmark) return { kind: "benchmark", key: benchmark, report: params.get("report") === "1" };
+  if (benchmark) return { kind: "benchmark", key: benchmark, report: params.get("report") };
   const harness = params.get("harness");
   if (harness) return { kind: "harness", key: harness };
   return null;
@@ -47,7 +47,7 @@ export function popupHash(route: PopupRoute): string {
   const params = new URLSearchParams();
   if (route.kind === "benchmark") {
     params.set("benchmark", route.key);
-    if (route.report) params.set("report", "1");
+    if (route.report) params.set("report", route.report);
   } else {
     params.set("harness", route.key);
   }

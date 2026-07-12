@@ -69,9 +69,9 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
                 </Section>
               )}
 
-              {detail.outputExample && openKey && (
+              {detail.outputExamples && detail.outputExamples.length > 0 && openKey && (
                 <Section label="output example · what a run produces">
-                  <OutputExampleView benchmarkKey={openKey} detail={detail} ex={detail.outputExample} />
+                  <OutputExampleView benchmarkKey={openKey} detail={detail} examples={detail.outputExamples} />
                 </Section>
               )}
 
@@ -92,24 +92,30 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
   );
 }
 
-function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string; detail: BenchDetail; ex: OutputExample }) {
+function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: string; detail: BenchDetail; examples: OutputExample[] }) {
   const route = usePopupRoute();
-  const viewerOpen = route?.kind === "benchmark" && route.key === benchmarkKey && route.report;
+  // Newest report first; each dated report opens its own viewer.
+  const sorted = useMemo(() => [...examples].sort((a, b) => b.date.localeCompare(a.date)), [examples]);
+  const openDate = route?.kind === "benchmark" && route.key === benchmarkKey ? route.report : null;
+  const openExample = openDate ? sorted.find((e) => e.date === openDate) ?? null : null;
   // Empty price table: the viewer falls back to each result's harness-reported
   // cost_usd, so the embedded sample shows the example's costs rather than
   // pricing its illustrative token counts.
   const viewerHtml = useMemo(
-    () => renderViewerHtml(buildReport(outputExampleToResults(detail, ex)), { asOf: "", rules: [] }),
-    [detail, ex],
+    () =>
+      openExample
+        ? renderViewerHtml(buildReport(outputExampleToResults(detail, openExample)), { asOf: "", rules: [] })
+        : "",
+    [detail, openExample],
   );
-  const reportRow = useMemo(() => outputExampleReportRow(ex), [ex]);
-  const hasScores = reportRow.scoreRows > 0;
-  const openViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: true }, "push");
-  const closeViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: false }, "replace");
-  const onOpenKeyDown = (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
+  const rows = useMemo(() => sorted.map((ex) => outputExampleReportRow(ex)), [sorted]);
+  const hasScores = rows.some((r) => r.scoreRows > 0);
+  const openViewer = (date: string) => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: date }, "push");
+  const closeViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: null }, "replace");
+  const onOpenKeyDown = (date: string) => (e: ReactKeyboardEvent<HTMLTableRowElement>) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      openViewer();
+      openViewer(date);
     }
   };
   return (
@@ -117,7 +123,7 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
       <div className="report-panel ox-report-panel">
         <div className="report-title">
           <span className="rt-k">reports</span>
-          <span className="rt-v">1 available</span>
+          <span className="rt-v">{examples.length} available</span>
         </div>
         <div className="report-table-wrap">
           <table className="report-table ox-report-table">
@@ -131,31 +137,39 @@ function OutputExampleView({ benchmarkKey, detail, ex }: { benchmarkKey: string;
               </tr>
             </thead>
             <tbody>
-              <tr
-                className="ox-report-row"
-                role="button"
-                tabIndex={0}
-                aria-label={`Open ${detail.title} report viewer`}
-                onClick={openViewer}
-                onKeyDown={onOpenKeyDown}
-              >
-                <td>
-                  <b>{reportRow.date}</b>
-                </td>
-                <td>{reportRow.harnesses}</td>
-                <td>
-                  <span className={reportRow.bestCompletion >= 80 ? "ok" : reportRow.bestCompletion >= 50 ? "warn" : "bad"}>
-                    {formatPercent(reportRow.bestCompletion)}
-                  </span>
-                </td>
-                {hasScores && <td>{reportRow.scoreRows}</td>}
-                <td>{formatCost(reportRow.totalCost)}</td>
-              </tr>
+              {rows.map((reportRow) => (
+                <tr
+                  key={reportRow.date}
+                  className="ox-report-row"
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${detail.title} ${reportRow.date} report viewer`}
+                  onClick={() => openViewer(reportRow.date)}
+                  onKeyDown={onOpenKeyDown(reportRow.date)}
+                >
+                  <td>
+                    <b>{reportRow.date}</b>
+                  </td>
+                  <td>{reportRow.harnesses}</td>
+                  <td>
+                    <span className={reportRow.bestCompletion >= 80 ? "ok" : reportRow.bestCompletion >= 50 ? "warn" : "bad"}>
+                      {formatPercent(reportRow.bestCompletion)}
+                    </span>
+                  </td>
+                  {hasScores && <td>{reportRow.scoreRows}</td>}
+                  <td>{formatCost(reportRow.totalCost)}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         </div>
       </div>
-      <ReportViewerPopup title={detail.title} html={viewerHtml} open={viewerOpen} onClose={closeViewer} />
+      <ReportViewerPopup
+        title={openExample ? `${detail.title} · ${openExample.date}` : detail.title}
+        html={viewerHtml}
+        open={!!openExample}
+        onClose={closeViewer}
+      />
     </div>
   );
 }
