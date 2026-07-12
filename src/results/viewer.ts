@@ -31,6 +31,7 @@ export function buildReport(results: RunResult[]): Report {
 export function renderViewerHtml(
   report?: Report,
   pricing?: { asOf: string; rules: PriceRule[] },
+  options?: { embedded?: boolean },
 ): string {
   const embeddedJson = report
     ? `\n<script type="application/json" id="embedded-report">${JSON.stringify(report).replace(/</g, "\\u003c")}</script>`
@@ -39,6 +40,11 @@ export function renderViewerHtml(
   // derived in the viewer rather than persisted on each result.
   const table = pricing ?? { asOf: BUILTIN_AS_OF, rules: BUILTIN_PRICES };
   const embeddedPrices = `\n<script type="application/json" id="embedded-prices">${JSON.stringify(table).replace(/</g, "\\u003c")}</script>`;
+  // Embedded mode (e.g. the landing page report popup) hides the standalone-only
+  // "Add more" / "Clear" report-loading controls.
+  const embeddedConfig = options?.embedded
+    ? `\n<script type="application/json" id="embedded-config">{"embedded":true}</script>`
+    : "";
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -72,7 +78,7 @@ ${reportViewerCss()}
   </div>
   <div id="report-body"></div>
 </main>
-<input type="file" id="file-input" accept=".json,application/json" multiple hidden>${embeddedPrices}${embeddedJson}
+<input type="file" id="file-input" accept=".json,application/json" multiple hidden>${embeddedPrices}${embeddedJson}${embeddedConfig}
 <script>
 ${VIEWER_SCRIPT}
 </script>
@@ -205,6 +211,7 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 const VIEWER_SCRIPT = `'use strict';
 (function(){
   var loadedReports=[];
+  var EMBEDDED=!!document.getElementById('embedded-config');
   var reportBody=document.getElementById('report-body');
   var emptyState=document.getElementById('empty-state');
   var viewerBar=document.getElementById('viewer-bar');
@@ -791,17 +798,21 @@ const VIEWER_SCRIPT = `'use strict';
       items.push('<span class="vb-file">'+esc(name)+'</span>');
     }
     items.push('<span class="vb-spacer"></span>');
-    items.push('<button class="vb-add" type="button" id="vb-add-btn">+ Add more</button>');
-    items.push('<button class="vb-clear" type="button" id="vb-clear-btn">Clear</button>');
+    if(!EMBEDDED){
+      items.push('<button class="vb-add" type="button" id="vb-add-btn">+ Add more</button>');
+      items.push('<button class="vb-clear" type="button" id="vb-clear-btn">Clear</button>');
+    }
     viewerBar.innerHTML=items.join('');
-    document.getElementById('vb-add-btn').addEventListener('click',function(){
-      document.getElementById('file-input').click();
-    });
-    document.getElementById('vb-clear-btn').addEventListener('click',function(){
-      loadedReports=[];
-      showEmpty();
-      updateViewerBar();
-    });
+    if(!EMBEDDED){
+      document.getElementById('vb-add-btn').addEventListener('click',function(){
+        document.getElementById('file-input').click();
+      });
+      document.getElementById('vb-clear-btn').addEventListener('click',function(){
+        loadedReports=[];
+        showEmpty();
+        updateViewerBar();
+      });
+    }
   }
 
   async function loadFromUrl(url){

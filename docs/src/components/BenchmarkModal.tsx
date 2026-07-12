@@ -104,7 +104,7 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
   const viewerHtml = useMemo(
     () =>
       openExample
-        ? renderViewerHtml(buildReport(outputExampleToResults(detail, openExample)), { asOf: "", rules: [] })
+        ? renderViewerHtml(buildReport(outputExampleToResults(detail, openExample)), { asOf: "", rules: [] }, { embedded: true })
         : "",
     [detail, openExample],
   );
