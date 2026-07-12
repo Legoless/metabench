@@ -150,7 +150,7 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
                   <td>
                     <b>{reportRow.date}</b>
                   </td>
-                  <td>{reportRow.harnesses}</td>
+                  <td>{reportRow.harnesses.join(" · ")}</td>
                   <td>
                     <span className={reportRow.bestCompletion >= 80 ? "ok" : reportRow.bestCompletion >= 50 ? "warn" : "bad"}>
                       {formatPercent(reportRow.bestCompletion)}
@@ -218,7 +218,7 @@ function ReportViewerPopup({ title, html, open, onClose }: { title: string; html
 function outputExampleReportRow(ex: OutputExample) {
   return {
     date: ex.date,
-    harnesses: ex.rows.length,
+    harnesses: [...new Set(ex.rows.map((row) => row.harness))],
     bestCompletion: Math.max(...ex.rows.map((row) => row.completion)),
     scoreRows: ex.rows.filter((row) => row.score !== null && row.score !== undefined).length,
     totalCost: ex.rows.reduce((total, row) => total + (row.costUsd ?? 0), 0),
