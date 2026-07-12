@@ -216,10 +216,9 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor(RANDOMX_PATH),
     source: `benchmarks/${RANDOMX_PATH}/`,
     outputExample: {
-      date: "2026-06-28",
+      date: "2026-07-11",
       rows: [
-        { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 3.86, wallClockSeconds: 912.4, tokensIn: 8420, tokensOut: 41280 },
-        { harness: "claude-code-ruflo", model: "claude-opus-4-8", completion: 58, score: null, costUsd: 4.21, wallClockSeconds: 1003.7, tokensIn: 9110, tokensOut: 38640 },
+        { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 23.95, wallClockSeconds: 3120.7, tokensIn: 4027, tokensOut: 256466 },
       ],
       testResult: { passed: 8, failed: 0, total: 8, completion: 100, failures: [] },
     },
@@ -236,10 +235,9 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor(SHA256_NODE_PATH),
     source: `benchmarks/${SHA256_NODE_PATH}/`,
     outputExample: {
-      date: "2026-06-11",
+      date: "2026-07-11",
       rows: [
-        { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.52, wallClockSeconds: 41.2, tokensIn: 3120, tokensOut: 1840 },
-        { harness: "opencode", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.37, wallClockSeconds: 33.8, tokensIn: 2980, tokensOut: 1620 },
+        { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 0.47, wallClockSeconds: 139.3, tokensIn: 2475, tokensOut: 10301 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     },
@@ -256,10 +254,9 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor(CN1_PATH),
     source: "benchmarks/coingen/{cn0,cn1}/",
     outputExample: {
-      date: "2026-06-19",
+      date: "2026-07-11",
       rows: [
-        { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 1.14, wallClockSeconds: 187.3, tokensIn: 5240, tokensOut: 9120 },
-        { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 2.81, wallClockSeconds: 642.0, tokensIn: 4760, tokensOut: 22880 },
+        { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 15.82, wallClockSeconds: 3060.1, tokensIn: 3993, tokensOut: 236210 },
       ],
       testResult: { passed: 6, failed: 0, total: 6, completion: 100, failures: [] },
     },
@@ -276,12 +273,11 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor(KINGDOMSLASHERS_PATH),
     source: `benchmarks/${KINGDOMSLASHERS_PATH}/`,
     outputExample: {
-      date: "2026-06-23",
+      date: "2026-07-11",
       rows: [
-        { harness: "codex", model: "codex-cli 0.142.0", completion: 42, score: 42, costUsd: 0, wallClockSeconds: 138.1, tokensIn: 29410, tokensOut: 3677 },
-        { harness: "claude-code", model: "claude-opus-4-8", completion: 70.6, score: 71, costUsd: 3.48, wallClockSeconds: 1029.0, tokensIn: 3224, tokensOut: 59414 },
+        { harness: "claude-code", model: "claude-opus-4-8", completion: 79, score: 79, costUsd: 5.02, wallClockSeconds: 1421.9, tokensIn: 4169, tokensOut: 73639 },
       ],
-      testResult: { passed: 3, failed: 2, total: 5, completion: 70.6, score: 71, failures: ["map 3: path count mismatch (2 vs 3)", "map 5: polyline distance 41.2% off"] },
+      testResult: { passed: 4, failed: 1, total: 5, completion: 79, score: 79, failures: [] },
     },
   },
   [DEEPSWE_ANKO_ID]: {
@@ -296,12 +292,17 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor(DEEPSWE_ANKO_PATH),
     source: `benchmarks/${DEEPSWE_ANKO_PATH}/`,
     outputExample: {
-      date: "2026-06-25",
+      date: "2026-07-11",
       rows: [
-        { harness: "echo", completion: 100, score: null, costUsd: 0, wallClockSeconds: 4.1 },
-        { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.94, wallClockSeconds: 96.4, tokensIn: 4180, tokensOut: 3260 },
+        { harness: "claude-code", model: "claude-opus-4-8", completion: 0, score: null, costUsd: 9.06, wallClockSeconds: 1545.0, tokensIn: 8233, tokensOut: 116774 },
       ],
-      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+      testResult: {
+        passed: 0,
+        failed: 1,
+        total: 1,
+        completion: 0,
+        failures: ["agent_error: declared output files outside the benchmark contract (regenerated parser artifacts the task forbids); grading skipped"],
+      },
     },
   },
   [TERMINAL_BENCH_ASTROPY_ID]: {
@@ -316,10 +317,9 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     files: filesFor(TERMINAL_BENCH_ASTROPY_PATH),
     source: `benchmarks/${TERMINAL_BENCH_ASTROPY_PATH}/`,
     outputExample: {
-      date: "2026-06-26",
+      date: "2026-07-11",
       rows: [
-        { harness: "echo", completion: 100, score: null, costUsd: 0, wallClockSeconds: 6.8 },
-        { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 1.32, wallClockSeconds: 148.7, tokensIn: 6210, tokensOut: 4840 },
+        { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 2.05, wallClockSeconds: 444.4, tokensIn: 4117, tokensOut: 30764 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     },

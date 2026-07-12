@@ -1,0 +1,82 @@
+{
+  "harness": "codex",
+  "harnessCli": "codex-cli 0.142.5",
+  "model": "gpt-5.5",
+  "date": "2026-07-12",
+  "docker": true,
+  "network": "open",
+  "command": "metabench run --harness codex --benchmark <suite/task> --model gpt-5.5",
+  "note": "Same six landing-page benchmarks as the claude-code/claude-opus-4-8 examples in docs/src/benchmarks.ts, run with codex/gpt-5.5. Cost is metabench's priced value (computed_cost_usd = tokens x price table); codex does not self-report cost_usd. Each run is a single repeat, Docker-isolated.",
+  "results": [
+    {
+      "benchmark": "mining/randomx",
+      "completion": 100,
+      "score": 100,
+      "costUsd": 5.19,
+      "wallClockSeconds": 504.7,
+      "tokensIn": 477379,
+      "tokensOut": 43382,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "examples/sha256-node",
+      "completion": 100,
+      "score": 100,
+      "costUsd": 0.26,
+      "wallClockSeconds": 58.0,
+      "tokensIn": 19234,
+      "tokensOut": 3277,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "coingen/cn1",
+      "completion": 100,
+      "score": 100,
+      "costUsd": 5.81,
+      "wallClockSeconds": 810.0,
+      "tokensIn": 320071,
+      "tokensOut": 47579,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "kingdomslashers/pathways",
+      "completion": 37.6,
+      "score": 38,
+      "costUsd": 2.41,
+      "wallClockSeconds": 435.1,
+      "tokensIn": 315695,
+      "tokensOut": 18220,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "deepswe/anko-default-function-arguments",
+      "completion": 0,
+      "score": 0,
+      "costUsd": 4.20,
+      "wallClockSeconds": 608.0,
+      "tokensIn": 267202,
+      "tokensOut": 40985,
+      "exitReason": "agent_error",
+      "note": "Agent declared the correct output files (core/core.go, parser/default_args.go, parser/lexer.go) and modified them, but its fix also spilled into files outside the allowed output set (ast/expr.go, vm/vmExprFunction.go). The benchmark grades with the default expected_outputs overlay (no grading_workspace: agent_workspace), so Room B only received the 3 declared files and the judge could not build/grade the solution (judge exit 1: 'stat core/core.go: no such file or directory'). This is a benchmark grading-config limitation for multi-file solutions, not a clean agent failure."
+    },
+    {
+      "benchmark": "terminal-bench/swe-bench-astropy-separability",
+      "completion": 100,
+      "score": 100,
+      "costUsd": 1.77,
+      "wallClockSeconds": 304.6,
+      "tokensIn": 115605,
+      "tokensOut": 12846,
+      "exitReason": "success"
+    }
+  ],
+  "totals": {
+    "benchmarks": 6,
+    "perfectCompletion": 4,
+    "meanCompletion": 72.9,
+    "totalCostUsd": 19.64,
+    "totalWallClockSeconds": 2720.4,
+    "gradedCleanly": 5,
+    "agentErrors": 1
+  }
+}

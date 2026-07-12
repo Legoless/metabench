@@ -148,12 +148,12 @@ function docsToc(): TocGroup[] {
       ],
     },
     {
-      title: "Reference",
-      links: REFERENCE_TOPICS.map((t) => ({ href: link(t.slug, t.slug), label: t.label, page: t.slug })),
-    },
-    {
       title: "Tutorials",
       links: TUTORIAL_TOPICS.map((t) => ({ href: link(t.slug, t.id), label: t.label, page: t.slug })),
+    },
+    {
+      title: "Reference",
+      links: REFERENCE_TOPICS.map((t) => ({ href: link(t.slug, t.slug), label: t.label, page: t.slug })),
     },
   ];
 }
