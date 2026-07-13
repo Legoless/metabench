@@ -14,6 +14,10 @@ import randomxDockerfile from "../../benchmarks/mining/randomx/Dockerfile?raw";
 
 import sha256Manifest from "../../benchmarks/examples/sha256-node/benchmark.json";
 import sha256NodeDockerfile from "../../benchmarks/examples/sha256-node/Dockerfile?raw";
+import sha256PythonManifest from "../../benchmarks/examples/sha256-python/benchmark.json";
+import sha256PythonDockerfile from "../../benchmarks/examples/sha256-python/Dockerfile?raw";
+import sha256RubyManifest from "../../benchmarks/examples/sha256-ruby/benchmark.json";
+import sha256RubyDockerfile from "../../benchmarks/examples/sha256-ruby/Dockerfile?raw";
 
 import cnManifest from "../../benchmarks/coingen/cn1/benchmark.json";
 import cnDockerfile from "../../benchmarks/coingen/cn1/Dockerfile?raw";
@@ -113,6 +117,10 @@ const RANDOMX_ID = benchId(randomxManifest);
 const RANDOMX_PATH = benchPath(randomxManifest);
 const SHA256_NODE_ID = benchId(sha256Manifest);
 const SHA256_NODE_PATH = benchPath(sha256Manifest);
+const SHA256_PYTHON_ID = benchId(sha256PythonManifest);
+const SHA256_PYTHON_PATH = benchPath(sha256PythonManifest);
+const SHA256_RUBY_ID = benchId(sha256RubyManifest);
+const SHA256_RUBY_PATH = benchPath(sha256RubyManifest);
 const CN1_ID = benchId(cnManifest);
 const CN1_PATH = benchPath(cnManifest);
 const KINGDOMSLASHERS_ID = benchId(kingdomSlashersManifest);
@@ -126,6 +134,8 @@ const BENCHMARK_ROUTE_ALIASES: Record<string, string> = {
   [RANDOMX_PATH]: RANDOMX_ID,
   examples: SHA256_NODE_ID,
   [SHA256_NODE_PATH]: SHA256_NODE_ID,
+  [SHA256_PYTHON_PATH]: SHA256_PYTHON_ID,
+  [SHA256_RUBY_PATH]: SHA256_RUBY_ID,
   coingen: CN1_ID,
   [CN1_PATH]: CN1_ID,
   [KINGDOMSLASHERS_PATH]: KINGDOMSLASHERS_ID,
@@ -176,6 +186,18 @@ export const BENCH_CARDS: BenchCard[] = [
     name: "examples/sha256-node",
     desc: "A minimal iterated-SHA-256 Node benchmark — the copy-paste template for bringing a pinned language toolchain via Docker.",
     tags: [{ label: "node", kind: "lang" }],
+  },
+  {
+    id: SHA256_PYTHON_ID,
+    name: "examples/sha256-python",
+    desc: M(sha256PythonManifest).description ?? "A minimal iterated-SHA-256 Python benchmark.",
+    tags: [{ label: "python", kind: "lang" }],
+  },
+  {
+    id: SHA256_RUBY_ID,
+    name: "examples/sha256-ruby",
+    desc: M(sha256RubyManifest).description ?? "A minimal iterated-SHA-256 Ruby benchmark.",
+    tags: [{ label: "ruby", kind: "lang" }],
   },
   {
     id: CN1_ID,
@@ -268,6 +290,44 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 1.24, wallClockSeconds: 189.9, tokensIn: 16, tokensOut: 12154 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.22, wallClockSeconds: 59.0, tokensIn: 15478, tokensOut: 3601 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }],
+  },
+  [SHA256_PYTHON_ID]: {
+    slug: "examples / sha256-python",
+    title: M(sha256PythonManifest).title,
+    chips: [["lang", "python"]],
+    summary: M(sha256PythonManifest).description ?? "A minimal iterated SHA-256 Python benchmark.",
+    run: `metabench run --harness codex --benchmark ${SHA256_PYTHON_PATH}`,
+    facts: factsFromManifest(sha256PythonManifest, sha256PythonDockerfile),
+    filesKey: SHA256_PYTHON_PATH,
+    files: filesFor(SHA256_PYTHON_PATH),
+    source: `benchmarks/${SHA256_PYTHON_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.67, wallClockSeconds: 109.7, tokensIn: 12, tokensOut: 6955 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.27, wallClockSeconds: 122.3, tokensIn: 16571, tokensOut: 4025 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }],
+  },
+  [SHA256_RUBY_ID]: {
+    slug: "examples / sha256-ruby",
+    title: M(sha256RubyManifest).title,
+    chips: [["lang", "ruby"]],
+    summary: M(sha256RubyManifest).description ?? "A minimal iterated SHA-256 Ruby benchmark.",
+    run: `metabench run --harness codex --benchmark ${SHA256_RUBY_PATH}`,
+    facts: factsFromManifest(sha256RubyManifest, sha256RubyDockerfile),
+    filesKey: SHA256_RUBY_PATH,
+    files: filesFor(SHA256_RUBY_PATH),
+    source: `benchmarks/${SHA256_RUBY_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.57, wallClockSeconds: 97.5, tokensIn: 16, tokensOut: 5111 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.18, wallClockSeconds: 61.9, tokensIn: 13996, tokensOut: 2566 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
