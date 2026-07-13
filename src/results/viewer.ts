@@ -31,7 +31,11 @@ export function buildReport(results: RunResult[]): Report {
 export function renderViewerHtml(
   report?: Report,
   pricing?: { asOf: string; rules: PriceRule[] },
-  options?: { embedded?: boolean },
+  options?: {
+    embedded?: boolean;
+    modelEfforts?: Record<string, string>;
+    taskDescriptions?: Record<string, string>;
+  },
 ): string {
   const embeddedJson = report
     ? `\n<script type="application/json" id="embedded-report">${JSON.stringify(report).replace(/</g, "\\u003c")}</script>`
@@ -43,7 +47,7 @@ export function renderViewerHtml(
   // Embedded mode (e.g. the landing page report popup) hides the standalone-only
   // report-loading status and controls.
   const embeddedConfig = options?.embedded
-    ? `\n<script type="application/json" id="embedded-config">{"embedded":true}</script>`
+    ? `\n<script type="application/json" id="embedded-config">${JSON.stringify(options).replace(/</g, "\\u003c")}</script>`
     : "";
   return `<!doctype html>
 <html lang="en">
@@ -163,8 +167,9 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-dot{stroke:var(--ink);stroke-width:2;opacity:.95}
 .chart-dot--completion{fill:var(--correct)}
 .chart-dot--score{fill:var(--score)}
-.chart-dot:hover{r:7;opacity:1}
+.chart-point:hover .chart-dot{r:7;opacity:1}
 .chart-point{cursor:help}
+.chart-hit{fill:transparent;pointer-events:all}
 .chart-tooltip{opacity:0;pointer-events:none;transition:opacity .12s}
 .chart-point:hover .chart-tooltip{opacity:1}
 .chart-label-pill.chart-tooltip-pill{fill:var(--ink);stroke:var(--cost)}
@@ -185,6 +190,8 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .report-table th{font-size:.62rem;letter-spacing:.13em;text-transform:uppercase;color:var(--mute);font-weight:500;background:rgba(255,255,255,.015)}
 .report-table td{color:var(--bone-dim)}
 .report-table .task{color:var(--bone);white-space:normal;min-width:230px}
+.report-table .task summary{cursor:pointer}
+.report-table .task details p{max-width:420px;margin-top:8px;color:var(--bone-dim);font-size:.68rem;line-height:1.5;white-space:normal}
 .report-table b{display:block;color:var(--bone);font-weight:600;margin-bottom:3px}
 .report-table span{display:block;color:var(--mute);font-size:.68rem}
 .report-table .ok,.ok{color:var(--correct)}
@@ -217,6 +224,11 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 const VIEWER_SCRIPT = `'use strict';
 (function(){
   var loadedReports=[];
+  var VIEWER_CONFIG={};
+  try{
+    var configEl=document.getElementById('embedded-config');
+    if(configEl&&configEl.textContent)VIEWER_CONFIG=JSON.parse(configEl.textContent);
+  }catch(err){console.warn('embedded config parse failed',err);}
   var EMBEDDED=!!document.getElementById('embedded-config');
   var reportBody=document.getElementById('report-body');
   var emptyState=document.getElementById('empty-state');
@@ -508,7 +520,7 @@ const VIEWER_SCRIPT = `'use strict';
     var tone=c===null?'missing':c>=1?'ok':c>0?'warn':'bad';
     return ['<td class="',tone,'">',
       '<b>',c===null?'-':fmtNum(c*100,1)+'%','</b>',
-      '<span>',sc===null?'score -':'score '+fmtNum(sc,3),'</span>',
+      sc===null?'':'<span>score '+fmtNum(sc,3)+'</span>',
       '<span>$',fmtNum(prefCost(s).mean,4),' / ',w===null?'-':fmtNum(w,1)+'s','</span>',
     '</td>'].join('');
   }
@@ -522,7 +534,12 @@ const VIEWER_SCRIPT = `'use strict';
     var warnHtml=warnings.length>0
       ?'<tr class="warn-row"><td colspan="'+(harnesses.length+1)+'" class="mute" style="padding:6px 16px;font-size:.66rem">\\u26a0 '+esc(warnings.join('; '))+'</td></tr>'
       :'';
-    return warnHtml+'<tr><td class="task">'+esc(task)+'</td>'+cells.join('')+'</tr>';
+    var descriptions=VIEWER_CONFIG.taskDescriptions||{};
+    var description=descriptions[task];
+    var taskCell=typeof description==='string'
+      ?'<td class="task"><details><summary>'+esc(task)+'</summary><p>'+esc(description)+'</p></details></td>'
+      :'<td class="task">'+esc(task)+'</td>';
+    return warnHtml+'<tr>'+taskCell+cells.join('')+'</tr>';
   }
 
   function chartTicks(max,count){
@@ -537,8 +554,8 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function chartHarnessLabel(point){
-    var label=point.harness||'harness';
-    return label.length>24?label.slice(0,21)+'...':label;
+    var label=(point.harness||'harness')+' \\u00b7 '+(point.model||'<unknown>');
+    return label.length>40?label.slice(0,37)+'...':label;
   }
 
   function chartLabelWidth(label){
@@ -606,20 +623,24 @@ const VIEWER_SCRIPT = `'use strict';
       var ly=py-labelH-11;
       if(ly<top+2)ly=py+12;
       ly=clamp(ly,top+2,top+plotH-labelH-2);
-      var tip=point.suite+'/'+point.task+' | '+point.harness+' \\u00b7 '+point.model+' | '+fmtCost(point.cost_usd)+' | '+metricLabel(yKey,metric,point);
       var costLabel='cost $'+fmtNum(point.cost_usd,4);
       var harnessDetail='harness '+String(point.harness||'harness');
       var modelDetail='model '+String(point.model||'<unknown>');
-      var tooltipW=Math.min(plotW-4,Math.max(152,chartLabelWidth(harnessDetail),chartLabelWidth(modelDetail),chartLabelWidth(costLabel)));
-      var tooltipH=68;
+      var effort=VIEWER_CONFIG.modelEfforts&&VIEWER_CONFIG.modelEfforts[point.model];
+      var effortDetail=effort?'effort '+effort:'';
+      var tip=point.suite+'/'+point.task+' | '+point.harness+' \\u00b7 '+point.model+(effortDetail?' | '+effortDetail:'')+' | '+fmtCost(point.cost_usd)+' | '+metricLabel(yKey,metric,point);
+      var tooltipW=Math.min(plotW-4,Math.max(152,chartLabelWidth(harnessDetail),chartLabelWidth(modelDetail),chartLabelWidth(effortDetail),chartLabelWidth(costLabel)));
+      var tooltipH=effortDetail?88:68;
       var tooltipX=px+11;
       if(tooltipX+tooltipW>plotRight)tooltipX=px-tooltipW-9;
       tooltipX=clamp(tooltipX,left+2,plotRight-tooltipW-2);
       var tooltipY=py-tooltipH-11;
       if(tooltipY<top+2)tooltipY=py+12;
       tooltipY=clamp(tooltipY,top+2,top+plotH-tooltipH-2);
+      var effortLine=effortDetail?'<text class="chart-label-text" x="12" y="59">'+esc(effortDetail)+'</text>':'';
+      var costY=effortDetail?79:59;
       labels.push('<g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="12"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="16" text-anchor="middle">',esc(label),'</text></g>');
-      dots.push('<g class="chart-point"><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle><g class="chart-tooltip" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="12" y="19">',esc(harnessDetail),'</text><text class="chart-label-text" x="12" y="39">',esc(modelDetail),'</text><text class="chart-label-text chart-tooltip-cost" x="12" y="59">',esc(costLabel),'</text></g></g>');
+      dots.push('<g class="chart-point"><circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle><g class="chart-tooltip" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="12" y="19">',esc(harnessDetail),'</text><text class="chart-label-text" x="12" y="39">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="12" y="',costY,'">',esc(costLabel),'</text></g></g>');
     }
     svg.push(labels.join(''),dots.join(''));
     svg.push('</svg>');
@@ -629,42 +650,6 @@ const VIEWER_SCRIPT = `'use strict';
         '<div class="chart-caption"><span>x axis <b>cost</b></span><span>y axis <b>',esc(yLabel),'</b></span></div>',
       '</div>',
     '</article>'].join('');
-  }
-
-  function fmtTokens(v){
-    if(!Number.isFinite(v))return '-';
-    if(v>=1e6)return (v/1e6).toFixed(1)+'M';
-    if(v>=1e3)return (v/1e3).toFixed(1)+'k';
-    return String(Math.round(v));
-  }
-  function renderModelTokens(models){
-    if(!models||!models.length)return '<td class="missing">-</td>';
-    var lines=[];
-    for(var i=0;i<models.length;i++){
-      var m=models[i];
-      lines.push('<div>'+esc(m.model)+' <span class="mute">'+
-        fmtTokens(m.tokens_in)+' in / '+fmtTokens(m.tokens_out)+' out</span></div>');
-    }
-    return '<td>'+lines.join('')+'</td>';
-  }
-  function renderChartRow(p,hasScore){
-    var tone=p.completion>=1?'ok':p.completion>0?'warn':'bad';
-    var scoreCell='';
-    if(hasScore){
-      if(typeof p.score==='number'){
-        scoreCell='<td>'+fmtNum(p.score,3)+'</td>';
-      }else{
-        scoreCell='<td class="missing">-</td>';
-      }
-    }
-    return ['<tr>',
-      '<td>',esc(p.suite+'/'+p.task),'</td>',
-      '<td>',esc(p.harness+' \\u00b7 '+p.model),'</td>',
-      '<td>$',fmtNum(p.cost_usd,4),'</td>',
-      renderModelTokens(p.models),
-      '<td class="',tone,'">',fmtNum(p.completion*100,1),'%</td>',
-      scoreCell,
-    '</tr>'].join('');
   }
 
   function renderReport(entries,charts,generatedAt){
@@ -707,7 +692,7 @@ const VIEWER_SCRIPT = `'use strict';
       html+='<section>'+
         '<div class="sec-head"><div><span class="kicker">matrix</span><h2>Task by harness</h2></div><div class="sec-no">02</div></div>'+
         '<div class="report-panel">'+
-          '<div class="report-title"><span class="rt-k">completion, score, cost, wall time</span><span class="rt-v">'+tasks.length+' task(s)</span></div>'+
+          '<div class="report-title"><span class="rt-k">completion, '+(hasScore?'score, ':'')+'cost, wall time</span><span class="rt-v">'+tasks.length+' task(s)</span></div>'+
           '<div class="report-table-wrap">'+
             '<table class="report-table report-table--matrix">'+
               '<thead><tr><th>Task</th>'+ths+'</tr></thead>'+
@@ -725,22 +710,6 @@ const VIEWER_SCRIPT = `'use strict';
         '</div>'+
       '</section>';
 
-      var chartRows=[];
-      for(var c=0;c<charts.cost_vs_completion.length;c++){
-        chartRows.push(renderChartRow(charts.cost_vs_completion[c],hasScore));
-      }
-      html+='<section>'+
-        '<div class="sec-head"><div><span class="kicker">chart data</span><h2>Cost rows</h2></div><div class="sec-no">04</div></div>'+
-        '<div class="report-panel">'+
-          '<div class="report-title"><span class="rt-k">chart data</span><span class="rt-v">'+charts.cost_vs_completion.length+' point(s)</span></div>'+
-          '<div class="report-table-wrap">'+
-            '<table class="report-table">'+
-              '<thead><tr><th>Task</th><th>Harness</th><th>Cost</th><th>Tokens by model</th><th>Completion</th>'+(hasScore?'<th>Score</th>':'')+'</tr></thead>'+
-              '<tbody>'+chartRows.join('\\n')+'</tbody>'+
-            '</table>'+
-          '</div>'+
-        '</div>'+
-      '</section>';
     }
 
     reportBody.innerHTML=html;

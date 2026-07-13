@@ -104,7 +104,15 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
   const viewerHtml = useMemo(
     () =>
       openExample
-        ? renderViewerHtml(buildReport(outputExampleToResults(detail, openExample)), { asOf: "", rules: [] }, { embedded: true })
+        ? renderViewerHtml(
+            buildReport(outputExampleToResults(detail, openExample)),
+            { asOf: "", rules: [] },
+            {
+              embedded: true,
+              modelEfforts: SAMPLE_MODEL_EFFORT,
+              taskDescriptions: { [detail.filesKey]: detail.summary },
+            },
+          )
         : "",
     [detail, openExample],
   );
@@ -131,6 +139,7 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
               <tr>
                 <th>date</th>
                 <th>harnesses</th>
+                <th>models · effort</th>
                 <th>completion</th>
                 {hasScores && <th>score rows</th>}
                 <th>cost</th>
@@ -151,6 +160,7 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
                     <b>{reportRow.date}</b>
                   </td>
                   <td>{reportRow.harnesses.join(" · ")}</td>
+                  <td>{reportRow.models.join(" · ")}</td>
                   <td>
                     <span className={reportRow.bestCompletion >= 80 ? "ok" : reportRow.bestCompletion >= 50 ? "warn" : "bad"}>
                       {formatPercent(reportRow.bestCompletion)}
@@ -215,10 +225,18 @@ function ReportViewerPopup({ title, html, open, onClose }: { title: string; html
   );
 }
 
+const SAMPLE_MODEL_EFFORT: Record<string, string> = {
+  "claude-opus-4-8": "max",
+  "claude-fable-5": "max",
+  "gpt-5.5": "xhigh",
+  "gpt-5.6-sol": "ultra",
+};
+
 function outputExampleReportRow(ex: OutputExample) {
   return {
     date: ex.date,
     harnesses: [...new Set(ex.rows.map((row) => row.harness))],
+    models: [...new Set(ex.rows.map((row) => row.model ? `${row.model} (${SAMPLE_MODEL_EFFORT[row.model] ?? "unknown"})` : "—"))],
     bestCompletion: Math.max(...ex.rows.map((row) => row.completion)),
     scoreRows: ex.rows.filter((row) => row.score !== null && row.score !== undefined).length,
     totalCost: ex.rows.reduce((total, row) => total + (row.costUsd ?? 0), 0),

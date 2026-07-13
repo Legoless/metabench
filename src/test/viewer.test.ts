@@ -35,12 +35,36 @@ test("viewer only renders the score chart when score points exist", () => {
     html.includes("(hasScore?renderScatterChart(charts.cost_vs_score"),
     "score chart rendering is guarded by score availability",
   );
+  assert.ok(html.includes("sc===null?'':'<span>score '"), "matrix cells omit missing scores");
+  assert.ok(html.includes("(hasScore?'score, ':'')"), "matrix heading omits score when no scores exist");
 });
 
 test("chart points show cost immediately on hover", () => {
   const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  assert.ok(html.includes("(point.harness||'harness')+' \\u00b7 '+(point.model||'<unknown>')"), "chart pills show harness and model");
   assert.ok(html.includes(".chart-point:hover .chart-tooltip{opacity:1}"), "hover reveals the tooltip");
+  assert.ok(html.includes('class="chart-hit"'), "an invisible hit target makes each point easy to hover");
   assert.ok(html.includes("var costLabel='cost $'"), "tooltip displays the point cost");
   assert.ok(html.includes("var harnessDetail='harness '"), "tooltip displays the harness");
   assert.ok(html.includes("var modelDetail='model '"), "tooltip displays the model");
+});
+
+test("embedded viewer exposes model effort and tap-to-expand task descriptions", () => {
+  const html = renderViewerHtml(
+    buildReport([]),
+    { asOf: "", rules: [] },
+    {
+      embedded: true,
+      modelEfforts: { "gpt-5.6-sol": "ultra" },
+      taskDescriptions: { "examples/sha256-node": "Iterated SHA-256 benchmark." },
+    },
+  );
+  assert.ok(html.includes('"modelEfforts":{"gpt-5.6-sol":"ultra"}'));
+  assert.ok(html.includes("var effortDetail=effort?'effort '+effort:''"));
+  assert.ok(html.includes('<td class="task"><details><summary>'));
+});
+
+test("viewer omits the redundant cost rows section", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  assert.ok(!html.includes("<h2>Cost rows</h2>"));
 });
