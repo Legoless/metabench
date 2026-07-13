@@ -331,7 +331,7 @@ export class CodexAdapter implements HarnessAdapter {
       process.stderr.write(
         `[codex] WARNING: model "${model ?? modelId ?? "<default>"}" is not recognized by this codex CLI ` +
           `(${this.version ?? "?"}) — it fell back to default metadata, which can make codex under-perform ` +
-          `or spuriously decline large tasks. Pin a recognized model id (e.g. gpt-5.5).\n`,
+          `or spuriously decline large tasks. Pin a recognized model id (e.g. gpt-5.6-sol).\n`,
       );
     };
 

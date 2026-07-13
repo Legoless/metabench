@@ -109,10 +109,10 @@ Other useful flags: `--agent <name>` (opencode default agent) and
 {
   "name": "codex",
   "type": "codex",
-  "model": "gpt-5.5",
-  "version": "0.142.5",
+  "model": "gpt-5.6-sol",
+  "version": "0.144.3",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  "config": { "model_reasoning_effort": "xhigh" }
+  "config": { "model_reasoning_effort": "ultra" }
 }
 ```
 

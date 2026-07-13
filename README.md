@@ -31,7 +31,7 @@ metabench run --all --harness codex \
   --results-dir results
 metabench report merge results/ --out results/report
 metabench report view results/report
-metabench harness create codex-local --type codex --model gpt-5.5
+metabench harness create codex-local --type codex --model gpt-5.6-sol
 metabench harness validate
 metabench harness install-skill
 metabench benchmark validate coingen/cn1 --deep --audit-out audit.json

@@ -86,6 +86,20 @@ export function parseClaudeModelUsage(v: unknown): AdapterModelUsage[] {
   return out;
 }
 
+export function claudeRunEnvironment(): Record<string, string> {
+  return {
+    FORCE_COLOR: "0",
+    NO_COLOR: "1",
+    // A benchmark pinned to one primary model must never silently become a
+    // different-model run when Claude Code's safety fallback is triggered.
+    CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
+  };
+}
+
+export function isClaudeRefusalFallbackEvent(v: unknown): boolean {
+  return isRecord(v) && v.type === "system" && v.subtype === "model_refusal_fallback";
+}
+
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
@@ -312,13 +326,14 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let modelId: string | undefined;
     let terminalReason: string | undefined;
     let isError = false;
+    let refusalFallbackDetected = false;
     let finalMessageText: string | undefined;
 
     // Point claude at the isolated config dir holding the installed plugins
     // (user-scope installs load automatically); absent for bare unaugmented runs.
     // In containerize mode the config dir is mounted into the agent container and
     // auth is forwarded via the launcher's docker env-file (the container has no host login).
-    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
+    const env = claudeRunEnvironment();
     const configMounts: ConfigMount[] = [];
     let secretEnv: Record<string, string> | undefined;
     if (containerize) {
@@ -357,6 +372,14 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         return;
       }
       if (!isRecord(event)) return;
+
+      if (isClaudeRefusalFallbackEvent(event)) {
+        refusalFallbackDetected = true;
+        isError = true;
+        terminalReason = "model_refusal_fallback";
+        handle.kill("SIGTERM");
+        return;
+      }
 
       if (event.type === "system" && event.subtype === "init") {
         const m = event.model;
@@ -439,6 +462,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const completionParse = finalMessageText
       ? parseCompletionFromText(finalMessageText)
       : { errors: ["agent produced no final message"] };
+    if (refusalFallbackDetected) {
+      completionParse.errors.unshift(
+        "Claude Code attempted a primary-model fallback; mixed-model benchmark runs are rejected",
+      );
+    }
 
     const result: AdapterRunResult = {
       exitReason,

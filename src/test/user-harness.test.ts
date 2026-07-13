@@ -42,8 +42,8 @@ test("built-in harness profiles load from root harnesses by default", async () =
     };
   };
   assert.equal(adapter.name, "codex");
-  assert.equal(adapter.opts.model, "gpt-5.5");
-  assert.deepEqual(adapter.opts.extensions?.config, { model_reasoning_effort: "xhigh" });
+  assert.equal(adapter.opts.model, "gpt-5.6-sol");
+  assert.deepEqual(adapter.opts.extensions?.config, { model_reasoning_effort: "ultra" });
 
   const omc = getAdapter("claude-code-omc") as unknown as {
     opts: { plugins?: { marketplaces?: string[]; install?: string[] }; extraArgs?: string[] };
@@ -64,11 +64,11 @@ test("stock built-in harness profiles provide defaults while env still overrides
     const codex = getAdapter("codex") as unknown as {
       opts: { model?: string; extensions?: { config?: Record<string, string> } };
     };
-    assert.equal(codex.opts.model, "gpt-5.5");
-    assert.deepEqual(codex.opts.extensions?.config, { model_reasoning_effort: "xhigh" });
+    assert.equal(codex.opts.model, "gpt-5.6-sol");
+    assert.deepEqual(codex.opts.extensions?.config, { model_reasoning_effort: "ultra" });
 
     const claude = getAdapter("claude-code") as unknown as { opts: { model?: string; extraArgs?: string[] } };
-    assert.equal(claude.opts.model, "claude-opus-4-8");
+    assert.equal(claude.opts.model, "claude-fable-5");
     assert.deepEqual(claude.opts.extraArgs, ["--effort", "max"]);
 
     process.env.METABENCH_CODEX_MODEL = "codex-env-model";
@@ -290,7 +290,7 @@ test("CLI harness list labels CLI and profile location type", async () => {
     await main(["node", "metabench", "harness", "list"]);
     const stdout = captured.join("\n");
     assert.match(stdout, /Name\s+CLI\s+Type\s+Model\s+Profile dir/);
-    assert.match(stdout, /codex\s+codex\s+Built-in\s+gpt-5\.5/);
+    assert.match(stdout, /codex\s+codex\s+Built-in\s+gpt-5\.6-sol/);
     assert.match(stdout, /project-only\s+codex\s+Project\s+project-model/);
     assert.match(stdout, /user-only\s+codex\s+User\s+user-model/);
   } finally {
@@ -590,7 +590,7 @@ test("CLI harness --show can render a built-in root harness profile", async () =
     assert.match(stdout, /Harness manifest/);
     assert.match(stdout, /profileDir\s+.*harnesses.*codex/);
     assert.match(stdout, /name\s+codex/);
-    assert.match(stdout, /model_reasoning_effort":"xhigh"/);
+    assert.match(stdout, /model_reasoning_effort":"ultra"/);
   } finally {
     console.log = priorLog;
     process.exitCode = undefined;

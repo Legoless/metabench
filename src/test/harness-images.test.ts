@@ -31,22 +31,25 @@ for (const key of Object.keys(PKG) as HarnessImageKey[]) {
       df.includes(`npm i -g ${PKG[key]}@\${CLI_VERSION}`),
       `expected npm global install of ${PKG[key]} pinned to CLI_VERSION`,
     );
-    // The harness layer installs ONLY the CLI. /workspace and the working dir are
-    // Metabench's: the launcher copies the workspace into a runtime image and sets `-w /workspace`.
+    // The harness layer does not own /workspace or the working dir: the launcher
+    // copies the workspace into a runtime image and sets `-w /workspace`.
     assert.doesNotMatch(df, /WORKDIR/);
     assert.doesNotMatch(df, /workspace/);
   });
 
-  test(`${key} composed Dockerfile bootstraps node only when the base lacks it`, () => {
+  test(`${key} composed Dockerfile bootstraps agent runtime dependencies only when absent`, () => {
     const df = HARNESS_DOCKERFILES[key];
-    // Node/npm are installed conditionally so benchmark images that already ship
-    // them need no package-manager layer. Only that branch requires apt + curl.
+    // Node/npm and system CA certificates are checked before the conditional apt layer.
     assert.match(df, /command -v node/);
     assert.match(df, /command -v npm/);
+    assert.match(df, /ca-certificates\.crt/);
+    assert.match(df, /SSL_CERT_FILE/);
+    assert.match(df, /ca-bundle\.crt/);
     assert.match(df, /deb\.nodesource\.com/);
     assert.match(df, /command -v apt-get/);
     assert.ok(df.indexOf("command -v apt-get") > df.indexOf("command -v node"));
-    assert.match(df, /needs node and npm or an apt-based benchmark base image/);
+    assert.ok(df.indexOf("command -v apt-get") > df.indexOf("ca-certificates.crt"));
+    assert.match(df, /needs node, npm, and a CA bundle/);
     assert.doesNotMatch(df, /\bgit\b|\bpython3\b/);
   });
 }

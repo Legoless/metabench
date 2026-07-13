@@ -1,6 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseClaudeModelUsage } from "../adapters/claude-code.js";
+import {
+  claudeRunEnvironment,
+  isClaudeRefusalFallbackEvent,
+  parseClaudeModelUsage,
+} from "../adapters/claude-code.js";
+
+test("Claude runs disable refusal fallback to preserve the pinned primary model", () => {
+  assert.deepEqual(claudeRunEnvironment(), {
+    FORCE_COLOR: "0",
+    NO_COLOR: "1",
+    CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
+  });
+  assert.equal(isClaudeRefusalFallbackEvent({ type: "system", subtype: "model_refusal_fallback" }), true);
+  assert.equal(isClaudeRefusalFallbackEvent({ type: "system", subtype: "init" }), false);
+});
 
 test("parseClaudeModelUsage: parses the result event's per-model map (camelCase)", () => {
   const models = parseClaudeModelUsage({

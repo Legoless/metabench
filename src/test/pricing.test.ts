@@ -24,6 +24,12 @@ test("priceFor matches most-specific prefix and tolerates date suffixes", () => 
   assert.equal(priceFor("claude-opus-4-8-20260115", BUILTIN_PRICES)?.input, 5);
   // 4.1 is the pricier deprecated tier — must not be shadowed by "claude-opus-4".
   assert.equal(priceFor("claude-opus-4-1", BUILTIN_PRICES)?.output, 75);
+  assert.deepEqual(priceFor("gpt-5.6-sol", BUILTIN_PRICES), {
+    input: 5,
+    output: 30,
+    cacheRead: 0.5,
+    cacheWrite: 6.25,
+  });
   assert.equal(priceFor("gpt-5.4-mini", BUILTIN_PRICES)?.input, 0.75);
   assert.equal(priceFor("openai/gpt-5.3-codex", BUILTIN_PRICES)?.output, 14);
   assert.equal(priceFor("gpt-5", BUILTIN_PRICES)?.input, 1.25);

@@ -15,15 +15,14 @@ import { loadHarnessProfileSync } from "./user-harness.js";
 export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 
 // Layer the agent CLI onto the benchmark's agent-stage image (passed as
-// BASE_IMAGE). Node/npm are bootstrapped from NodeSource only when the base image
-// lacks them, so benchmark authors don't have to ship Node just to host an agent.
-// That fallback needs an apt-based base; images that already provide node/npm
-// need no OS package-manager layer. `${BASE_IMAGE}` / `${CLI_VERSION}`
+// BASE_IMAGE). Node/npm and the system CA bundle are bootstrapped only when the
+// base image lacks them, so benchmark authors don't have to ship agent-runtime
+// dependencies. That fallback needs an apt-based base. `${BASE_IMAGE}` / `${CLI_VERSION}`
 // are literal Docker ARG refs (plain strings, not template literals), pinnable via
 // build-args; CLI_VERSION defaults to latest and is recorded in provenance.
-// The layer installs ONLY the CLI — no WORKDIR/workspace setup. Metabench copies
-// the per-repeat workspace into a throwaway runtime image and runs the CLI at
-// /workspace (see launch.ts).
+// The layer installs the CLI plus any missing runtime prerequisites — no
+// WORKDIR/workspace setup. Metabench copies the per-repeat workspace into a
+// throwaway runtime image and runs the CLI at /workspace (see launch.ts).
 function dockerfile(pkg: string): string {
   return (
     [
@@ -32,15 +31,25 @@ function dockerfile(pkg: string): string {
       "FROM ${BASE_IMAGE}",
       "ARG CLI_VERSION=latest",
       "RUN set -eux; \\",
-      "  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then \\",
+      "  need_node=0; \\",
+      "  need_certs=1; \\",
+      "  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || need_node=1; \\",
+      "  if [ -n \"${SSL_CERT_FILE:-}\" ] && [ -s \"$SSL_CERT_FILE\" ]; then need_certs=0; fi; \\",
+      "  for ca_file in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/pki/tls/cacert.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do \\",
+      "    if [ -s \"$ca_file\" ]; then need_certs=0; break; fi; \\",
+      "  done; \\",
+      "  if [ \"$need_node\" = 1 ] || [ \"$need_certs\" = 1 ]; then \\",
       "    if ! command -v apt-get >/dev/null 2>&1; then \\",
-      "      echo 'metabench: composed agent image needs node and npm or an apt-based benchmark base image' >&2; \\",
+      "      echo 'metabench: composed agent image needs node, npm, and a CA bundle; missing dependencies require an apt-based benchmark base image' >&2; \\",
       "      exit 1; \\",
       "    fi; \\",
       "    apt-get update; \\",
-      "    apt-get install -y --no-install-recommends ca-certificates curl; \\",
-      "    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; \\",
-      "    apt-get install -y --no-install-recommends nodejs; \\",
+      "    apt-get install -y --no-install-recommends ca-certificates; \\",
+      "    if [ \"$need_node\" = 1 ]; then \\",
+      "      apt-get install -y --no-install-recommends curl; \\",
+      "      curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; \\",
+      "      apt-get install -y --no-install-recommends nodejs; \\",
+      "    fi; \\",
       "    rm -rf /var/lib/apt/lists/*; \\",
       "  fi; \\",
       "  npm i -g " + pkg + "@${CLI_VERSION}",
@@ -67,8 +76,8 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 // CLI_VERSION) AND recorded as the harness version in run provenance — so the
 // version is known without ever running a `<cli> --version` probe container.
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
-  "claude-code": "2.1.197",
-  codex: "0.142.5",
+  "claude-code": "2.1.207",
+  codex: "0.144.3",
   opencode: "1.17.12",
 };
 

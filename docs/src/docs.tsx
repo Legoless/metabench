@@ -1090,9 +1090,9 @@ function ReferencePage() {
         <CodeBlock>{`{
   "name": "codex",
   "type": "codex",
-  "model": "gpt-5.5",
+  "model": "gpt-5.6-sol",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  "version": "0.142.5"
+  "version": "0.144.3"
 }`}</CodeBlock>
         <FieldTable
           rows={[
@@ -1212,7 +1212,7 @@ function ReferencePage() {
           <div>
             <b><code>codex</code></b>
             <p>
-              A stored profile for <code>codex exec</code>. It defaults to <code>gpt-5.5</code> with xhigh reasoning,
+              A stored profile for <code>codex exec</code>. It defaults to <code>gpt-5.6-sol</code> with ultra reasoning,
               creates a fresh <code>CODEX_HOME</code>, copies only standard auth when explicit auth is absent, and installs
               only extensions declared by the profile or environment.
             </p>
@@ -1220,7 +1220,7 @@ function ReferencePage() {
           <div>
             <b><code>claude-code</code></b>
             <p>
-              A stored profile for <code>claude -p</code>. It defaults to <code>claude-opus-4-8</code> at max effort,
+              A stored profile for <code>claude -p</code>. It defaults to <code>claude-fable-5</code> at max effort,
               creates an isolated <code>CLAUDE_CONFIG_DIR</code>, copies only a standard file-backed credential when
               needed, and bundles no plugins or skills. Explicit settings can still add them.
             </p>

@@ -229,6 +229,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 12.96, wallClockSeconds: 1410.1, tokensIn: 468350, tokensOut: 77946 },
       ],
       testResult: { passed: 8, failed: 0, total: 8, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 3.94, wallClockSeconds: 819.4, tokensIn: 6, tokensOut: 70797 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 5.92, wallClockSeconds: 859.6, tokensIn: 177079, tokensOut: 16948 },
+      ],
+      testResult: { passed: 0, failed: 8, total: 8, completion: 0, failures: ["claude-code: Fable 5 safeguards refused the mining task; grading skipped"] },
     }],
   },
   [SHA256_NODE_ID]: {
@@ -254,6 +261,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 0.36, wallClockSeconds: 106.7, tokensIn: 2475, tokensOut: 7420 },
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.26, wallClockSeconds: 37.4, tokensIn: 31336, tokensOut: 2147 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 1.24, wallClockSeconds: 189.9, tokensIn: 16, tokensOut: 12154 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.22, wallClockSeconds: 59.0, tokensIn: 15478, tokensOut: 3601 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -283,6 +297,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 4.62, wallClockSeconds: 552.7, tokensIn: 423687, tokensOut: 41083 },
       ],
       testResult: { passed: 6, failed: 0, total: 6, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 0.17, wallClockSeconds: 29.0, tokensIn: 2, tokensOut: 1108 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 2.72, wallClockSeconds: 541.1, tokensIn: 139542, tokensOut: 14968 },
+      ],
+      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["claude-code: Fable 5 safeguards refused the CryptoNight task; grading skipped"] },
     }],
   },
   [KINGDOMSLASHERS_ID]: {
@@ -310,6 +331,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.5", completion: 44, score: 44, costUsd: 1.32, wallClockSeconds: 315.5, tokensIn: 155826, tokensOut: 10309 },
       ],
       testResult: { passed: 4, failed: 1, total: 5, completion: 77.4, score: 77, failures: [] },
+    }, {
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 49.6, score: 50, costUsd: 24.63, wallClockSeconds: 2968.3, tokensIn: 189, tokensOut: 144258 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 79, score: 79, costUsd: 1.18, wallClockSeconds: 456.8, tokensIn: 85292, tokensOut: 15766 },
+      ],
+      testResult: { passed: 2, failed: 3, total: 5, completion: 49.6, score: 50, failures: [] },
     }],
   },
   [DEEPSWE_ANKO_ID]: {
@@ -349,6 +377,19 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         completion: 0,
         failures: ["both harnesses scored agent_error, for different reasons: claude declared out-of-contract output files; codex produced a valid on-target fix but the anko judge command (`go run judge/respond.go <target.go files>`) is broken and misgrades every valid solution"],
       },
+    }, {
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 12.38, wallClockSeconds: 1735.8, tokensIn: 60, tokensOut: 120688 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 7.02, wallClockSeconds: 1354.2, tokensIn: 169147, tokensOut: 38242 },
+      ],
+      testResult: {
+        passed: 0,
+        failed: 1,
+        total: 1,
+        completion: 0,
+        failures: ["claude-code declared output files outside the benchmark contract; grading skipped"],
+      },
     }],
   },
   [TERMINAL_BENCH_ASTROPY_ID]: {
@@ -374,6 +415,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-opus-4-8", completion: 100, score: null, costUsd: 0.50, wallClockSeconds: 149.8, tokensIn: 2610, tokensOut: 9093 },
         { harness: "codex", model: "gpt-5.5", completion: 100, score: null, costUsd: 0.70, wallClockSeconds: 126.9, tokensIn: 47985, tokensOut: 7349 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-13",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 4.53, wallClockSeconds: 653.4, tokensIn: 93, tokensOut: 32679 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 1.29, wallClockSeconds: 265.6, tokensIn: 67231, tokensOut: 11378 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],

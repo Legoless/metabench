@@ -25,10 +25,10 @@ export interface PriceRule {
 
 // Verified against provider pricing pages on this date. UPDATE or override via
 // METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-06-18";
+export const BUILTIN_AS_OF = "2026-07-13";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
-// ai.google.dev/gemini-api/docs/pricing (June 2026).
+// ai.google.dev/gemini-api/docs/pricing (July 2026).
 export const BUILTIN_PRICES: PriceRule[] = [
   // --- Anthropic (base input / output; cache 5m-write / read) ---
   { match: "claude-fable-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
@@ -43,6 +43,7 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-haiku-4-5", price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
   { match: "claude-haiku-3-5", price: { input: 0.8, output: 4, cacheWrite: 1, cacheRead: 0.08 } },
   // --- OpenAI (input / cached input / output) ---
+  { match: "gpt-5.6-sol", price: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 } },
   { match: "gpt-5.5-pro", price: { input: 30, output: 180 } },
   { match: "gpt-5.5", price: { input: 5, output: 30, cacheRead: 0.5 } },
   { match: "gpt-5.4-mini", price: { input: 0.75, output: 4.5, cacheRead: 0.075 } },

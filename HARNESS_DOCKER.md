@@ -142,7 +142,7 @@ and step 3 runs a different `<bin> <args>` with a different config mount.
 | | `claude-code` | `codex` | `opencode` |
 |---|---|---|---|
 | npm package | `@anthropic-ai/claude-code` | `@openai/codex` | `opencode-ai` |
-| locked version | `2.1.197` | `0.142.5` | `1.17.12` |
+| locked version | `2.1.207` | `0.144.3` | `1.17.12` |
 | in-container bin | `claude` | `codex` | `opencode` |
 | subcommand | `-p` (print) | `exec` | `run` |
 | config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-opencode` |
@@ -182,7 +182,7 @@ manifest's `docker` block sets one, which no built-in benchmark does.
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-claude-code-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=2.1.197 <tmp>             # Dockerfile: npm i -g @anthropic-ai/claude-code@2.1.197
+  --build-arg CLI_VERSION=2.1.207 <tmp>             # Dockerfile: npm i -g @anthropic-ai/claude-code@2.1.207
 ```
 
 **Step 3 — Room A**
@@ -208,7 +208,7 @@ Auth keys forwarded via `--env-file`: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-codex-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=0.142.5 <tmp>             # Dockerfile: npm i -g @openai/codex@0.142.5
+  --build-arg CLI_VERSION=0.144.3 <tmp>             # Dockerfile: npm i -g @openai/codex@0.144.3
 ```
 
 **Step 3 — Room A**

@@ -30,6 +30,9 @@ func main() {
 		WorkspaceHistoryStripped: !exists(filepath.Join(workspace, ".git")),
 	}
 	for _, rel := range os.Args[1:] {
+		if rel == "--" {
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(workspace, rel))
 		if err != nil {
 			payload.Missing = append(payload.Missing, rel)

@@ -17,6 +17,6 @@
     ]
   },
   "judge": {
-    "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; go run judge/respond.go core/core.go parser/default_args.go parser/lexer.go ) && ( set -e; judge/run.sh )"
+    "command": "export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT=\"$METABENCH_RESPONSES\"; go run judge/respond.go -- core/core.go parser/default_args.go parser/lexer.go ) && ( set -e; judge/run.sh )"
   }
 }
