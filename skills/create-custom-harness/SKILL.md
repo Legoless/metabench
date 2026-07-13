@@ -66,7 +66,8 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
 - `dockerfile` — path relative to the bundle dir (default `"Dockerfile"`). Must
   be a bundle-relative path (no absolute / `~` / `..`).
 - `command` — the argv run inside the composed agent container (working dir
-  `/workspace`, only `/workspace` mounted). **Prompt delivery**: the task prompt is
+  `/workspace`; Metabench has copied the task there). **Prompt delivery**: the task
+  prompt is
   piped to the CLI's **stdin**, unless any token equals `{{PROMPT}}`, in which case it
   is substituted in place (and stdin stays closed) — for CLIs that take the prompt as
   an argument. Prefer stdin for large prompts.

@@ -42,8 +42,9 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   specify the exact CLI/contract the agent's `solve` implements. Do **not** copy
   runtime completion-contract boilerplate into authored prompts; Metabench appends
   it at run time.
-- `Dockerfile` — any base image; installs the toolchain needed by `judge/run.sh`.
-  `RUN mkdir -p /workspace /benchmark /_shared /out`.
+- `Dockerfile` — the base image/toolchain needed by `judge/run.sh`; keep it to a
+  single `FROM` when the base already has everything. Metabench owns
+  `/workspace`, `/benchmark`, `/_shared`, and `/out` setup.
 - `workspace/build.sh` — the agent's **starting** workspace (a STUB that
   the agent replaces). It must produce an executable `./solve`.
 - `reference/<language>/solution/build.sh` — a correct, **self-contained** reference
@@ -68,7 +69,11 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 }
 ```
 - Docker is required and uses `Dockerfile`; add `docker` only for non-default
-  image, target, mount, or run-arg behavior.
+  image, target, mount, run-arg, or build-time preparation behavior. For a
+  filesystem-workspace dependency warmup, set only the command in
+  `docker.prepare`; Metabench supplies the read-only `/workspace` build mount and
+  working directory. Remove temporary build artifacts in the command so they do
+  not inflate the cached image layer.
 - Omit `prompt` when the prompt file is `prompt.md`; set `prompt` only for a
   non-default local prompt file, or use `prompt_source` (§7).
 - Omit `workspace` when the starting workspace is `workspace/`; set

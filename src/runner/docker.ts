@@ -1,4 +1,6 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec, type ExecResult } from "../util/exec.js";
 import type { DockerMount } from "../benchmarks/manifest.js";
@@ -75,8 +77,16 @@ export async function buildImage(
   ref: string,        // resolved tag
   buildArgs?: Record<string, string>,
   target?: string,    // multi-stage --target (e.g. "agent" vs "reference")
+  buildContexts?: Record<string, string>,
 ): Promise<DockerImageIdentity> {
-  const key = `${benchmarkDir}|${dockerfile}|${ref}|${JSON.stringify(buildArgs ?? {})}|${target ?? ""}`;
+  const key = [
+    benchmarkDir,
+    dockerfile,
+    ref,
+    JSON.stringify(buildArgs ?? {}),
+    target ?? "",
+    JSON.stringify(buildContexts ?? {}),
+  ].join("|");
   const cached = builtImages.get(key);
   if (cached) return cached;
 
@@ -88,6 +98,7 @@ export async function buildImage(
     ref,
     ...(target ? ["--target", target] : []),
     ...Object.entries(buildArgs ?? {}).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
+    ...Object.entries(buildContexts ?? {}).flatMap(([name, path]) => ["--build-context", `${name}=${path}`]),
     benchmarkDir,
   ];
   const built = await exec("docker", argv, { cwd: benchmarkDir, timeoutMs: 30 * 60 * 1000 });
@@ -100,6 +111,37 @@ export async function buildImage(
   const identity = await inspectImage(ref);
   builtImages.set(key, identity);
   return identity;
+}
+
+export function workspacePreparationDockerfile(command: string): string {
+  return [
+    "# syntax=docker/dockerfile:1",
+    "ARG BASE_IMAGE",
+    "FROM ${BASE_IMAGE}",
+    `RUN --mount=type=bind,from=workspace,target=/workspace,ro cd /workspace && ${command}`,
+    "",
+  ].join("\n");
+}
+
+export async function prepareBenchmarkImage(
+  baseImage: DockerImageIdentity,
+  workspaceDir: string,
+  ref: string,
+  command: string,
+): Promise<DockerImageIdentity> {
+  const dockerfile = workspacePreparationDockerfile(command);
+  const digest = createHash("sha256").update(dockerfile).digest("hex").slice(0, 16);
+  const contextDir = join(tmpdir(), `metabench-workspace-prepare-${digest}`);
+  await mkdir(contextDir, { recursive: true });
+  await writeFile(join(contextDir, "Dockerfile"), dockerfile, "utf8");
+  return buildImage(
+    contextDir,
+    "Dockerfile",
+    ref,
+    { BASE_IMAGE: baseImage.ref },
+    undefined,
+    { workspace: workspaceDir },
+  );
 }
 
 export async function inspectImage(ref: string): Promise<DockerImageIdentity> {

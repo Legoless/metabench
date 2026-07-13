@@ -39,12 +39,15 @@ for (const key of Object.keys(PKG) as HarnessImageKey[]) {
 
   test(`${key} composed Dockerfile bootstraps node only when the base lacks it`, () => {
     const df = HARNESS_DOCKERFILES[key];
-    // Node is installed conditionally so benchmark images that already ship it are
-    // reused as-is; a non-apt base fails the build with an actionable message.
+    // Node/npm are installed conditionally so benchmark images that already ship
+    // them need no package-manager layer. Only that branch requires apt + curl.
     assert.match(df, /command -v node/);
+    assert.match(df, /command -v npm/);
     assert.match(df, /deb\.nodesource\.com/);
     assert.match(df, /command -v apt-get/);
-    assert.match(df, /composed agent image needs an apt-based benchmark base image/);
+    assert.ok(df.indexOf("command -v apt-get") > df.indexOf("command -v node"));
+    assert.match(df, /needs node and npm or an apt-based benchmark base image/);
+    assert.doesNotMatch(df, /\bgit\b|\bpython3\b/);
   });
 }
 

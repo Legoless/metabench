@@ -4,6 +4,9 @@
   "title": "Implement CryptoNight v1 hashing in Swift",
   "description": "Implements CryptoNight v1 hashing in Swift and checks outputs byte-for-byte against Monero fixtures.",
   "language": "swift",
+  "docker": {
+    "prepare": "swift package resolve --scratch-path /tmp/swiftpm-build && rm -rf /tmp/swiftpm-build"
+  },
   "output": {
     "files": [
       "Sources/Solution/CryptoNightV1.swift"

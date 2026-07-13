@@ -37,6 +37,7 @@ import {
   createWorkspaceImage,
   ensureDockerAvailable,
   ephemeralImageTag,
+  prepareBenchmarkImage,
   removeImage,
   runInContainer,
   type DockerImageIdentity,
@@ -121,13 +122,26 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   // harness. An optional multi-stage `target` still picks which stage to build.
   await ensureDockerAvailable();
   const benchmarkSlug = `${manifest.suite}-${manifest.id}`;
-  const image: DockerImageIdentity = await buildImage(
+  const finalImageRef = benchmarkImageTag(dockerCfg.image, benchmarkSlug);
+  const baseImage: DockerImageIdentity = await buildImage(
     loaded.dir,
     dockerCfg.dockerfile,
-    benchmarkImageTag(dockerCfg.image, benchmarkSlug),
+    dockerCfg.prepare ? benchmarkImageTag(undefined, `${benchmarkSlug}-base`) : finalImageRef,
     dockerCfg.build_args,
     dockerCfg.target,
   );
+  let image: DockerImageIdentity = baseImage;
+  if (dockerCfg.prepare) {
+    if (instruction.workspace.type !== "filesystem") {
+      throw new Error("docker.prepare requires a filesystem workspace");
+    }
+    image = await prepareBenchmarkImage(
+      baseImage,
+      join(loaded.dir, instruction.workspace.path),
+      finalImageRef,
+      dockerCfg.prepare,
+    );
+  }
 
   const ctx: RunCtx = {
     loaded,

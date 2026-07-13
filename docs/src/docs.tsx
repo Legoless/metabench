@@ -1059,6 +1059,7 @@ function ReferencePage() {
                 { field: "dockerfile", need: "optional", defaultValue: "Dockerfile", children: <>Benchmark Dockerfile path relative to the benchmark directory.</> },
                 { field: "image", need: "optional", defaultValue: "derived tag", children: <>Explicit image tag. If omitted, Metabench derives one from the benchmark slug.</> },
                 { field: "build_args", need: "optional", defaultValue: "omitted", children: <>String build args passed to <code>docker build</code>.</> },
+                { field: "prepare", need: "optional", defaultValue: "omitted", children: <>Single-line dependency warmup command run in a cached image layer. Metabench mounts the filesystem workspace read-only at <code>/workspace</code> and runs the command there.</> },
                 { field: "run_args", need: "optional", defaultValue: "[]", children: <>Extra <code>docker run</code> flags, such as CPU or memory limits.</> },
                 { field: "mounts", need: "optional", defaultValue: "[]", children: <>Extra mounts with <code>host</code>, <code>container</code>, and optional <code>readonly</code>.</> },
                 { field: "target", need: "optional", defaultValue: "omitted", children: <>Multi-stage Dockerfile target to build for both agent and judge roles.</> },

@@ -16,6 +16,9 @@ Images are named by **role**:
   the base the agent image snaps its CLI onto, and the container Room B grades in
   (no CLI — the judge folder and the agent's output are added at grade time).
   **One per benchmark**, shared across every harness in a matrix.
+- **`metabench-benchmark-<benchmark>-base`** — an intermediate local tag used
+  only when the manifest declares `docker.prepare`; the generated preparation
+  layer turns it into `metabench-benchmark-<benchmark>`.
 - **`metabench-agent-<harness>-<benchmark>`** — that benchmark image with the harness
   CLI layered on. **One per harness per benchmark.** N harnesses ⇒ 1 benchmark image
   + N agent images.
@@ -44,7 +47,7 @@ The full per-repeat sequence (one harness × one benchmark):
 | # | Step | Docker? | Command family |
 |---|------|---------|----------------|
 | 0 | Preflight | yes | `docker version` |
-| 1 | Build benchmark image `metabench-benchmark-<benchmark>` (answer-free) | yes | `docker build … [--target …]` + `docker image inspect` |
+| 1 | Build benchmark image and optional `docker.prepare` layer (answer-free) | yes | `docker build … [--target …] [--build-context …]` + `docker image inspect` |
 | 2 | Compose agent image `metabench-agent-<harness>-<benchmark>` | yes | `docker build … --build-arg BASE_IMAGE=<judge> --build-arg CLI_VERSION=<locked>` + inspect |
 | 3 | **Run agent — Room A** | yes | `docker run -i --rm … <agentImage> <cli> <args>` |
 | 4 | Overlay `expectedOutputs` into grade workspace | **no** | host `fs.copyFile` (not docker) |
@@ -72,13 +75,28 @@ docker version
 ### `buildImage` (`src/runner/docker.ts:39`) — used by steps 1 and 2
 ```sh
 docker build -f <benchmarkDir>/<dockerfile> -t <ref> \
-  [--target <stage>] [--build-arg <k>=<v> ...] <benchmarkDir>
+  [--target <stage>] [--build-arg <k>=<v> ...] \
+  [--build-context <name>=<path> ...] <benchmarkDir>
 docker image inspect --format '{{.Id}}' <ref>     # capture id for provenance
 ```
 Builds are memoized per process (`docker.ts:23`), so the toolchain is identical
 across stages and build cost is paid once. Step 2 always passes
 `--build-arg CLI_VERSION=<locked>` (`harness-images.ts:102`), so the agent image
 is reproducible.
+
+When `docker.prepare` is present, step 1 first builds the benchmark Dockerfile as
+`metabench-benchmark-<benchmark>-base`, then Metabench builds this generated layer:
+
+```dockerfile
+# syntax=docker/dockerfile:1
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+RUN --mount=type=bind,from=workspace,target=/workspace,ro cd /workspace && <prepare command>
+```
+
+The second build passes `--build-arg BASE_IMAGE=<base tag>` and
+`--build-context workspace=<filesystem workspace>`. Benchmark Dockerfiles do not
+own that mount or working-directory wrapper.
 
 ### `buildDockerRunArgs` / `launchHarness` (`src/adapters/launch.ts:122`, `:220`) — step 3, Room A
 The agent container. Assembled in this exact order:

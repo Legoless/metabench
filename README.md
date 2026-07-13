@@ -94,7 +94,8 @@ bundle-relative file is part of the Docker build context and must be excluded wi
 
 For every configured harness and benchmark:
 
-1. Build the benchmark Docker image (the answer-free agent-stage image).
+1. Build the benchmark Docker image (and its optional cached `docker.prepare`
+   workspace-dependency layer).
 2. Compose the agent image: layer the harness CLI onto that benchmark image.
 3. Copy the Room A workspace into a per-repeat agent runtime image, run the
    harness there, then copy `/workspace` back out after the container exits.
@@ -117,6 +118,19 @@ Docker is required. Omitting a manifest `docker` block still uses the benchmark'
 `Dockerfile`; there is no supported host-execution mode. Use any base image
 required by the benchmark (`swift:6.1-jammy`, `node:22-slim`, `ruby:3.3-slim`,
 `python:3.12-slim`, etc.).
+
+Keep benchmark Dockerfiles to the base/toolchain layers they actually own.
+For a build-time dependency warmup that needs the starting filesystem workspace,
+put only the command in `docker.prepare`; Metabench supplies the read-only
+`/workspace` build mount and working directory:
+
+```json
+{
+  "docker": {
+    "prepare": "swift package resolve --scratch-path /tmp/swiftpm-build && rm -rf /tmp/swiftpm-build"
+  }
+}
+```
 
 For Dockerized execution, the runner provides:
 
@@ -252,7 +266,9 @@ Each benchmark folder contains:
 - `judge/judge.*` — the single grading script; builds/runs the agent's output
   AND grades it, writing test JSON.
 - `judge/` fixtures — any files needed by the judge, read via `$METABENCH_INPUTS`.
-- `Dockerfile` — per-benchmark image used for both the agent and grading stages.
+- `Dockerfile` — per-benchmark base/toolchain image used for both the agent and
+  grading stages; often a single `FROM` line. Use `docker.prepare` for cached
+  filesystem-workspace dependency warmups.
 
 Run `metabench benchmark validate <suite>/<task>` to sanity-check.
 

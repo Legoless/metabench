@@ -44,7 +44,7 @@ async function writeBenchmark(
   await mkdir(join(dir, "workspace"), { recursive: true });
   await mkdir(join(dir, "judge"), { recursive: true });
   await writeFile(join(dir, "prompt.md"), "Write answer.txt.\n", "utf8");
-  await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\nRUN mkdir -p /workspace /benchmark /out\n", "utf8");
+  await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\n", "utf8");
   if (!opts.noFixtures) {
     await writeFile(
       join(dir, "judge", "fixtures.json"),

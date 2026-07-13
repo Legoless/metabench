@@ -492,6 +492,39 @@ test("resolveDockerConfig uses root docker config", async () => {
   assert.equal(resolveDockerConfig(manifest, findInstruction(manifest))?.image, "manifest-image:latest");
 });
 
+test("docker.prepare keeps workspace plumbing out of benchmark Dockerfiles", async () => {
+  const prepare = "swift package resolve --scratch-path /tmp/swiftpm-build";
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        docker: { prepare },
+      }),
+    ),
+  );
+  const { manifest } = await loadManifest(manifestPath);
+
+  assert.equal(resolveDockerConfig(manifest, findInstruction(manifest)).prepare, prepare);
+});
+
+test("docker.prepare rejects git workspaces that do not exist at image-build time", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(
+      makeManifest({
+        workspace: {
+          type: "git",
+          source: "https://github.com/acme/widgets.git",
+        },
+        docker: { prepare: "npm ci" },
+      }),
+    ),
+  );
+
+  await assert.rejects(
+    () => loadManifest(manifestPath),
+    /docker\.prepare requires a filesystem workspace/,
+  );
+});
+
 test("resolveDockerConfig defaults docker on when neither level defines docker", async () => {
   const manifestPath = await writeBenchmark(JSON.stringify(makeManifest()));
   const { manifest } = await loadManifest(manifestPath);

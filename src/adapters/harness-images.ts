@@ -15,11 +15,10 @@ import { loadHarnessProfileSync } from "./user-harness.js";
 export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 
 // Layer the agent CLI onto the benchmark's agent-stage image (passed as
-// BASE_IMAGE). Node is bootstrapped from NodeSource only when the base image lacks
-// it, so benchmark authors don't have to ship Node just to host an agent;
-// git/python3/ca-certificates are ensured for CLIs that shell out. The base must
-// be apt-based (Debian/Ubuntu) or already provide node + the CLI — a non-apt base
-// fails the build with an actionable message. `${BASE_IMAGE}` / `${CLI_VERSION}`
+// BASE_IMAGE). Node/npm are bootstrapped from NodeSource only when the base image
+// lacks them, so benchmark authors don't have to ship Node just to host an agent.
+// That fallback needs an apt-based base; images that already provide node/npm
+// need no OS package-manager layer. `${BASE_IMAGE}` / `${CLI_VERSION}`
 // are literal Docker ARG refs (plain strings, not template literals), pinnable via
 // build-args; CLI_VERSION defaults to latest and is recorded in provenance.
 // The layer installs ONLY the CLI — no WORKDIR/workspace setup. Metabench copies
@@ -33,18 +32,18 @@ function dockerfile(pkg: string): string {
       "FROM ${BASE_IMAGE}",
       "ARG CLI_VERSION=latest",
       "RUN set -eux; \\",
-      "  if ! command -v apt-get >/dev/null 2>&1; then \\",
-      "    echo 'metabench: composed agent image needs an apt-based benchmark base image (or one that preinstalls node + the agent CLI)' >&2; \\",
-      "    exit 1; \\",
-      "  fi; \\",
-      "  apt-get update; \\",
-      "  apt-get install -y --no-install-recommends ca-certificates git python3 curl; \\",
-      "  if ! command -v node >/dev/null 2>&1; then \\",
+      "  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then \\",
+      "    if ! command -v apt-get >/dev/null 2>&1; then \\",
+      "      echo 'metabench: composed agent image needs node and npm or an apt-based benchmark base image' >&2; \\",
+      "      exit 1; \\",
+      "    fi; \\",
+      "    apt-get update; \\",
+      "    apt-get install -y --no-install-recommends ca-certificates curl; \\",
       "    curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; \\",
       "    apt-get install -y --no-install-recommends nodejs; \\",
+      "    rm -rf /var/lib/apt/lists/*; \\",
       "  fi; \\",
-      "  npm i -g " + pkg + "@${CLI_VERSION}; \\",
-      "  rm -rf /var/lib/apt/lists/*",
+      "  npm i -g " + pkg + "@${CLI_VERSION}",
     ].join("\n") + "\n"
   );
 }

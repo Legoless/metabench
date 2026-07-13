@@ -44,7 +44,7 @@ interface Manifest {
   };
   judge?: { command?: string; sandbox?: boolean };
   network?: { mode?: "open" | "model-apis" | "none" };
-  docker?: { enabled?: boolean; target?: string; reference_target?: string; run_args?: string[] };
+  docker?: { enabled?: boolean; prepare?: string; target?: string; reference_target?: string; run_args?: string[] };
 }
 export interface BenchFile {
   path: string;

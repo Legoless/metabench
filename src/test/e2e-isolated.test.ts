@@ -59,8 +59,9 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
   await mkdir(join(dir, "judge"), { recursive: true });
   await mkdir(join(dir, "reference", "text", "solution"), { recursive: true });
   await writeFile(join(dir, "prompt.md"), "Write hello to answer.txt.\n", "utf8");
+  await writeFile(join(dir, "workspace", "seed.txt"), "seed\n", "utf8");
   await writeFile(join(dir, "reference", "text", "solution", "answer.txt"), "hello\n", "utf8");
-  await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\nRUN mkdir -p /workspace /benchmark /out\n", "utf8");
+  await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\n", "utf8");
   await writeFile(
     join(dir, "judge", "fixtures.json"),
     JSON.stringify({ expected_hex: Buffer.from("hello\n", "utf8").toString("hex") }, null, 2) + "\n",
@@ -85,7 +86,8 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
       "const response = JSON.parse(fs.readFileSync(process.env.METABENCH_RESPONSES, 'utf8'));",
       "const fixtures = JSON.parse(fs.readFileSync('/benchmark/judge/fixtures.json', 'utf8'));",
       "const expected = Buffer.from(fixtures.expected_hex, 'hex').toString('utf8');",
-      "const ok = response.value === expected;",
+      "const prepared = fs.existsSync('/metabench-prepare-marker');",
+      "const ok = response.value === expected && prepared;",
       "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
       "  duration: 0,",
       "  completion: ok ? 1 : 0,",
@@ -105,6 +107,9 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
         id: "isolated",
         title: "Isolated smoke benchmark",
         language: "text",
+        docker: {
+          prepare: "test \"$(cat seed.txt)\" = seed && touch /metabench-prepare-marker",
+        },
         output: { files: ["answer.txt"] },
         judge: {
           command:

@@ -72,7 +72,7 @@ async function writeBenchmarkAt(
     await chmod(path, 0o755);
   }
   if (!extras.omitDockerfile) {
-    await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\nRUN mkdir -p /workspace /benchmark /out\n", "utf8");
+    await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\n", "utf8");
   }
 
   const rootFields = {

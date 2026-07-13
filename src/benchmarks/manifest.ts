@@ -99,6 +99,15 @@ const DockerConfigSchema = z.object({
   dockerfile: z.string().min(1).default("Dockerfile"), // relative to the benchmark dir
   image: z.string().min(1).optional(),                 // explicit tag; else derived
   build_args: z.record(z.string()).optional(),
+  // Optional build-time dependency warmup. Metabench mounts the filesystem
+  // workspace read-only at /workspace and runs this command from there in a
+  // cached layer on top of the benchmark image.
+  prepare: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((command) => !/[\r\n]/.test(command), "docker.prepare must be a single-line command")
+    .optional(),
   run_args: z.array(z.string()).default([]),           // extra `docker run` flags (e.g. --cpus=1)
   mounts: z.array(DockerMountSchema).default([]),       // EXTRA mounts beyond the implicit ones
   // Optional multi-stage target: which Dockerfile stage the benchmark (and the
@@ -163,6 +172,10 @@ export const BenchmarkManifestSchema = z
   })
   .refine((m) => !(m.prompt && m.prompt_source), {
     message: "manifest must not define both prompt and prompt_source",
+  })
+  .refine((m) => !m.docker?.prepare || m.workspace.type === "filesystem", {
+    message: "docker.prepare requires a filesystem workspace",
+    path: ["docker", "prepare"],
   })
   .transform((m) => ({
     ...m,

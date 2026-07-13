@@ -4,6 +4,9 @@
   "title": "Implement RandomX hashing in Swift",
   "description": "Implements RandomX hashing in pure Swift and checks canonical proof-of-work fixtures byte-for-byte.",
   "language": "swift",
+  "docker": {
+    "prepare": "swift package resolve --scratch-path /tmp/swiftpm-build && rm -rf /tmp/swiftpm-build"
+  },
   "output": {
     "files": [
       "Sources/Solution/RandomX.swift"
