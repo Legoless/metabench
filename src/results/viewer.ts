@@ -41,7 +41,7 @@ export function renderViewerHtml(
   const table = pricing ?? { asOf: BUILTIN_AS_OF, rules: BUILTIN_PRICES };
   const embeddedPrices = `\n<script type="application/json" id="embedded-prices">${JSON.stringify(table).replace(/</g, "\\u003c")}</script>`;
   // Embedded mode (e.g. the landing page report popup) hides the standalone-only
-  // "Add more" / "Clear" report-loading controls.
+  // report-loading status and controls.
   const embeddedConfig = options?.embedded
     ? `\n<script type="application/json" id="embedded-config">{"embedded":true}</script>`
     : "";
@@ -149,6 +149,7 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .meter{height:8px;background:var(--ink);border:1px solid var(--line);border-radius:99px;overflow:hidden}
 .meter i{display:block;height:100%;background:var(--signal)}
 .chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}
+.chart-grid>.chart-panel:only-child{grid-column:1/-1}
 .chart-panel{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);overflow:hidden;min-width:0}
 .chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--line)}
 .chart-head h3{font-family:var(--mono);font-size:.95rem;font-weight:500;color:var(--bone);letter-spacing:0;line-height:1.35}
@@ -163,6 +164,11 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-dot--completion{fill:var(--correct)}
 .chart-dot--score{fill:var(--score)}
 .chart-dot:hover{r:7;opacity:1}
+.chart-point{cursor:help}
+.chart-tooltip{opacity:0;pointer-events:none;transition:opacity .12s}
+.chart-point:hover .chart-tooltip{opacity:1}
+.chart-label-pill.chart-tooltip-pill{fill:var(--ink);stroke:var(--cost)}
+.chart-label-text.chart-tooltip-cost{fill:var(--cost)}
 .chart-label-pill{fill:rgba(16,19,22,.94);stroke:rgba(233,238,245,.22);stroke-width:1}
 .chart-label-text{fill:var(--bone);font-family:var(--mono);font-size:12px;letter-spacing:.04em;pointer-events:none}
 .chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.66rem}
@@ -380,6 +386,7 @@ const VIEWER_SCRIPT = `'use strict';
   }
   function statVal(stat){return stat&&stat.n>0?stat.mean:null;}
   function fmtNum(v,d){if(typeof d!=='number')d=1;return Number.isFinite(v)?v.toFixed(d):'-';}
+  function fmtDate(v){var d=new Date(v);return Number.isNaN(d.getTime())?String(v):d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});}
   function fmtAxis(v){
     if(!Number.isFinite(v))return '-';
     var a=Math.abs(v);
@@ -600,8 +607,19 @@ const VIEWER_SCRIPT = `'use strict';
       if(ly<top+2)ly=py+12;
       ly=clamp(ly,top+2,top+plotH-labelH-2);
       var tip=point.suite+'/'+point.task+' | '+point.harness+' \\u00b7 '+point.model+' | '+fmtCost(point.cost_usd)+' | '+metricLabel(yKey,metric,point);
+      var costLabel='cost $'+fmtNum(point.cost_usd,4);
+      var harnessDetail='harness '+String(point.harness||'harness');
+      var modelDetail='model '+String(point.model||'<unknown>');
+      var tooltipW=Math.min(plotW-4,Math.max(152,chartLabelWidth(harnessDetail),chartLabelWidth(modelDetail),chartLabelWidth(costLabel)));
+      var tooltipH=68;
+      var tooltipX=px+11;
+      if(tooltipX+tooltipW>plotRight)tooltipX=px-tooltipW-9;
+      tooltipX=clamp(tooltipX,left+2,plotRight-tooltipW-2);
+      var tooltipY=py-tooltipH-11;
+      if(tooltipY<top+2)tooltipY=py+12;
+      tooltipY=clamp(tooltipY,top+2,top+plotH-tooltipH-2);
       labels.push('<g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="12"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="16" text-anchor="middle">',esc(label),'</text></g>');
-      dots.push('<circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle>');
+      dots.push('<g class="chart-point"><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle><g class="chart-tooltip" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="12" y="19">',esc(harnessDetail),'</text><text class="chart-label-text" x="12" y="39">',esc(modelDetail),'</text><text class="chart-label-text chart-tooltip-cost" x="12" y="59">',esc(costLabel),'</text></g></g>');
     }
     svg.push(labels.join(''),dots.join(''));
     svg.push('</svg>');
@@ -667,7 +685,7 @@ const VIEWER_SCRIPT = `'use strict';
     document.getElementById('hero-tasks').textContent=tasks.length;
     document.getElementById('hero-summaries').textContent=entries.length;
     if(generatedAt){
-      document.getElementById('hero-generated').textContent=generatedAt;
+      document.getElementById('hero-generated').textContent=fmtDate(generatedAt);
     }
 
     var html='';
@@ -703,7 +721,7 @@ const VIEWER_SCRIPT = `'use strict';
         '<div class="sec-head"><div><span class="kicker">charts</span><h2>Cost tradeoffs</h2></div><div class="sec-no">03</div></div>'+
         '<div class="chart-grid">'+
           renderScatterChart(charts.cost_vs_completion,'completion','Cost vs completion','completion %','chart-dot--completion','No completion rows in this report.',1,function(v){return Math.round(v*100)+'%';})+
-          renderScatterChart(charts.cost_vs_score,'score','Cost vs score','score','chart-dot--score','No score-bearing rows in this report.')+
+          (hasScore?renderScatterChart(charts.cost_vs_score,'score','Cost vs score','score','chart-dot--score','No score-bearing rows in this report.'):'')+
         '</div>'+
       '</section>';
 
@@ -785,7 +803,7 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function updateViewerBar(){
-    if(loadedReports.length===0){
+    if(EMBEDDED||loadedReports.length===0){
       viewerBar.hidden=true;
       viewerBar.innerHTML='';
       return;
@@ -794,7 +812,7 @@ const VIEWER_SCRIPT = `'use strict';
     var items=[];
     items.push('<span class="vb-count">'+loadedReports.length+' report(s) loaded</span>');
     for(var i=0;i<loadedReports.length;i++){
-      var name=loadedReports[i].generated_at||('report '+(i+1));
+      var name=loadedReports[i].generated_at?fmtDate(loadedReports[i].generated_at):('report '+(i+1));
       items.push('<span class="vb-file">'+esc(name)+'</span>');
     }
     items.push('<span class="vb-spacer"></span>');
