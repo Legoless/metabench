@@ -176,6 +176,7 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-label-text.chart-tooltip-cost{fill:var(--cost)}
 .chart-label-pill{fill:rgba(16,19,22,.94);stroke:rgba(233,238,245,.22);stroke-width:1}
 .chart-label-text{fill:var(--bone);font-family:var(--mono);font-size:12px;letter-spacing:.04em;pointer-events:none}
+.chart-label>.chart-label-text{font-size:11px}
 .chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.66rem}
 .chart-caption b{color:var(--bone-dim);font-weight:500}
 .chart-empty{padding:36px 18px;color:var(--mute);font-family:var(--mono);font-size:.72rem;line-height:1.6}
@@ -614,8 +615,8 @@ const VIEWER_SCRIPT = `'use strict';
       var px=left+(point.cost_usd/xMax)*plotW;
       var py=top+plotH-(metric/yMax)*plotH;
       var label=chartHarnessLabel(point);
-      var labelW=chartLabelWidth(label);
-      var labelH=24;
+      var labelW=Math.max(58,label.length*7.5+20);
+      var labelH=22;
       var plotRight=left+plotW;
       var lx=px+11;
       if(lx+labelW>plotRight)lx=px-labelW-9;
@@ -639,7 +640,7 @@ const VIEWER_SCRIPT = `'use strict';
       tooltipY=clamp(tooltipY,top+2,top+plotH-tooltipH-2);
       var effortLine=effortDetail?'<text class="chart-label-text" x="12" y="59">'+esc(effortDetail)+'</text>':'';
       var costY=effortDetail?79:59;
-      labels.push('<g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="12"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="16" text-anchor="middle">',esc(label),'</text></g>');
+      labels.push('<g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="11"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="15" text-anchor="middle">',esc(label),'</text></g>');
       dots.push('<g class="chart-point"><circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle><g class="chart-tooltip" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="12" y="19">',esc(harnessDetail),'</text><text class="chart-label-text" x="12" y="39">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="12" y="',costY,'">',esc(costLabel),'</text></g></g>');
     }
     svg.push(labels.join(''),dots.join(''));
