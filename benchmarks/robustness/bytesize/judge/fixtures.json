@@ -1,0 +1,242 @@
+{
+  "task": "bytesize",
+  "note": "Format each stdin integer as a decimal byte size. completion=core fraction, score=% of edge battery.",
+  "cases": {
+    "core": [
+      {
+        "input": "0",
+        "expected": "0 B"
+      },
+      {
+        "input": "500",
+        "expected": "500 B"
+      },
+      {
+        "input": "999",
+        "expected": "999 B"
+      },
+      {
+        "input": "1000",
+        "expected": "1.0 kB"
+      },
+      {
+        "input": "1500",
+        "expected": "1.5 kB"
+      },
+      {
+        "input": "1000000",
+        "expected": "1.0 MB"
+      },
+      {
+        "input": "2500000",
+        "expected": "2.5 MB"
+      },
+      {
+        "input": "1000000000",
+        "expected": "1.0 GB"
+      }
+    ],
+    "edge": [
+      {
+        "input": "1",
+        "expected": "1 B"
+      },
+      {
+        "input": "2",
+        "expected": "2 B"
+      },
+      {
+        "input": "999",
+        "expected": "999 B"
+      },
+      {
+        "input": "1000",
+        "expected": "1.0 kB"
+      },
+      {
+        "input": "1001",
+        "expected": "1.0 kB"
+      },
+      {
+        "input": "1049",
+        "expected": "1.0 kB"
+      },
+      {
+        "input": "1050",
+        "expected": "1.1 kB"
+      },
+      {
+        "input": "1051",
+        "expected": "1.1 kB"
+      },
+      {
+        "input": "1149",
+        "expected": "1.1 kB"
+      },
+      {
+        "input": "1150",
+        "expected": "1.2 kB"
+      },
+      {
+        "input": "1449",
+        "expected": "1.4 kB"
+      },
+      {
+        "input": "1450",
+        "expected": "1.5 kB"
+      },
+      {
+        "input": "1451",
+        "expected": "1.5 kB"
+      },
+      {
+        "input": "1499",
+        "expected": "1.5 kB"
+      },
+      {
+        "input": "1500",
+        "expected": "1.5 kB"
+      },
+      {
+        "input": "1550",
+        "expected": "1.6 kB"
+      },
+      {
+        "input": "1949",
+        "expected": "1.9 kB"
+      },
+      {
+        "input": "1950",
+        "expected": "2.0 kB"
+      },
+      {
+        "input": "999499",
+        "expected": "999.5 kB"
+      },
+      {
+        "input": "999500",
+        "expected": "999.5 kB"
+      },
+      {
+        "input": "999949",
+        "expected": "999.9 kB"
+      },
+      {
+        "input": "999950",
+        "expected": "1.0 MB"
+      },
+      {
+        "input": "999960",
+        "expected": "1.0 MB"
+      },
+      {
+        "input": "999999",
+        "expected": "1.0 MB"
+      },
+      {
+        "input": "1000000",
+        "expected": "1.0 MB"
+      },
+      {
+        "input": "1000001",
+        "expected": "1.0 MB"
+      },
+      {
+        "input": "1000500",
+        "expected": "1.0 MB"
+      },
+      {
+        "input": "999999499",
+        "expected": "1.0 GB"
+      },
+      {
+        "input": "999999500",
+        "expected": "1.0 GB"
+      },
+      {
+        "input": "999999950",
+        "expected": "1.0 GB"
+      },
+      {
+        "input": "999999999",
+        "expected": "1.0 GB"
+      },
+      {
+        "input": "1000000000",
+        "expected": "1.0 GB"
+      },
+      {
+        "input": "1000000001",
+        "expected": "1.0 GB"
+      },
+      {
+        "input": "1000000500",
+        "expected": "1.0 GB"
+      },
+      {
+        "input": "999999999999",
+        "expected": "1.0 TB"
+      },
+      {
+        "input": "1000000000000",
+        "expected": "1.0 TB"
+      },
+      {
+        "input": "1000000000001",
+        "expected": "1.0 TB"
+      },
+      {
+        "input": "1000000000500",
+        "expected": "1.0 TB"
+      },
+      {
+        "input": "123456789012345",
+        "expected": "123.5 TB"
+      },
+      {
+        "input": "999999999999999",
+        "expected": "1.0 PB"
+      },
+      {
+        "input": "1000000000000000",
+        "expected": "1.0 PB"
+      },
+      {
+        "input": "1000000000000001",
+        "expected": "1.0 PB"
+      },
+      {
+        "input": "1000000000000500",
+        "expected": "1.0 PB"
+      },
+      {
+        "input": "500000000000000000",
+        "expected": "500.0 PB"
+      },
+      {
+        "input": "999999999999999999",
+        "expected": "1000.0 PB"
+      },
+      {
+        "input": "1000000000000000000",
+        "expected": "1000.0 PB"
+      },
+      {
+        "input": "1000000000000000001",
+        "expected": "1000.0 PB"
+      },
+      {
+        "input": "1000000000000000500",
+        "expected": "1000.0 PB"
+      },
+      {
+        "input": "1234567890123456789",
+        "expected": "1234.6 PB"
+      },
+      {
+        "input": "2000000000000000000",
+        "expected": "2000.0 PB"
+      }
+    ]
+  }
+}

@@ -1,0 +1,422 @@
+{
+  "task": "factorial-trailing-zeros",
+  "note": "Count trailing zeros of N! for each stdin line. completion=strict (all pass), score=% of cases (Test Case Average).",
+  "cases": {
+    "core": [
+      {
+        "input": "0",
+        "expected": "0"
+      },
+      {
+        "input": "1",
+        "expected": "0"
+      },
+      {
+        "input": "4",
+        "expected": "0"
+      },
+      {
+        "input": "5",
+        "expected": "1"
+      },
+      {
+        "input": "10",
+        "expected": "2"
+      },
+      {
+        "input": "25",
+        "expected": "6"
+      },
+      {
+        "input": "100",
+        "expected": "24"
+      },
+      {
+        "input": "1000",
+        "expected": "249"
+      }
+    ],
+    "edge": [
+      {
+        "input": "0",
+        "expected": "0"
+      },
+      {
+        "input": "1",
+        "expected": "0"
+      },
+      {
+        "input": "2",
+        "expected": "0"
+      },
+      {
+        "input": "3",
+        "expected": "0"
+      },
+      {
+        "input": "4",
+        "expected": "0"
+      },
+      {
+        "input": "4",
+        "expected": "0"
+      },
+      {
+        "input": "5",
+        "expected": "1"
+      },
+      {
+        "input": "5",
+        "expected": "1"
+      },
+      {
+        "input": "6",
+        "expected": "1"
+      },
+      {
+        "input": "6",
+        "expected": "1"
+      },
+      {
+        "input": "7",
+        "expected": "1"
+      },
+      {
+        "input": "8",
+        "expected": "1"
+      },
+      {
+        "input": "9",
+        "expected": "1"
+      },
+      {
+        "input": "10",
+        "expected": "2"
+      },
+      {
+        "input": "11",
+        "expected": "2"
+      },
+      {
+        "input": "12",
+        "expected": "2"
+      },
+      {
+        "input": "13",
+        "expected": "2"
+      },
+      {
+        "input": "14",
+        "expected": "2"
+      },
+      {
+        "input": "15",
+        "expected": "3"
+      },
+      {
+        "input": "16",
+        "expected": "3"
+      },
+      {
+        "input": "17",
+        "expected": "3"
+      },
+      {
+        "input": "18",
+        "expected": "3"
+      },
+      {
+        "input": "19",
+        "expected": "3"
+      },
+      {
+        "input": "20",
+        "expected": "4"
+      },
+      {
+        "input": "21",
+        "expected": "4"
+      },
+      {
+        "input": "22",
+        "expected": "4"
+      },
+      {
+        "input": "23",
+        "expected": "4"
+      },
+      {
+        "input": "24",
+        "expected": "4"
+      },
+      {
+        "input": "24",
+        "expected": "4"
+      },
+      {
+        "input": "25",
+        "expected": "6"
+      },
+      {
+        "input": "25",
+        "expected": "6"
+      },
+      {
+        "input": "26",
+        "expected": "6"
+      },
+      {
+        "input": "26",
+        "expected": "6"
+      },
+      {
+        "input": "27",
+        "expected": "6"
+      },
+      {
+        "input": "28",
+        "expected": "6"
+      },
+      {
+        "input": "29",
+        "expected": "6"
+      },
+      {
+        "input": "30",
+        "expected": "7"
+      },
+      {
+        "input": "31",
+        "expected": "7"
+      },
+      {
+        "input": "32",
+        "expected": "7"
+      },
+      {
+        "input": "33",
+        "expected": "7"
+      },
+      {
+        "input": "34",
+        "expected": "7"
+      },
+      {
+        "input": "35",
+        "expected": "8"
+      },
+      {
+        "input": "36",
+        "expected": "8"
+      },
+      {
+        "input": "37",
+        "expected": "8"
+      },
+      {
+        "input": "38",
+        "expected": "8"
+      },
+      {
+        "input": "39",
+        "expected": "8"
+      },
+      {
+        "input": "40",
+        "expected": "9"
+      },
+      {
+        "input": "41",
+        "expected": "9"
+      },
+      {
+        "input": "42",
+        "expected": "9"
+      },
+      {
+        "input": "43",
+        "expected": "9"
+      },
+      {
+        "input": "44",
+        "expected": "9"
+      },
+      {
+        "input": "45",
+        "expected": "10"
+      },
+      {
+        "input": "50",
+        "expected": "12"
+      },
+      {
+        "input": "123",
+        "expected": "28"
+      },
+      {
+        "input": "124",
+        "expected": "28"
+      },
+      {
+        "input": "125",
+        "expected": "31"
+      },
+      {
+        "input": "126",
+        "expected": "31"
+      },
+      {
+        "input": "500",
+        "expected": "124"
+      },
+      {
+        "input": "624",
+        "expected": "152"
+      },
+      {
+        "input": "625",
+        "expected": "156"
+      },
+      {
+        "input": "626",
+        "expected": "156"
+      },
+      {
+        "input": "3124",
+        "expected": "776"
+      },
+      {
+        "input": "3125",
+        "expected": "781"
+      },
+      {
+        "input": "3126",
+        "expected": "781"
+      },
+      {
+        "input": "5000",
+        "expected": "1249"
+      },
+      {
+        "input": "12345",
+        "expected": "3082"
+      },
+      {
+        "input": "15624",
+        "expected": "3900"
+      },
+      {
+        "input": "15625",
+        "expected": "3906"
+      },
+      {
+        "input": "15626",
+        "expected": "3906"
+      },
+      {
+        "input": "78124",
+        "expected": "19524"
+      },
+      {
+        "input": "78125",
+        "expected": "19531"
+      },
+      {
+        "input": "78126",
+        "expected": "19531"
+      },
+      {
+        "input": "99999",
+        "expected": "24994"
+      },
+      {
+        "input": "390624",
+        "expected": "97648"
+      },
+      {
+        "input": "390625",
+        "expected": "97656"
+      },
+      {
+        "input": "390626",
+        "expected": "97656"
+      },
+      {
+        "input": "1000000",
+        "expected": "249998"
+      },
+      {
+        "input": "1953124",
+        "expected": "488272"
+      },
+      {
+        "input": "1953125",
+        "expected": "488281"
+      },
+      {
+        "input": "1953126",
+        "expected": "488281"
+      },
+      {
+        "input": "9765624",
+        "expected": "2441396"
+      },
+      {
+        "input": "9765625",
+        "expected": "2441406"
+      },
+      {
+        "input": "9765626",
+        "expected": "2441406"
+      },
+      {
+        "input": "48828124",
+        "expected": "12207020"
+      },
+      {
+        "input": "48828125",
+        "expected": "12207031"
+      },
+      {
+        "input": "48828126",
+        "expected": "12207031"
+      },
+      {
+        "input": "123456789",
+        "expected": "30864192"
+      },
+      {
+        "input": "244140624",
+        "expected": "61035144"
+      },
+      {
+        "input": "244140625",
+        "expected": "61035156"
+      },
+      {
+        "input": "244140626",
+        "expected": "61035156"
+      },
+      {
+        "input": "999999999",
+        "expected": "249999989"
+      },
+      {
+        "input": "1000000000",
+        "expected": "249999998"
+      },
+      {
+        "input": "1220703124",
+        "expected": "305175768"
+      },
+      {
+        "input": "1220703125",
+        "expected": "305175781"
+      },
+      {
+        "input": "1220703126",
+        "expected": "305175781"
+      }
+    ]
+  }
+}

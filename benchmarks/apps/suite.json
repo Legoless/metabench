@@ -1,0 +1,5 @@
+{
+  "suite": "apps",
+  "title": "APPS-style code-generation tasks",
+  "description": "Small, self-contained competitive-programming-style STDIN/STDOUT tasks graded like the APPS benchmark: completion is Strict Accuracy (every hidden I/O test passes) and score is the Test Case Average (percent of hidden I/O tests passed), so partial solutions get a continuous quality signal. Answers to these classic problems are public — the point is the dual-metric grading shape, not leakage resistance."
+}
