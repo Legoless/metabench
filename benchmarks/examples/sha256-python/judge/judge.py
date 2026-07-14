@@ -36,7 +36,6 @@ def main() -> int:
     completion = (passed / total) if total else 0.0
     payload = {
         "completion": completion,
-        "score": int(round(completion * 100)),
         "duration": time.monotonic() - start,
     }
     with open(out_path, "w", encoding="utf-8") as f:

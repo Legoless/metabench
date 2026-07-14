@@ -48,7 +48,6 @@ function main() {
   const durationSeconds = Number(process.hrtime.bigint() - start) / 1e9;
   const payload = {
     completion,
-    score: Math.round(completion * 100),
     duration: durationSeconds,
   };
   writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");

@@ -196,10 +196,8 @@ function main() {
 
   const total = 100 * reference.levels.length;
   const passed = Math.max(0, Math.min(total, Math.round(levelScores.reduce((sum, score) => sum + score, 0) * 100)));
-  const score = levelScores.length === 0 ? 0 : (levelScores.reduce((sum, value) => sum + value, 0) / levelScores.length) * 100;
   const result = {
     completion: total === 0 ? 0 : passed / total,
-    score: Math.round(Math.max(0, Math.min(100, score))),
     duration: Number(process.hrtime.bigint() - start) / 1e9,
   };
   writeFileSync(outPath, JSON.stringify(result, null, 2), "utf8");

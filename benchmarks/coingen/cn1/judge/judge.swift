@@ -37,7 +37,6 @@ struct Response: Decodable {
 
 struct Payload: Encodable {
     let completion: Double
-    let score: Int
     let duration: Double
 }
 
@@ -94,7 +93,6 @@ let failed = total - passed
 let completion = total == 0 ? 0.0 : Double(passed) / Double(total)
 let payload = Payload(
     completion: completion,
-    score: Int((completion * 100).rounded()),
     duration: Date().timeIntervalSince(start)
 )
 

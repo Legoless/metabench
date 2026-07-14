@@ -1,58 +1,25 @@
 #!/bin/sh
 set -eu
 
-responses="${METABENCH_RESPONSES:?METABENCH_RESPONSES env var required}"
+# Behavioral judge: swap the agent's separable.py into the installed astropy and
+# run the prompt's separability_matrix examples through the real modeling stack,
+# instead of grepping the source for a reference line.
+WORKSPACE="${METABENCH_WORKSPACE:?METABENCH_WORKSPACE env var required}"
+OUT="${METABENCH_OUT:?METABENCH_OUT env var required}"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+AGENT_SEP="${WORKSPACE}/astropy/modeling/separable.py"
 
-python3 - "$responses" <<'PY'
-import json
-import os
-from pathlib import Path
-import sys
-import time
+if [ ! -f "${AGENT_SEP}" ]; then
+  echo "[judge] agent file missing: ${AGENT_SEP}; scoring completion 0" >&2
+  printf '{\n  "duration": 0,\n  "completion": 0.0\n}\n' > "${OUT}"
+  exit 0
+fi
 
-start = time.time()
-responses = json.load(open(sys.argv[1], encoding="utf-8"))
-files = responses.get("files", {})
-missing = set(responses.get("missing", []))
-failures = []
+# Locate the installed astropy without importing astropy.modeling (which would
+# load the stock separable.py before we overwrite it), then swap in the agent's
+# file and drop any stale bytecode.
+SEP="$(python3 -c 'import importlib.util, os; s = importlib.util.find_spec("astropy"); print(os.path.join(os.path.dirname(s.origin), "modeling", "separable.py"))')"
+cp "${AGENT_SEP}" "${SEP}"
+find "$(dirname "${SEP}")/__pycache__" -name 'separable*.pyc' -delete 2>/dev/null || true
 
-def require(name, ok, message, expected=None, actual=None):
-    if ok:
-        return
-    failure = {"name": name, "message": message}
-    if expected is not None:
-        failure["expected"] = expected
-    if actual is not None:
-        failure["actual"] = actual
-    failures.append(failure)
-
-text = files.get("astropy/modeling/separable.py", "")
-
-require("workspace-history-stripped", responses.get("workspace_history_stripped") is True, "workspace still contains .git history")
-require("separable-file", "astropy/modeling/separable.py" not in missing and bool(text), "astropy/modeling/separable.py is missing")
-require(
-    "right-matrix-preserved",
-    "cright[-right.shape[0]:, -right.shape[1]:] = right" in text,
-    "nested compound separability should copy the right-hand separability matrix",
-    expected="cright[-right.shape[0]:, -right.shape[1]:] = right",
-)
-require(
-    "old-fill-removed",
-    "cright[-right.shape[0]:, -right.shape[1]:] = 1" not in text,
-    "old scalar fill still collapses nested right-hand separability",
-    actual="cright[-right.shape[0]:, -right.shape[1]:] = 1",
-)
-require(
-    "cstack-shape-intact",
-    "cright = np.zeros((noutp, right.shape[1]))" in text and "return np.hstack([cleft, cright])" in text,
-    "_cstack should retain its existing matrix allocation and hstack shape",
-)
-
-passed = 0 if failures else 1
-result = {
-    "duration": round(time.time() - start, 6),
-    "completion": 1.0 if passed else 0.0,
-    "score": 100 if passed else 0,
-}
-Path(os.environ["METABENCH_OUT"]).write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
-PY
+python3 "${SCRIPT_DIR}/check.py"

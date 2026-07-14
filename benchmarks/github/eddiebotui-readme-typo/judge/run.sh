@@ -19,16 +19,13 @@ fi
 
 if [ "$failed" -eq 0 ]; then
   completion=1
-  score=100
 else
   completion=0
-  score=0
 fi
 
 cat >"$out" <<JSON
 {
   "duration": 0,
-  "completion": $completion,
-  "score": $score
+  "completion": $completion
 }
 JSON
