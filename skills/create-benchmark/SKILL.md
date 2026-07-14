@@ -27,7 +27,7 @@ Copy a working benchmark dir and edit — never start from scratch:
 |---|---|
 | Simplest, single-language, fixtures-compare | `benchmarks/examples/sha256-node` (also `-ruby`, `-python`) |
 | Multi-stage Docker with a baked C++ reference | `benchmarks/coingen/cn1` |
-| Source the workspace from a **git repo** (history stripped) | `benchmarks/saystack/pluralize` |
+| Source the workspace from a **git repo** (history stripped) | `benchmarks/deepswe/anko-default-function-arguments` |
 
 ```
 cp -R benchmarks/examples/sha256-node benchmarks/<suite>/<task>

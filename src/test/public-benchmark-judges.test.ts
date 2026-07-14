@@ -106,12 +106,3 @@ test("README typo judges accept only the complete corrected reference", async ()
     await rm(root, { recursive: true, force: true });
   }
 });
-
-test("pluralize emits parity completion without a wall-clock score", async () => {
-  const harness = await readFile(
-    join(repoRoot, "benchmarks", "saystack", "pluralize", "judge", "harness", "Sources", "MetabenchHarness", "main.swift"),
-    "utf8",
-  );
-  assert.doesNotMatch(harness, /apply_seconds|let score:|score:/);
-  assert.match(harness, /let completion =/);
-});
