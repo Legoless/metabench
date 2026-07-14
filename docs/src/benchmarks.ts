@@ -237,6 +237,14 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     filesKey: RANDOMX_PATH,
     files: filesFor(RANDOMX_PATH),
     source: `benchmarks/${RANDOMX_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-14",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 16.65, wallClockSeconds: 3449.8, tokensIn: 473, tokensOut: 313779 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 7.48, wallClockSeconds: 2314.5, tokensIn: 232245, tokensOut: 45459 },
+      ],
+      testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["claude-code: Fable 5 returned no JSON completion block; grading skipped"] },
+    }],
   },
   [SHA256_NODE_ID]: {
     slug: "examples / sha256-node",
@@ -355,6 +363,14 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     filesKey: KINGDOMSLASHERS_PATH,
     files: filesFor(KINGDOMSLASHERS_PATH),
     source: `benchmarks/${KINGDOMSLASHERS_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-14",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 79.4, score: null, costUsd: 18.47, wallClockSeconds: 2488.4, tokensIn: 180, tokensOut: 99691 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 47.4, score: null, costUsd: 3.15, wallClockSeconds: 1540.1, tokensIn: 229961, tokensOut: 29597 },
+      ],
+      testResult: { passed: 397, failed: 103, total: 500, completion: 79.4, failures: [] },
+    }],
   },
   [DEEPSWE_ANKO_ID]: {
     slug: "deepswe / anko-default-function-arguments",
@@ -367,6 +383,14 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     filesKey: DEEPSWE_ANKO_PATH,
     files: filesFor(DEEPSWE_ANKO_PATH),
     source: `benchmarks/${DEEPSWE_ANKO_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-14",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 19.85, wallClockSeconds: 2397.1, tokensIn: 91, tokensOut: 164279 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 3.14, wallClockSeconds: 770.5, tokensIn: 119878, tokensOut: 21342 },
+      ],
+      testResult: { passed: 0, failed: 17, total: 17, completion: 0, failures: ["claude-code: omitted required core/core.go and declared five out-of-contract files; grading skipped"] },
+    }],
   },
   [TERMINAL_BENCH_ASTROPY_ID]: {
     slug: "terminal-bench / swe-bench-astropy-separability",
@@ -379,5 +403,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     filesKey: TERMINAL_BENCH_ASTROPY_PATH,
     files: filesFor(TERMINAL_BENCH_ASTROPY_PATH),
     source: `benchmarks/${TERMINAL_BENCH_ASTROPY_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-14",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 3.14, wallClockSeconds: 513.2, tokensIn: 68, tokensOut: 22834 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.61, wallClockSeconds: 265.1, tokensIn: 30350, tokensOut: 6826 },
+      ],
+      testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
+    }],
   },
 };

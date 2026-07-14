@@ -6,8 +6,16 @@ out="${METABENCH_OUT:?METABENCH_OUT env var required}"
 readme="${workspace}/README.md"
 reference="$(CDPATH= cd -- "$(dirname -- "$0")/../reference/text/solution" && pwd)/README.md"
 completion=0
+pattern="^It's (a )?Minecraft for ((the|Sony) )?Play ?Station 2 built with Tyra Engine!$"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
 
-if cmp -s "$readme" "$reference"; then
+if [ "$(grep -Ec "$pattern" "$readme" || true)" -eq 1 ]; then
+  sed -E "s#$pattern#<corrected sentence>#" "$readme" >"$tmp/readme"
+  sed -E "s#$pattern#<corrected sentence>#" "$reference" >"$tmp/reference"
+fi
+
+if cmp -s "$tmp/readme" "$tmp/reference"; then
   completion=1
 fi
 

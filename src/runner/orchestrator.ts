@@ -1049,16 +1049,18 @@ async function preserveFailedWorkspace(
 // tamper baseline around trusted adapters that can see benchmarkDir.
 async function fingerprintBenchmarkContext(loaded: LoadedManifest): Promise<string> {
   const benchSha = await fingerprintDirectory(loaded.dir);
-  let sharedSha = "";
   const sharedDir = join(dirname(loaded.dir), "_shared");
-  try {
-    if ((await stat(sharedDir)).isDirectory()) {
-      sharedSha = await fingerprintDirectory(sharedDir);
-    }
-  } catch {
-    // suite has no _shared dir
-  }
+  const sharedSha = await fingerprintOptionalDirectory(sharedDir);
   return createHash("sha256").update(`${benchSha}|${sharedSha}`).digest("hex").slice(0, 16);
+}
+
+export async function fingerprintOptionalDirectory(dir: string): Promise<string> {
+  try {
+    if ((await stat(dir)).isDirectory()) return fingerprintDirectory(dir);
+  } catch {
+    // Docker creates absent bind-mount directories; missing and empty must match.
+  }
+  return createHash("sha256").digest("hex").slice(0, 16);
 }
 
 async function gitCommitSha(dir: string): Promise<string | undefined> {

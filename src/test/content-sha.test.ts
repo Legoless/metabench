@@ -1,8 +1,12 @@
 import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   contentSha,
+  fingerprintOptionalDirectory,
   promptDigestForContentSha,
 } from "../runner/orchestrator.js";
 import type { MaterializedRepo } from "../runner/repo.js";
@@ -41,6 +45,18 @@ test("contentSha folds prompt digest only for external live prompt sources", () 
     contentSha("benchfingerprint", undefined, "promptdigest"),
     shortSha("benchfingerprint||promptdigest"),
   );
+});
+
+test("missing and empty shared directories have the same fingerprint", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-content-sha-"));
+  try {
+    const shared = join(root, "_shared");
+    const missing = await fingerprintOptionalDirectory(shared);
+    await mkdir(shared);
+    assert.equal(await fingerprintOptionalDirectory(shared), missing);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("promptDigestForContentSha returns only unsnapshotted GitHub issue digests", () => {

@@ -83,6 +83,24 @@ test("README typo judges accept only the complete corrected reference", async ()
         METABENCH_OUT: outPath,
       });
       assert.equal(JSON.parse(await readFile(outPath, "utf8")).completion, 1);
+
+      if (benchmark === "tyracraft-readme-grammar") {
+        const readme = await readFile(join(workspace, "README.md"), "utf8");
+        await writeFile(
+          join(workspace, "README.md"),
+          readme.replace(
+            "It's Minecraft for the PlayStation 2 built with Tyra Engine!",
+            "It's a Minecraft for PlayStation 2 built with Tyra Engine!",
+          ),
+          "utf8",
+        );
+        await run("sh", [join(judgeDir, "run.sh")], {
+          ...process.env,
+          METABENCH_WORKSPACE: workspace,
+          METABENCH_OUT: outPath,
+        });
+        assert.equal(JSON.parse(await readFile(outPath, "utf8")).completion, 1);
+      }
     }
   } finally {
     await rm(root, { recursive: true, force: true });
