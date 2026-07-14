@@ -5,9 +5,8 @@
 //
 // Inputs are grouped by key (RandomX cache derivation is expensive, so we build
 // one Solution.RandomX.Cache per group and reuse it across that group's vectors).
-// Each vector is run through Solution.RandomX.hash and the raw digest is written
-// to <outputs.json>. The surrounding judge compares these outputs against the
-// fixtures' expected values.
+// Groups run concurrently to exercise distinct-cache thread safety, and the
+// first vector in each group is repeated to exercise determinism.
 
 import Foundation
 import Solution
@@ -35,30 +34,30 @@ private func bytesToHex(_ b: [UInt8]) -> String {
     return s
 }
 
-struct Vector: Decodable {
+struct Vector: Decodable, Sendable {
     let name: String
     let input_hex: String
     let expected_hex: String?  // absent in the inputs-only view; never read here
 }
 
-struct Group: Decodable {
+struct Group: Decodable, Sendable {
     let name: String
     let key_hex: String
     let vectors: [Vector]
 }
 
-struct InputFile: Decodable {
+struct InputFile: Decodable, Sendable {
     let schema: String?
     let algorithm: String
     let groups: [Group]
 }
 
-struct OutVector: Encodable {
+struct OutVector: Encodable, Sendable {
     let name: String
     let output_hex: String
 }
 
-struct OutGroup: Encodable {
+struct OutGroup: Encodable, Sendable {
     let name: String
     let vectors: [OutVector]
 }
@@ -84,28 +83,36 @@ guard file.algorithm == algorithmFilter else {
     exit(2)
 }
 
-var outGroups = [OutGroup]()
-var count = 0
 let start = Date()
-for group in file.groups {
-    guard let key = hexToBytes(group.key_hex) else {
-        FileHandle.standardError.write(Data("bad key_hex in group \(group.name)\n".utf8))
-        exit(2)
-    }
-    // One cache per key — reused across the group's vectors.
-    let cache = RandomX.Cache(key: key)
-    var outVectors = [OutVector]()
-    for v in group.vectors {
-        guard let input = hexToBytes(v.input_hex) else {
-            FileHandle.standardError.write(Data("bad input_hex in vector \(group.name)/\(v.name)\n".utf8))
-            exit(2)
+let indexedGroups = await withTaskGroup(of: (Int, OutGroup).self) { tasks in
+    for (groupIndex, group) in file.groups.enumerated() {
+        tasks.addTask {
+            guard let key = hexToBytes(group.key_hex) else {
+                return (groupIndex, OutGroup(name: group.name, vectors: []))
+            }
+            let cache = RandomX.Cache(key: key)
+            var outVectors = [OutVector]()
+            for (vectorIndex, vector) in group.vectors.enumerated() {
+                guard let input = hexToBytes(vector.input_hex) else {
+                    outVectors.append(OutVector(name: vector.name, output_hex: "<invalid input>"))
+                    continue
+                }
+                let actual = RandomX.hash(input: input, cache: cache)
+                let deterministic = vectorIndex != 0 || RandomX.hash(input: input, cache: cache) == actual
+                outVectors.append(OutVector(
+                    name: vector.name,
+                    output_hex: deterministic ? bytesToHex(actual) : "<nondeterministic>"
+                ))
+            }
+            return (groupIndex, OutGroup(name: group.name, vectors: outVectors))
         }
-        let actual = RandomX.hash(input: input, cache: cache)
-        outVectors.append(OutVector(name: v.name, output_hex: bytesToHex(actual)))
-        count += 1
     }
-    outGroups.append(OutGroup(name: group.name, vectors: outVectors))
+    var groups = [(Int, OutGroup)]()
+    for await group in tasks { groups.append(group) }
+    return groups.sorted { $0.0 < $1.0 }
 }
+let outGroups = indexedGroups.map(\.1)
+let count = outGroups.reduce(0) { $0 + $1.vectors.count }
 let duration = Date().timeIntervalSince(start)
 
 let out = OutputFile(groups: outGroups)

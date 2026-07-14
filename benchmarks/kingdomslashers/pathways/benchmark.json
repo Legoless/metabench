@@ -2,7 +2,7 @@
   "suite": "kingdomslashers",
   "id": "pathways",
   "title": "KingdomSlashers enemy pathway tracing",
-  "description": "Traces enemy path centerlines from KingdomSlashers map backgrounds and scores generated polylines by geometric closeness.",
+  "description": "Traces enemy path centerlines from KingdomSlashers map backgrounds and scores named, directed polylines by geometric closeness.",
   "language": "json",
   "output": {
     "files": [

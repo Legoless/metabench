@@ -4,23 +4,11 @@ set -eu
 workspace="${METABENCH_WORKSPACE:?METABENCH_WORKSPACE env var required}"
 out="${METABENCH_OUT:?METABENCH_OUT env var required}"
 readme="${workspace}/README.md"
-failed=0
+reference="$(CDPATH= cd -- "$(dirname -- "$0")/../reference/text/solution" && pwd)/README.md"
+completion=0
 
-if [ ! -f "$readme" ]; then
-  failed=$((failed + 1))
-else
-  if ! grep -Fq -- '- [Running the tests](#running-the-tests)' "$readme"; then
-    failed=$((failed + 1))
-  fi
-  if grep -Fq -- '- [Runing the tests](#running-the-tests)' "$readme"; then
-    failed=$((failed + 1))
-  fi
-fi
-
-if [ "$failed" -eq 0 ]; then
+if cmp -s "$readme" "$reference"; then
   completion=1
-else
-  completion=0
 fi
 
 cat >"$out" <<JSON

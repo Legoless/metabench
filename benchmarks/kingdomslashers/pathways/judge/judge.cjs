@@ -4,8 +4,8 @@ const { readFileSync, writeFileSync } = require("node:fs");
 const SAMPLE_STEP_PX = 8.0;
 const TOLERANCE_PX = 96.0;
 const MIN_LEVEL_PASS_SCORE = 0.85;
-const GEOMETRY_WEIGHT = 0.85;
-const COUNT_WEIGHT = 0.15;
+const GEOMETRY_WEIGHT = 0.8;
+const DIRECTION_WEIGHT = 0.2;
 
 function loadJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
@@ -66,9 +66,10 @@ function normalizePrediction(data) {
     }
     if (!Array.isArray(rawPaths)) return;
 
-    out[levelId] = rawPaths.map((rawPath) => (
-      isObject(rawPath) ? parsePoints(rawPath.points) : parsePoints(rawPath)
-    ));
+    out[levelId] = rawPaths.map((rawPath, pathIndex) => ({
+      id: String(isObject(rawPath) && rawPath.id != null ? rawPath.id : `path${pathIndex}`),
+      points: isObject(rawPath) ? parsePoints(rawPath.points) : parsePoints(rawPath),
+    }));
   });
   return out;
 }
@@ -128,12 +129,17 @@ function geometryDistance(reference, predicted) {
 
 function scorePath(reference, predicted) {
   if (reference.length < 2 || predicted.length < 2) return [0.0, Infinity];
-  const forward = geometryDistance(reference, predicted);
-  const reverse = geometryDistance(reference, [...predicted].reverse());
-  const distance = Math.min(forward, reverse);
+  const distance = geometryDistance(reference, predicted);
   const geometryScore = Math.max(0, 1 - (distance / TOLERANCE_PX));
-  const countScore = Math.min(reference.length, predicted.length) / Math.max(reference.length, predicted.length);
-  const score = (GEOMETRY_WEIGHT * geometryScore) + (COUNT_WEIGHT * countScore);
+  const endpointDistance = (
+    Math.hypot(reference[0][0] - predicted[0][0], reference[0][1] - predicted[0][1])
+    + Math.hypot(
+      reference[reference.length - 1][0] - predicted[predicted.length - 1][0],
+      reference[reference.length - 1][1] - predicted[predicted.length - 1][1],
+    )
+  ) / 2;
+  const directionScore = Math.max(0, 1 - (endpointDistance / TOLERANCE_PX));
+  const score = (GEOMETRY_WEIGHT * geometryScore) + (DIRECTION_WEIGHT * directionScore);
   return [Math.max(0, Math.min(1, score)), distance];
 }
 
@@ -162,24 +168,34 @@ function main() {
   const levelScores = [];
   for (const refLevel of reference.levels) {
     const levelId = refLevel.id;
-    const refPaths = refLevel.paths.map((path) => parsePoints(path.points));
+    const refPaths = refLevel.paths.map((path, index) => ({
+      id: String(path.id ?? `path${index}`),
+      points: parsePoints(path.points),
+    }));
     const predPaths = predictedByLevel[levelId] ?? [];
     const pathScores = [];
     const pathDetails = [];
     const denominator = Math.max(refPaths.length, predPaths.length, 1);
+    const usedPredictions = new Set();
 
-    for (let i = 0; i < Math.min(refPaths.length, predPaths.length); i += 1) {
-      const [score, distance] = scorePath(refPaths[i], predPaths[i]);
+    for (const refPath of refPaths) {
+      const predictedIndex = predPaths.findIndex((path, index) => (
+        !usedPredictions.has(index) && path.id === refPath.id
+      ));
+      if (predictedIndex < 0) {
+        pathScores.push(0);
+        pathDetails.push(`${refPath.id}=missing`);
+        continue;
+      }
+      usedPredictions.add(predictedIndex);
+      const [score, distance] = scorePath(refPath.points, predPaths[predictedIndex].points);
       pathScores.push(score);
-      pathDetails.push(`path${i}=${score.toFixed(3)}@${distance.toFixed(1)}px`);
+      pathDetails.push(`${refPath.id}=${score.toFixed(3)}@${distance.toFixed(1)}px`);
     }
-    for (let i = predPaths.length; i < refPaths.length; i += 1) {
+    for (const [index, predPath] of predPaths.entries()) {
+      if (usedPredictions.has(index)) continue;
       pathScores.push(0);
-      pathDetails.push(`path${i}=missing`);
-    }
-    for (let i = refPaths.length; i < predPaths.length; i += 1) {
-      pathScores.push(0);
-      pathDetails.push(`path${i}=extra`);
+      pathDetails.push(`${predPath.id}=extra`);
     }
 
     const levelScore = pathScores.reduce((sum, score) => sum + score, 0) / denominator;

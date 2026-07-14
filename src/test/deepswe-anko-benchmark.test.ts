@@ -26,6 +26,8 @@ test("deepswe/anko grades behavior through the interpreter, not source tokens", 
   // Behavioral, not token-matching: parse + run scripts through the real VM.
   assert.match(checker, /parser\.ParseSrc/);
   assert.match(checker, /vm\.Run/);
+  assert.match(checker, /default-uses-current-outer-var/);
+  assert.match(checker, /default-evaluated-each-call/);
   // Exercises the contract's invalid-declaration error message.
   assert.match(checker, /invalid default argument declaration/);
   // Emits completion only — no redundant score (score == completion * 100).

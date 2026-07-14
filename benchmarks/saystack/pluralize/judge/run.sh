@@ -3,9 +3,9 @@ set -euo pipefail
 
 # Behavioral judge for the "optimize Pluralize without changing behavior" task.
 # It builds BOTH the agent's file and the unmodified baseline, runs each over the
-# same curated + per-run random fuzz words, and grades:
-#   completion = output parity vs the freshly-computed baseline (not frozen fixtures)
-#   score      = baseline/agent apply-loop speedup (the optimization actually asked for)
+# same curated + per-run random fuzz words, and grades output parity against the
+# freshly-computed baseline. Wall-clock timing is intentionally not a score: it
+# is not deterministic enough for the judge contract.
 WORKSPACE="${METABENCH_WORKSPACE:?METABENCH_WORKSPACE env var required}"
 OUT="${METABENCH_OUT:?METABENCH_OUT env var required}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

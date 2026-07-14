@@ -78,9 +78,6 @@ struct OutGroup: Codable {
 }
 struct OutputFile: Codable {
     let groups: [OutGroup]
-    // Wall-clock seconds spent in the Pluralize.apply loop only (no JSON I/O), so
-    // the grader can derive a baseline/agent speedup for the optimization task.
-    let apply_seconds: Double
 }
 
 // MARK: - respond
@@ -94,7 +91,6 @@ func runRespond(inputsPath: String, outPath: String, algorithmFilter: String) as
 
     var outGroups = [OutGroup]()
     var count = 0
-    let start = Date()
     for group in file.groups {
         var outVectors = [OutVector]()
         outVectors.reserveCapacity(group.vectors.count)
@@ -105,13 +101,11 @@ func runRespond(inputsPath: String, outPath: String, algorithmFilter: String) as
         }
         outGroups.append(OutGroup(name: group.name, vectors: outVectors))
     }
-    let duration = Date().timeIntervalSince(start)
 
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-    try encoder.encode(OutputFile(groups: outGroups, apply_seconds: duration)).write(to: URL(fileURLWithPath: outPath))
-    FileHandle.standardError.write(
-        Data("[respond] produced \(count) outputs in \(String(format: "%.4f", duration))s\n".utf8))
+    try encoder.encode(OutputFile(groups: outGroups)).write(to: URL(fileURLWithPath: outPath))
+    FileHandle.standardError.write(Data("[respond] produced \(count) outputs\n".utf8))
 }
 
 // MARK: - gen (curated + per-run random fuzz)
@@ -198,7 +192,7 @@ extension Vector: Encodable {
     }
 }
 
-// MARK: - grade (dynamic-baseline parity + optimization speedup)
+// MARK: - grade (dynamic-baseline parity)
 
 func runGrade(baselinePath: String, agentPath: String) throws {
     guard let outPath = ProcessInfo.processInfo.environment["METABENCH_OUT"] else {
@@ -227,26 +221,15 @@ func runGrade(baselinePath: String, agentPath: String) throws {
     }
     let completion = total == 0 ? 0.0 : Double(passed) / Double(total)
 
-    // Optimization score: how many times faster the agent's apply loop is than the
-    // unmodified baseline. ~1.0 = no optimization (untouched starter); >1 = faster.
-    // A meaningful deterministic scalar — not a duplicate of completion.
-    let speedup = agent.apply_seconds > 0 ? baseline.apply_seconds / agent.apply_seconds : 0.0
-
-    let payload = GradePayload(
-        completion: completion,
-        score: (speedup * 100).rounded() / 100,
-        duration: 0)
+    let payload = GradePayload(completion: completion, duration: 0)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
     try encoder.encode(payload).write(to: URL(fileURLWithPath: outPath))
-    let summary = "[judge] parity=\(passed)/\(total) speedup=\(String(format: "%.2f", speedup))x "
-        + "(baseline=\(String(format: "%.4f", baseline.apply_seconds))s agent=\(String(format: "%.4f", agent.apply_seconds))s)\n"
-    FileHandle.standardError.write(Data(summary.utf8))
+    FileHandle.standardError.write(Data("[judge] parity=\(passed)/\(total)\n".utf8))
 }
 
 private struct GradePayload: Encodable {
     let completion: Double
-    let score: Double
     let duration: Double
 }
 

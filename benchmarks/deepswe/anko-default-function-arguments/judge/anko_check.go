@@ -43,6 +43,8 @@ var valueCases = []valueCase{
 	{"all-args-provided", "func f(a, b = 2) { return a + b }\nf(3, 4)", "7"},
 	{"default-uses-earlier-param", "func f(a, b = a + 1) { return b }\nf(10)", "11"},
 	{"default-uses-outer-var", "x = 5\nfunc f(a, b = x) { return a + b }\nf(1)", "6"},
+	{"default-uses-current-outer-var", "x = 5\nfunc f(a = x) { return a }\nx = 9\nf()", "9"},
+	{"default-evaluated-each-call", "x = 0\nfunc next() { x = x + 1; return x }\nfunc f(a = next()) { return a }\nf()\nf()", "2"},
 	{"two-defaults-partial", "func f(a, b = 1, c = 2) { return a + b + c }\nf(10, 20)", "32"},
 	{"two-defaults-none", "func f(a, b = 1, c = 2) { return a + b + c }\nf(10)", "13"},
 	{"two-defaults-all", "func f(a, b = 1, c = 2) { return a + b + c }\nf(10, 20, 30)", "60"},

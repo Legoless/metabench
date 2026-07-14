@@ -11,6 +11,7 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const benchmarkDir = join(repoRoot, "benchmarks", "mining", "randomx");
 const judgePath = join(benchmarkDir, "judge", "judge.swift");
 const fixturesPath = join(benchmarkDir, "judge", "fixtures.json");
+const harnessPath = join(benchmarkDir, "workspace", "Sources", "MetabenchHarness", "main.swift");
 
 function run(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): Promise<void> {
   return new Promise((resolveRun, rejectRun) => {
@@ -50,6 +51,9 @@ test("mining/randomx judge is Swift, not Python", async () => {
   assert.doesNotMatch(runScript, /\bpython3?\b|judge\.py/);
   assert.doesNotMatch(dockerfile, /\bpython3?\b/);
   assert.match(await readFile(judgePath, "utf8"), /struct Payload: Encodable/);
+  const harness = await readFile(harnessPath, "utf8");
+  assert.match(harness, /withTaskGroup/);
+  assert.match(harness, /vectorIndex != 0 \|\| RandomX\.hash/);
 });
 
 test("mining/randomx Swift judge scores fixture responses", async (t) => {
