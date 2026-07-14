@@ -163,8 +163,8 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
                   <td>{reportRow.harnesses.join(" · ")}</td>
                   <td>{reportRow.models.join(" · ")}</td>
                   <td>
-                    <span className={reportRow.bestCompletion >= 80 ? "ok" : reportRow.bestCompletion >= 50 ? "warn" : "bad"}>
-                      {formatPercent(reportRow.bestCompletion)}
+                    <span className={reportRow.averageCompletion >= 80 ? "ok" : reportRow.averageCompletion >= 50 ? "warn" : "bad"}>
+                      {formatPercent(reportRow.averageCompletion)}
                     </span>
                   </td>
                   {hasScores && <td>{reportRow.scoreRows}</td>}
@@ -244,7 +244,7 @@ function outputExampleReportRow(ex: OutputExample) {
     date: ex.date,
     harnesses: [...new Set(ex.rows.map((row) => row.harness))],
     models: [...new Set(ex.rows.map((row) => row.model ? `${row.model} (${SAMPLE_MODEL_EFFORT[row.model] ?? "unknown"})` : "—"))],
-    bestCompletion: Math.max(...ex.rows.map((row) => row.completion)),
+    averageCompletion: ex.rows.reduce((total, row) => total + row.completion, 0) / ex.rows.length,
     scoreRows: ex.rows.filter((row) => row.score !== null && row.score !== undefined).length,
     totalCost: ex.rows.reduce((total, row) => total + (row.costUsd ?? 0), 0),
   };
