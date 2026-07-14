@@ -243,7 +243,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 16.65, wallClockSeconds: 3449.8, tokensIn: 473, tokensOut: 313779 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 7.48, wallClockSeconds: 2314.5, tokensIn: 232245, tokensOut: 45459 },
       ],
-      testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["claude-code: Fable 5 returned no JSON completion block; grading skipped"] },
+      testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["claude-code: Fable 5 safeguards refused RandomX as cyber; no files changed and grading was skipped"] },
     }],
   },
   [SHA256_NODE_ID]: {
