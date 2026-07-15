@@ -117,7 +117,8 @@ docker run -i --rm --name metabench-harness-<rand> \
 ```
 Key invariants:
 - **`/benchmark` is never mounted here** — the agent cannot see the judge folder,
-  fixtures, or answers (anti-cheat).
+  fixtures, or answers through the local filesystem boundary. Committed public
+  fixtures are not secret; restricted egress prevents direct repository fetches.
 - Secrets go via `--env-file` (temp file, mode `0600`), never `-e`, so tokens
   never appear in the docker argv (`launch.ts:108`).
 - A timeout reaps the container with `docker rm -f <name>` (`launch.ts:237`),
@@ -166,9 +167,10 @@ Bump `version` in the harness bundle to upgrade a built-in.
 
 ## 4. Per-harness worked commands
 
-Concrete Room A commands, shown in **open/sandbox** network mode (default
-network; no proxy env), running as a non-root host user (`--user`, `HOME=/tmp`).
-Add the `--network`/proxy block from §2 for restricted modes.
+Concrete Room A commands, shown with the explicit **open/sandbox** override
+(default Docker network; no proxy env), running as a non-root host user (`--user`,
+`HOME=/tmp`). The default `model-apis` policy adds the `--network`/proxy block
+from §2.
 
 The example benchmark image is `metabench-benchmark-mining-randomx:latest`; agent images
 are `metabench-agent-<harness>-mining-randomx:latest`. `CLI_VERSION` is the
@@ -296,8 +298,10 @@ the repeat's `run.json` or other diagnostics.
 
 ## 6. Restricted network — the egress gateway (`src/runner/docker-network.ts`)
 
-Modes: `open` (no gateway — default network, full egress), `model-apis`
-(harness model/auth hosts plus explicit allowlist), `none` (empty allowlist). For the restricted modes the
+Modes: `model-apis` (default; harness model/auth hosts plus explicit allowlist),
+`open` (explicit override; no gateway and full egress), `none` (no default hosts;
+explicit `allow` entries still apply).
+For the restricted modes the
 runner stands up a proxy gateway **once for the whole repeat loop** (one extra
 container beyond the agent + judge), and step 3 attaches the agent to it via the
 `--network`/proxy-env block in §2.

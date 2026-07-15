@@ -171,6 +171,12 @@ multi-file solutions — the agent then controls the whole build tree, so it's
 opt-in per benchmark. Either way the judge folder and fixtures always come from
 `/benchmark`, never the agent.
 
+That is a local filesystem boundary, not a secrecy claim about files committed
+to a public repository. Bundled benchmarks explicitly restrict Room A to model
+and authentication APIs so an agent cannot directly fetch their public judge
+data. Truly secret cases must stay outside the public repository and be injected
+only during grading.
+
 `judge.sandbox` defaults to `true`, adding `--network=none` to the judge
 container; set it `false` only when grading legitimately needs network.
 
@@ -208,10 +214,11 @@ optional `network` block on the manifest:
 "network": { "mode": "model-apis", "allow": ["internal.host"], "deny": ["claude.ai"] }
 ```
 
-- `"open"` (default) — containerized harness with unrestricted egress.
-- `"model-apis"` — containerized harness with egress through an allowlisting
+- `"model-apis"` (default) — containerized harness with egress through an allowlisting
   proxy for the harness profile's model/auth APIs plus explicit `allow` hosts.
-- `"none"` — same container boundary with no egress.
+- `"open"` — explicit opt-out with unrestricted egress; public fixtures are then
+  discoverable and must not be treated as secret.
+- `"none"` — no default egress; only explicit `allow` hosts are reachable.
 
 Real harnesses are always containerized with the workspace copied into their
 runtime image.

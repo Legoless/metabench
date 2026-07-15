@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { cp, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { cp, lstat, mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { shouldIgnore } from "./ignore.js";
 
 export interface ProvisionedWorkspace {
@@ -91,6 +91,81 @@ export async function diffWorkspace(
     if (!after.has(path)) removed.push(path);
   }
   return { added: added.sort(), modified: modified.sort(), removed: removed.sort() };
+}
+
+export async function resolveContainedRegularFile(
+  root: string,
+  rel: string,
+): Promise<string | undefined> {
+  let candidate: string;
+  try {
+    candidate = resolveContainedPath(root, rel);
+    const info = await lstat(candidate);
+    if (!info.isFile() || info.isSymbolicLink()) return undefined;
+    const [rootReal, candidateReal] = await Promise.all([realpath(root), realpath(candidate)]);
+    return isInside(rootReal, candidateReal) ? candidateReal : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function prepareContainedDestinationFile(root: string, rel: string): Promise<string> {
+  const candidate = resolveContainedPath(root, rel);
+  const rootReal = await realpath(root);
+  const parent = dirname(candidate);
+  const ancestorReal = await realpath(await nearestExistingAncestor(parent));
+  if (!isInsideOrSame(rootReal, ancestorReal)) {
+    throw new Error(`destination path escapes the workspace: ${rel}`);
+  }
+
+  await mkdir(parent, { recursive: true });
+  const parentReal = await realpath(parent);
+  if (!isInsideOrSame(rootReal, parentReal)) {
+    throw new Error(`destination path escapes the workspace: ${rel}`);
+  }
+
+  try {
+    const existing = await lstat(candidate);
+    if (existing.isSymbolicLink()) {
+      throw new Error(`destination path is a symbolic link: ${rel}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
+  return candidate;
+}
+
+function resolveContainedPath(root: string, rel: string): string {
+  const rootAbs = resolve(root);
+  const candidate = resolve(rootAbs, rel);
+  if (candidate === rootAbs || !isInside(rootAbs, candidate)) {
+    throw new Error(`path escapes the workspace: ${rel}`);
+  }
+  return candidate;
+}
+
+async function nearestExistingAncestor(path: string): Promise<string> {
+  let current = path;
+  while (true) {
+    try {
+      await lstat(current);
+      return current;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      const parent = dirname(current);
+      if (parent === current) throw err;
+      current = parent;
+    }
+  }
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const rel = relative(root, candidate);
+  return rel !== "" && !isAbsolute(rel) && rel !== ".." && !rel.startsWith(`..${sep}`);
+}
+
+function isInsideOrSame(root: string, candidate: string): boolean {
+  return root === candidate || isInside(root, candidate);
 }
 
 async function walk(root: string, dir: string, out: Map<string, FileHash>): Promise<void> {

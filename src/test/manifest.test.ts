@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { findInstruction, loadManifest, resolveDockerConfig } from "../benchmarks/manifest.js";
+import {
+  BenchmarkManifestSchema,
+  findInstruction,
+  loadManifest,
+  resolveDockerConfig,
+} from "../benchmarks/manifest.js";
 import {
   parseGithubIssueUrl,
   renderGithubIssuePrompt,
@@ -229,6 +234,85 @@ test("manifest defaults prompt to prompt.md", async () => {
   const loaded = await loadManifest(manifestPath);
   assert.equal(loaded.manifest.prompt, "prompt.md");
   assert.equal(loaded.promptPath, join(loaded.dir, "prompt.md"));
+});
+
+test("manifest normalizes every benchmark-relative path", () => {
+  const manifest = BenchmarkManifestSchema.parse(
+    makeManifest({
+      prompt: "./prompts//task.md",
+      test_prompt_file: "./prompts//test.md",
+      workspace: { path: "./starter//workspace" },
+      docker: { dockerfile: "./docker//Dockerfile" },
+      output: { files: ["./Sources//Solution.swift"] },
+    }),
+  );
+
+  assert.equal(manifest.prompt, "prompts/task.md");
+  assert.equal(manifest.test_prompt_file, "prompts/test.md");
+  assert.deepEqual(manifest.workspace, { type: "filesystem", path: "starter/workspace" });
+  assert.equal(manifest.docker?.dockerfile, "docker/Dockerfile");
+  assert.deepEqual(manifest.output.files, ["Sources/Solution.swift"]);
+
+  const issueManifest = BenchmarkManifestSchema.parse(
+    makeManifest({
+      prompt_source: {
+        type: "github_issue",
+        url: "https://github.com/acme/widgets/issues/7",
+        snapshot_file: "./snapshots//issue.json",
+      },
+    }),
+  );
+  assert.equal(issueManifest.prompt_source?.snapshot_file, "snapshots/issue.json");
+});
+
+test("manifest rejects traversal in every benchmark-relative path", () => {
+  const cases: Array<{ label: string; manifest: Record<string, unknown>; path: string }> = [
+    { label: "prompt", manifest: makeManifest({ prompt: "../outside.md" }), path: "prompt" },
+    {
+      label: "prompt_source.snapshot_file",
+      manifest: makeManifest({
+        prompt_source: {
+          type: "github_issue",
+          url: "https://github.com/acme/widgets/issues/7",
+          snapshot_file: "../outside.json",
+        },
+      }),
+      path: "prompt_source.snapshot_file",
+    },
+    {
+      label: "test_prompt_file",
+      manifest: makeManifest({ test_prompt_file: "../outside.md" }),
+      path: "test_prompt_file",
+    },
+    {
+      label: "workspace.path",
+      manifest: makeManifest({ workspace: { path: "../outside" } }),
+      path: "workspace.path",
+    },
+    {
+      label: "docker.dockerfile",
+      manifest: makeManifest({ docker: { dockerfile: "../Dockerfile" } }),
+      path: "docker.dockerfile",
+    },
+    {
+      label: "output.files",
+      manifest: makeManifest({ output: { files: ["../outside.ts"] } }),
+      path: "output.files.0",
+    },
+  ];
+
+  for (const entry of cases) {
+    const result = BenchmarkManifestSchema.safeParse(entry.manifest);
+    assert.equal(result.success, false, `${entry.label} should reject traversal`);
+    if (!result.success) {
+      assert.ok(
+        result.error.issues.some(
+          (issue) => issue.path.join(".") === entry.path && issue.message.includes("'..' segments"),
+        ),
+        `${entry.label} should report the rejected path`,
+      );
+    }
+  }
 });
 
 test("prompt_source rejects unsupported GitHub URL shapes", async () => {

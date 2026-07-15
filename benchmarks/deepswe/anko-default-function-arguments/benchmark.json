@@ -18,5 +18,8 @@
   },
   "judge": {
     "command": "judge/run.sh"
+  },
+  "network": {
+    "mode": "model-apis"
   }
 }

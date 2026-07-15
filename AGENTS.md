@@ -139,8 +139,8 @@ opened.
 
 ## Isolation
 
-Correctness uses the benchmark's single `judge.command`. The anti-cheat is that
-the agent never sees the judge folder, so it cannot hardcode fixtures:
+Correctness uses the benchmark's single `judge.command`. The local isolation
+boundary keeps grading material out of Room A:
 
 - The **agent** (Room A) solves inside a per-repeat image with the workspace
   physically copied to `/workspace`. It never mounts `/benchmark`, so it never
@@ -160,10 +160,14 @@ An instruction's `output.includeWorkspace` picks how Room B is assembled: false
 agent's FULL post-run workspace (for multi-file solutions), letting the agent
 control the whole build tree — a weaker anti-cheat boundary, so it is opt-in per
 benchmark. Either way the judge folder and fixtures come from `/benchmark`, never
-the agent, so fixtures still cannot be hardcoded.
+from agent-authored files.
 
-This stops hardcoding (the agent wrote its output blind); it does not stop an
-agent's output from reading fixtures at runtime while `judge.command` executes it.
+Non-mounting does not make committed public fixtures secret. Bundled benchmarks
+explicitly use `model-apis`, also the default, to block direct non-model egress
+such as fetching this repository. Cases that must remain secret belong outside
+the public repository and must be injected only during grading. This boundary
+also does not stop an agent's output from reading fixtures at runtime while
+`judge.command` executes it.
 `runCommand` is unsupported. Harness completion JSON must not include it.
 
 The harness phase is a separate trust boundary. Trusted adapters such as `echo`
@@ -185,11 +189,11 @@ If upstream history contains the answer, use a local mirror with a pinned ref.
 
 ## Agent Network Control
 
-A benchmark can define `network` on the manifest or instruction:
+A benchmark defines `network` on its manifest:
 
 - `open` — unrestricted egress inside the harness container.
-- `model-apis` — containerized harness with egress through an allowlisting proxy.
-- `none` — containerized harness with no egress.
+- `model-apis` (default) — containerized harness with egress through an allowlisting proxy.
+- `none` — containerized harness with no default egress; explicit `allow` hosts still apply.
 
 Real harnesses are always containerized with the workspace copied into their
 runtime image.

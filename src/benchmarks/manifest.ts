@@ -26,9 +26,21 @@ export function normalizeBenchmarkRelativePath(path: string): string {
   return normalized;
 }
 
+const BenchmarkRelativePathSchema = z.string().min(1).transform((path, ctx) => {
+  try {
+    return normalizeBenchmarkRelativePath(path);
+  } catch (err) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: (err as Error).message,
+    });
+    return z.NEVER;
+  }
+});
+
 const FilesystemWorkspaceSchema = z.object({
   type: z.literal("filesystem").default("filesystem"),
-  path: z.string().min(1).default("workspace"),
+  path: BenchmarkRelativePathSchema.default("workspace"),
 });
 
 // OPTIONAL: source the agent's workspace from a git repo. The runner clones it
@@ -66,27 +78,27 @@ const WorkspaceSchema = z
 // OPTIONAL per-benchmark agent-phase network policy. Controls what the HARNESS
 // (the agent CLI) may reach while it solves — distinct from Dockerized grading
 // stages, which enforce their own isolation independently.
-//   "open"       (default) — unrestricted egress. Real harnesses still run in a
+//   "open"                 — unrestricted egress. Real harnesses still run in a
 //                            filesystem-isolated container; trusted adapters may
 //                            remain host-side because they do not execute agents.
-//   "model-apis"           — the agent runs INSIDE a container whose only egress
+//   "model-apis" (default) — the agent runs INSIDE a container whose only egress
 //                            is an allowlisting proxy (the harness profile's
 //                            model/auth APIs + any `allow` hosts). Airtight: raw
 //                            sockets / unset-env / hard-coded IPs cannot escape.
-//   "none"                 — same airtight container, but an EMPTY allowlist (no
-//                            egress at all). Blocks the model API too, so it is
-//                            for offline / local-model harnesses only.
+//   "none"                 — same restricted container, with no default hosts.
+//                            Blocks the model API too unless `allow` adds it, so
+//                            it is primarily for offline / local-model harnesses.
 // `allow` adds extra hosts (exact or "*.example.com"); `deny` subtracts (wins).
 const NetworkPolicySchema = z.object({
-  mode: z.enum(["open", "model-apis", "none"]).default("open"),
+  mode: z.enum(["open", "model-apis", "none"]).default("model-apis"),
   allow: z.array(z.string().min(1)).default([]),
   deny: z.array(z.string().min(1)).default([]),
-});
+}).strict();
 
 const PromptSourceSchema = z.object({
   type: z.literal("github_issue"),
   url: z.string().url(),
-  snapshot_file: z.string().min(1).optional(),
+  snapshot_file: BenchmarkRelativePathSchema.optional(),
 });
 
 const DockerMountSchema = z.object({
@@ -96,7 +108,7 @@ const DockerMountSchema = z.object({
 });
 
 const DockerConfigSchema = z.object({
-  dockerfile: z.string().min(1).default("Dockerfile"), // relative to the benchmark dir
+  dockerfile: BenchmarkRelativePathSchema.default("Dockerfile"), // relative to the benchmark dir
   image: z.string().min(1).optional(),                 // explicit tag; else derived
   build_args: z.record(z.string()).optional(),
   // Optional build-time dependency warmup. Metabench mounts the filesystem
@@ -123,7 +135,7 @@ const OutputSchema = z.object({
   // grading (strongest anti-cheat); the agent's completion contract must declare
   // exactly this set. With includeWorkspace true these are the required declared
   // outputs and may be empty.
-  files: z.array(z.string().min(1)).default([]),
+  files: z.array(BenchmarkRelativePathSchema).default([]),
   // Copy the agent's FULL post-run workspace into the judge workspace (multi-file
   // solutions) instead of only `files`. The agent then controls the whole build
   // tree, which weakens the anti-cheat boundary — opt-in.
@@ -156,9 +168,9 @@ export const BenchmarkManifestSchema = z
     id: z.string().min(1),
     title: z.string().min(1),
     description: z.string().min(1).optional(),
-    prompt: z.string().min(1).optional(),
+    prompt: BenchmarkRelativePathSchema.optional(),
     prompt_source: PromptSourceSchema.optional(),
-    test_prompt_file: z.string().min(1).optional(),
+    test_prompt_file: BenchmarkRelativePathSchema.optional(),
     language: z.string().min(1).optional(),
     // The agent's starting workspace. Defaults to the "workspace" directory next
     // to benchmark.json; set type="git" to clone a repo instead.
@@ -210,9 +222,7 @@ export const DEFAULT_DOCKER_CONFIG: DockerConfig = {
   mounts: [],
 };
 
-// Resolved policy with all defaults filled — what the orchestrator and adapters
-// consume (the raw NetworkPolicy fields are optional at the field site so an instruction
-// can fall back to the manifest level, mirroring resolveDockerConfig).
+// Resolved policy with all defaults filled — what the orchestrator and adapters consume.
 export interface ResolvedNetworkPolicy {
   mode: NetworkMode;
   allow: string[];
@@ -300,15 +310,16 @@ export function resolveDockerConfig(
   return manifest.docker ?? { ...DEFAULT_DOCKER_CONFIG, run_args: [], mounts: [] };
 }
 
-// Resolve the agent-phase network policy. "open" means unrestricted egress, not host
-// execution; non-trusted harnesses are still containerized by the orchestrator.
+// Resolve the agent-phase network policy. The restricted default prevents agents
+// from directly fetching public benchmark fixtures while preserving model/auth API
+// access. "open" is an explicit escape hatch, not host execution.
 export function resolveNetworkPolicy(
   manifest: BenchmarkManifest,
   _instruction: Instruction,
 ): ResolvedNetworkPolicy {
   const p = manifest.network;
   return {
-    mode: p?.mode ?? "open",
+    mode: p?.mode ?? "model-apis",
     allow: p?.allow ?? [],
     deny: p?.deny ?? [],
   };

@@ -155,6 +155,13 @@ test("static-output benchmarks do not require fixtures", async (t) => {
 
   assert.equal(runs[0]!.run_cost.exit_reason, "success");
   assert.equal(runs[0]!.correctness.completion, 1);
+  assert.deepEqual(runs[0]!.execution.network, {
+    mode: "model-apis",
+    enforcement: "host",
+    enforced: false,
+    allow: [],
+    proxy_denied: 0,
+  });
 
   const repeatDir = join(resultDir, "0");
   const runJson = JSON.parse(await readFile(join(repeatDir, "run.json"), "utf8")) as Record<string, unknown>;

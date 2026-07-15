@@ -195,7 +195,7 @@ export function comparabilityWarnings(list: ReportEntry[]): string[] {
     out.push("mixed isolation modes");
   }
   if (distinct((s) => [s.execution.network_mode ?? "open", s.execution.network_enforced ?? false]).size > 1) {
-    out.push("mixed agent network policy (open vs airtight)");
+    out.push("mixed agent network policy (open vs restricted)");
   }
   for (const e of list.filter((x) => x.model === "<unknown>")) {
     out.push(`model unknown for ${e.harness} (pin --model / METABENCH_*_MODEL — cost not computed)`);

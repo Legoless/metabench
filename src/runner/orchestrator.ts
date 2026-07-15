@@ -52,7 +52,9 @@ import {
 } from "./stage.js";
 import {
   diffWorkspace,
+  prepareContainedDestinationFile,
   provisionWorkspace,
+  resolveContainedRegularFile,
   snapshotDirectory,
   type ProvisionedWorkspace,
   type WorkspaceDiff,
@@ -183,11 +185,10 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   let repoCacheDir: string | undefined;
   const runs: RunResult[] = [];
   try {
-    // Bring up the airtight egress gateway once for the whole repeat loop. The
-    // allowlist is the resolved hosts for this mode + harness; the agent
-    // containers (started per repeat by the adapter) attach to its internal
-    // network and can reach nothing but the proxy.
-    if (netPolicy.mode !== "open") {
+    // Bring up the restricted egress gateway once for the whole repeat loop. It
+    // applies only to real, containerized harnesses; trusted adapters do not run
+    // agent CLIs and remain host-side.
+    if (ctx.containerize && netPolicy.mode !== "open") {
       const allow = buildAllowlist(netPolicy, adapter.name, process.env);
       ctx.gateway = await startEgressGateway({ runId, allow, auditLogDir: resultDir });
       process.stderr.write(
@@ -477,11 +478,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 
     const missingOnDisk: string[] = [];
     for (const rel of instruction.output.files) {
-      try {
-        await stat(join(workspace.workDir, rel));
-      } catch {
-        missingOnDisk.push(rel);
-      }
+      if (!(await resolveContainedRegularFile(workspace.workDir, rel))) missingOnDisk.push(rel);
     }
 
     const agentClaim = await evaluateAgentClaim(
@@ -583,18 +580,29 @@ export function promptDigestForContentSha(
   return undefined;
 }
 
-// The honest agent-phase network provenance. "open" records either the harness
-// container (real adapters) or host (trusted adapters); restricted modes record
-// the airtight gateway and are enforced whenever the gateway actually ran.
+// The honest agent-phase network provenance. Trusted adapters are recorded as
+// host-side and unenforced; real adapters record either their open container or
+// the restricted gateway when it actually ran.
 function networkBlock(
   ctx: RunCtx,
   o: { proxyDenied: number; imageRef?: string; imageId?: string },
 ): RunResult["execution"]["network"] {
+  if (!ctx.containerize) {
+    return {
+      mode: ctx.netPolicy.mode,
+      enforcement: "host",
+      enforced: false,
+      allow: [],
+      proxy_denied: 0,
+      ...(o.imageRef ? { image_ref: o.imageRef } : {}),
+      ...(o.imageId ? { image_id: o.imageId } : {}),
+    };
+  }
   if (ctx.netPolicy.mode === "open") {
     return {
       mode: "open",
-      enforcement: ctx.containerize ? "container" : "host",
-      enforced: ctx.containerize,
+      enforcement: "container",
+      enforced: true,
       allow: [],
       proxy_denied: 0,
       ...(o.imageRef ? { image_ref: o.imageRef } : {}),
@@ -793,12 +801,7 @@ async function evaluateAgentClaim(
       if (!expected.has(output) && !gradesFullWorkspace) {
         errors.push(`declared output is not listed in instruction.output.files: ${output}`);
       }
-      let onDisk = false;
-      try {
-        onDisk = (await stat(join(workspaceDir, output))).isFile();
-      } catch {
-        onDisk = false;
-      }
+      const onDisk = !!(await resolveContainedRegularFile(workspaceDir, output));
       if (!onDisk) {
         errors.push(`declared output does not exist: ${output}`);
         unverified.add(output);
@@ -811,12 +814,7 @@ async function evaluateAgentClaim(
     }
 
     for (const output of instruction.output.files) {
-      let onDisk = false;
-      try {
-        onDisk = (await stat(join(workspaceDir, output))).isFile();
-      } catch {
-        onDisk = false;
-      }
+      const onDisk = !!(await resolveContainedRegularFile(workspaceDir, output));
       if (!onDisk) {
         unverified.add(output);
       }
@@ -903,9 +901,9 @@ interface GradeOptions {
 // is set), so the agent can influence grading solely through those files (never the
 // harness/build scaffolding) unless it opts into the whole tree. Then run the
 // benchmark's single judge command over the committed fixtures — it builds/runs the
-// agent's (untrusted) output AND grades it, sandboxed (no network) by default. The
-// agent never saw the judge folder, so it cannot hardcode fixtures (accepted: this
-// stops hardcoding, not runtime reads). A non-zero exit scores completion 0.
+// agent's (untrusted) output AND grades it, sandboxed (no network) by default. Room A
+// never mounted the judge folder; public fixture secrecy is separately governed by
+// the agent network policy. A non-zero exit scores completion 0.
 async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson> {
   const { loaded, instruction } = ctx;
   const { agentWorkspaceDir, judgeOutPath } = opts;
@@ -930,8 +928,8 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
       // everything the agent left onto the scaffolding, not just output.files. The
       // agent then controls the whole build tree, which weakens the anti-cheat
       // boundary — hence opt-in per benchmark. The committed judge folder + fixtures
-      // are still mounted from /benchmark (not the agent's workspace), so fixtures
-      // still cannot be hardcoded.
+      // are still mounted from /benchmark (not the agent's workspace), so their
+      // provenance remains benchmark-owned rather than agent-authored.
       await cp(agentWorkspaceDir, grade.workDir, {
         recursive: true,
         force: true,
@@ -941,14 +939,9 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
       // Overlay ONLY the agent's declared output files onto the clean scaffolding,
       // so the agent influences grading solely through them.
       for (const rel of instruction.output.files) {
-        const src = join(agentWorkspaceDir, rel);
-        try {
-          await stat(src);
-        } catch {
-          continue; // agent did not produce this file; leave the scaffolding stub
-        }
-        const dst = join(grade.workDir, rel);
-        await mkdir(dirname(dst), { recursive: true });
+        const src = await resolveContainedRegularFile(agentWorkspaceDir, rel);
+        if (!src) continue; // agent did not produce a safe regular file; leave the scaffolding stub
+        const dst = await prepareContainedDestinationFile(grade.workDir, rel);
         await copyFile(src, dst);
       }
     }

@@ -11,5 +11,8 @@
     "files": [
       "Sources/Solution/RandomX.swift"
     ]
+  },
+  "network": {
+    "mode": "model-apis"
   }
 }

@@ -23,7 +23,8 @@ Metabench is a test harness whose whole purpose is to **execute untrusted code**
 The isolation boundary is **Docker**. The agent stage and the grading stage each
 run in per-repeat containers; the grading container defaults to
 `--network=none` (`judge.sandbox`), and a benchmark can further restrict agent
-egress with `network: "model-apis"` (allowlisting proxy) or `network: "none"`.
+egress with `network: { mode: "model-apis" }` (allowlisting proxy) or
+`network: { mode: "none" }`.
 
 Docker provides isolation, **not** a hardened sandbox against a determined
 container escape. Treat every benchmark and harness you run as untrusted:

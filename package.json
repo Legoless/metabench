@@ -16,13 +16,27 @@
   "bin": {
     "metabench": "./bin/metabench.js"
   },
+  "files": [
+    "dist/**/*.js",
+    "!dist/test/**",
+    "benchmarks/{apps,coingen,deepswe,examples,github,kingdomslashers,mining,robustness,terminal-bench}/**",
+    "!benchmarks/**/.build/**",
+    "!benchmarks/**/.omc/**",
+    "harnesses/{claude-code,claude-code-omc,codex}/**",
+    "skills/install.sh",
+    "skills/{create-benchmark,create-custom-harness,create-harness-config}/**",
+    "THIRD-PARTY-NOTICES.md",
+    "third_party/licenses/**"
+  ],
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "tsc",
     "dev": "tsc --watch",
     "start": "node bin/metabench.js",
+    "prepack": "npm run clean && npm run build",
     "pretest": "npm run clean && npm run build",
     "test": "node --test dist/test/**/*.test.js",
+    "test:package": "node scripts/package-smoke.mjs",
     "test:e2e": "node --test dist/test/e2e-*.test.js",
     "typecheck": "tsc --noEmit",
     "binary": "bun build src/cli.ts --compile --outfile metabench-bin",

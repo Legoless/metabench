@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { discoverBenchmarks } from "../benchmarks/discovery.js";
 import { findInstruction, loadManifest, resolveNetworkPolicy } from "../benchmarks/manifest.js";
 import { buildAllowlist, defaultAllowFor } from "../runner/network-allowlist.js";
 
@@ -25,10 +27,31 @@ async function load(raw: string) {
   return loadManifest(p);
 }
 
-test("resolveNetworkPolicy defaults to open when neither level defines network", async () => {
+test("resolveNetworkPolicy defaults to model-apis when the manifest omits network", async () => {
   const { manifest } = await load(JSON.stringify(makeManifest()));
   const p = resolveNetworkPolicy(manifest, findInstruction(manifest));
-  assert.deepEqual(p, { mode: "open", allow: [], deny: [] });
+  assert.deepEqual(p, { mode: "model-apis", allow: [], deny: [] });
+});
+
+test("every bundled benchmark explicitly declares restricted agent egress", async () => {
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const benchmarks = await discoverBenchmarks(join(repoRoot, "benchmarks"));
+  assert.ok(benchmarks.length > 0, "expected bundled benchmarks");
+
+  for (const benchmark of benchmarks) {
+    const raw = JSON.parse(await readFile(benchmark.manifestPath, "utf8")) as {
+      network?: { mode?: unknown; allow?: unknown };
+    };
+    assert.ok(
+      raw.network?.mode === "model-apis" || raw.network?.mode === "none",
+      `${benchmark.suite}/${benchmark.task} must explicitly restrict agent egress`,
+    );
+    assert.deepEqual(
+      raw.network.allow ?? [],
+      [],
+      `${benchmark.suite}/${benchmark.task} must not add unreviewed egress hosts`,
+    );
+  }
 });
 
 test("resolveNetworkPolicy carries allow/deny lists through", async () => {
@@ -51,10 +74,18 @@ test("manifest rejects an unknown network mode", async () => {
   );
 });
 
+test("manifest rejects misspelled network policy fields", async () => {
+  await assert.rejects(
+    () => load(JSON.stringify(makeManifest({ network: { mod: "model-apis" } }))),
+    /network.*Unrecognized key/s,
+  );
+});
+
 test("buildAllowlist model-apis uses harness API hosts and excludes package registries", () => {
   const allow = buildAllowlist({ mode: "model-apis", allow: [], deny: [] }, "codex", {});
   assert.deepEqual(allow, ["api.openai.com", "auth.openai.com", "chatgpt.com"]);
   assert.ok(!allow.includes("registry.npmjs.org"));
+  assert.ok(!allow.includes("github.com"));
   assert.ok(!allow.includes("api.anthropic.com"));
 });
 

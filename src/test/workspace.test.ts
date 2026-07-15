@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { provisionWorkspace } from "../runner/workspace.js";
+import {
+  prepareContainedDestinationFile,
+  provisionWorkspace,
+  resolveContainedRegularFile,
+} from "../runner/workspace.js";
 
 async function exists(p: string): Promise<boolean> {
   try {
@@ -120,6 +124,59 @@ test("provisionWorkspace with only a templateDir produces no .git", async () => 
     assert.equal(await exists(join(ws.workDir, ".git")), false);
   } finally {
     await ws.cleanup();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("resolveContainedRegularFile rejects traversal and symlink escapes", async () => {
+  const base = await mkdtemp(join(tmpdir(), "metabench-contained-"));
+  const root = join(base, "work");
+  const sibling = join(base, "work-other");
+  await mkdir(join(root, "nested"), { recursive: true });
+  await mkdir(sibling);
+  await writeFile(join(root, "nested", "safe.txt"), "safe", "utf8");
+  await writeFile(join(sibling, "secret.txt"), "secret", "utf8");
+  await symlink(join(sibling, "secret.txt"), join(root, "direct-link"));
+  await symlink(sibling, join(root, "parent-link"));
+
+  try {
+    assert.equal(
+      await resolveContainedRegularFile(root, "nested/safe.txt"),
+      await realpath(join(root, "nested", "safe.txt")),
+    );
+    assert.equal(await resolveContainedRegularFile(root, "../work-other/secret.txt"), undefined);
+    assert.equal(await resolveContainedRegularFile(root, "direct-link"), undefined);
+    assert.equal(await resolveContainedRegularFile(root, "parent-link/secret.txt"), undefined);
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("prepareContainedDestinationFile rejects symlink parents and destinations", async () => {
+  const base = await mkdtemp(join(tmpdir(), "metabench-contained-dst-"));
+  const root = join(base, "work");
+  const outside = join(base, "outside");
+  await mkdir(root);
+  await mkdir(outside);
+  await writeFile(join(outside, "target.txt"), "outside", "utf8");
+  await symlink(outside, join(root, "parent-link"));
+  await symlink(join(outside, "target.txt"), join(root, "file-link"));
+
+  try {
+    assert.equal(
+      await prepareContainedDestinationFile(root, "nested/output.txt"),
+      join(root, "nested", "output.txt"),
+    );
+    await assert.rejects(
+      () => prepareContainedDestinationFile(root, "parent-link/output.txt"),
+      /destination path escapes the workspace/,
+    );
+    await assert.rejects(
+      () => prepareContainedDestinationFile(root, "file-link"),
+      /destination path is a symbolic link/,
+    );
+    assert.equal(await exists(join(outside, "output.txt")), false);
+  } finally {
     await rm(base, { recursive: true, force: true });
   }
 });

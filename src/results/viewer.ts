@@ -493,7 +493,7 @@ const VIEWER_SCRIPT = `'use strict';
     if(distinct(function(s){return s.execution.isolated;}).length>1)
       out.push('mixed isolation modes');
     if(distinct(function(s){return [s.execution.network_mode||'open',s.execution.network_enforced||false];}).length>1)
-      out.push('mixed agent network policy (open vs airtight)');
+      out.push('mixed agent network policy (open vs restricted)');
     for(var i=0;i<list.length;i++){
       if(list[i].model==='<unknown>')
         out.push('model unknown for '+list[i].harness+' (pin --model / METABENCH_*_MODEL \\u2014 cost not computed)');

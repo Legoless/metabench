@@ -579,7 +579,9 @@ metabench run --harness codex --benchmark tutorial/hello`}</CodeBlock>
           <p>
             If the benchmark contains <code>judge/fixtures.json</code> or the suite contains
             {" "}<code>_shared/parity-fixtures.json</code>, Metabench also mounts that file read-only and exposes its path
-            as <code>$METABENCH_INPUTS</code>. Room A never receives the fixture file.
+            as <code>$METABENCH_INPUTS</code>. Room A never receives the fixture file. This is a local mount boundary:
+            committed fixtures are public data, so secret cases must live outside the public repository and be injected
+            only during grading.
           </p>
 
           <h3>2. Start with a binary result</h3>
@@ -615,7 +617,7 @@ rm -rf "$tmp"`}</CodeBlock>
 
           <h3>5. Scale to real tasks</h3>
           <p>
-            Keep hidden cases in a recognized fixture file and calculate completion from independent checks. When the
+            Keep grading cases in a recognized fixture file and calculate completion from independent checks. When the
             output is runnable code, build and run it inside <code>judge/run.sh</code>. Finish with{" "}
             <code>metabench benchmark validate tutorial/hello --deep</code>, then run the benchmark end to end.
           </p>
@@ -1068,10 +1070,10 @@ function ReferencePage() {
             {
               field: "network",
               need: "optional",
-              defaultValue: "{ mode: \"open\" }",
+              defaultValue: "{ mode: \"model-apis\" }",
               children: <>Agent-phase network policy.</>,
               fields: [
-                { field: "mode", need: "optional", defaultValue: "open", children: <><code>open</code> allows egress, <code>model-apis</code> allows model/auth hosts plus <code>allow</code>, and <code>none</code> allows no egress except explicit <code>allow</code>.</> },
+                { field: "mode", need: "optional", defaultValue: "model-apis", children: <><code>model-apis</code> allows model/auth hosts plus <code>allow</code>, <code>open</code> explicitly permits unrestricted egress, and <code>none</code> allows no egress except explicit <code>allow</code>.</> },
                 { field: "allow / deny", need: "optional", defaultValue: "[] / []", children: <>Exact hosts or wildcard hosts. <code>deny</code> removes hosts after defaults and <code>allow</code> are combined.</> },
               ],
             },
@@ -1616,8 +1618,8 @@ function DockerPage() {
         <h3>What the boundary guarantees</h3>
         <div className="doc-columns doc-columns--three">
           <article>
-            <span>blind solve</span>
-            <p>The agent cannot read the judge, fixtures, or reference answers while it works.</p>
+            <span>local isolation</span>
+            <p>Room A has no judge, fixture, reference-answer, or <code>/benchmark</code> mount.</p>
           </article>
           <article>
             <span>clean grade</span>
@@ -1631,6 +1633,11 @@ function DockerPage() {
         <p>
           Benchmarks can opt into <code>output.includeWorkspace</code> for multi-file solutions, but that deliberately
           weakens the file boundary by copying Room A's full workspace. Fixtures still remain outside agent control.
+        </p>
+        <p>
+          Non-mounting does not make public fixtures secret. The default <code>model-apis</code> policy blocks direct
+          arbitrary egress; cases that must remain secret belong outside the public repository and must be injected only
+          into Room B.
         </p>
         <p>Next: <a href={hrefTo("tutorial-run")}>run one benchmark and expand it to multiple harnesses</a>.</p>
       </section>

@@ -11,5 +11,8 @@
     "files": [
       "Sources/Solution/CryptoNightV1.swift"
     ]
+  },
+  "network": {
+    "mode": "model-apis"
   }
 }

@@ -8,5 +8,8 @@
     "files": [
       "build.sh"
     ]
+  },
+  "network": {
+    "mode": "model-apis"
   }
 }

@@ -65,6 +65,9 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   "language": "node",
   "output": {
     "files": ["solve" /* the file(s) the agent produces that are graded */]
+  },
+  "network": {
+    "mode": "model-apis"
   }
 }
 ```
@@ -81,7 +84,8 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   `workspace.type="git"` (§7).
 - Omit `judge` when the judge command is the default `judge/run.sh`; it receives
   the assembled grading workspace as `$METABENCH_WORKSPACE`.
-- Optional: `judge.timeout` (grading-stage timeout), `network` (§8),
+- Declare `network.mode: "model-apis"` for public benchmarks (§8); it is also
+  the safe default when omitted. Optional: `judge.timeout` (grading-stage timeout),
   `workspace.type="git"` (§7), `output.includeWorkspace`, custom `judge.command`
   wrappers that still invoke `judge/run.sh`, and `judge.sandbox: false` when
   grading legitimately needs egress. All optional fields and defaults are in
@@ -104,23 +108,27 @@ here), `METABENCH_WORKSPACE` (the assembled grading workspace at `/workspace`), 
 working dir); the suite `_shared/` at `/_shared`. There is **no separate respond
 stage** — the single `judge.command` builds/runs the agent's output AND grades it.
 
-## 5. Isolation (the anti-cheat invariants — do not break)
+## 5. Isolation (the local trust-boundary invariants — do not break)
 
-- The **agent** solves blind: it never sees `/benchmark`, so it cannot hardcode fixtures.
+- The **agent** never mounts `/benchmark`, so Room A cannot read the judge or
+  fixtures through the local filesystem boundary.
 - **Grading** copies ONLY the agent's declared `output.files` into clean benchmark
   scaffolding (or the whole agent workspace when `output.includeWorkspace` is true), then
   copies that workspace into the judge image and runs the single `judge.command` over it.
   `judge.sandbox` (default true) runs the judge with `--network=none`. The judge folder +
-  committed fixtures come from `/benchmark` (never the agent), so fixtures still cannot be
-  hardcoded — but the judge DOES execute the agent's (untrusted) output, so keep the default
-  sandbox unless grading needs egress.
+  committed fixtures come from `/benchmark` (never the agent). The judge DOES execute the
+  agent's untrusted output, so keep the default sandbox unless grading needs egress.
+
+Committed fixtures are public data, not secrets. Keep the default
+`network.mode: "model-apis"` so Room A cannot directly fetch the public repository.
+If cases must remain secret, keep them outside the public repository and inject
+them only during grading.
 
 ## 6. Correctness — fixtures-compare
 
-The `judge.command` builds/runs the agent's `output.files` over the committed
-`$METABENCH_INPUTS` fixtures and compares the results to the expected values, emitting
-the test JSON. Because the agent solved blind (it never saw the judge folder or the
-fixtures), it cannot hardcode them.
+The `judge.command` builds/runs the agent's `output.files` over the
+`$METABENCH_INPUTS` fixtures and compares the results to the expected values,
+emitting the test JSON.
 
 ## 7. Prompt and workspace sources (optional)
 
@@ -146,9 +154,10 @@ Workspace source:
 
 ## 8. Network / sandbox (optional)
 
-`network` controls the AGENT's egress (`open` default / `model-apis` / `none`) via an
-airtight container gateway. Real harnesses are containerized regardless. See AGENTS.md
-**Agent network control**. Most benchmarks omit `network` (host-spawn, full network).
+`network` controls the AGENT's egress (`model-apis` default / `open` / `none`) via a
+restricted container gateway. Real harnesses are containerized regardless. See AGENTS.md
+**Agent network control**. Bundled benchmarks explicitly declare `model-apis`; use
+`open` only when unrestricted egress is part of the benchmark contract.
 
 ## 9. Validate (always do this)
 

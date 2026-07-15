@@ -18,5 +18,8 @@
     "files": [
       "README.md"
     ]
+  },
+  "network": {
+    "mode": "model-apis"
   }
 }
