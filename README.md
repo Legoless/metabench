@@ -16,7 +16,11 @@ invoked through a shell contract, so the core runner has no language coupling.
 ```sh
 npm install
 npm run build
+npm link   # puts the `metabench` CLI on your PATH
 ```
+
+Docker must be running, and Node ≥ 20 is required. Without `npm link`, invoke the
+CLI directly as `node bin/metabench.js`.
 
 ## Commands
 

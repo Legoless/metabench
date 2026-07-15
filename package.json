@@ -3,6 +3,15 @@
   "version": "0.1.0",
   "description": "Benchmark framework for AI agent harnesses and models",
   "license": "MIT",
+  "author": "Legoless",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Legoless/metabench.git"
+  },
+  "homepage": "https://github.com/Legoless/metabench#readme",
+  "bugs": {
+    "url": "https://github.com/Legoless/metabench/issues"
+  },
   "type": "module",
   "bin": {
     "metabench": "./bin/metabench.js"

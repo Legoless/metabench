@@ -28,4 +28,6 @@ report.md
 # oh-my-claudecode local state
 .omc/
 .omo/
+.omx/
 .playwright-mcp/
+.codegraph
