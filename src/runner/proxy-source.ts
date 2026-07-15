@@ -43,18 +43,33 @@ var server = http.createServer(function (req, res) {
 });
 
 // HTTPS via CONNECT host:port — blind byte pipe after the allowlist check.
+// Long-lived tunnels (e.g. codex's wss://.../v1/responses streaming) must survive
+// a whole turn. Two things matter: keepalive so an idle stream is not dropped, and
+// — critically — once the tunnel is established we must NEVER write an HTTP 502 into
+// it on a later upstream error. That injects raw "HTTP/1.1 502" bytes into an active
+// TLS/WebSocket stream and corrupts it (the client sees "stream disconnected"). The
+// 502 is a valid response only BEFORE "200 Connection Established" is sent, so gate
+// it on the established flag; after that an upstream error just tears the tunnel down.
 server.on("connect", function (req, clientSocket, head) {
   clientSocket.on("error", function () {});
   var dec = checkConnect(req.url, ALLOW);
   if (!dec.allowed) { audit("DENY", req.url + " (" + dec.reason + ")"); return safeEnd(clientSocket, "HTTP/1.1 403 Forbidden\r\n\r\n"); }
   audit("ALLOW", req.url);
-  var upstream = net.connect(dec.port, dec.host, function () {
+  var established = false;
+  var upstream = net.connect({ port: dec.port, host: dec.host, autoSelectFamily: true }, function () {
+    established = true;
+    upstream.setKeepAlive(true, 30000);
+    upstream.setNoDelay(true);
     clientSocket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
     if (head && head.length) upstream.write(head);
     upstream.pipe(clientSocket);
     clientSocket.pipe(upstream);
   });
-  upstream.on("error", function () { safeEnd(clientSocket, "HTTP/1.1 502 Bad Gateway\r\n\r\n"); });
+  upstream.on("error", function (e) {
+    var code = (e && (e.code || e.message)) || "unknown";
+    if (established) { audit("RESET", req.url + " (" + code + ")"); try { clientSocket.destroy(); } catch (_) {} }
+    else { audit("ERROR", req.url + " (" + code + ")"); safeEnd(clientSocket, "HTTP/1.1 502 Bad Gateway\r\n\r\n"); }
+  });
   rememberSocket(clientSocket);
   rememberSocket(upstream);
 });
