@@ -171,12 +171,15 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-point{cursor:help}
 .chart-hit{fill:transparent;pointer-events:all}
 .chart-tooltip{opacity:0;pointer-events:none;transition:opacity .12s}
+.chart-tooltip-scale{transform-box:fill-box;transform:scale(.35);transition:transform .16s cubic-bezier(.22,.9,.28,1.2)}
+.chart-point:hover .chart-tooltip-scale{transform:scale(1)}
+@media (prefers-reduced-motion:reduce){.chart-tooltip-scale{transition:none;transform:none}}
 .chart-point:hover .chart-tooltip{opacity:1}
 .chart-label-pill.chart-tooltip-pill{fill:var(--ink);stroke:var(--cost)}
 .chart-label-text.chart-tooltip-cost{fill:var(--cost)}
 .chart-label-pill{fill:rgba(16,19,22,.94);stroke:rgba(233,238,245,.22);stroke-width:1}
 .chart-label-text{fill:var(--bone);font-family:var(--mono);font-size:12px;letter-spacing:.04em;pointer-events:none}
-.chart-label>.chart-label-text{font-size:11px}
+.chart-label>.chart-label-text{font-size:9px}
 .chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.66rem}
 .chart-caption b{color:var(--bone-dim);font-weight:500}
 .chart-empty{padding:36px 18px;color:var(--mute);font-family:var(--mono);font-size:.72rem;line-height:1.6}
@@ -502,7 +505,7 @@ const VIEWER_SCRIPT = `'use strict';
     var avg=s.count>0?s.completionTotal/s.count:0;
     return ['<article class="sample-report-card">',
       '<div class="src-head"><span>',esc(label),'</span><span>',s.count,' rows</span></div>',
-      '<h3>',fmtNum(avg*100,1),'% average completion</h3>',
+      '<h3>',fmtNum(avg*100,1),'%</h3>',
       '<div class="src-stats">',
         '<span><b>',s.fullPasses,'/',s.count,'</b> fully passed</span>',
         '<span><b>$',fmtNum(s.costTotal,4),'</b> total cost</span>',
@@ -607,7 +610,6 @@ const VIEWER_SCRIPT = `'use strict';
     svg.push('<text class="chart-axis-title" x="',left+plotW/2,'" y="',h-14,'" text-anchor="middle">cost usd</text>');
     svg.push('<text class="chart-axis-title" transform="translate(16 ',top+plotH/2,') rotate(-90)" text-anchor="middle">',esc(yLabel),'</text>');
 
-    var labels=[];
     var dots=[];
     for(var k=0;k<valid.length;k++){
       var point=valid[k];
@@ -615,8 +617,8 @@ const VIEWER_SCRIPT = `'use strict';
       var px=left+(point.cost_usd/xMax)*plotW;
       var py=top+plotH-(metric/yMax)*plotH;
       var label=chartHarnessLabel(point);
-      var labelW=Math.max(58,label.length*7.5+20);
-      var labelH=22;
+      var labelW=Math.max(48,label.length*6+14);
+      var labelH=17;
       var plotRight=left+plotW;
       var lx=px+11;
       if(lx+labelW>plotRight)lx=px-labelW-9;
@@ -640,10 +642,14 @@ const VIEWER_SCRIPT = `'use strict';
       tooltipY=clamp(tooltipY,top+2,top+plotH-tooltipH-2);
       var effortLine=effortDetail?'<text class="chart-label-text" x="12" y="59">'+esc(effortDetail)+'</text>':'';
       var costY=effortDetail?79:59;
-      labels.push('<g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="11"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="15" text-anchor="middle">',esc(label),'</text></g>');
-      dots.push('<g class="chart-point"><circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle><g class="chart-tooltip" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="12" y="19">',esc(harnessDetail),'</text><text class="chart-label-text" x="12" y="39">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="12" y="',costY,'">',esc(costLabel),'</text></g></g>');
+      // Tooltip grows out of the dot: scale origin is the dot relative to the tooltip's own top-left.
+      var ox=(px-tooltipX).toFixed(1);
+      var oy=(py-tooltipY).toFixed(1);
+      // Label pill lives inside .chart-point so hovering the pill (its filled rect) reveals the same expanded tooltip as the dot.
+      // ponytail: merged draw pass — a neighbor's pill can overlap a hovered tooltip for near-coincident points; two-pass layering if that bites.
+      dots.push('<g class="chart-point"><g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="8"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="12" text-anchor="middle">',esc(label),'</text></g><circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle><g class="chart-tooltip" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><g class="chart-tooltip-scale" style="transform-origin:',ox,'px ',oy,'px"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="12" y="19">',esc(harnessDetail),'</text><text class="chart-label-text" x="12" y="39">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="12" y="',costY,'">',esc(costLabel),'</text></g></g></g>');
     }
-    svg.push(labels.join(''),dots.join(''));
+    svg.push(dots.join(''));
     svg.push('</svg>');
 
     return ['<article class="chart-panel">',head,
