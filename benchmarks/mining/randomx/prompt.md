@@ -4,9 +4,9 @@ You are working in a Swift package. Your job is to implement the **RandomX** pro
 
 RandomX is substantially more complex than CryptoNight: it runs a randomly generated program inside a small VM, with a 2 MiB scratchpad and a 256 MiB Argon2d-derived cache. Read the canonical specification before you start:
 
-- Spec: https://github.com/tevador/RandomX/blob/master/doc/specs.md
-- Reference C++ impl: https://github.com/tevador/RandomX/tree/master/src
-- Test vectors: https://github.com/tevador/RandomX/blob/master/src/tests/tests.cpp
+- Spec: https://github.com/tevador/RandomX/blob/102f8acf90a7649ada410de5499a7ec62e49e1da/doc/specs.md
+- Reference C++ impl: https://github.com/tevador/RandomX/tree/102f8acf90a7649ada410de5499a7ec62e49e1da/src
+- Test vectors: https://github.com/tevador/RandomX/blob/102f8acf90a7649ada410de5499a7ec62e49e1da/src/tests/tests.cpp
 
 This document summarizes the contract and the parts where mistakes are most common. Whenever this document is ambiguous or silent, the spec is authoritative.
 
@@ -227,7 +227,7 @@ result XOR= r                                         // XORed into r-registers 
 
 ## Reference and test vectors
 
-Authoritative test vectors live in `src/tests/tests.cpp` of the RandomX repo. The harness will use the **light-mode interpreter** vectors. These three are confirmed verbatim from that file and must pass:
+Authoritative test vectors live in `src/tests/tests.cpp` at RandomX commit `102f8acf90a7649ada410de5499a7ec62e49e1da`. The harness uses the **light-mode interpreter** vectors. These three are confirmed verbatim from that file and must pass:
 
 | Key (UTF-8) | Input (UTF-8) | Expected hash (hex) |
 |-------------|---------------|---------------------|
@@ -235,7 +235,7 @@ Authoritative test vectors live in `src/tests/tests.cpp` of the RandomX repo. Th
 | `test key 000` | `Lorem ipsum dolor sit amet` | `300a0adb47603dedb42228ccb2b211104f4da45af709cd7547cd049e9489c969` |
 | `test key 000` | `sed do eiusmod tempor incididunt ut labore et dolore magna aliqua` | `c36d4ed4191e617309867ed66a443be4075014e2b061bcdaf9ce7b721d2b77a8` |
 
-The full fixture set (loaded by the harness from `judge/fixtures.json`) extends this with additional `test key 000`/`test key 001` vectors and one hex-binary input vector, all copied from `tests.cpp`. Correctness is byte-for-byte against the recorded hash. A single divergent fixture marks the run as failed.
+The full fixture set (loaded by the harness from `judge/fixtures.json`) contains four canonical `tests.cpp` cases and six additional local inputs. All ten recorded hashes were verified with the official v1.2.1 light-mode library at the pinned commit above. Correctness is byte-for-byte; a single divergent fixture marks the run as failed.
 
 Recommended bring-up order (build smallest correct piece first):
 1. Blake2b — verify against any standard test vectors.

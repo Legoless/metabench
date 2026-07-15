@@ -1,3 +1,5 @@
+// Modified from mattn/anko by the DeepSWE default-function-arguments task.
+// See THIRD-PARTY-NOTICES.md for source and license details.
 // Package parser implements parser for anko.
 package parser
 

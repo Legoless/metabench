@@ -19,7 +19,7 @@ npm run build
 npm link   # puts the `metabench` CLI on your PATH
 ```
 
-Docker must be running, and Node ≥ 20 is required. Without `npm link`, invoke the
+Docker must be running, and Node ≥ 24 is required. Without `npm link`, invoke the
 CLI directly as `node bin/metabench.js`.
 
 ## Commands

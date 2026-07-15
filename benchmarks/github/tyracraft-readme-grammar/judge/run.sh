@@ -11,8 +11,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 if [ "$(grep -Ec "$pattern" "$readme" || true)" -eq 1 ]; then
-  sed -E "s#$pattern#<corrected sentence>#" "$readme" >"$tmp/readme"
-  sed -E "s#$pattern#<corrected sentence>#" "$reference" >"$tmp/reference"
+  sed -E "/^<!-- METABENCH MODIFICATION NOTICE START -->$/,/^<!-- METABENCH MODIFICATION NOTICE END -->$/d; s#$pattern#<corrected sentence>#" "$readme" >"$tmp/readme"
+  sed -E "/^<!-- METABENCH MODIFICATION NOTICE START -->$/,/^<!-- METABENCH MODIFICATION NOTICE END -->$/d; s#$pattern#<corrected sentence>#" "$reference" >"$tmp/reference"
 fi
 
 if cmp -s "$tmp/readme" "$tmp/reference"; then

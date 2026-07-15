@@ -29,7 +29,7 @@
     "skills:install": "bash skills/install.sh"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=24"
   },
   "dependencies": {
     "chalk": "^5.6.2",

@@ -1,8 +1,8 @@
 # Task
 
 This benchmark is adapted from the DeepSWE task
-`datacurve/anko-default-function-arguments`. The workspace is a pinned checkout
-of `mattn/anko`.
+[`datacurve/anko-default-function-arguments`](https://github.com/datacurve-ai/deep-swe/tree/6db64a40f3318d8659238ff34a8cc4b491c49205/tasks/anko-default-function-arguments).
+The workspace is a pinned checkout of `mattn/anko`.
 
 Add support for default argument values written as `name = expression` in
 function parameter lists.

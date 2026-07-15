@@ -1,3 +1,5 @@
+// Added by the DeepSWE default-function-arguments task for mattn/anko.
+// See THIRD-PARTY-NOTICES.md for source and license details.
 package parser
 
 import (

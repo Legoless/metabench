@@ -1,6 +1,13 @@
 # Task
 
-This benchmark is adapted from Terminal-Bench task `swe-bench-astropy-1`.
+This benchmark is adapted from Terminal-Bench task
+[`swe-bench-astropy-1`](https://github.com/harbor-framework/terminal-bench/tree/3e450dc75f2fbd6be473bf5fcb391b2d9d5af6e7/tasks/swe-bench-astropy-1).
+Terminal-Bench metadata lists TheMikeMerrill as task author. The task corresponds
+to SWE-bench Verified instance
+[`astropy__astropy-12907`](https://huggingface.co/datasets/SWE-bench/SWE-bench_Verified/tree/91aa3ed51b709be6457e12d00300a6a596d4c6a3).
+Its problem statement derives from
+[`astropy/astropy#12906`](https://github.com/astropy/astropy/issues/12906), opened
+by Cadair.
 The workspace is a pinned checkout of `astropy/astropy`.
 
 Modeling's `separability_matrix` does not compute separability correctly for

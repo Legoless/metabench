@@ -304,7 +304,7 @@ async function fetchGithubIssue(
   env: NodeJS.ProcessEnv,
 ): Promise<GithubIssuePayload> {
   if (typeof globalThis.fetch !== "function") {
-    throw new Error("global fetch is unavailable; provide prompt_source.snapshot_file or use Node 20+");
+    throw new Error("global fetch is unavailable; provide prompt_source.snapshot_file");
   }
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",

@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "description": "metabench explainer landing page — Vite + React, sourced live from the real benchmark files.",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite",
     "build": "vite build",

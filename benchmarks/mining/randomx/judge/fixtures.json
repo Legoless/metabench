@@ -1,5 +1,11 @@
 {
   "algorithm": "randomx",
+  "source": {
+    "repository": "https://github.com/tevador/RandomX",
+    "commit": "102f8acf90a7649ada410de5499a7ec62e49e1da",
+    "testVectors": "src/tests/tests.cpp",
+    "license": "BSD-3-Clause"
+  },
   "groups": [
     {
       "key_hex": "74657374206b657920303030",
@@ -64,6 +70,6 @@
       ]
     }
   ],
-  "note": "Generated in RandomX light mode. 4 vectors externally cross-checked against tevador/RandomX tests.cpp.",
+  "note": "All 10 expected hashes were verified in RandomX light mode with tevador/RandomX v1.2.1 at commit 102f8acf90a7649ada410de5499a7ec62e49e1da. Four are canonical tests.cpp cases; six use additional local inputs.",
   "schema": "metabench/parity-fixtures/v1"
 }

@@ -1501,6 +1501,9 @@ function PrerequisitesPage() {
     <DocsShell>
       <PageIntro kicker="docs" title="Prerequisites" />
       <section id="prerequisites" className="doc-section">
+        <h2>Node.js</h2>
+        <p>Node.js 24 or newer is required to run the Metabench CLI.</p>
+        <CodeBlock>{`node --version`}</CodeBlock>
         <h2>Docker</h2>
         <p>
           Metabench builds an image and runs every benchmark in a container, so Docker is required —

@@ -1,10 +1,5 @@
 {
   "suite": "coingen",
-  "title": "CoinGen mining algorithm implementations",
-  "description": "Implement mining algorithms from the CoinGen project. Each task asks the agent to produce a Swift implementation of one algorithm; correctness is verified against CoinGen's parity fixtures.",
-  "vendored_from": {
-    "repo": "CoinGen",
-    "commit": "HEAD",
-    "copied_at": "2026-05-28"
-  }
+  "title": "CryptoNight mining algorithm implementations",
+  "description": "Implement CryptoNight algorithms in Swift and verify them against parity fixtures generated with a pinned XMRig reference implementation."
 }

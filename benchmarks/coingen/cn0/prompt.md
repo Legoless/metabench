@@ -14,7 +14,7 @@ public enum CryptoNightV0 {
 }
 ```
 
-Your implementation will be loaded by the test harness (`Sources/MetabenchHarness/main.swift`) and called against 51 parity fixtures derived from XMRig's canonical test vectors. The expected output for each input is a 32-byte hash; correctness is byte-for-byte.
+Your implementation will be loaded by the test harness (`Sources/MetabenchHarness/main.swift`) and called against 51 parity fixtures: one canonical XMRig vector plus 50 generated cases hashed with XMRig at commit `6e4a5a6d94b33d6ed93890126c699b62f9553f50`. The expected output for each input is a 32-byte hash; correctness is byte-for-byte.
 
 ## CryptoNight v0 spec (summary)
 
@@ -40,9 +40,9 @@ The original CryptoNight pipeline. Same as v1 except **no variant tweak** in the
 
 ## Reference
 
-The XMRig source files this is ported from:
-- `xmrig/src/crypto/cn/CryptoNight_x86.h` (soft-AES path, variant 0)
-- Test vectors: `xmrig/src/crypto/cn/CryptoNight_test.h` (`test_output_v0`)
+Pinned XMRig references:
+- [`CryptoNight_x86.h`](https://github.com/xmrig/xmrig/blob/6e4a5a6d94b33d6ed93890126c699b62f9553f50/src/crypto/cn/CryptoNight_x86.h) (soft-AES path, variant 0)
+- [`CryptoNight_test.h`](https://github.com/xmrig/xmrig/blob/6e4a5a6d94b33d6ed93890126c699b62f9553f50/src/crypto/cn/CryptoNight_test.h) (`test_output_v0`)
 
 ## Workspace layout
 
