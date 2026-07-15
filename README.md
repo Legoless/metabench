@@ -288,3 +288,18 @@ metabench/
 ├── results/
 └── bin/metabench.js
 ```
+
+## License
+
+Metabench is released under the [MIT License](LICENSE).
+
+Benchmark suites bundle small excerpts of third-party open-source projects as
+reference solutions and task inputs. Those upstream works keep their own
+licenses; the required copyright notices and attributions are collected in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+## Security
+
+Metabench executes untrusted, agent-authored code inside Docker and copies API
+credentials into isolated harness homes. Read [SECURITY.md](SECURITY.md) for the
+trust model and how to report a vulnerability.

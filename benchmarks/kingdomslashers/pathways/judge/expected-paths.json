@@ -1,7 +1,6 @@
 {
   "schema": "kingdomslashers/pathways/v1",
-  "source": "internal game data (redacted)",
-  "source_commit": "redacted",
+  "source": "KingdomSlashers tower-defense pathway reference data",
   "levels": [
     {
       "id": "level1",
