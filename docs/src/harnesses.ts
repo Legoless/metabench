@@ -33,6 +33,7 @@ export interface HarnessExample {
 const NPM_PKG: Record<string, string> = {
   codex: "@openai/codex",
   "claude-code": "@anthropic-ai/claude-code",
+  opencode: "opencode-ai",
 };
 
 // Read a string field (dotted path, e.g. "version") straight out of the rendered
@@ -180,5 +181,31 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["CLI type", "Claude Code CLI"],
     ],
     source: "harnesses/claude-code-omc · src/adapters/registry.ts · src/adapters/claude-code.ts",
+  },
+  {
+    key: "opencode",
+    name: "opencode",
+    desc:
+      "Default sst/opencode harness — multi-provider, pin the model per run.",
+    tags: [
+      { label: "opencode", kind: "lang" },
+      { label: "MULTI-PROVIDER" },
+      { label: `v${bundleCliVersion("opencode") ?? "?"}` },
+    ],
+    slug: "built-in harness / opencode",
+    title: "opencode harness",
+    chips: [["lang", "opencode"], ["", "provider/model per run"], ["", "XDG homes"]],
+    summary:
+      "Use this built-in harness when you want the baseline opencode CLI behavior. It pins no default model — pass --model in provider/model form (or set METABENCH_OPENCODE_MODEL). Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
+    commands:
+      "metabench run --harness opencode --benchmark examples/sha256-node --model anthropic/claude-fable-5",
+    bundleRoot: "harnesses/opencode",
+    files: bundleWithDockerfile("opencode"),
+    facts: [
+      ["model", "per run (--model provider/model)"],
+      ["cli version", bundleCliVersion("opencode") ?? "locked"],
+      ["CLI type", "opencode CLI"],
+    ],
+    source: "harnesses/opencode · src/adapters/registry.ts · src/adapters/opencode.ts",
   },
 ];
