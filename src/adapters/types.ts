@@ -2,6 +2,7 @@ import type { BenchmarkManifest, Instruction, NetworkMode } from "../benchmarks/
 import type { HarnessPluginProvenance } from "../results/schema.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
 import type { CompletionContract } from "./completion.js";
+import type { SecretRegistry } from "./secrets.js";
 
 export type ExitReason =
   | "success"
@@ -58,6 +59,10 @@ export interface AdapterRunInput {
     runId: string;
     logDir: string;
   };
+  // Shared per-repeat registry. Adapters add every credential value they
+  // actually forward so both streaming logs and result persistence can redact
+  // exact matches without guessing at secret-shaped text.
+  secrets: SecretRegistry;
 }
 
 // Usage attributed to one model the harness invoked. costUsd is present only
@@ -104,4 +109,5 @@ export interface HarnessAdapter {
   readonly plugins?: HarnessPluginProvenance;
   describe(ctx?: DescribeContext): Promise<{ version: string }>;
   run(input: AdapterRunInput): Promise<AdapterRunResult>;
+  dispose?(): Promise<void>;
 }

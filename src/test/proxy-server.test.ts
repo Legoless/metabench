@@ -111,9 +111,11 @@ test("pre-connect failure: upstream error before establishment returns 502", () 
 test("disallowed host is denied with 403 and never dialed", () => {
   const h = loadProxy("localhost");
   const client = makeSocket();
-  h.connect({ url: "evil.example.com:443" }, client, Buffer.alloc(0));
+  const credentialAuthority = "fake-exact-credential.invalid:443";
+  h.connect({ url: credentialAuthority }, client, Buffer.alloc(0));
 
   assert.equal(h.upstreams.length, 0, "no upstream connection for a denied host");
   assert.ok(client.written.join("").includes("403 Forbidden"));
   assert.ok(h.audits.some((l) => l.includes("DENY") && l.includes("not-in-allowlist")));
+  assert.equal(h.audits.join("\n").includes(credentialAuthority), false, "audit log must not persist authorities");
 });

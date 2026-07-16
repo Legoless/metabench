@@ -205,6 +205,30 @@ test("loadReportSources requires both run.json and judge.json", async () => {
   assert.equal(results[0]!.repeat_index, 0);
 });
 
+test("loadReportSources rejects unversioned or malformed extension provenance", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-provenance-"));
+  const result = makeRun();
+  const { correctness, ...run } = result;
+  await writeFile(join(root, "run.json"), JSON.stringify({
+    ...run,
+    schema: "metabench/run/v1",
+    harness: {
+      ...run.harness,
+      plugins: {
+        config_dir: "/tmp/legacy",
+        marketplaces: [],
+        installed: [],
+        mcp_servers: [],
+        skills: [],
+      },
+    },
+    missing_required_files: correctness.missing_required_files,
+  }), "utf8");
+  await writeFile(join(root, "judge.json"), JSON.stringify({ completion: 1, duration: 0 }), "utf8");
+
+  assert.deepEqual(await loadReportSources([root]), []);
+});
+
 // (a) Direct file path. On the pre-fix code the readdir(file) ENOTDIR was
 // swallowed and direct-file arguments produced zero entries.
 test("loadSummaries with a direct path to a summary.json returns one entry", async () => {
@@ -258,6 +282,23 @@ test("loadReportSources reads raw results out of a direct report.json file", asy
     "codex/gpt-5/cn1",
     "echo/m1/randomx",
   ]);
+});
+
+test("loadReportSources rejects malformed extension provenance in direct report.json results", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-report-provenance-"));
+  const valid = makeRun({ repeatIndex: 0 });
+  const malformed = makeRun({ repeatIndex: 1 });
+  malformed.harness.plugins = {
+    marketplaces: [],
+    installed: [],
+    mcp_servers: [],
+    skills: [],
+  } as unknown as RunResult["harness"]["plugins"];
+  const path = join(dir, "report.json");
+  await writeFile(path, JSON.stringify(buildReport([valid, malformed]), null, 2), "utf8");
+
+  const results = await loadReportSources([path]);
+  assert.deepEqual(results.map((result) => result.repeat_index), [0]);
 });
 
 test("loadReportSources returns raw repeats that deriveEntries groups into a report entry", async () => {

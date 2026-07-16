@@ -1,9 +1,9 @@
-import { readFile, readdir, writeFile, mkdir } from "node:fs/promises";
+import { readFile, readdir, mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { summarize, type RunSummary } from "./aggregate.js";
-import { joinRunAndJudge, readJudgeArtifact, readRunArtifact } from "./writer.js";
+import { joinRunAndJudge, readJudgeArtifact, readRunArtifact, writeJsonAtomic } from "./writer.js";
 import type { PriceRule } from "./pricing.js";
-import type { RunResult } from "./schema.js";
+import { HarnessPluginProvenanceSchema, type RunResult } from "./schema.js";
 import {
   buildReport as buildReportFromViewer,
   renderViewerHtml,
@@ -179,8 +179,19 @@ async function pushReportResults(path: string, out: RunResult[]): Promise<void> 
   const report = JSON.parse(raw) as Report;
   if (report.schema !== "metabench/report/v1" || !Array.isArray(report.results)) return;
   for (const result of report.results) {
-    if (result && result.schema === "metabench/result/v1") out.push(result);
+    if (hasValidReportResultProvenance(result)) out.push(result);
   }
+}
+
+function hasValidReportResultProvenance(value: unknown): value is RunResult {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const result = value as Record<string, unknown>;
+  if (result.schema !== "metabench/result/v1") return false;
+  if (!result.harness || typeof result.harness !== "object" || Array.isArray(result.harness)) {
+    return false;
+  }
+  const plugins = (result.harness as Record<string, unknown>).plugins;
+  return plugins === undefined || HarnessPluginProvenanceSchema.safeParse(plugins).success;
 }
 
 export function comparabilityWarnings(list: ReportEntry[]): string[] {
@@ -205,5 +216,5 @@ export function comparabilityWarnings(list: ReportEntry[]): string[] {
 
 export async function writeReport(outDir: string, report: Report): Promise<void> {
   await mkdir(outDir, { recursive: true });
-  await writeFile(join(outDir, "report.json"), JSON.stringify(report, null, 2) + "\n", "utf8");
+  await writeJsonAtomic(join(outDir, "report.json"), report);
 }

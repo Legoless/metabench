@@ -18,9 +18,12 @@ var PORT = parseInt(process.env.METABENCH_PROXY_PORT || "8888", 10);
 var LOG = process.env.METABENCH_PROXY_LOG || "";
 var live = new Set();
 
-function audit(decision, target) {
+function audit(decision, detail) {
   if (!LOG) return;
-  try { fs.appendFileSync(LOG, new Date().toISOString() + " " + decision + " " + target + "\n"); } catch (e) { /* best effort */ }
+  // Never persist request authorities. An agent controls them and could embed an
+  // exact credential value in a hostname; decision/reason is sufficient for the
+  // audit trail and proxy_denied count.
+  try { fs.appendFileSync(LOG, new Date().toISOString() + " " + decision + (detail ? " " + detail : "") + "\n"); } catch (e) { /* best effort */ }
 }
 function rememberSocket(sock) { live.add(sock); sock.on("close", function () { live.delete(sock); }); }
 function safeEnd(sock, msg) { try { sock.write(msg); } catch (e) {} try { sock.destroy(); } catch (e) {} }
@@ -32,8 +35,8 @@ var server = http.createServer(function (req, res) {
   try { u = new URL(req.url); } catch (e) { res.writeHead(400); return res.end("bad request"); }
   var authority = u.host.indexOf(":") >= 0 ? u.host : u.hostname + ":80";
   var dec = checkConnect(authority, ALLOW);
-  if (!dec.allowed) { audit("DENY", u.host + " (" + dec.reason + ")"); res.writeHead(403); return res.end("forbidden by metabench egress policy"); }
-  audit("ALLOW", u.host);
+  if (!dec.allowed) { audit("DENY", dec.reason); res.writeHead(403); return res.end("forbidden by metabench egress policy"); }
+  audit("ALLOW", "");
   var up = http.request(
     { host: dec.host, port: dec.port, method: req.method, path: u.pathname + u.search, headers: req.headers },
     function (r) { res.writeHead(r.statusCode || 502, r.headers); r.pipe(res); }
@@ -53,8 +56,8 @@ var server = http.createServer(function (req, res) {
 server.on("connect", function (req, clientSocket, head) {
   clientSocket.on("error", function () {});
   var dec = checkConnect(req.url, ALLOW);
-  if (!dec.allowed) { audit("DENY", req.url + " (" + dec.reason + ")"); return safeEnd(clientSocket, "HTTP/1.1 403 Forbidden\r\n\r\n"); }
-  audit("ALLOW", req.url);
+  if (!dec.allowed) { audit("DENY", dec.reason); return safeEnd(clientSocket, "HTTP/1.1 403 Forbidden\r\n\r\n"); }
+  audit("ALLOW", "");
   var established = false;
   var upstream = net.connect({ port: dec.port, host: dec.host, autoSelectFamily: true }, function () {
     established = true;
@@ -67,8 +70,8 @@ server.on("connect", function (req, clientSocket, head) {
   });
   upstream.on("error", function (e) {
     var code = (e && (e.code || e.message)) || "unknown";
-    if (established) { audit("RESET", req.url + " (" + code + ")"); try { clientSocket.destroy(); } catch (_) {} }
-    else { audit("ERROR", req.url + " (" + code + ")"); safeEnd(clientSocket, "HTTP/1.1 502 Bad Gateway\r\n\r\n"); }
+    if (established) { audit("RESET", code); try { clientSocket.destroy(); } catch (_) {} }
+    else { audit("ERROR", code); safeEnd(clientSocket, "HTTP/1.1 502 Bad Gateway\r\n\r\n"); }
   });
   rememberSocket(clientSocket);
   rememberSocket(upstream);

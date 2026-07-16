@@ -3,8 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureDockerAvailable } from "../runner/docker.js";
 import { ensureComposedAgentImage } from "./harness-images.js";
-import { launchHarness } from "./launch.js";
-import { customHarnessEnv, planCustomInvocation } from "./custom.js";
+import { launchHarness, waitForLaunchExit } from "./launch.js";
+import { customHarnessEnv, customHarnessSecretValues, planCustomInvocation } from "./custom.js";
+import { SecretRegistry } from "./secrets.js";
 import { resolveProfilePath, type LoadedUserHarness } from "./user-harness.js";
 
 // The prompt sent during a smoke test: a trivial "hello" that asks the harness to
@@ -56,6 +57,7 @@ export async function smokeTestCustomHarness(
   }
 
   const baseRef = resolveSmokeBaseImage(env);
+  const secrets = new SecretRegistry();
   let workspaceDir: string | undefined;
   try {
     const image = await ensureComposedAgentImage(profile.manifest.name, { ref: baseRef, id: baseRef }, env, "smoke");
@@ -66,6 +68,7 @@ export async function smokeTestCustomHarness(
       ? resolveProfilePath(profile.profileDir, manifest.envFile, env)
       : undefined;
     const secretEnv = await customHarnessEnv(envFile, manifest.authEnv, env);
+    secrets.addMany(customHarnessSecretValues(secretEnv, manifest.authEnv));
 
     const handle = await launchHarness({
       bin,
@@ -99,14 +102,11 @@ export async function smokeTestCustomHarness(
       }, 5000);
     }, smokeTimeoutMs(env));
 
-    const exitCode = await new Promise<number | null>((resolvePromise) => {
-      handle.onClose((code) => resolvePromise(code));
-      handle.onError((err) => {
-        stderr += `\nspawn error: ${err.message}\n`;
-        resolvePromise(null);
-      });
-    });
-    clearTimeout(timeout);
+    const launchExit = await waitForLaunchExit(handle).finally(() => clearTimeout(timeout));
+    const exitCode = launchExit.code;
+    if (launchExit.spawnError) {
+      stderr += `\nspawn error: ${launchExit.spawnError.message}\n`;
+    }
 
     if (timedOut) {
       return { ok: false, detail: `harness did not finish the hello within the smoke timeout` };
@@ -114,13 +114,13 @@ export async function smokeTestCustomHarness(
     if (exitCode === 0) {
       return { ok: true, detail: `built ${image.ref} and the harness launched and exited cleanly` };
     }
-    const tail = stderr.trim().slice(-600);
+    const tail = secrets.redact(stderr).trim().slice(-600);
     return {
       ok: false,
       detail: `harness exited ${exitCode ?? "abnormally"} during the hello${tail ? `; stderr tail: ${tail}` : ""}`,
     };
   } catch (err) {
-    return { ok: false, detail: err instanceof Error ? err.message : String(err) };
+    return { ok: false, detail: secrets.redact(err instanceof Error ? err.message : String(err)) };
   } finally {
     if (workspaceDir) await rm(workspaceDir, { recursive: true, force: true }).catch(() => {});
   }

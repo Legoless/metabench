@@ -26,6 +26,12 @@ run in per-repeat containers; the grading container defaults to
 egress with `network: { mode: "model-apis" }` (allowlisting proxy) or
 `network: { mode: "none" }`.
 
+Built-in plugin, marketplace, MCP, and login setup also runs inside the composed
+harness image with only a Metabench-owned disposable CLI home mounted. It does
+not run third-party extension code against the host filesystem or ambient host
+environment. Extensions still run with the harness credentials and must be
+treated as trusted code.
+
 Docker provides isolation, **not** a hardened sandbox against a determined
 container escape. Treat every benchmark and harness you run as untrusted:
 
@@ -37,19 +43,38 @@ container escape. Treat every benchmark and harness you run as untrusted:
 
 ## Credentials
 
-Metabench needs your agent CLI's credentials to drive the harness, and handles
-them narrowly:
+Metabench needs your agent CLI's credentials to drive the harness. Its controls
+reduce accidental exposure; they do not make credentials inaccessible to the
+agent process:
 
-- It copies **only** the CLI's standard credential file into an isolated,
-  per-harness home with mode `0600` — never your host settings, plugins, or
-  shell history — and forwards auth to containers through a temporary
-  mode-`0600` `--env-file` (kept out of `docker run` argv), with login tokens
-  passed over stdin.
+- Each repeat uses a disposable credential/config home. Metabench copies only
+  the required standard credential artifact into it with mode `0600`, and
+  forwards explicit auth through a temporary mode-`0600` `--env-file` rather
+  than command-line arguments.
+- MCP configuration accepts environment-variable references rather than literal
+  secret values; referenced values use the same temporary env-file path.
+  Secret-looking literal Codex config overrides are rejected.
+- Before writing persisted outputs, Metabench redacts exact matches for known
+  secret values, including file content, entry names, symlink targets, and
+  returned report objects. This is best-effort: transformed, encoded,
+  reconstructed-from-fragments, or otherwise derived values are not guaranteed
+  to be removed.
+- Credential values that require raw file/path scrubbing must be at least 12
+  UTF-8 bytes and not numeric or trivially common; shorter values are rejected
+  before launch because safely replacing them would corrupt ordinary artifacts.
+  Credentials embedded in supported base-URL userinfo or secret-like query
+  parameters are registered for the same redaction checks.
+- Named setup, workspace-copy, and agent containers plus throwaway workspace
+  images use checked removal. Timeout paths also explicitly reap judge
+  containers. A harness run cannot report a clean exit when its checked cleanup
+  cannot be confirmed.
 - Real secrets belong in a local, git-ignored `.env` (see `.env.example`). Never
   commit real credentials. The repository tracks only the empty `.env.example`
   template.
-- Results (`run.json`, `judge.json`, transcripts) record token counts and cost,
-  never your auth material.
+- Always use dedicated, revocable, least-privilege credentials for benchmark
+  runs, not personal or production credentials. For a stronger secrecy
+  boundary, use an external credential broker that keeps the reusable secret
+  outside the agent and issues only scoped, short-lived access.
 
 ## Supported versions
 

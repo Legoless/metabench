@@ -3,7 +3,7 @@ import { cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClaudeCodeMcpServer, ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
-import type { CodexExtensionSpec } from "./codex-config.js";
+import { codexConfigArgs, type CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 
@@ -44,6 +44,8 @@ export interface UserHarnessManifest {
   // `dockerfile` defaults to "Dockerfile".
   command?: string[];
   dockerfile?: string;
+  // Extra host environment-variable names forwarded through the secret env file.
+  // MCP env mappings also add their referenced names automatically.
   authEnv?: string[];
   // Custom-only dotenv file. Relative paths resolve from the harness bundle.
   envFile?: string;
@@ -249,6 +251,7 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
         "root \"command\", and optional root \"dockerfile\") plus the Dockerfile it names. See the docs.",
     );
   }
+  if (type === "codex" && opts.config) stringifyConfigValues(opts.config);
   const profileDir = userHarnessProfileDir(opts.name, env);
   const manifestPath = join(profileDir, "harness.json");
   if (existsSync(profileDir)) {
@@ -357,6 +360,12 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   ) {
     throw new Error(`[metabench] user harness manifest ${path} "allowHosts" must be a string[]`);
   }
+  if (
+    parsed.authEnv !== undefined &&
+    (!Array.isArray(parsed.authEnv) || parsed.authEnv.some((v) => typeof v !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(v)))
+  ) {
+    throw new Error(`[metabench] user harness manifest ${path} "authEnv" must be an environment-variable name string[]`);
+  }
   if (parsed.type === "custom") validateCustomManifest(parsed, path);
   return parsed as unknown as UserHarnessManifest;
 }
@@ -383,12 +392,6 @@ function validateCustomManifest(manifest: Record<string, unknown>, path: string)
           "inside the profile dir (no absolute, ~, or .. paths)",
       );
     }
-  }
-  if (
-    manifest.authEnv !== undefined &&
-    (!Array.isArray(manifest.authEnv) || manifest.authEnv.some((v) => typeof v !== "string"))
-  ) {
-    throw new Error(`[metabench] custom harness manifest ${path} "authEnv" must be a string[]`);
   }
   if (manifest.envFile !== undefined && (typeof manifest.envFile !== "string" || !manifest.envFile.trim())) {
     throw new Error(`[metabench] custom harness manifest ${path} "envFile" must be a non-empty string`);
@@ -426,6 +429,7 @@ function resolveMarketplaceSources(sources: string[] | undefined, profileDir: st
 function stringifyConfigValues(config: Record<string, unknown>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(config)) out[k] = typeof v === "string" ? v : JSON.stringify(v);
+  codexConfigArgs(out);
   return out;
 }
 

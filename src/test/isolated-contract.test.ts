@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadManifest } from "../benchmarks/manifest.js";
@@ -13,13 +13,17 @@ class CompletionAdapter implements HarnessAdapter {
   readonly name = "completion-fixture";
   readonly trusted = true;
 
-  constructor(private readonly completion: CompletionContract) {}
+  constructor(
+    private readonly completion: CompletionContract,
+    private readonly secret?: string,
+  ) {}
 
   async describe(): Promise<{ version: string }> {
     return { version: "test" };
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    if (this.secret) input.secrets.add(this.secret);
     await writeFile(join(input.workspaceDir, "answer.txt"), "ok\n", "utf8");
     return {
       exitReason: "success",
@@ -35,9 +39,61 @@ class CompletionAdapter implements HarnessAdapter {
   }
 }
 
+class DisposalFailureAdapter extends CompletionAdapter {
+  constructor(completion: CompletionContract, secret: string) {
+    super(completion, secret);
+    this.disposeSecret = secret;
+  }
+
+  private readonly disposeSecret: string;
+
+  async dispose(): Promise<void> {
+    throw new Error(`credential cleanup failed with ${this.disposeSecret}`);
+  }
+}
+
+class LeakyAdapter implements HarnessAdapter {
+  readonly name = "leaky-fixture";
+  readonly trusted = true;
+  workspaceDir: string | undefined;
+
+  constructor(
+    private readonly secret: string,
+    private readonly throws: boolean,
+  ) {}
+
+  async describe(): Promise<{ version: string }> {
+    return { version: "test" };
+  }
+
+  async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    this.workspaceDir = input.workspaceDir;
+    input.secrets.add(this.secret);
+    const transcript = join(input.env.logDir, "leaky.log");
+    await writeFile(transcript, `stdout=${this.secret}\n`, "utf8");
+    await writeFile(join(input.workspaceDir, "answer.txt"), `workspace=${this.secret}\n`, "utf8");
+    if (this.throws) throw new Error(`adapter exploded with ${this.secret}`);
+    return {
+      exitReason: "agent_error",
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      costUsd: 0,
+      wallClockSeconds: 0,
+      modelId: `model-${this.secret}`,
+      rawTranscriptPath: transcript,
+      completion: { success: false, error: this.secret, outputs: [] },
+      completionErrors: [`completion error ${this.secret}`],
+      finalMessage: this.secret,
+    };
+  }
+}
+
 async function writeBenchmark(
   opts: {
     noFixtures?: boolean;
+    judgeSkippedReason?: string;
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-isolated-contract-"));
@@ -70,6 +126,9 @@ async function writeBenchmark(
       "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
       "  duration: 0,",
       "  completion: ok && isolatedOut ? 1 : 0",
+      ...(opts.judgeSkippedReason
+        ? [`  ,skipped_reason: ${JSON.stringify(opts.judgeSkippedReason)}`]
+        : []),
       "}, null, 2));",
       "",
     ].join("\n"),
@@ -191,6 +250,146 @@ test("failure completion contract is valid and scored as agent failure", async (
   assert.equal(runs[0]!.agent_claim.success, false);
   assert.equal(runs[0]!.agent_claim.error, "solver crashed");
 });
+
+test("known credentials are absent from all persisted repeat artifacts", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+  const secret = "fake-persisted-secret-token";
+  const manifestPath = await writeBenchmark();
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-secret-results-"));
+  const { resultDir } = await runBenchmark({
+    loaded: await loadManifest(manifestPath),
+    adapter: new LeakyAdapter(secret, false),
+    resultsRoot,
+    metabenchVersion: "test",
+    repeat: 1,
+  });
+  const persisted = await readTreeText(resultDir);
+  assert.equal(persisted.includes(secret), false);
+  assert.match(persisted, /\[REDACTED\]/);
+  const run = JSON.parse(await readFile(join(resultDir, "0", "run.json"), "utf8")) as {
+    artifacts: { transcript?: string };
+  };
+  assert.equal(run.artifacts.transcript, "leaky.log", "artifact paths must not persist absolute host paths");
+});
+
+test("credential-home disposal failure prevents an otherwise successful run", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+  const secret = "fake-disposal-secret";
+  const manifestPath = await writeBenchmark({ noFixtures: true });
+  const loaded = await loadManifest(manifestPath);
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-disposal-failure-"));
+  await assert.rejects(
+    () => runBenchmark({
+      loaded,
+      adapter: new DisposalFailureAdapter({ success: true, outputs: ["answer.txt"] }, secret),
+      resultsRoot,
+      metabenchVersion: "test",
+      repeat: 1,
+    }),
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      assert.match(message, /credential-home cleanup failed/);
+      assert.doesNotMatch(message, new RegExp(secret));
+      return true;
+    },
+  );
+  const persisted = await readTreeText(resultsRoot);
+  assert.equal(persisted.includes(secret), false);
+});
+
+test("judge strings are redacted before they enter returned runs or persisted reports", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+  const secret = "fake-judge-secret-token";
+  const manifestPath = await writeBenchmark({ judgeSkippedReason: secret });
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-secret-judge-"));
+  const result = await runBenchmark({
+    loaded: await loadManifest(manifestPath),
+    adapter: new CompletionAdapter({ success: true, outputs: ["answer.txt"] }, secret),
+    resultsRoot,
+    metabenchVersion: "test",
+    repeat: 1,
+  });
+
+  assert.equal(result.runs[0]!.correctness.skipped_reason, "[REDACTED]");
+  const persisted = await readTreeText(result.resultDir);
+  assert.equal(persisted.includes(secret), false);
+  assert.match(persisted, /\[REDACTED\]/);
+});
+
+test("infra-error workspaces are sanitized before they are preserved", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+  const secret = "fake-failed-workspace-secret";
+  const manifestPath = await writeBenchmark();
+  const loaded = await loadManifest(manifestPath);
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-secret-failure-"));
+  await assert.rejects(
+    () => runBenchmark({
+      loaded,
+      adapter: new LeakyAdapter(secret, true),
+      resultsRoot,
+      metabenchVersion: "test",
+      repeat: 1,
+    }),
+    /all 1 repeat/,
+  );
+  const persisted = await readTreeText(resultsRoot);
+  assert.equal(persisted.includes(secret), false);
+  assert.match(persisted, /\[REDACTED\]/);
+  assert.match(persisted, /workspace=\[REDACTED\]/);
+});
+
+test("explicitly retained workspaces are sanitized before the run returns", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+  const previous = process.env.METABENCH_KEEP_WORKSPACE;
+  process.env.METABENCH_KEEP_WORKSPACE = "1";
+  t.after(() => {
+    if (previous === undefined) delete process.env.METABENCH_KEEP_WORKSPACE;
+    else process.env.METABENCH_KEEP_WORKSPACE = previous;
+  });
+
+  const secret = "fake-retained-workspace-secret";
+  const manifestPath = await writeBenchmark();
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-secret-retained-"));
+  const adapter = new LeakyAdapter(secret, false);
+  await runBenchmark({
+    loaded: await loadManifest(manifestPath),
+    adapter,
+    resultsRoot,
+    metabenchVersion: "test",
+    repeat: 1,
+  });
+  assert.ok(adapter.workspaceDir);
+  const retainedRoot = join(adapter.workspaceDir, "..");
+  t.after(() => rm(retainedRoot, { recursive: true, force: true }));
+  const persisted = await readTreeText(retainedRoot);
+  assert.equal(persisted.includes(secret), false);
+  assert.match(persisted, /workspace=\[REDACTED\]/);
+});
+
+async function readTreeText(root: string): Promise<string> {
+  const chunks: string[] = [];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    const path = join(root, entry.name);
+    if (entry.isDirectory()) chunks.push(await readTreeText(path));
+    else if (entry.isFile()) chunks.push(await readFile(path, "utf8"));
+  }
+  return chunks.join("\n");
+}
 
 async function hasDockerFixtureImage(): Promise<boolean> {
   const docker = await exec("docker", ["version"], { timeoutMs: 10_000 });

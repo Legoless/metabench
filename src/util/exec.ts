@@ -3,6 +3,9 @@ import { spawn } from "node:child_process";
 export interface ExecOptions {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
+  // Defaults to true. Security-sensitive subprocesses can opt into an exact,
+  // caller-supplied environment instead of inheriting the Metabench process.
+  inheritEnv?: boolean;
   timeoutMs?: number;
   stdoutLimit?: number;
   // When set, the string is written to the child's stdin and then closed
@@ -28,7 +31,7 @@ export async function exec(
     const start = process.hrtime.bigint();
     const child = spawn(command, args, {
       cwd: opts.cwd,
-      env: { ...process.env, ...opts.env },
+      env: opts.inheritEnv === false ? opts.env : { ...process.env, ...opts.env },
       stdio: ["pipe", "pipe", "pipe"],
     });
     // stdin is opened but immediately closed (EOF) when no input is supplied —

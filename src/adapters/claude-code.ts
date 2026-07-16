@@ -1,11 +1,10 @@
-import { createWriteStream, rmSync } from "node:fs";
-import { appendFile, cp, mkdtemp, mkdir, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createWriteStream } from "node:fs";
+import { appendFile, cp, mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
-import { exec } from "../util/exec.js";
 import {
   buildPluginProvenance,
+  claudeMcpEnvReferences,
   hasExplicitAuth,
   hasPluginWork,
   planPluginSetup,
@@ -14,7 +13,15 @@ import {
 } from "./claude-code-plugins.js";
 import { parseCompletionFromText } from "./completion.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
-import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
+import { extensionContentSha256, marketplaceProvenance } from "./extension-provenance.js";
+import {
+  collectAuthEnv,
+  collectSecretValues,
+  launchHarness,
+  toLaunchNetwork,
+  waitForLaunchExit,
+  type ConfigMount,
+} from "./launch.js";
 import type {
   AdapterModelUsage,
   AdapterRunInput,
@@ -24,7 +31,13 @@ import type {
   HarnessAdapter,
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
-import { copyStandardAuthFile } from "./auth-files.js";
+import {
+  cloneCredentialHome,
+  credentialFilePath,
+  createHarnessHomeSeed,
+  type HarnessHomeSeed,
+} from "./harness-home.js";
+import { runSetupCommand, stageLocalMarketplaces } from "./setup-command.js";
 
 // Where the host-built CLAUDE_CONFIG_DIR is mounted inside the agent container.
 const CONTAINER_CLAUDE_CONFIG_DIR = "/harness-config";
@@ -41,6 +54,8 @@ export interface ClaudeCodeAdapterOptions {
   // When set, plugins/MCP servers are installed into an isolated CLAUDE_CONFIG_DIR
   // before the run (see ensureSetup) and loaded for every repeat.
   plugins?: ClaudeCodePluginSpec;
+  // Additional environment variables forwarded without placing their values in argv.
+  authEnv?: string[];
 }
 
 // Per-stage timeout for the one-time plugin install (clone + npm/npx fetch can
@@ -105,9 +120,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private version: string | undefined;
   // Isolated config dir the plugins were installed into (set by prepareConfigDir).
   private pluginConfigDir: string | undefined;
+  private configSeed: HarnessHomeSeed | undefined;
   private pluginProvenance: HarnessPluginProvenance | undefined;
   // Memoizes the one-time install so describe()/run() can both trigger it safely.
   private setupPromise: Promise<void> | undefined;
+  private setupContainerized: boolean | undefined;
   // Linux harness image holding the `claude` CLI, built/resolved in describe()
   // for the containerized harness path; undefined only for trusted/manual host use.
   private harnessImage: DockerImageIdentity | undefined;
@@ -163,9 +180,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   // Throws on any setup failure — that aborts the run before any repeat (a
   // harness/config error, not an agent one).
   private ensureSetup(containerize: boolean): Promise<void> {
-    if (!containerize && !hasPluginWork(this.opts.plugins) && !this.opts.configDir) {
-      return Promise.resolve();
+    if (this.setupPromise && this.setupContainerized !== containerize) {
+      return Promise.reject(new Error("[claude-code] setup execution mode changed after initialization"));
     }
+    this.setupContainerized = containerize;
     if (!this.setupPromise) this.setupPromise = this.doSetup(containerize);
     return this.setupPromise;
   }
@@ -173,7 +191,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   private async doSetup(containerize: boolean): Promise<void> {
     await this.prepareConfigDir(containerize);
     if (hasPluginWork(this.opts.plugins)) {
-      await this.installExtensions(this.opts.plugins!);
+      await this.installExtensions(this.opts.plugins!, containerize);
     }
   }
 
@@ -181,76 +199,109 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   // wins; otherwise copy only the standard credential file from the host login.
   private async prepareConfigDir(containerize: boolean): Promise<void> {
     const operatorDir = this.opts.configDir ?? process.env.METABENCH_CLAUDE_CONFIG_DIR;
-    const configDir = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-claude-")));
-    if (!operatorDir && !hasExplicitAuth(process.env)) {
-      const copied = await copyStandardAuthFile("claude-code", configDir);
-      if (copied) process.stderr.write("[claude-code] setup: credentials from standard host login\n");
-    }
-    const hasConfigAuth = await hasClaudeConfigAuth(configDir);
-    if ((containerize || hasPluginWork(this.opts.plugins)) && !hasExplicitAuth(process.env) && !hasConfigAuth) {
-      if (!operatorDir) rmSync(configDir, { recursive: true, force: true });
-      throw new Error(
-        "[claude-code] no Claude auth found. Use a standard file-backed Claude login, set " +
-          "ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or CLAUDE_CODE_OAUTH_TOKEN, or provide " +
-          "METABENCH_CLAUDE_CONFIG_DIR. macOS Keychain-only logins need an environment token.",
-      );
-    }
-    this.pluginConfigDir = configDir;
-    // We created an ephemeral dir for the harness config — best-effort remove it
-    // on exit. An operator-supplied dir is left for reuse/inspection.
-    if (!operatorDir) {
-      process.once("exit", () => {
-        try {
-          rmSync(configDir, { recursive: true, force: true });
-        } catch {
-          /* best effort */
-        }
-      });
-    }
-
-    // Mark onboarding complete so headless `claude -p` never falls into the
-    // first-run wizard against this fresh dir. Created here (not seeded from the
-    // host); skip if a reused operator dir already has its own state.
-    const onboardingMarker = join(configDir, ".claude.json");
+    const explicitAuth = hasExplicitAuth(process.env);
+    const seed = await createHarnessHomeSeed("claude-code", {
+      ...(operatorDir ? { sourceHome: operatorDir } : {}),
+      copyAuth: !explicitAuth,
+    });
+    const configDir = seed.path;
     try {
-      await stat(onboardingMarker);
-    } catch {
-      await writeFile(onboardingMarker, JSON.stringify({ hasCompletedOnboarding: true }) + "\n", "utf8");
+      if (seed.copiedAuth) process.stderr.write("[claude-code] setup: credentials from file-backed login\n");
+      const hasConfigAuth = await hasClaudeConfigAuth(configDir);
+      if ((containerize || hasPluginWork(this.opts.plugins)) && !explicitAuth && !hasConfigAuth) {
+        throw new Error(
+          "[claude-code] no Claude auth found. Use a standard file-backed Claude login, set " +
+            "ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or CLAUDE_CODE_OAUTH_TOKEN, or provide " +
+            "METABENCH_CLAUDE_CONFIG_DIR. macOS Keychain-only logins need an environment token.",
+        );
+      }
+      this.configSeed = seed;
+      this.pluginConfigDir = configDir;
+
+      // Mark onboarding complete so headless `claude -p` never falls into the
+      // first-run wizard against this fresh, Metabench-owned seed.
+      const onboardingMarker = join(configDir, ".claude.json");
+      try {
+        await stat(onboardingMarker);
+      } catch {
+        await writeFile(onboardingMarker, JSON.stringify({ hasCompletedOnboarding: true }) + "\n", "utf8");
+      }
+    } catch (error) {
+      await seed.cleanup();
+      throw error;
     }
   }
 
-  // Install the configured plugins/MCP servers/skills into the (already-prepared)
-  // isolated config dir, on the host `claude` binary. Only called when plugin
-  // work is configured.
-  private async installExtensions(spec: ClaudeCodePluginSpec): Promise<void> {
+  // Install configured extensions into the owned seed. Normal benchmark setup
+  // runs inside the composed image; only explicit non-container callers use the
+  // minimal host fallback. Local skills remain a direct filesystem copy.
+  private async installExtensions(spec: ClaudeCodePluginSpec, containerize: boolean): Promise<void> {
     const bin = this.bin();
     const configDir = this.pluginConfigDir!;
-    const env = { CLAUDE_CONFIG_DIR: configDir };
+    if (containerize && !this.harnessImage) throw new Error("[claude-code] containerized setup requires a composed image");
+    const home = { hostDir: configDir, containerDir: CONTAINER_CLAUDE_CONFIG_DIR };
+    const env = {
+      CLAUDE_CONFIG_DIR: containerize ? CONTAINER_CLAUDE_CONFIG_DIR : configDir,
+    };
+    const secretEnv = collectAuthEnv(
+      this.name,
+      process.env,
+      [...(this.opts.authEnv ?? []), ...claudeMcpEnvReferences(spec)],
+    );
 
     // Skills are a filesystem drop (no install command): copy each SKILL.md dir
     // into <configDir>/skills/<name>, where personal-scope skills auto-load and
     // resolve as /<name> on the next `claude -p` session. Done first so a bad
     // source fails fast before the slower network installs.
     const skillInstalls = planSkillInstalls(spec.skills ?? [], configDir);
-    const skillProvenance: { name: string; source: string }[] = [];
+    const skillProvenance: HarnessPluginProvenance["skills"] = [];
     for (const sk of skillInstalls) {
       const src = resolve(sk.source);
       try {
         await stat(join(src, "SKILL.md"));
       } catch {
-        throw new Error(
-          `[claude-code] skill "${sk.name}" source has no SKILL.md: ${src}`,
-        );
+        throw new Error(`[claude-code] skill "${sk.name}" source has no SKILL.md`);
       }
-      process.stderr.write(`[claude-code] plugin setup: skill ${sk.name} <- ${src}\n`);
+      process.stderr.write(`[claude-code] plugin setup: skill ${sk.name}\n`);
       await mkdir(dirname(sk.dest), { recursive: true });
       await cp(src, sk.dest, { recursive: true });
-      skillProvenance.push({ name: sk.name, source: src });
+      skillProvenance.push({ name: sk.name, content_sha256: await extensionContentSha256(sk.dest) });
     }
 
-    for (const cmd of planPluginSetup(spec)) {
+    const setupSpec = containerize && spec.marketplaces?.length
+      ? { ...spec, marketplaces: await stageLocalMarketplaces(spec.marketplaces, home) }
+      : spec;
+    const configuredMarketplaces = spec.marketplaces ?? [];
+    const stagedMarketplaces = setupSpec.marketplaces ?? [];
+    const marketplaceContentPaths = configuredMarketplaces.map((source, index) =>
+      stagedMarketplaces[index] === source
+        ? source
+        : join(home.hostDir, ".metabench-setup", `marketplace-${index + 1}`),
+    );
+    const configuredMarketplaceProvenance = await marketplaceProvenance(
+      configuredMarketplaces,
+      marketplaceContentPaths,
+    );
+    const redactions = [
+      ...(spec.marketplaces ?? []),
+      ...(spec.mcpServers ?? []).flatMap((server) => server.url ? [server.url] : []),
+    ];
+    const run = (args: string[], timeoutMs: number) => runSetupCommand({
+      hostBin: bin,
+      containerBin: "claude",
+      args,
+      home,
+      env,
+      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
+      ...(containerize ? { image: this.harnessImage! } : {}),
+      timeoutMs,
+      redactions,
+      credentialFiles: [credentialFilePath("claude-code", configDir)],
+    });
+
+    for (const cmd of planPluginSetup(setupSpec)) {
       process.stderr.write(`[claude-code] plugin setup: ${cmd.label}\n`);
-      const res = await exec(bin, cmd.args, { env, timeoutMs: PLUGIN_SETUP_TIMEOUT_MS });
+      const res = await run(cmd.args, PLUGIN_SETUP_TIMEOUT_MS);
       if (res.exitCode !== 0) {
         const why = res.timedOut ? " (timed out)" : "";
         throw new Error(
@@ -262,11 +313,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // Provenance is best-effort: the install above already succeeded (those
     // commands throw on failure), so a flaky list shouldn't abort a paid run —
     // but warn loudly so an empty provenance block is never read as "no plugins".
-    const pluginList = await exec(bin, ["plugin", "list", "--json"], { env, timeoutMs: 30_000 });
-    const marketplaceList = await exec(bin, ["plugin", "marketplace", "list", "--json"], {
-      env,
-      timeoutMs: 30_000,
-    });
+    const pluginList = await run(["plugin", "list", "--json"], 30_000);
+    const marketplaceList = await run(["plugin", "marketplace", "list", "--json"], 30_000);
     for (const [label, res] of [
       ["plugin list", pluginList],
       ["marketplace list", marketplaceList],
@@ -284,6 +332,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       marketplaceListJson: marketplaceList.stdout,
       mcpServerNames: (spec.mcpServers ?? []).map((s) => s.name),
       skills: skillProvenance,
+      ...(configuredMarketplaces.length ? { marketplaces: configuredMarketplaceProvenance } : {}),
     });
   }
 
@@ -335,26 +384,31 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // auth is forwarded via the launcher's docker env-file (the container has no host login).
     const env = claudeRunEnvironment();
     const configMounts: ConfigMount[] = [];
-    let secretEnv: Record<string, string> | undefined;
+    const envReferences = [...(this.opts.authEnv ?? []), ...claudeMcpEnvReferences(this.opts.plugins)];
+    const secretEnv = collectAuthEnv(this.name, process.env, envReferences);
+    input.secrets.addMany(collectSecretValues(this.name, process.env, envReferences));
+    const runHome = this.pluginConfigDir
+      ? await cloneCredentialHome(this.pluginConfigDir, "claude", "claude-code", input.secrets)
+      : undefined;
     if (containerize) {
-      if (this.pluginConfigDir) {
-        configMounts.push({ hostDir: this.pluginConfigDir, containerDir: CONTAINER_CLAUDE_CONFIG_DIR });
+      if (runHome) {
+        configMounts.push({ hostDir: runHome.path, containerDir: CONTAINER_CLAUDE_CONFIG_DIR });
         env.CLAUDE_CONFIG_DIR = CONTAINER_CLAUDE_CONFIG_DIR;
       }
-      secretEnv = collectAuthEnv(this.name, process.env);
-    } else if (this.pluginConfigDir) {
-      env.CLAUDE_CONFIG_DIR = this.pluginConfigDir;
+    } else if (runHome) {
+      env.CLAUDE_CONFIG_DIR = runHome.path;
     }
 
     const handle = await launchHarness({
       bin,
       args,
       env,
-      ...(secretEnv ? { secretEnv } : {}),
+      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
       workspaceDir: input.workspaceDir,
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
+      ...(runHome ? { cleanup: runHome.cleanup } : {}),
     });
 
     handle.stdin.write(prompt);
@@ -364,7 +418,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     const handleLine = (line: string): void => {
       if (line.length === 0) return;
-      transcript.write(line + "\n");
+      transcript.write(input.secrets.redact(line) + "\n");
       let event: unknown;
       try {
         event = JSON.parse(line);
@@ -435,13 +489,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const exitCode = await new Promise<number | null>((resolvePromise) => {
-      handle.onClose((code) => resolvePromise(code));
-      handle.onError((err) => {
-        stderrCaptured += `\nspawn error: ${err.message}\n`;
-        resolvePromise(null);
-      });
-    });
+    const launchExit = await waitForLaunchExit(handle);
+    const exitCode = launchExit.code;
+    if (launchExit.spawnError) {
+      stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
+    }
 
     if (lineBuffer.trim()) handleLine(lineBuffer);
     await new Promise<void>((res) => transcript.end(res));
@@ -449,7 +501,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
     if (stderrCaptured.length > 0) {
-      await appendFile(stderrPath, stderrCaptured, "utf8");
+      await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }
 
     const exitReason: ExitReason = (() => {
@@ -491,7 +543,15 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         harness_image_id: handle.containerImage.id,
       };
     }
-    return result;
+    return input.secrets.redactValue(result);
+  }
+
+  async dispose(): Promise<void> {
+    await this.configSeed?.cleanup();
+    this.configSeed = undefined;
+    this.pluginConfigDir = undefined;
+    this.setupPromise = undefined;
+    this.setupContainerized = undefined;
   }
 }
 

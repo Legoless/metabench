@@ -144,8 +144,11 @@ export async function prepareBenchmarkImage(
   );
 }
 
-export async function inspectImage(ref: string): Promise<DockerImageIdentity> {
-  const inspect = await exec(
+export async function inspectImage(
+  ref: string,
+  run: typeof exec = exec,
+): Promise<DockerImageIdentity> {
+  const inspect = await run(
     "docker",
     ["image", "inspect", "--format", "{{.Id}}", ref],
     { timeoutMs: 60_000 },
@@ -158,8 +161,11 @@ export async function inspectImage(ref: string): Promise<DockerImageIdentity> {
   return { ref, id: inspect.stdout.trim() };
 }
 
-export async function removeImage(ref: string): Promise<void> {
-  await exec("docker", ["rmi", "-f", ref], { timeoutMs: 60_000 });
+export async function removeImage(
+  ref: string,
+  run: typeof exec = exec,
+): Promise<void> {
+  await removeDockerArtifact("image", ["rmi", "-f", ref], ["image", "inspect", ref], run);
 }
 
 export async function createWorkspaceImage(
@@ -167,24 +173,77 @@ export async function createWorkspaceImage(
   workspaceDir: string,
   ref: string,
   owner?: string,
+  run: typeof exec = exec,
 ): Promise<DockerImageIdentity> {
   const name = `metabench-image-${randomBytes(6).toString("hex")}`;
+  let image: DockerImageIdentity | undefined;
+  let operationError: unknown;
+  let commitAttempted = false;
   try {
-    await checkedDocker(["create", "--name", name, "--user", "root", baseImage.ref, "/bin/sh", "-c", "sleep 2147483647"]);
-    await checkedDocker(["start", name]);
-    await checkedDocker(["exec", name, "mkdir", "-p", "/workspace"]);
-    await checkedDocker(["cp", `${workspaceDir}/.`, `${name}:/workspace`]);
-    if (owner) await checkedDocker(["exec", name, "chown", "-R", owner, "/workspace"]);
-    await checkedDocker(["stop", name]);
-    await checkedDocker(["commit", name, ref], 10 * 60_000);
-    return inspectImage(ref);
-  } finally {
-    await exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 });
+    await checkedDocker(["create", "--name", name, "--user", "root", baseImage.ref, "/bin/sh", "-c", "sleep 2147483647"], 60_000, run);
+    await checkedDocker(["start", name], 60_000, run);
+    await checkedDocker(["exec", name, "mkdir", "-p", "/workspace"], 60_000, run);
+    await checkedDocker(["cp", `${workspaceDir}/.`, `${name}:/workspace`], 60_000, run);
+    if (owner) await checkedDocker(["exec", name, "chown", "-R", owner, "/workspace"], 60_000, run);
+    await checkedDocker(["stop", name], 60_000, run);
+    commitAttempted = true;
+    await checkedDocker(["commit", name, ref], 10 * 60_000, run);
+    image = await inspectImage(ref, run);
+  } catch (error) {
+    operationError = error;
   }
+
+  const errors: unknown[] = operationError ? [operationError] : [];
+  try {
+    await removeDockerArtifact("container", ["rm", "-f", name], ["inspect", name], run);
+  } catch (error) {
+    errors.push(error);
+  }
+  if (errors.length > 0 && commitAttempted) {
+    try {
+      await removeImage(ref, run);
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new AggregateError(errors, "workspace image creation and cleanup failed");
+  }
+  return image!;
 }
 
-async function checkedDocker(argv: string[], timeoutMs = 60_000): Promise<ExecResult> {
-  const res = await exec("docker", argv, { timeoutMs });
+export async function removeDockerArtifact(
+  kind: "container" | "image" | "network",
+  removeArgs: string[],
+  inspectArgs: string[],
+  run: typeof exec,
+): Promise<void> {
+  let last = "not attempted";
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const removed = await run("docker", removeArgs, { timeoutMs: 30_000 });
+    const inspected = await run("docker", inspectArgs, { timeoutMs: 30_000 });
+    const inspectText = `${inspected.stderr}\n${inspected.stdout}`;
+    if (
+      inspected.exitCode !== 0 &&
+      !inspected.timedOut &&
+      /no such (?:object|container|image|network)|not found/i.test(inspectText)
+    ) {
+      return;
+    }
+    last =
+      `remove exit=${removed.exitCode ?? "signal"}, timedOut=${removed.timedOut}; ` +
+      `inspect exit=${inspected.exitCode ?? "signal"}, timedOut=${inspected.timedOut}`;
+  }
+  throw new Error(`docker ${kind} cleanup failed after 3 attempts (${last})`);
+}
+
+async function checkedDocker(
+  argv: string[],
+  timeoutMs = 60_000,
+  run: typeof exec = exec,
+): Promise<ExecResult> {
+  const res = await run("docker", argv, { timeoutMs });
   if (res.exitCode !== 0 || res.timedOut) {
     throw new Error(
       `docker ${argv.join(" ")} failed` +
@@ -218,8 +277,9 @@ export async function runInContainer(
   ];
   const result = await exec("docker", argv, { cwd: req.benchmarkDir, timeoutMs: req.timeoutMs });
   if (result.timedOut) {
-    // Best-effort reap; the container may have already exited and auto-removed.
-    await exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 });
+    // The docker client was killed, so daemon-side --rm may never run. Do not
+    // report a completed stage unless removal is confirmed.
+    await removeDockerArtifact("container", ["rm", "-f", name], ["inspect", name], exec);
   }
   return result;
 }

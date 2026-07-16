@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildPluginProvenance,
   hasExplicitAuth,
@@ -9,6 +12,7 @@ import {
   planSkillInstalls,
   type ClaudeCodePluginSpec,
 } from "../adapters/claude-code-plugins.js";
+import { marketplaceProvenance } from "../adapters/extension-provenance.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
 
 const RUFLO: ClaudeCodePluginSpec = {
@@ -65,6 +69,8 @@ test("hasExplicitAuth: true only for a config-dir-independent auth strategy", ()
 
 test("planPluginSetup: marketplaces, then installs, then MCP — all user scope", () => {
   const cmds = planPluginSetup(RUFLO);
+  assert.deepEqual(cmds.map((cmd) => cmd.label), ["marketplace add 1", "plugin install 1", "mcp add ruflo"]);
+  assert.ok(!cmds.some((cmd) => cmd.label.includes("ruvnet/ruflo") || cmd.label.includes("ruflo-core@ruflo")));
   assert.deepEqual(
     cmds.map((c) => c.args),
     [
@@ -92,24 +98,31 @@ test("planPluginSetup: a #<ref>-pinned marketplace URL passes through verbatim (
   );
 });
 
-test("planPluginSetup: stdio MCP places name before the -- command delimiter, env via -e", () => {
+test("planPluginSetup: stdio MCP stores environment references without literal secrets in argv", () => {
   const cmds = planPluginSetup({
-    mcpServers: [{ name: "svc", command: "node", args: ["server.js"], env: { API_KEY: "k", DEBUG: "1" } }],
+    mcpServers: [{ name: "svc", command: "node", args: ["server.js"], env: { API_KEY: "SERVICE_API_KEY" } }],
   });
   assert.deepEqual(cmds[0]!.args, [
     "mcp",
     "add",
     "svc",
     "-e",
-    "API_KEY=k",
-    "-e",
-    "DEBUG=1",
+    "API_KEY=${SERVICE_API_KEY}",
     "--scope",
     "user",
     "--",
     "node",
     "server.js",
   ]);
+  assert.equal(cmds[0]!.args.join(" ").includes("fake-secret"), false);
+  assert.throws(
+    () => planPluginSetup({ mcpServers: [{ name: "svc", command: "node", env: { API_KEY: "fake-secret" } }] }),
+    (error: unknown) => {
+      assert.match((error as Error).message, /environment-variable names/);
+      assert.equal((error as Error).message.includes("fake-secret"), false);
+      return true;
+    },
+  );
 });
 
 test("planPluginSetup: http/sse MCP uses --transport + url, no -- delimiter", () => {
@@ -155,17 +168,31 @@ test("buildPluginProvenance: parses claude list JSON; degrades to [] on garbage"
       // Real claude shape: `source` is the type, `repo` is the locator.
       { name: "ruflo", source: "github", repo: "ruvnet/ruflo", installLocation: "/tmp/x" },
       { url: "https://x/y" },
+      { name: "local", repo: "/harness-config/.metabench-setup/marketplace-3" },
+      { name: "auth", url: "https://user:fake-secret@example.test/repo?token=fake-secret#v1" },
     ]),
     mcpServerNames: ["ruflo"],
-    skills: [{ name: "probe", source: "/abs/skills/probe" }],
+    skills: [{ name: "probe", content_sha256: "a".repeat(64) }],
+    marketplaces: [
+      { source: "ruvnet/ruflo" },
+      { source: "https://x/y" },
+      { source: "local-market", content_sha256: "b".repeat(64) },
+    ],
   });
-  assert.equal(prov.config_dir, "/tmp/iso");
-  assert.deepEqual(prov.skills, [{ name: "probe", source: "/abs/skills/probe" }]);
+  assert.equal(prov.schema, "metabench/harness-extensions/v2");
+  assert.equal("config_dir" in prov, false);
+  assert.equal("config" in prov, false);
+  assert.deepEqual(prov.skills, [{ name: "probe", content_sha256: "a".repeat(64) }]);
   assert.deepEqual(prov.installed, [
     { id: "ruflo-core@ruflo", version: "1.2.3", enabled: true },
     { id: "fallback-id", version: "0.1.0" },
   ]);
-  assert.deepEqual(prov.marketplaces, [{ name: "ruflo", source: "ruvnet/ruflo" }, { source: "https://x/y" }]);
+  assert.deepEqual(prov.marketplaces, [
+    { name: "ruflo", source: "ruvnet/ruflo" },
+    { source: "https://x/y" },
+    { name: "local", source: "local-market", content_sha256: "b".repeat(64) },
+    { name: "auth", source: "https://example.test/repo#v1" },
+  ]);
   assert.deepEqual(prov.mcp_servers, ["ruflo"]);
 
   const empty = buildPluginProvenance({
@@ -178,6 +205,32 @@ test("buildPluginProvenance: parses claude list JSON; degrades to [] on garbage"
   assert.deepEqual(empty.installed, []);
   assert.deepEqual(empty.marketplaces, []);
   assert.deepEqual(empty.skills, []);
+});
+
+test("marketplace provenance distinguishes staged local content without retaining host paths", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-provenance-"));
+  try {
+    const first = join(root, "first", "marketplace");
+    const second = join(root, "second", "marketplace");
+    await mkdir(first, { recursive: true });
+    await mkdir(second, { recursive: true });
+    await writeFile(join(first, "plugin.json"), '{"version":1}\n');
+    await writeFile(join(second, "plugin.json"), '{"version":2}\n');
+
+    const provenance = await marketplaceProvenance([first, second, "https://user:secret@example.test/m?p=x"]);
+    assert.deepEqual(provenance.map((entry) => entry.source), [
+      "marketplace",
+      "marketplace",
+      "https://example.test/m",
+    ]);
+    assert.match(provenance[0]!.content_sha256!, /^[0-9a-f]{64}$/);
+    assert.notEqual(provenance[0]!.content_sha256, provenance[1]!.content_sha256);
+    assert.equal(provenance[2]!.content_sha256, undefined);
+    assert.equal(JSON.stringify(provenance).includes(root), false);
+    assert.equal(JSON.stringify(provenance).includes("secret"), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("registry: claude-code-ruflo is registered as a distinct named harness", () => {

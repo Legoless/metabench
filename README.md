@@ -79,11 +79,11 @@ file. Set `METABENCH_ENV_FILE` to use another dotenv file.
 | Claude Code | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
 | OpenCode | provider keys such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY` | `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 
-Metabench copies only that credential artifact into the isolated Room A harness
-home with mode `0600`; it never copies host settings, plugins, history, or credentials
-into Room B/results. Claude macOS Keychain-only and Codex keyring-only logins cannot
-be copied because those private formats are not portable; use an environment token,
-or point `METABENCH_*_HOME` at a home containing the file-backed credential.
+For each repeat, Metabench creates a disposable Room A credential/config home
+and copies only the required credential artifact into it with mode `0600`.
+Claude macOS Keychain-only and Codex keyring-only logins cannot be copied because
+those private formats are not portable; use an environment token, or point
+`METABENCH_*_HOME` at a source home containing the file-backed credential.
 Under `network.mode: "model-apis"`, stored OpenCode auth enables the built-in provider
 host set because Metabench does not inspect the credential file to infer its provider.
 
@@ -94,6 +94,28 @@ with declared `authEnv` values taking precedence. Prefer an external secret file
 bundle-relative file is part of the Docker build context and must be excluded with
 `.dockerignore` if the Dockerfile uses broad `COPY` instructions.
 
+Built-in profiles may also use `authEnv`. For Claude Code and Codex stdio MCP
+servers, each `mcpServers[].env` entry maps the variable exposed to the MCP
+server to a host environment-variable name, for example `"GITHUB_TOKEN":
+"METABENCH_GITHUB_TOKEN"`. The referenced value is forwarded automatically; do
+not put literal secret values in `harness.json`.
+
+Built-in login and third-party extension setup runs inside the already-composed
+harness image with only a disposable CLI home mounted. It does not execute
+plugins against the host filesystem or ambient host environment. Configured
+extensions still receive the harness credentials, so install only extensions
+you trust.
+
+Credential isolation is risk reduction, not a secrecy guarantee. Metabench
+redacts exact matches for known secret values before writing persisted outputs
+(including entry names and symlink targets), but transformed, encoded, or
+reconstructed values may remain. Raw-scrubbed credential values must be at
+least 12 UTF-8 bytes and not numeric or trivially common; unsafe-short values
+are rejected before launch rather than corrupting result JSON or workspaces.
+Use dedicated, revocable, least-privilege credentials. Stronger secrecy
+requires an external credential broker that keeps reusable secrets outside the
+agent and grants scoped, short-lived access.
+
 ## Pipeline
 
 For every configured harness and benchmark:
@@ -101,15 +123,17 @@ For every configured harness and benchmark:
 1. Build the benchmark Docker image (and its optional cached `docker.prepare`
    workspace-dependency layer).
 2. Compose the agent image: layer the harness CLI onto that benchmark image.
-3. Copy the Room A workspace into a per-repeat agent runtime image, run the
+3. Prepare configured login/plugins/MCP inside that image against a disposable
+   CLI home, before timed repeats.
+4. Copy the Room A workspace into a per-repeat agent runtime image, run the
    harness there, then copy `/workspace` back out after the container exits.
-4. Copy the agent's declared `output.files` (or the whole workspace when
+5. Copy the agent's declared `output.files` (or the whole workspace when
    `output.includeWorkspace` is set) into a fresh copy of the benchmark
    scaffolding — the isolated judge workspace.
-5. In a fresh benchmark container (no CLI), run the single `judge.command`,
+6. In a fresh benchmark container (no CLI), run the single `judge.command`,
    which builds/runs the agent's output AND grades it, reading fixtures from
    `$METABENCH_INPUTS` and writing test JSON to `$METABENCH_OUT`.
-6. Write `completion`, optional deterministic `score`, and `cost`.
+7. Write `completion`, optional deterministic `score`, and `cost`.
 
 After a matrix run, `metabench report merge` emits chart data for cost vs
 completion and cost vs score. Score charts contain only score-bearing benchmarks.

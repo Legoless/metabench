@@ -43,6 +43,10 @@ The isolated config dir is built from the spec at `describe()` time (outside the
 run), so install time is never charged to a repeat. Copied credentials are mode `0600`.
 Claude macOS Keychain-only and Codex keyring-only logins cannot be copied; use an
 environment token, or an explicit `METABENCH_*_HOME` containing file-backed auth.
+Login and extension setup commands run inside the composed harness image with only the
+Metabench-owned seed mounted and an explicit environment. Local marketplace sources are
+copied under that seed. Configured extensions receive harness credentials, so install
+only extensions you trust.
 
 ## Two ways to configure
 
@@ -99,7 +103,7 @@ Other useful flags: `--agent <name>` (opencode default agent) and
   "skills": [{ "source": "./skills/create-benchmark" }],
   "extraArgs": ["--effort", "max"],
   "marketplaces": ["https://github.com/ruvnet/ruflo.git#v1.2.3"],
-  "mcpServers": [{ "name": "ruflo", "command": "npx", "args": ["ruflo@latest", "mcp", "start"] }],
+  "mcpServers": [{ "name": "ruflo", "command": "npx", "args": ["ruflo@latest", "mcp", "start"], "env": { "RUFLO_TOKEN": "METABENCH_RUFLO_TOKEN" } }],
   "plugins": ["ruflo-core@ruflo"]
 }
 ```
@@ -120,6 +124,9 @@ The root fields are translated according to `type`:
 
 - All three use root `skills` and `plugins` arrays.
 - `marketplaces` and `mcpServers`: Claude Code and Codex.
+- `authEnv`: extra host environment-variable names forwarded for any harness.
+  For stdio MCP servers, `env` maps each MCP variable name to a host
+  environment-variable name; never put a literal secret in `harness.json`.
 - `config`: Codex TOML overrides or an opencode `opencode.json` object.
 - `agent`: opencode only. `extraArgs`: all three.
 - Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), and `allowHosts` (model/auth egress for `network: model-apis`).
@@ -167,8 +174,9 @@ prebuilt image via `METABENCH_{CLAUDE,CODEX,OPENCODE}_HARNESS_IMAGE`.
 
 ## Known limits
 
-- Real harnesses run in a container with only `/workspace` mounted. Restricted network
-  modes add the allowlisting proxy on top of that filesystem boundary.
+- Real harnesses run from a throwaway image containing `/workspace`; the only host mount
+  added for the CLI is its disposable config home. Restricted network modes add the
+  allowlisting proxy on top of that filesystem boundary.
 - Plugin/MCP-augmented harnesses inside the container may need additional OS packages in
   the harness image if native dependencies are required.
 - `metabench harness create` scaffolds only the three built-in CLI types; a fully custom

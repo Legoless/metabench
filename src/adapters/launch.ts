@@ -20,6 +20,7 @@ import {
 } from "../runner/docker.js";
 import { harnessImageKey } from "./harness-images.js";
 import { OPENCODE_PROVIDER_ENV } from "./opencode-config.js";
+import { credentialBearingUrlValues } from "./secrets.js";
 import type { AdapterNetwork } from "./types.js";
 
 export type LaunchNetwork =
@@ -49,7 +50,17 @@ export interface LaunchSpec {
   network: LaunchNetwork;
   image?: DockerImageIdentity; // required when containerized
   configMounts?: ConfigMount[];
+  // Removes per-run credential/config clones after the child terminates. The
+  // prepared seed is adapter-owned and disposed after the benchmark matrix.
+  cleanup?: () => Promise<void> | void;
   containerName?: string; // injected for deterministic tests
+}
+
+export class LaunchCleanupError extends Error {
+  constructor(cause: unknown) {
+    super("harness launch cleanup failed", { cause });
+    this.name = "LaunchCleanupError";
+  }
 }
 
 export interface LaunchHandle {
@@ -57,9 +68,33 @@ export interface LaunchHandle {
   stdout: Readable;
   stderr: Readable;
   kill(signal: NodeJS.Signals): void;
-  onClose(cb: (code: number | null) => void): void;
+  onClose(cb: (cleanupError: LaunchCleanupError | undefined, code: number | null) => void): void;
   onError(cb: (err: Error) => void): void;
   containerImage?: DockerImageIdentity;
+}
+
+export interface LaunchExit {
+  code: number | null;
+  spawnError?: Error;
+}
+
+export function waitForLaunchExit(handle: LaunchHandle): Promise<LaunchExit> {
+  return new Promise((resolve, reject) => {
+    handle.onClose((cleanupError, code) => {
+      if (cleanupError) {
+        reject(cleanupError);
+        return;
+      }
+      resolve({ code });
+    });
+    handle.onError((error) => {
+      if (error instanceof LaunchCleanupError) {
+        reject(error);
+        return;
+      }
+      resolve({ code: null, spawnError: error });
+    });
+  });
 }
 
 // All proxy env vars set on the agent container — upper + lower case (clients
@@ -110,16 +145,47 @@ export function formatDockerEnvFile(env: Record<string, string>): string {
   return `${lines.join("\n")}\n`;
 }
 
+export async function removeDockerContainer(
+  name: string,
+  run: typeof exec = exec,
+): Promise<void> {
+  let lastRemoval = "not attempted";
+  let lastCheck = "not attempted";
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const removed = await run("docker", ["rm", "-f", name], { timeoutMs: 30_000 });
+    lastRemoval = `exit=${removed.exitCode ?? "signal"}, timedOut=${removed.timedOut}, stderr=${removed.stderr.trim() || "<empty>"}`;
+
+    const checked = await run("docker", ["ps", "-a", "--format", "{{.Names}}"], { timeoutMs: 30_000 });
+    lastCheck = `exit=${checked.exitCode ?? "signal"}, timedOut=${checked.timedOut}, stderr=${checked.stderr.trim() || "<empty>"}`;
+    if (
+      checked.exitCode === 0 &&
+      !checked.timedOut &&
+      !checked.stdout.split(/\r?\n/).includes(name)
+    ) {
+      return;
+    }
+  }
+  throw new Error(
+    `docker container cleanup failed for ${name} after 3 attempts ` +
+      `(last remove: ${lastRemoval}; last verification: ${lastCheck})`,
+  );
+}
+
 function writeSecretEnvFile(env: Record<string, string>): { path: string; cleanup: () => void } | undefined {
   if (Object.keys(env).length === 0) return undefined;
   const dir = mkdtempSync(join(tmpdir(), "metabench-harness-env-"));
-  const path = join(dir, "env");
-  writeFileSync(path, formatDockerEnvFile(env), { encoding: "utf8", mode: 0o600 });
-  chmodSync(path, 0o600);
-  return {
-    path,
-    cleanup: () => rmSync(dir, { recursive: true, force: true }),
-  };
+  try {
+    const path = join(dir, "env");
+    writeFileSync(path, formatDockerEnvFile(env), { encoding: "utf8", mode: 0o600 });
+    chmodSync(path, 0o600);
+    return {
+      path,
+      cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    };
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 // Pure: the full `docker run` argv for the container path. Deterministic given a
@@ -173,13 +239,44 @@ const AUTH_ENV_KEYS: Record<string, readonly string[]> = {
   opencode: [...OPENCODE_PROVIDER_ENV, "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"],
 };
 
-export function collectAuthEnv(harness: string, env: NodeJS.ProcessEnv): Record<string, string> {
+const AUTH_SECRET_ENV_KEYS: Record<string, readonly string[]> = {
+  "claude-code": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
+  codex: ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"],
+  opencode: OPENCODE_PROVIDER_ENV,
+};
+
+export function collectAuthEnv(
+  harness: string,
+  env: NodeJS.ProcessEnv,
+  extraKeys: readonly string[] = [],
+): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const k of AUTH_ENV_KEYS[harnessImageKey(harness)] ?? []) {
+  const keys = new Set([...(AUTH_ENV_KEYS[harnessImageKey(harness)] ?? []), ...extraKeys]);
+  for (const k of keys) {
     const v = env[k];
     if (v) out[k] = v;
   }
   return out;
+}
+
+export function collectSecretValues(
+  harness: string,
+  env: NodeJS.ProcessEnv,
+  extraKeys: readonly string[] = [],
+): string[] {
+  const key = harnessImageKey(harness);
+  const secretKeys = new Set([...(AUTH_SECRET_ENV_KEYS[key] ?? []), ...extraKeys]);
+  const values = new Set<string>();
+  for (const name of secretKeys) {
+    const value = env[name];
+    if (value) values.add(value);
+  }
+  for (const name of AUTH_ENV_KEYS[key] ?? []) {
+    const value = env[name];
+    if (!value) continue;
+    for (const secret of credentialBearingUrlValues(value)) values.add(secret);
+  }
+  return [...values];
 }
 
 function wrapChild(
@@ -195,8 +292,8 @@ function wrapChild(
     return finalizing;
   };
   if (finalize) {
-    child.once("close", () => { void finish(); });
-    child.once("error", () => { void finish(); });
+    child.once("close", () => { void finish().catch(() => {}); });
+    child.once("error", () => { void finish().catch(() => {}); });
   }
   return {
     stdin: child.stdin!,
@@ -213,33 +310,69 @@ function wrapChild(
     onClose: (cb) => {
       child.on("close", (code) => {
         void finish().then(
-          () => cb(code),
-          () => cb(null),
+          () => cb(undefined, code),
+          (error) => cb(new LaunchCleanupError(error), code),
         );
       });
     },
     onError: (cb) => {
-      child.on("error", cb);
+      child.on("error", (err) => {
+        void finish().then(
+          () => cb(err),
+          (error) => cb(new LaunchCleanupError(error)),
+        );
+      });
     },
   };
+}
+
+async function completeCleanup(actions: Array<() => Promise<void> | void>): Promise<void> {
+  const errors: unknown[] = [];
+  for (const action of actions) {
+    try {
+      await action();
+    } catch (error) {
+      errors.push(error);
+    }
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, "multiple harness cleanup operations failed");
 }
 
 // Launch the CLI. Host path = direct spawn; container path = `docker run -i`
 // with the same stdio, plus a container-aware kill (SIGTERM to the docker client
 // does not stop the container — reap it like runInContainer does).
 export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
+  let cleaned = false;
+  const cleanup = async (): Promise<void> => {
+    if (cleaned) return;
+    cleaned = true;
+    await spec.cleanup?.();
+  };
   if (spec.network.mode === "open") {
-    const child = spawn(spec.bin, spec.args, {
-      cwd: spec.workspaceDir,
-      env: mergeHostEnv(spec),
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    return wrapChild(child);
+    try {
+      const child = spawn(spec.bin, spec.args, {
+        cwd: spec.workspaceDir,
+        env: mergeHostEnv(spec),
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      return wrapChild(child, undefined, cleanup);
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
   }
   const name = spec.containerName ?? `metabench-harness-${randomBytes(6).toString("hex")}`;
-  const secretFile = writeSecretEnvFile(spec.secretEnv ?? {});
+  let secretFile: ReturnType<typeof writeSecretEnvFile>;
+  try {
+    secretFile = writeSecretEnvFile(spec.secretEnv ?? {});
+  } catch (error) {
+    await cleanup();
+    throw error;
+  }
   if (!spec.image) {
     secretFile?.cleanup();
+    await cleanup();
     throw new Error("containerized launch requires a harness image");
   }
   const owner = currentDockerUser();
@@ -253,25 +386,52 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
     );
   } catch (error) {
     secretFile?.cleanup();
+    await cleanup();
     throw error;
   }
   let killed = false;
   const runSpec: LaunchSpec = { ...spec, image: runtimeImage };
-  const argv = buildDockerRunArgs(runSpec, name, secretFile?.path);
-  const child = spawn("docker", argv, {
-    cwd: spec.workspaceDir,
-    stdio: ["pipe", "pipe", "pipe"],
+  let child: ChildProcess;
+  try {
+    const argv = buildDockerRunArgs(runSpec, name, secretFile?.path);
+    child = spawn("docker", argv, {
+      cwd: spec.workspaceDir,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+  } catch (error) {
+    try {
+      await completeCleanup([
+        () => removeImage(runtimeImage.ref),
+        () => secretFile?.cleanup(),
+        cleanup,
+      ]);
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], "harness launch and cleanup failed");
+    }
+    throw error;
+  }
+  child.once("error", () => {
+    // A docker-client spawn error means no container exists to copy from.
+    killed = true;
   });
+  let containerRemoval: Promise<void> | undefined;
+  const removeContainer = (): Promise<void> => {
+    containerRemoval ??= removeDockerContainer(name);
+    return containerRemoval;
+  };
   const handle = wrapChild(child, () => {
     killed = true;
-    void exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 }).catch(() => {});
+    void removeContainer().catch(() => {});
   }, async () => {
     try {
       if (!killed) await copyWorkspaceBack(name, spec.workspaceDir);
     } finally {
-      await exec("docker", ["rm", "-f", name], { timeoutMs: 60_000 }).catch(() => {});
-      await removeImage(runtimeImage.ref).catch(() => {});
-      secretFile?.cleanup();
+      await completeCleanup([
+        removeContainer,
+        () => removeImage(runtimeImage.ref),
+        () => secretFile?.cleanup(),
+        cleanup,
+      ]);
     }
   });
   handle.containerImage = spec.image;

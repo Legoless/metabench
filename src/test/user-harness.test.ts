@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { harnessImageKey } from "../adapters/harness-images.js";
@@ -152,6 +152,46 @@ test("user harness profile: creates a codex profile and resolves as an adapter",
   } finally {
     if (priorHome === undefined) delete process.env.METABENCH_HOME;
     else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: rejects nested Codex config secrets before writing the profile", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-config-secret-"));
+  const literal = "Bearer user-harness-fake-secret";
+  try {
+    await assert.rejects(
+      () => createUserHarnessProfile({
+        env: { METABENCH_HOME: root },
+        name: "nested-secret",
+        type: "codex",
+        config: {
+          "mcp_servers.service.http_headers": { Authorization: literal },
+        },
+      }),
+      (error: unknown) => {
+        assert.match((error as Error).message, /secret-bearing/);
+        assert.equal((error as Error).message.includes(literal), false);
+        return true;
+      },
+    );
+    await assert.rejects(
+      () => stat(join(root, "harnesses", "nested-secret", "harness.json")),
+      /ENOENT/,
+    );
+
+    const safe = await createUserHarnessProfile({
+      env: { METABENCH_HOME: root },
+      name: "nested-safe",
+      type: "codex",
+      config: {
+        sandbox_workspace_write: { network_access: true, writable_roots: ["/tmp"] },
+      },
+    });
+    assert.deepEqual(safe.manifest.config, {
+      sandbox_workspace_write: '{"network_access":true,"writable_roots":["/tmp"]}',
+    });
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

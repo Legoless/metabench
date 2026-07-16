@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
+import { LaunchCleanupError } from "../adapters/launch.js";
+import { SecretRegistry, sanitizeDirectory } from "../adapters/secrets.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import {
   findInstruction,
@@ -27,6 +29,7 @@ import {
   joinRunAndJudge,
   readRunArtifact,
   writeJudgeArtifact,
+  writeJsonAtomic,
   writeRunArtifact,
 } from "../results/writer.js";
 import { generateRunId, hostInfo } from "../util/env.js";
@@ -163,17 +166,33 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const benchmarkCommit = await gitCommitSha(loaded.dir);
   const benchmarkFingerprint = await fingerprintBenchmarkContext(loaded);
   const manifestSha = await fileSha(loaded.manifestPath);
+  // One registry spans setup and every repeat so shared artifacts are scrubbed
+  // with every credential discovered during the run.
+  const secrets = new SecretRegistry();
   // describe() runs once, OUTSIDE the timed loop. Pass the network mode plus the
   // benchmark's agent-stage image so a containerized harness layers its CLI onto
   // that image (the composed "agent" image) and synthesizes its config dir here —
   // not charged to a repeat's measured cost. Grading reuses `image` without the CLI.
-  const harnessVersion = (
-    await adapter.describe({
-      network: { mode: netPolicy.mode, sandbox: containerize },
-      agentImage: image,
-      benchmarkSlug,
-    })
-  ).version;
+  let harnessVersion: string;
+  try {
+    harnessVersion = (
+      await adapter.describe({
+        network: { mode: netPolicy.mode, sandbox: containerize },
+        agentImage: image,
+        benchmarkSlug,
+      })
+    ).version;
+  } catch (error) {
+    try {
+      await adapter.dispose?.();
+    } catch {
+      throw new AggregateError(
+        [error, new Error("harness credential-home cleanup failed after setup error")],
+        "harness setup and credential-home cleanup both failed",
+      );
+    }
+    throw error;
+  }
 
   // Materialize the optional workspace git repo ONCE on the host (clone +
   // checkout + history erasure), then hand the same checkout to every repeat —
@@ -184,6 +203,8 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   let materializedRepo: MaterializedRepo | undefined;
   let repoCacheDir: string | undefined;
   const runs: RunResult[] = [];
+  let executionError: unknown;
+  const cleanupErrors: unknown[] = [];
   try {
     // Bring up the restricted egress gateway once for the whole repeat loop. It
     // applies only to real, containerized harnesses; trusted adapters do not run
@@ -236,6 +257,10 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           benchmarkFingerprint,
           manifestSha,
           materializedRepo,
+          secrets,
+        });
+        await sanitizeDirectory(repeatDir, secrets, {
+          preserveFiles: repeatCanonicalArtifacts(repeatDir),
         });
         runs.push(result);
         process.stderr.write(
@@ -244,9 +269,24 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
             `cost=$${result.run_cost.cost_usd.toFixed(4)}\n`,
         );
       } catch (err) {
+        if (err instanceof ArtifactCleanupError) throw err;
+        if (err instanceof LaunchCleanupError) {
+          try {
+            await rm(repeatDir, { recursive: true, force: true });
+          } catch (cleanupError) {
+            throw new ArtifactCleanupError(
+              "unsafe harness-cleanup artifacts could not be removed",
+              new AggregateError([err, cleanupError], "harness cleanup and repeat removal both failed"),
+            );
+          }
+          throw new ArtifactCleanupError(
+            "harness cleanup failed; the repeat artifacts were removed",
+            err,
+          );
+        }
         // An infra error in one repeat must not discard the others: record a
         // degenerate result and keep going. Completed repeats stay aggregatable.
-        const message = err instanceof Error ? (err.stack ?? err.message) : String(err);
+        const message = secrets.redact(err instanceof Error ? (err.stack ?? err.message) : String(err));
         await writeFile(
           join(repeatDir, "error.json"),
           JSON.stringify({ error: message }, null, 2) + "\n",
@@ -268,7 +308,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           : infraErrorRunArtifact({
               ctx,
               adapterName: adapter.name,
-              pluginProvenance: adapter.plugins,
+              pluginProvenance: secrets.redactValue(adapter.plugins),
               runId,
               repeatIndex: i,
               metabenchVersion: opts.metabenchVersion,
@@ -286,13 +326,18 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         };
         await writeRunArtifact(join(repeatDir, "run.json"), run);
         await writeJudgeArtifact(join(repeatDir, "judge.json"), judge);
-        const result = joinRunAndJudge(run, judge);
+        await sanitizeDirectory(repeatDir, secrets, {
+          preserveFiles: repeatCanonicalArtifacts(repeatDir),
+        });
+        const result = joinRunAndJudge(secrets.redactValue(run), judge);
         runs.push(result);
         process.stderr.write(
           `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}\n`,
         );
       }
     }
+  } catch (error) {
+    executionError = error;
   } finally {
     // Tear the egress gateway (proxy container + internal network) down whether
     // the loop completed, threw, or a repeat timed out.
@@ -300,26 +345,78 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       try {
         await ctx.gateway.teardown();
       } catch (err) {
+        const error = new Error(
+          `egress gateway teardown failed: ${secrets.redact((err as Error).message)}`,
+        );
+        cleanupErrors.push(error);
         process.stderr.write(
-          `[metabench] WARNING: egress gateway teardown failed: ${(err as Error).message}\n`,
+          `[metabench] WARNING: ${error.message}\n`,
         );
       }
     }
     // Drop the shared repo checkout once every repeat has copied from it (kept
     // for debugging when the workspace is explicitly retained).
-    if (repoCacheDir && process.env.METABENCH_KEEP_WORKSPACE !== "1") {
-      await rm(repoCacheDir, { recursive: true, force: true });
+    if (repoCacheDir && (process.env.METABENCH_KEEP_WORKSPACE !== "1" || !materializedRepo)) {
+      try {
+        await rm(repoCacheDir, { recursive: true, force: true });
+      } catch (err) {
+        cleanupErrors.push(new Error(`workspace source cleanup failed: ${secrets.redact((err as Error).message)}`));
+      }
+    }
+    try {
+      await adapter.dispose?.();
+    } catch (err) {
+      const error = new Error(
+        `harness credential-home cleanup failed: ${secrets.redact((err as Error).message)}`,
+      );
+      cleanupErrors.push(error);
+      process.stderr.write(
+        `[metabench] WARNING: ${error.message}\n`,
+      );
+    }
+    try {
+      await sanitizeDirectory(resultDir, secrets, {
+        preserveFiles: resultCanonicalArtifacts(resultDir, opts.repeat),
+      });
+    } catch (err) {
+      cleanupErrors.push(new Error(`result sanitization failed: ${secrets.redact((err as Error).message)}`));
     }
   }
 
-  const summary = summarize(runs, ctx.pricing.rules);
-  await writeFile(join(resultDir, "summary.json"), JSON.stringify(summary, null, 2) + "\n", "utf8");
+  const lifecycleErrors: unknown[] = [...cleanupErrors];
+  if (executionError !== undefined) lifecycleErrors.unshift(executionError);
+  if (lifecycleErrors.length === 1) throw lifecycleErrors[0];
+  if (lifecycleErrors.length > 1) {
+    throw new AggregateError(lifecycleErrors, "benchmark execution and cleanup did not complete safely");
+  }
+
+  const summary = secrets.redactValue(summarize(runs, ctx.pricing.rules));
+  await writeJsonAtomic(join(resultDir, "summary.json"), summary);
+  await sanitizeDirectory(resultDir, secrets, {
+    preserveFiles: [
+      ...resultCanonicalArtifacts(resultDir, opts.repeat),
+      join(resultDir, "summary.json"),
+    ],
+  });
   if (runs.every((r) => r.run_cost.exit_reason === "infra_error")) {
     throw new Error(
       `all ${opts.repeat} repeat(s) failed with infra errors — see ${resultDir} (summary.json was still written)`,
     );
   }
   return { summary, runs, resultDir };
+}
+
+function repeatCanonicalArtifacts(repeatDir: string): string[] {
+  return [
+    join(repeatDir, "run.json"),
+    join(repeatDir, "judge.json"),
+  ];
+}
+
+function resultCanonicalArtifacts(resultDir: string, repeatCount: number): string[] {
+  return Array.from({ length: repeatCount }, (_, index) =>
+    repeatCanonicalArtifacts(join(resultDir, String(index))),
+  ).flat();
 }
 
 interface RunOnceOptions {
@@ -334,6 +431,7 @@ interface RunOnceOptions {
   benchmarkFingerprint: string;
   manifestSha: string;
   materializedRepo: MaterializedRepo | undefined;
+  secrets: SecretRegistry;
 }
 
 async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
@@ -361,7 +459,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     );
 
     const adapterStart = process.hrtime.bigint();
-    const adapterResult = await adapter.run({
+    const adapterResult = opts.secrets.redactValue(await adapter.run({
       prompt: harnessPrompt,
       workspaceDir: workspace.workDir,
       // The benchmark dir holds the reference and judge scripts — only trusted
@@ -392,7 +490,8 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         runId: `${opts.runId}-${opts.repeatIndex}`,
         logDir: repeatDir,
       },
-    });
+      secrets: opts.secrets,
+    }));
     // Authoritative cost wall clock, measured here — the harness-reported figure
     // is kept alongside for cross-checking but is not the scored number.
     const measuredWallClockSeconds = Number(process.hrtime.bigint() - adapterStart) / 1e9;
@@ -460,12 +559,14 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       missing_required_files: [],
       artifacts: {
         judge: "judge.json",
-        ...(adapterResult.rawTranscriptPath ? { transcript: adapterResult.rawTranscriptPath } : {}),
+        ...(adapterResult.rawTranscriptPath
+          ? safeArtifactPath(repeatDir, adapterResult.rawTranscriptPath, "transcript")
+          : {}),
         ...(adapterResult.completion ? { completion: "completion.json" } : {}),
         prompt_snapshot: "prompt-snapshot.json",
       },
     };
-    await writeRunArtifact(join(repeatDir, "run.json"), run);
+    await writeRunArtifact(join(repeatDir, "run.json"), opts.secrets.redactValue(run));
 
     // Tamper check: trusted adapters can receive benchmarkDir, and adapters still
     // run inside this process. If benchmark files changed during the run, the
@@ -492,7 +593,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     run.execution = buildExecution(ctx, true, fingerprintOk, opts.materializedRepo, networkProv);
     run.agent_claim = agentClaim;
     run.missing_required_files = missingOnDisk;
-    await writeRunArtifact(join(repeatDir, "run.json"), run);
+    await writeRunArtifact(join(repeatDir, "run.json"), opts.secrets.redactValue(run));
 
     const judgePath = join(repeatDir, "judge.json");
 
@@ -511,15 +612,17 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 
     let judge: TestResultJson;
     if (skipReason) {
-      judge = await writeSkippedJudge(judgePath, skipReason);
+      judge = await writeSkippedJudge(judgePath, skipReason, opts.secrets);
     } else {
       judge = await runJudge(ctx, {
         agentWorkspaceDir: workspace.workDir,
         judgeOutPath: judgePath,
         materializedRepo: opts.materializedRepo,
         gradeId: `${opts.runId}-${opts.repeatIndex}-grade`,
+        secrets: opts.secrets,
       });
     }
+    judge = opts.secrets.redactValue(judge);
 
     const measurementSkip = skipReason ?? judge.skipped_reason;
 
@@ -530,19 +633,24 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       runCost.exit_reason = "agent_error";
     }
 
-    await writeRunArtifact(join(repeatDir, "run.json"), run);
-    const result = joinRunAndJudge(run, judge);
+    const safeRun = opts.secrets.redactValue(run);
+    await writeRunArtifact(join(repeatDir, "run.json"), safeRun);
+    await writeJudgeArtifact(judgePath, judge);
+    const result = opts.secrets.redactValue(joinRunAndJudge(safeRun, judge));
     succeeded = true;
     return result;
   } finally {
     if (process.env.METABENCH_KEEP_WORKSPACE === "1") {
-      // explicit keep: leave the workspace in the tmpdir
+      // Explicit keep leaves the workspace in the tmpdir for debugging, but it
+      // is still a persisted artifact and must not retain known credentials.
+      await sanitizeWorkspaceOrRemove(workspace, opts.secrets);
     } else if (succeeded) {
-      await workspace.cleanup();
+      // Sanitize before deletion so a failed rm cannot strand raw credentials.
+      await sanitizeAndRemoveWorkspace(workspace, opts.secrets);
     } else {
       // A failing repeat's workspace is the primary debugging artifact — move it
       // into the repeat dir instead of deleting it.
-      await preserveFailedWorkspace(workspace, repeatDir);
+      await preserveFailedWorkspace(workspace, repeatDir, opts.secrets);
     }
   }
 }
@@ -893,6 +1001,7 @@ interface GradeOptions {
   judgeOutPath: string;
   materializedRepo: MaterializedRepo | undefined;
   gradeId: string;
+  secrets: SecretRegistry;
 }
 
 // Grade in Room B — the benchmark image with NO CLI. Assemble a fresh grading
@@ -974,18 +1083,34 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     } catch (err) {
       if (!(err instanceof StageError)) throw err;
       // Non-zero exit: the agent's output failed to build/run/grade. Score 0.
-      return writeSkippedJudge(judgeOutPath, `grading failed: ${err.message}`);
+      return writeSkippedJudge(judgeOutPath, `grading failed: ${err.message}`, opts.secrets);
     } finally {
-      await removeImage(judgeImage.ref).catch(() => {});
+      await removeImage(judgeImage.ref);
     }
-    const judge = await parseOutput(containerJudgePath, res, TestResultSchema, "judge");
-    await copyFile(containerJudgePath, judgeOutPath);
+    const judge = opts.secrets.redactValue(
+      await parseOutput(containerJudgePath, res, TestResultSchema, "judge"),
+    );
+    await writeJudgeArtifact(judgeOutPath, judge);
     return judge;
   } finally {
+    const cleanupErrors: unknown[] = [];
     try {
-      await grade.cleanup();
-    } finally {
-      await rm(judgeOutputDir, { recursive: true, force: true });
+      await sanitizeAndRemoveWorkspace(grade, opts.secrets);
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+    try {
+      await sanitizeAndRemovePath(
+        judgeOutputDir,
+        () => rm(judgeOutputDir, { recursive: true, force: true }),
+        opts.secrets,
+      );
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+    if (cleanupErrors.length === 1) throw cleanupErrors[0];
+    if (cleanupErrors.length > 1) {
+      throw new AggregateError(cleanupErrors, "judge temporary-artifact cleanup failed");
     }
   }
 }
@@ -1006,8 +1131,16 @@ async function resolveFixturesPath(loaded: LoadedManifest): Promise<string | und
   return undefined;
 }
 
-async function writeSkippedJudge(outPath: string, reason: string): Promise<TestResultJson> {
-  const judge: TestResultJson = {
+async function writeSkippedJudge(
+  outPath: string,
+  reason: string,
+  secrets?: SecretRegistry,
+): Promise<TestResultJson> {
+  const judge = secrets?.redactValue<TestResultJson>({
+    completion: 0,
+    duration: 0,
+    skipped_reason: reason,
+  }) ?? {
     completion: 0,
     duration: 0,
     skipped_reason: reason,
@@ -1019,21 +1152,114 @@ async function writeSkippedJudge(outPath: string, reason: string): Promise<TestR
 async function preserveFailedWorkspace(
   workspace: ProvisionedWorkspace,
   repeatDir: string,
+  secrets: SecretRegistry,
 ): Promise<void> {
+  await sanitizeWorkspaceOrRemove(workspace, secrets);
   const dest = join(repeatDir, "workspace");
   try {
     await rename(workspace.runDir, dest);
-  } catch {
+  } catch (renameError) {
     // rename fails across filesystems (tmpdir vs results volume) — copy instead.
     try {
       await cp(workspace.runDir, dest, { recursive: true });
+    } catch (copyError) {
+      const errors: unknown[] = [renameError, copyError];
+      try {
+        await sanitizeAndRemovePath(
+          dest,
+          () => rm(dest, { recursive: true, force: true }),
+          secrets,
+        );
+      } catch (partialCleanupError) {
+        errors.push(partialCleanupError);
+      }
+      throw new ArtifactCleanupError(
+        "failed workspace could not be preserved safely",
+        new AggregateError(errors, "workspace rename, copy, or partial-copy cleanup failed"),
+      );
+    }
+    try {
       await workspace.cleanup();
-    } catch {
-      process.stderr.write(`[metabench] failing workspace left at ${workspace.runDir}\n`);
-      return;
+    } catch (cleanupError) {
+      throw new ArtifactCleanupError(
+        "failed workspace source cleanup failed after preservation",
+        cleanupError,
+      );
     }
   }
   process.stderr.write(`[metabench] failing workspace preserved at ${dest}\n`);
+}
+
+async function sanitizeWorkspaceOrRemove(
+  workspace: ProvisionedWorkspace,
+  secrets: SecretRegistry,
+): Promise<void> {
+  await sanitizePathOrRemove(workspace.runDir, workspace.cleanup, secrets);
+}
+
+async function sanitizeAndRemoveWorkspace(
+  workspace: ProvisionedWorkspace,
+  secrets: SecretRegistry,
+): Promise<void> {
+  await sanitizeAndRemovePath(workspace.runDir, workspace.cleanup, secrets);
+}
+
+async function sanitizeAndRemovePath(
+  root: string,
+  cleanup: () => Promise<void>,
+  secrets: SecretRegistry,
+): Promise<void> {
+  await sanitizePathOrRemove(root, cleanup, secrets);
+  try {
+    await cleanup();
+  } catch (cleanupError) {
+    throw new ArtifactCleanupError(
+      "temporary artifact cleanup failed after sanitization",
+      cleanupError,
+    );
+  }
+}
+
+async function sanitizePathOrRemove(
+  root: string,
+  cleanup: () => Promise<void>,
+  secrets: SecretRegistry,
+): Promise<void> {
+  try {
+    await sanitizeDirectory(root, secrets);
+  } catch {
+    try {
+      await cleanup();
+    } catch (cleanupError) {
+      throw new ArtifactCleanupError(
+        "temporary artifact could be neither sanitized nor removed",
+        new AggregateError(
+          [new Error("temporary artifact sanitization failed"), cleanupError],
+          "temporary artifact sanitization and cleanup both failed",
+        ),
+      );
+    }
+    throw new Error("temporary artifact sanitization failed; the unsanitized artifact was removed instead");
+  }
+}
+
+class ArtifactCleanupError extends Error {
+  constructor(message: string, cause: unknown) {
+    super(message, { cause });
+    this.name = "ArtifactCleanupError";
+  }
+}
+
+function safeArtifactPath(
+  repeatDir: string,
+  absolutePath: string,
+  key: string,
+): Record<string, string> {
+  const path = isAbsolute(absolutePath) ? relative(repeatDir, absolutePath) : absolutePath;
+  if (!path || isAbsolute(path) || path === ".." || path.startsWith(`..${sep}`)) {
+    return {};
+  }
+  return { [key]: path };
 }
 
 // Composite fingerprint of the benchmark dir. The legacy suite _shared/ dir is

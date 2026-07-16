@@ -23,9 +23,10 @@ Images are named by **role**:
   CLI layered on. **One per harness per benchmark.** N harnesses ⇒ 1 benchmark image
   + N agent images.
 
-Exactly **two containers** do work per repeat: the agent (Room A) and the judge
-(Room B). There is no `<cli> --version` probe container — the CLI version is
-**locked in code** (`HARNESS_CLI_VERSION`) and baked into the agent image.
+There is no `<cli> --version` probe container — the CLI version is **locked in
+code** (`HARNESS_CLI_VERSION`) and baked into the agent image. Setup commands run
+before the timed repeats. Each repeat then uses short-lived copy containers to
+create workspace images, plus the Room A agent and Room B judge containers.
 
 ---
 
@@ -38,8 +39,9 @@ CLI layer:
 benchmark Dockerfile ──build──▶ metabench-benchmark-<benchmark>      ← Room B grades with THIS (no CLI)
                                         │ build: FROM it + npm i -g <cli>@<locked version>
                                         ▼
-                                 metabench-agent-<harness>-<benchmark>   ← Room A agent runs here
-                                 (benchmark image + one CLI layer; mounts ONLY /workspace)
+                                 metabench-agent-<harness>-<benchmark>   ← Room A base
+                                 (workspace is copied into a throwaway runtime image;
+                                  only a disposable config home is mounted at launch)
 ```
 
 The full per-repeat sequence (one harness × one benchmark):
@@ -49,23 +51,23 @@ The full per-repeat sequence (one harness × one benchmark):
 | 0 | Preflight | yes | `docker version` |
 | 1 | Build benchmark image and optional `docker.prepare` layer (answer-free) | yes | `docker build … [--target …] [--build-context …]` + `docker image inspect` |
 | 2 | Compose agent image `metabench-agent-<harness>-<benchmark>` | yes | `docker build … --build-arg BASE_IMAGE=<judge> --build-arg CLI_VERSION=<locked>` + inspect |
-| 3 | **Run agent — Room A** | yes | `docker run -i --rm … <agentImage> <cli> <args>` |
-| 4 | Overlay `expectedOutputs` into grade workspace | **no** | host `fs.copyFile` (not docker) |
-| 5 | **Grade — Room B** | yes | `docker run --rm … <judgeImage> /bin/sh -c '<respond>; <judge>'` |
+| 3 | Prepare login/extensions in the composed image | yes, when commands are needed | `docker run -i --entrypoint <cli> … <agentImage> <setup args>` |
+| 4 | Copy Room A workspace into a throwaway runtime image | yes | `docker create/start/cp/commit/rm` |
+| 5 | **Run agent — Room A** | yes | `docker run -i … <agentRuntimeImage> <cli> <args>` |
+| 6 | Assemble the Room B workspace from declared outputs | **no** | host filesystem copy |
+| 7 | Copy Room B workspace into an image and **grade** | yes | `docker create/start/cp/commit/rm`, then `docker run --rm … <judgeRuntimeImage> /bin/sh -c '<judge>'` |
 | ⤷ | Restricted network only | yes | egress-gateway `network`/proxy commands (see §6) |
 
-Steps 0–2 run **once per harness+benchmark, outside the timed loop**. Steps 3–5
-run **per repeat**; only step 3 (the agent) is inside the measured cost window.
-The two containers that ever run are the agent (step 3) and the judge (step 5) —
-plus one egress-proxy container only when a benchmark opts into a restricted
-network (§6).
+Steps 0–3 run **once per harness+benchmark, outside the timed loop**. Steps 4–7
+run **per repeat**; only step 5 (the agent) is inside the measured cost window.
+Restricted network mode also runs one shared egress-proxy container (§6).
 
 ---
 
 ## 2. Shared seams (same code for all three harnesses)
 
-Every docker call goes through one of these. Per-harness differences are only in
-step 2's npm package and step 3's `<bin> <args>` + config mount/env.
+Every Docker call goes through one of these. Per-harness differences are the CLI
+package, setup commands, and Room A `<bin> <args>` + config env.
 
 ### Preflight — `ensureDockerAvailable` (`src/runner/docker.ts:32`)
 ```sh
@@ -98,33 +100,69 @@ The second build passes `--build-arg BASE_IMAGE=<base tag>` and
 `--build-context workspace=<filesystem workspace>`. Benchmark Dockerfiles do not
 own that mount or working-directory wrapper.
 
-### `buildDockerRunArgs` / `launchHarness` (`src/adapters/launch.ts:122`, `:220`) — step 3, Room A
-The agent container. Assembled in this exact order:
+### Setup commands (`src/adapters/setup-command.ts`) — step 3
+
+Login and configured plugin/marketplace/MCP commands execute through the CLI in
+the composed harness image, never through an extension-enabled host CLI:
+
 ```sh
-docker run -i --rm --name metabench-harness-<rand> \
+docker run -i --name metabench-setup-<rand> --entrypoint <cli> \
+  [--env-file <tmp 0600 file>] [--user <uid:gid>] \
+  -v <ownedSeedHome>:<containerHome>:rw \
+  -w <containerHome> -e HOME=<containerHome> \
+  -e <config-home-var>=<containerHome> \
+  <agentImage.ref> <setup args...>
+docker rm -f metabench-setup-<rand>
+docker ps -a --format '{{.Names}}'                  # verify removal
+```
+
+The seed home is the only host mount. The setup process receives an explicit,
+minimal environment; auth uses the temporary env file. Local marketplace trees
+are copied under the owned seed before launch rather than mounted separately.
+Setup uses Docker's default network so package/plugin installation can run.
+Configured extensions still receive harness credentials and must be trusted.
+
+### Workspace image + `launchHarness` (`src/runner/docker.ts`, `src/adapters/launch.ts`) — steps 4–5, Room A
+
+Metabench first copies the Room A workspace into a throwaway image with
+`docker create/start/exec/cp/stop/commit`, then verifies removal of the copy
+container. The agent launch is assembled in this order:
+
+```sh
+docker run -i --name metabench-harness-<rand> \
+  [--env-file <tmp 0600 file>] \                         # auth/secret env
   [--user <uid:gid>] \                                  # when host is non-root
   [--network <gatewayNet>] [--dns <dns>] \              # restricted network only
   [-e HTTP_PROXY=<url> -e HTTPS_PROXY=<url> -e http_proxy=<url> \
    -e https_proxy=<url> -e ALL_PROXY=<url> -e all_proxy=<url> \
    -e NO_PROXY= -e no_proxy= -e NODE_USE_ENV_PROXY=1] \ # restricted network only
   [-e HOME=/tmp] \                                       # when --user is set
-  -v <agentWorkspaceDir>:/workspace \                    # ONLY the problem is mounted
-  [-v <configHostDir>:<configContainerDir> ...] \        # per-harness config home
+  [-v <configHostDir>:<configContainerDir> ...] \        # disposable per-repeat config home
   -w /workspace \
-  -e <k>=<v> ...  \                                       # per-harness non-secret env
-  [--env-file <tmp 0600 file>] \                          # per-harness auth/secret env
-  <agentImage.ref> <bin> <args...>
+  -e <k>=<v> ... \                                       # non-secret env
+  <agentRuntimeImage.ref> <bin> <args...>
 ```
+
 Key invariants:
+
+- `/workspace` is copied into the runtime image, not bind-mounted from the host.
 - **`/benchmark` is never mounted here** — the agent cannot see the judge folder,
   fixtures, or answers through the local filesystem boundary. Committed public
   fixtures are not secret; restricted egress prevents direct repository fetches.
-- Secrets go via `--env-file` (temp file, mode `0600`), never `-e`, so tokens
-  never appear in the docker argv (`launch.ts:108`).
-- A timeout reaps the container with `docker rm -f <name>` (`launch.ts:237`),
-  because SIGKILL to the docker client alone leaves the container running.
+- Secrets go via a temporary mode-`0600` `--env-file`, keeping their literal
+  values out of the Docker client argv (`launch.ts:108`). Credential/config homes
+  are disposable per repeat.
+- Persisted outputs receive exact-match redaction for known secret values. That
+  does not reliably catch transformed or encoded values. Raw-scrubbed secrets
+  must be at least 12 UTF-8 bytes and not numeric or trivially common; unsafe
+  values are rejected before launch. Use dedicated, revocable, least-privilege
+  credentials. A stronger boundary requires an external credential broker that
+  keeps reusable secrets outside the agent.
+- On exit, Metabench copies `/workspace` back, then retries and verifies removal
+  of the named container and throwaway runtime image. Cleanup failure prevents a
+  clean harness exit. A timeout also reaps the daemon-side container explicitly.
 
-### `runInContainer` (`src/runner/docker.ts:82`) — step 5, Room B (grading)
+### `runInContainer` (`src/runner/docker.ts`) — step 7, Room B (grading)
 ```sh
 docker run --rm --name metabench-<rand> \
   -v <mount> ... -e <k>=<v> ... -w <workdir> <runArgs...> \
@@ -137,8 +175,8 @@ identical for all harnesses because it uses the benchmark image **without** the 
 
 ## 3. Per-harness — the only things that differ
 
-For each harness, step 2 installs a different npm package into the agent image,
-and step 3 runs a different `<bin> <args>` with a different config mount.
+For each harness, step 2 installs a different npm package into the agent image;
+steps 3 and 5 use that CLI's setup and run arguments with its config home.
 
 | | `claude-code` | `codex` | `opencode` |
 |---|---|---|---|
@@ -187,15 +225,14 @@ docker build -f <tmp>/Dockerfile \
   --build-arg CLI_VERSION=2.1.207 <tmp>             # Dockerfile: npm i -g @anthropic-ai/claude-code@2.1.207
 ```
 
-**Step 3 — Room A**
+**Step 5 — Room A**
 ```sh
-docker run -i --rm --name metabench-harness-<rand> --user 501:20 -e HOME=/tmp \
-  -v <agentWorkspaceDir>:/workspace \
-  -v <hostClaudeConfigDir>:/harness-config \        # only when plugins/skills/MCP synthesized
+docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
+  --user 501:20 -e HOME=/tmp \
+  -v <disposableClaudeHome>:/harness-config \
   -w /workspace \
   -e FORCE_COLOR=0 -e NO_COLOR=1 -e CLAUDE_CONFIG_DIR=/harness-config \
-  --env-file <tmp 0600 env> \                        # ANTHROPIC_API_KEY / OAuth / base-url, when present
-  metabench-agent-claude-code-mining-randomx:latest \
+  <agentRuntimeImage.ref> \
   claude -p --output-format stream-json --verbose --dangerously-skip-permissions --model <model>
 # prompt is written to STDIN, not argv
 ```
@@ -213,22 +250,24 @@ docker build -f <tmp>/Dockerfile \
   --build-arg CLI_VERSION=0.144.3 <tmp>             # Dockerfile: npm i -g @openai/codex@0.144.3
 ```
 
-**Step 3 — Room A**
+**Step 5 — Room A**
 ```sh
-docker run -i --rm --name metabench-harness-<rand> --user 501:20 -e HOME=/tmp \
-  -v <agentWorkspaceDir>:/workspace \
-  -v <hostCodexHome>:/harness-codex-home \
+docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
+  --user 501:20 -e HOME=/tmp \
+  -v <disposableCodexHome>:/harness-codex-home \
   -w /workspace \
   -e FORCE_COLOR=0 -e NO_COLOR=1 -e CODEX_HOME=/harness-codex-home \
-  --env-file <tmp 0600 env> \                        # OPENAI_API_KEY / CODEX_ACCESS_TOKEN / OPENAI_BASE_URL
-  metabench-agent-codex-mining-randomx:latest \
+  <agentRuntimeImage.ref> \
   codex exec --json --color never --skip-git-repo-check \
     --dangerously-bypass-approvals-and-sandbox \
     -C /workspace --output-last-message /workspace/.codex-last-message.txt \
-    -m <model> [-c <key>=<value> ...]                # -c TOML overrides from harness config
+    -m <model> [-c <key>=<value> ...]                # non-secret TOML + MCP env-name config
 # prompt written to STDIN, not argv
 ```
-`-c key=value` pairs come from `codexConfigArgs()` (e.g. `-c model_reasoning_effort=high`).
+`-c key=value` pairs come from `codexConfigArgs()` (for example,
+`-c model_reasoning_effort=high`) and MCP environment-name mappings. Literal
+secret-looking config keys are rejected; secret values belong in referenced
+environment variables.
 Refs: `codex.ts:272-286,308-319`, `codex-config.ts:114`.
 
 ### 4.3 `opencode`
@@ -241,18 +280,17 @@ docker build -f <tmp>/Dockerfile \
   --build-arg CLI_VERSION=1.17.12 <tmp>             # Dockerfile: npm i -g opencode-ai@1.17.12
 ```
 
-**Step 3 — Room A**
+**Step 5 — Room A**
 ```sh
-docker run -i --rm --name metabench-harness-<rand> --user 501:20 -e HOME=/tmp \
-  -v <agentWorkspaceDir>:/workspace \
-  -v <hostOpencodeHome>:/harness-opencode \          # one mount; config/, data/, opencode.json live under it
+docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
+  --user 501:20 -e HOME=/tmp \
+  -v <disposableOpencodeHome>:/harness-opencode \    # config/, data/, opencode.json
   -w /workspace \
   -e FORCE_COLOR=0 -e NO_COLOR=1 \
   -e OPENCODE_CONFIG=/harness-opencode/opencode.json \
   -e XDG_CONFIG_HOME=/harness-opencode/config \
   -e XDG_DATA_HOME=/harness-opencode/data \
-  --env-file <tmp 0600 env> \                        # provider keys (OPENAI/ANTHROPIC/OPENROUTER/…) + base-urls
-  metabench-agent-opencode-mining-randomx:latest \
+  <agentRuntimeImage.ref> \
   opencode run --format json -m <model> [--agent <agent>] --dir /workspace -- "<prompt>"
 # NOTE: opencode takes the prompt as a POSITIONAL arg after `--`, unlike claude/codex
 ```
@@ -264,18 +302,16 @@ Gemini, Groq, xAI, Mistral, DeepSeek, Cerebras, Together, Fireworks) + `OPENAI_B
 
 ## 5. Grading (Room B) — identical for every harness
 
-Step 4 is **host filesystem, no docker**: a fresh grading workspace is built from
+Step 6 is **host filesystem, no Docker**: a fresh grading workspace is built from
 the benchmark scaffolding, then only the agent's declared `expectedOutputs` are
 overlaid with `fs.copyFile` (`orchestrator.ts:909-923`). This is what stops
 hardcoding — the agent influences grading solely through those declared files.
 
-Step 5 runs the benchmark image **without the CLI** (`ctx.image`, i.e. the
-`metabench-benchmark-<benchmark>` image, not the agent image), `--network=none`, one
-container for the benchmark's judge command:
+Step 7 copies that workspace into a throwaway image derived from the benchmark
+image **without the CLI**, then runs the judge command with `--network=none`:
 
 ```sh
 docker run --rm --name metabench-<rand> \
-  -v <gradeWorkspaceDir>:/workspace \
   -v <benchmarkDir>:/benchmark:ro \
   -v <privateJudgeOutputDir>:/out \
   -v <suiteDir>/_shared:/_shared:ro \
@@ -284,7 +320,7 @@ docker run --rm --name metabench-<rand> \
   -e METABENCH_WORKSPACE=/workspace \
   -e METABENCH_INPUTS=/inputs/<file> \
   -w /benchmark --network=none \
-  metabench-benchmark-mining-randomx:latest \
+  <judgeRuntimeImage.ref> \
   /bin/sh -c '<judge_command>'
 ```
 Mount order and env come from `planStage` (`stage.ts:65-124`); the judge command
@@ -303,7 +339,7 @@ Modes: `model-apis` (default; harness model/auth hosts plus explicit allowlist),
 explicit `allow` entries still apply).
 For the restricted modes the
 runner stands up a proxy gateway **once for the whole repeat loop** (one extra
-container beyond the agent + judge), and step 3 attaches the agent to it via the
+container beyond the agent + judge), and step 5 attaches the agent to it via the
 `--network`/proxy-env block in §2.
 
 ```sh
@@ -317,10 +353,18 @@ docker network connect bridge <proxyName>                               # :80  d
 docker logs <proxyName>                                                 # :108 poll for "metabench-proxy listening"
 docker inspect -f '{{.State.Running}}' <proxyName>                      # :112 detect early crash
 
-# teardown (best-effort, errors swallowed)
-docker rm -f <proxyName>                                                # :44  remove endpoint first…
-docker network rm <networkName>                                        # :45  …then the network
+# teardown (retried, inspected, and required to succeed)
+docker rm -f <proxyName>                                                # remove endpoint first…
+docker inspect <proxyName>                                              # absence must be confirmed
+docker network rm <networkName>                                        # …then the network
+docker network inspect <networkName>                                   # absence must be confirmed
 ```
+
+`proxy.log` records only the decision and a bounded reason/error code. It never
+stores the requested authority, because an agent can place credential text in a
+CONNECT hostname. Proxy/network teardown is retried and verified; a cleanup
+failure fails the run instead of being silently accepted. These containers do
+not receive harness credentials.
 
 ---
 
@@ -330,6 +374,7 @@ docker network rm <networkName>                                        # :45  �
 |---|---|
 | `docker version`, `buildImage`, `runInContainer`, `sanitizeDockerTag` | `src/runner/docker.ts` |
 | Agent image compose (embedded Dockerfile, CLI layer), version resolution + `HARNESS_CLI_VERSION` fallback | `src/adapters/harness-images.ts` |
+| Containerized login/plugin/MCP setup | `src/adapters/setup-command.ts` |
 | Locked `version` per built-in harness | `harnesses/<harness>/harness.json` |
 | Room A `docker run` argv builder + launch/kill | `src/adapters/launch.ts` |
 | Pipeline order, benchmark image name, Room B respond+judge assembly | `src/runner/orchestrator.ts` |

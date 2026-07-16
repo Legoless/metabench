@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { PromptSourceMetadata } from "../benchmarks/prompt.js";
+import { REDACTED, isSensitiveName } from "../adapters/secrets.js";
 
 export const TestResultSchema = z.object({
   // The judge's sole required signal: correctness as a 0.0–1.0 fraction
@@ -31,24 +33,67 @@ export interface AgentClaim {
 // Provenance of plugins/MCP/skills loaded into a harness (claude-code-ruflo,
 // codex, …). Recorded so an augmented run is distinguishable from a bare one,
 // with the resolved versions it actually ran. Shared across CLIs.
-export interface HarnessPluginProvenance {
-  // Isolated config dir the extensions were installed into, host config
-  // untouched (CLAUDE_CONFIG_DIR for claude-code, CODEX_HOME for codex). The
-  // whole block is present only when extension work was configured and
-  // completed; within it, config_dir is always set.
-  config_dir: string;
+export const HARNESS_EXTENSION_PROVENANCE_SCHEMA = "metabench/harness-extensions/v2" as const;
+
+const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+export const HarnessPluginProvenanceSchema = z.object({
+  // Version the nested extension shape independently from run/result records.
+  schema: z.literal(HARNESS_EXTENSION_PROVENANCE_SCHEMA),
   // Marketplaces added (claude-code: from `plugin marketplace list --json`;
-  // codex: the configured sources).
-  marketplaces: { name?: string; source?: string }[];
+  // codex: the configured sources). Local staged content carries a digest so
+  // sanitized paths with the same basename remain distinguishable.
+  marketplaces: z.array(z.object({
+    name: z.string().optional(),
+    source: z.string().optional(),
+    content_sha256: Sha256Schema.optional(),
+  }).strict()),
   // Plugins installed and their resolved versions (`plugin list --json`).
-  installed: { id: string; version?: string; enabled?: boolean }[];
+  installed: z.array(z.object({
+    id: z.string(),
+    version: z.string().optional(),
+    enabled: z.boolean().optional(),
+  }).strict()),
   // MCP server names registered into the isolated config.
-  mcp_servers: string[];
-  // Standalone skills copied into the isolated config's skills/ dir (name + resolved source).
-  skills: { name: string; source: string }[];
-  // Harness config applied for the run — Codex `-c key=value` TOML overrides
-  // (model_reasoning_effort, …) or an opencode.json config object. Absent when none.
-  config?: Record<string, unknown>;
+  mcp_servers: z.array(z.string()),
+  // Standalone skills copied into the isolated config. Source host paths are
+  // intentionally omitted from persisted provenance.
+  skills: z.array(z.object({
+    name: z.string(),
+    content_sha256: Sha256Schema,
+  }).strict()),
+  // Harness config applied for the run, without retaining values that may be
+  // secret. Keys are sorted; the digest covers a canonical, recursively
+  // key-sorted JSON representation so equivalent objects hash identically.
+  config_keys: z.array(z.string()).optional(),
+  config_sha256: Sha256Schema.optional(),
+}).strict();
+
+export type HarnessPluginProvenance = z.infer<typeof HarnessPluginProvenanceSchema>;
+
+export function harnessConfigProvenance(
+  config: Record<string, unknown> | undefined,
+): Pick<HarnessPluginProvenance, "config_keys" | "config_sha256"> {
+  const configKeys = Object.keys(config ?? {}).sort();
+  if (configKeys.length === 0) return {};
+  const canonical = JSON.stringify(canonicalProvenanceConfig(config));
+  return {
+    config_keys: configKeys,
+    config_sha256: createHash("sha256").update(canonical).digest("hex"),
+  };
+}
+
+function canonicalProvenanceConfig(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalProvenanceConfig);
+  if (typeof value !== "object" || value === null) return value;
+  const record = value as Record<string, unknown>;
+  return Object.fromEntries(
+    Object.keys(record)
+      .sort()
+      .map((key) => [
+        key,
+        isSensitiveName(key) ? REDACTED : canonicalProvenanceConfig(record[key]),
+      ]),
+  );
 }
 
 // Usage attributed to one model the harness invoked. cost_usd is present only

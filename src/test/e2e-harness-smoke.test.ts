@@ -51,6 +51,7 @@ function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
 async function withCustomBundle(
   command: string[],
   fn: (env: NodeJS.ProcessEnv) => Promise<void>,
+  manifestFields: Record<string, unknown> = {},
 ): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "metabench-smoke-e2e-"));
   try {
@@ -65,6 +66,7 @@ async function withCustomBundle(
         version: "0.0.0",
         dockerfile: "Dockerfile",
         command,
+        ...manifestFields,
       }),
       "utf8",
     );
@@ -93,6 +95,21 @@ test("harness validate <name> fails when the custom harness does not launch", as
     assert.equal(out.ok, false);
     assert.match(out.profiles[0]?.issues.join(" ") ?? "", /hello check failed/);
   });
+});
+
+test("harness validate redacts a forwarded credential echoed by a failing custom CLI", async () => {
+  const secret = "fake-smoke-validation-secret";
+  await withCustomBundle(
+    ["sh", "-lc", 'printf "%s\\n" "$SMOKE_API_KEY" >&2; exit 7'],
+    async (env) => {
+      env.SMOKE_API_KEY = secret;
+      const res = await runCli(["--json", "harness", "validate", "smoke-cli"], env);
+      assert.equal(res.exitCode, 1);
+      assert.equal(`${res.stdout}\n${res.stderr}`.includes(secret), false);
+      assert.match(res.stdout, /\[REDACTED\]/);
+    },
+    { authEnv: ["SMOKE_API_KEY"] },
+  );
 });
 
 test("harness validate (all) stays static and does not build custom harnesses", async () => {

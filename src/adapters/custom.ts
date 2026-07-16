@@ -1,9 +1,8 @@
-import { createWriteStream } from "node:fs";
-import { appendFile, lstat, mkdir, readFile, rm, rmdir } from "node:fs/promises";
+import { appendFile, lstat, mkdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { parseCompletionFromText } from "./completion.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
-import { launchHarness, toLaunchNetwork } from "./launch.js";
+import { launchHarness, toLaunchNetwork, waitForLaunchExit } from "./launch.js";
 import type {
   AdapterRunInput,
   AdapterRunResult,
@@ -14,6 +13,7 @@ import type {
 import type { DockerImageIdentity } from "../runner/docker.js";
 import { RunMetricsSchema } from "../results/schema.js";
 import { parseDotenv } from "../util/dotenv.js";
+import { isSensitiveName } from "./secrets.js";
 
 // A token in `command` that, if present, is replaced with the full prompt (and
 // stdin is left closed) — for CLIs that take the prompt as an argument rather
@@ -54,6 +54,16 @@ export async function customHarnessEnv(
     if (value !== undefined) values[key] = value;
   }
   return values;
+}
+
+export function customHarnessSecretValues(
+  env: Record<string, string>,
+  authEnv: readonly string[] = [],
+): string[] {
+  const declared = new Set(authEnv);
+  return Object.entries(env)
+    .filter(([key]) => declared.has(key) || isSensitiveName(key))
+    .map(([, value]) => value);
 }
 
 // The invocation plan for a custom harness: how the prompt is delivered. Pure so
@@ -132,6 +142,7 @@ export class CustomAdapter implements HarnessAdapter {
     };
     const customEnv = await customHarnessEnv(this.opts.envFile, this.opts.authEnv);
     const secretEnv = Object.keys(customEnv).length ? customEnv : undefined;
+    input.secrets.addMany(customHarnessSecretValues(customEnv, this.opts.authEnv));
 
     const start = process.hrtime.bigint();
 
@@ -149,30 +160,26 @@ export class CustomAdapter implements HarnessAdapter {
     if (!promptInArgv) handle.stdin.write(input.prompt);
     handle.stdin.end();
 
-    const transcript = createWriteStream(transcriptPath, { flags: "a" });
     let stdout = "";
     handle.stdout.on("data", (chunk: Buffer) => {
       const text = chunk.toString("utf8");
       stdout += text;
-      transcript.write(text);
     });
     let stderrCaptured = "";
     handle.stderr.on("data", (chunk: Buffer) => {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const exitCode = await new Promise<number | null>((resolvePromise) => {
-      handle.onClose((code) => resolvePromise(code));
-      handle.onError((err) => {
-        stderrCaptured += `\nspawn error: ${err.message}\n`;
-        resolvePromise(null);
-      });
-    });
+    const launchExit = await waitForLaunchExit(handle);
+    const exitCode = launchExit.code;
+    if (launchExit.spawnError) {
+      stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
+    }
 
-    await new Promise<void>((res) => transcript.end(res));
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
-    if (stderrCaptured.length > 0) await appendFile(stderrPath, stderrCaptured, "utf8");
+    await writeFile(transcriptPath, input.secrets.redact(stdout), "utf8");
+    if (stderrCaptured.length > 0) await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
 
     const exitReason: ExitReason = (() => {
       if (exitCode === null) return "crashed";
@@ -206,7 +213,9 @@ export class CustomAdapter implements HarnessAdapter {
         if (!parsed.success) throw new Error(`run.json violates the contract: ${parsed.error.message}`);
         usage = parsed.data;
       } catch (e) {
-        process.stderr.write(`[${this.name}] WARNING: ${(e as Error).message} — cost stays wall-clock only\n`);
+        process.stderr.write(
+          `[${this.name}] WARNING: ${input.secrets.redact((e as Error).message)} — cost stays wall-clock only\n`,
+        );
       }
     }
     await rm(runJsonHostPath, { recursive: true, force: true });
@@ -246,6 +255,6 @@ export class CustomAdapter implements HarnessAdapter {
         harness_image_id: handle.containerImage.id,
       };
     }
-    return result;
+    return input.secrets.redactValue(result);
   }
 }

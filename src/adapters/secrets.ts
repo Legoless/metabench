@@ -1,0 +1,474 @@
+import { Transform, type TransformCallback } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
+import {
+  chmod,
+  lstat,
+  readFile,
+  readlink,
+  readdir,
+  rename,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
+export const REDACTED = "[REDACTED]";
+export const MIN_RAW_SECRET_BYTES = 12;
+
+const SENSITIVE_NAME = /(?:api.?key|private.?key|token|secret|password|authorization|credential|(?:^|[_-])key)(?:s|[_-]?value)?$/i;
+const SENSITIVE_URL_PARAMETER = /^(?:auth|authentication|sig|signature)$/i;
+const NON_SECRET_METADATA_NAME = /^(?:type|mode|kind|source|provider|scope|account(?:_id)?|client_id|id|expires?(?:_at|_in)?|last_refresh)$/i;
+const TRIVIALLY_COMMON_SECRET =
+  /^(?:true|false|null|undefined|none|yes|no|on|off|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)$/i;
+export function isSensitiveName(name: string): boolean {
+  return SENSITIVE_NAME.test(name);
+}
+
+export function credentialBearingUrlValues(value: string): string[] {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return [];
+  }
+
+  const components: string[] = [];
+  if (url.username) components.push(url.username);
+  if (url.password) components.push(url.password);
+  for (const [key, entry] of url.searchParams) {
+    if (isSensitiveName(key) || SENSITIVE_URL_PARAMETER.test(key)) components.push(entry);
+  }
+  const fragment = url.hash.slice(1);
+  if (fragment.includes("=")) {
+    for (const [key, entry] of new URLSearchParams(fragment)) {
+      if (isSensitiveName(key) || SENSITIVE_URL_PARAMETER.test(key)) components.push(entry);
+    }
+  }
+  if (components.length === 0) return [];
+
+  const secrets = new Set<string>([value]);
+  for (const component of components) {
+    if (!component) continue;
+    secrets.add(component);
+    try {
+      secrets.add(decodeURIComponent(component));
+    } catch {
+      // Malformed percent encoding is still retained verbatim.
+    }
+  }
+  return [...secrets];
+}
+
+export function isSafeRawSecret(value: string): boolean {
+  const trimmed = value.trim();
+  return Buffer.byteLength(value, "utf8") >= MIN_RAW_SECRET_BYTES &&
+    trimmed.length > 0 &&
+    !TRIVIALLY_COMMON_SECRET.test(trimmed) &&
+    !/^(.)\1+$/.test(trimmed);
+}
+
+function assertSafeRawSecret(value: string, source: string): void {
+  if (isSafeRawSecret(value)) return;
+  throw new Error(
+    `${source} cannot be safely scrubbed from raw artifacts; use a credential with at least ` +
+      `${MIN_RAW_SECRET_BYTES} UTF-8 bytes that is not numeric or trivially common`,
+  );
+}
+
+export class SecretRegistry {
+  private readonly known = new Set<string>();
+  private readonly rawKnown = new Set<string>();
+  private ordered: string[] = [];
+  private rawOrdered: string[] = [];
+
+  constructor(values: Iterable<string | undefined> = []) {
+    this.addMany(values);
+  }
+
+  add(value: string | undefined, source = "credential value"): void {
+    if (!value) return;
+    this.addKnown(value);
+    assertSafeRawSecret(value, source);
+    if (this.rawKnown.has(value)) return;
+    this.rawKnown.add(value);
+    this.rawOrdered = orderSecrets(this.rawKnown);
+  }
+
+  addStructured(value: string | undefined): void {
+    if (!value) return;
+    this.addKnown(value);
+  }
+
+  addMany(values: Iterable<string | undefined>, source = "credential value"): void {
+    for (const value of values) this.add(value, source);
+  }
+
+  get values(): readonly string[] {
+    return this.ordered;
+  }
+
+  get rawValues(): readonly string[] {
+    return this.rawOrdered;
+  }
+
+  get maxLength(): number {
+    return this.ordered[0]?.length ?? 0;
+  }
+
+  matchAt(text: string, index: number): string | undefined {
+    return this.ordered.find((secret) => text.startsWith(secret, index));
+  }
+
+  redact(text: string): string {
+    return redactWith(text, this.ordered);
+  }
+
+  redactRaw(text: string): string {
+    return redactWith(text, this.rawOrdered);
+  }
+
+  private addKnown(value: string): void {
+    if (this.known.has(value)) return;
+    this.known.add(value);
+    this.ordered = orderSecrets(this.known);
+  }
+
+  redactValue<T>(value: T): T {
+    if (typeof value === "string") return this.redact(value) as T;
+    if (Array.isArray(value)) return value.map((entry) => this.redactValue(entry)) as T;
+    if (!value || typeof value !== "object") return value;
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) out[key] = this.redactValue(entry);
+    return out as T;
+  }
+
+  redactBuffer(input: Buffer): Buffer {
+    if (input.length === 0 || this.rawOrdered.length === 0) return input;
+    const secrets = this.rawOrdered.map((value) => Buffer.from(value));
+    const replacement = Buffer.from(REDACTED);
+    const chunks: Buffer[] = [];
+    let changed = false;
+    let plainStart = 0;
+    for (let i = 0; i < input.length;) {
+      const match = secrets.find(
+        (secret) => secret.length > 0 && i + secret.length <= input.length && input.subarray(i, i + secret.length).equals(secret),
+      );
+      if (!match) {
+        i += 1;
+        continue;
+      }
+      if (i > plainStart) chunks.push(input.subarray(plainStart, i));
+      chunks.push(replacement);
+      i += match.length;
+      plainStart = i;
+      changed = true;
+    }
+    if (!changed) return input;
+    if (plainStart < input.length) chunks.push(input.subarray(plainStart));
+    return Buffer.concat(chunks);
+  }
+}
+
+function orderSecrets(values: Set<string>): string[] {
+  return [...values].sort((a, b) => b.length - a.length || a.localeCompare(b));
+}
+
+function redactWith(text: string, secrets: readonly string[]): string {
+  if (!text || secrets.length === 0) return text;
+  let output = "";
+  for (let i = 0; i < text.length;) {
+    const secret = secrets.find((value) => text.startsWith(value, i));
+    if (secret) {
+      output += REDACTED;
+      i += secret.length;
+    } else {
+      output += text[i];
+      i += 1;
+    }
+  }
+  return output;
+}
+
+class SecretRedactingTransform extends Transform {
+  private readonly decoder = new StringDecoder("utf8");
+  private pending = "";
+
+  constructor(private readonly secrets: SecretRegistry) {
+    super();
+  }
+
+  override _transform(chunk: Buffer | string, _encoding: BufferEncoding, callback: TransformCallback): void {
+    this.pending += typeof chunk === "string" ? chunk : this.decoder.write(chunk);
+    this.emitSafe(false);
+    callback();
+  }
+
+  override _flush(callback: TransformCallback): void {
+    this.pending += this.decoder.end();
+    this.emitSafe(true);
+    callback();
+  }
+
+  private emitSafe(final: boolean): void {
+    const maxLength = this.secrets.maxLength;
+    if (maxLength === 0) {
+      if (this.pending) this.push(this.pending);
+      this.pending = "";
+      return;
+    }
+    const limit = final ? this.pending.length : Math.max(0, this.pending.length - maxLength + 1);
+    let output = "";
+    let index = 0;
+    while (index < limit) {
+      const secret = this.secrets.matchAt(this.pending, index);
+      if (secret) {
+        output += REDACTED;
+        index += secret.length;
+      } else {
+        output += this.pending[index];
+        index += 1;
+      }
+    }
+    if (output) this.push(output);
+    this.pending = this.pending.slice(index);
+  }
+}
+
+export function createSecretRedactingTransform(secrets: SecretRegistry): Transform {
+  return new SecretRedactingTransform(secrets);
+}
+
+export async function registerCredentialFile(secrets: SecretRegistry, path: string): Promise<void> {
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.isSymbolicLink()) {
+      throw new Error("credential artifact must be a regular file");
+    }
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return;
+    throw error;
+  }
+  let raw: string;
+  try {
+    raw = await readFile(path, "utf8");
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return;
+    throw error;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // A non-JSON auth artifact is itself the credential.
+    secrets.add(raw, `credential file ${basename(path)}`);
+    secrets.add(raw.trimEnd(), `credential file ${basename(path)}`);
+    return;
+  }
+  for (const exact of [raw, raw.trimEnd()]) {
+    if (!exact) continue;
+    if (isSafeRawSecret(exact)) secrets.add(exact, `credential file ${basename(path)}`);
+    else secrets.addStructured(exact);
+  }
+  registerCredentialStrings(
+    secrets,
+    parsed,
+    typeof parsed === "string" || Array.isArray(parsed),
+  );
+}
+
+export function registerSensitiveConfigValues(
+  secrets: SecretRegistry,
+  value: unknown,
+  sensitive = false,
+): void {
+  if (typeof value === "string") {
+    if (sensitive) secrets.add(value, "sensitive harness config value");
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) registerSensitiveConfigValues(secrets, entry, sensitive);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, entry] of Object.entries(value)) {
+    registerSensitiveConfigValues(
+      secrets,
+      entry,
+      isSensitiveName(key) || (sensitive && !NON_SECRET_METADATA_NAME.test(key)),
+    );
+  }
+}
+
+function registerCredentialStrings(
+  secrets: SecretRegistry,
+  value: unknown,
+  sensitive: boolean,
+): void {
+  if (typeof value === "string") {
+    if (sensitive) secrets.add(value, "credential file value");
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) registerCredentialStrings(secrets, entry, sensitive);
+    return;
+  }
+  if (!value || typeof value !== "object") return;
+  for (const [key, entry] of Object.entries(value)) {
+    registerCredentialStrings(
+      secrets,
+      entry,
+      isSensitiveName(key) || (sensitive && !NON_SECRET_METADATA_NAME.test(key)),
+    );
+  }
+}
+
+export interface SanitizeDirectoryOptions {
+  preserveFiles?: readonly string[];
+}
+
+export async function sanitizeDirectory(
+  root: string,
+  secrets: SecretRegistry,
+  options: SanitizeDirectoryOptions = {},
+): Promise<void> {
+  const resolvedRoot = resolve(root);
+  const preservedFiles = new Set((options.preserveFiles ?? []).map((path) => resolve(path)));
+  const renamedPaths = new Map<string, string>([[resolvedRoot, resolvedRoot]]);
+  const symlinks: Array<{ originalPath: string; path: string }> = [];
+  await sanitizeDirectoryEntries(
+    resolvedRoot,
+    resolvedRoot,
+    resolvedRoot,
+    secrets,
+    renamedPaths,
+    symlinks,
+    preservedFiles,
+  );
+
+  for (const link of symlinks) {
+    const target = await readlink(link.path);
+    const originalTarget = resolve(dirname(link.originalPath), target);
+    const renamedTarget = remapPath(originalTarget, renamedPaths);
+    const mappedTarget = renamedTarget === undefined
+      ? target
+      : isAbsolute(target)
+        ? renamedTarget
+        : relative(dirname(link.path), renamedTarget) || ".";
+    const sanitizedTarget = secrets.redactRaw(mappedTarget);
+    if (sanitizedTarget !== target) await replaceSymlink(link.path, sanitizedTarget);
+  }
+}
+
+async function sanitizeDirectoryEntries(
+  sanitizedRoot: string,
+  root: string,
+  originalRoot: string,
+  secrets: SecretRegistry,
+  renamedPaths: Map<string, string>,
+  symlinks: Array<{ originalPath: string; path: string }>,
+  preservedFiles: ReadonlySet<string>,
+): Promise<void> {
+  try {
+    const info = await lstat(root);
+    if (info.isDirectory()) await ensureOwnerPermissions(root, info.mode, 0o700);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return;
+    throw error;
+  }
+  let entries;
+  try {
+    entries = await readdir(root, { withFileTypes: true });
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return;
+    throw error;
+  }
+  const usedNames = new Set(entries.map((entry) => entry.name));
+  const paths: Array<{ originalPath: string; path: string }> = [];
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const originalPath = join(originalRoot, entry.name);
+    const currentPath = join(root, entry.name);
+    let name = secrets.redactRaw(entry.name);
+    if (name === entry.name) {
+      const currentRelativePath = relative(sanitizedRoot, currentPath);
+      if (secrets.redactRaw(currentRelativePath) !== currentRelativePath) name = REDACTED;
+    }
+    if (name !== entry.name) {
+      usedNames.delete(entry.name);
+      const base = name;
+      for (let suffix = 1; usedNames.has(name); suffix += 1) name = `${base}-${suffix}`;
+      await rename(currentPath, join(root, name));
+      usedNames.add(name);
+    }
+    const path = join(root, name);
+    renamedPaths.set(originalPath, path);
+    paths.push({ originalPath, path });
+  }
+
+  for (const pathEntry of paths) {
+    const { originalPath, path } = pathEntry;
+    const info = await lstat(path);
+    if (info.isSymbolicLink()) {
+      if (secrets.rawValues.length > 0) symlinks.push(pathEntry);
+      continue;
+    }
+    if (info.isDirectory()) {
+      await sanitizeDirectoryEntries(
+        sanitizedRoot,
+        path,
+        originalPath,
+        secrets,
+        renamedPaths,
+        symlinks,
+        preservedFiles,
+      );
+      continue;
+    }
+    if (!info.isFile() || secrets.rawValues.length === 0) continue;
+    await ensureOwnerPermissions(path, info.mode, 0o600);
+    if (preservedFiles.has(resolve(path))) continue;
+    const input = await readFile(path);
+    const output = secrets.redactBuffer(input);
+    if (output !== input) await writeFile(path, output);
+  }
+}
+
+async function ensureOwnerPermissions(path: string, mode: number, required: number): Promise<void> {
+  const current = mode & 0o7777;
+  if ((current & required) === required) return;
+  await chmod(path, current | required);
+}
+
+function remapPath(path: string, renamedPaths: Map<string, string>): string | undefined {
+  let match: [string, string] | undefined;
+  for (const entry of renamedPaths) {
+    if ((path === entry[0] || path.startsWith(`${entry[0]}${sep}`)) && (!match || entry[0].length > match[0].length)) {
+      match = entry;
+    }
+  }
+  return match ? join(match[1], relative(match[0], path)) : undefined;
+}
+
+async function replaceSymlink(path: string, target: string): Promise<void> {
+  let temporaryPath = "";
+  for (let suffix = 0; ; suffix += 1) {
+    temporaryPath = join(dirname(path), `.metabench-redacted-link-${process.pid}-${suffix}`);
+    try {
+      await symlink(target, temporaryPath);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") continue;
+      throw error;
+    }
+  }
+  try {
+    await rename(temporaryPath, path);
+  } catch (error) {
+    await unlink(temporaryPath).catch(() => undefined);
+    throw error;
+  }
+}

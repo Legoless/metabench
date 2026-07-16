@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeCodexUsage } from "../adapters/codex.js";
+import { CodexAdapter, normalizeCodexUsage } from "../adapters/codex.js";
 
 test("normalizeCodexUsage splits total input into non-cached plus cache read", () => {
   const usage = normalizeCodexUsage({
@@ -25,4 +25,13 @@ test("normalizeCodexUsage clamps malformed cached totals instead of going negati
     totalInputTokens: 100,
     cacheReadTokens: 150,
   });
+});
+
+test("CodexAdapter rejects secret-bearing config before any launch can expose argv", () => {
+  assert.throws(
+    () => new CodexAdapter({
+      extensions: { config: { api_key: "fake-literal-secret" } },
+    }),
+    /environment-variable reference/,
+  );
 });

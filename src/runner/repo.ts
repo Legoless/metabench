@@ -1,4 +1,4 @@
-import { rm } from "node:fs/promises";
+import { chmod, lstat, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { exec } from "../util/exec.js";
 
@@ -16,8 +16,8 @@ export interface MaterializeRepoOptions {
 
 export interface MaterializedRepo {
   dir: string; // == destDir, the materialized working tree
-  source: string; // as configured
-  resolvedSource: string; // absolute local path or URL actually cloned
+  source: string; // as configured, with remote credentials removed
+  resolvedSource: string; // absolute local path or credential-free remote URL
   ref?: string; // as configured
   resolvedCommit: string; // 40-hex HEAD captured BEFORE history was erased
   history: HistoryPolicy;
@@ -42,6 +42,135 @@ const GIT_IDENTITY_ENV: Record<string, string> = {
 // (user@host:path). Everything else is treated as a local filesystem path.
 export function isRemoteUrl(source: string): boolean {
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(source) || /^[^/@\s]+@[^/:\s]+:/.test(source);
+}
+
+// Workspace URLs may carry one-shot clone credentials in passwords, query
+// parameters, or fragments. They are never safe provenance: keep the raw URL
+// only for git's transport, and use this form everywhere else (including a
+// retained origin). SSH usernames remain because `git@host` is operational,
+// non-secret routing information.
+export function sanitizeGitSource(source: string): string {
+  if (!isRemoteUrl(source)) return source;
+  const suffixStart = gitUrlSuffixStart(source);
+  const withoutSuffix = suffixStart < 0 ? source : source.slice(0, suffixStart);
+  const schemeEnd = withoutSuffix.indexOf("://");
+  if (schemeEnd >= 0) {
+    const authorityStart = schemeEnd + 3;
+    const pathStart = withoutSuffix.slice(authorityStart).search(/\//);
+    const authorityEnd = pathStart < 0 ? withoutSuffix.length : authorityStart + pathStart;
+    const at = withoutSuffix.lastIndexOf("@", authorityEnd);
+    if (at < authorityStart) return withoutSuffix;
+    const scheme = withoutSuffix.slice(0, schemeEnd).toLowerCase();
+    const username = withoutSuffix.slice(authorityStart, at).split(":", 1)[0];
+    const keepUsername = /^(?:ssh|git\+ssh|ssh\+git)$/.test(scheme) && username;
+    return withoutSuffix.slice(0, authorityStart) +
+      (keepUsername ? `${username}@` : "") +
+      withoutSuffix.slice(at + 1);
+  }
+  return withoutSuffix.replace(/^([^:@\s]+)(?::[^@\s]*)?@(?=[^/:\s]+:)/, "$1@");
+}
+
+function gitUrlSuffixStart(source: string): number {
+  const query = source.indexOf("?");
+  const fragment = source.indexOf("#");
+  if (query < 0) return fragment;
+  if (fragment < 0) return query;
+  return Math.min(query, fragment);
+}
+
+function sanitizeGitText(text: string, rawSource?: string, safeSource?: string): string {
+  let exact = rawSource && safeSource && rawSource !== safeSource
+    ? text.split(rawSource).join(safeSource)
+    : text;
+  const suffixStart = rawSource ? gitUrlSuffixStart(rawSource) : -1;
+  if (rawSource && suffixStart >= 0) {
+    exact = exact.split(rawSource.slice(suffixStart)).join("");
+  }
+  return exact
+    .replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, (source) => sanitizeGitSource(source))
+    .replace(/[^/@\s]+@[^/:\s]+:\S+/g, (source) => sanitizeGitSource(source));
+}
+
+async function sanitizeGitMetadataFile(path: string, rawSource: string, safeSource: string): Promise<void> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  const sanitized = sanitizeGitText(text, rawSource, safeSource);
+  if (sanitized !== text) await writeFile(path, sanitized, "utf8");
+}
+
+async function sanitizeGitLogTree(dir: string, rawSource: string, safeSource: string): Promise<void> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  await Promise.all(entries.map((entry) => {
+    const path = join(dir, entry.name);
+    return entry.isDirectory()
+      ? sanitizeGitLogTree(path, rawSource, safeSource)
+      : sanitizeGitMetadataFile(path, rawSource, safeSource);
+  }));
+}
+
+async function sanitizeRetainedGitMetadata(repoDir: string, rawSource: string, safeSource: string): Promise<void> {
+  const gitDir = join(repoDir, ".git");
+  await Promise.all([
+    sanitizeGitMetadataFile(join(gitDir, "config"), rawSource, safeSource),
+    sanitizeGitMetadataFile(join(gitDir, "FETCH_HEAD"), rawSource, safeSource),
+    sanitizeGitLogTree(join(gitDir, "logs"), rawSource, safeSource),
+  ]);
+}
+
+async function repairOwnerAccess(path: string): Promise<void> {
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  if (info.isSymbolicLink()) return;
+  await chmod(path, info.mode | (info.isDirectory() ? 0o700 : 0o600));
+  if (!info.isDirectory()) return;
+  const entries = await readdir(path);
+  await Promise.all(entries.map((entry) => repairOwnerAccess(join(path, entry))));
+}
+
+async function cleanupFailedMaterialization(
+  repoDir: string,
+  rawSource: string,
+  safeSource: string,
+): Promise<void> {
+  let sanitized = false;
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    try {
+      await repairOwnerAccess(repoDir);
+    } catch {
+      // Removal may still succeed; retry the full repair/sanitize/remove sequence.
+    }
+    try {
+      await sanitizeRetainedGitMetadata(repoDir, rawSource, safeSource);
+      sanitized = true;
+    } catch {
+      // Removal is the safe fallback when the partial metadata cannot be scrubbed.
+    }
+    try {
+      await rm(repoDir, { recursive: true, force: true });
+      return;
+    } catch {
+      // Transient permissions/filesystem errors get two more owned retries.
+    }
+  }
+  const errors = [new Error("partial git workspace removal failed after 3 attempts")];
+  if (!sanitized) errors.unshift(new Error("partial git workspace credential sanitization failed"));
+  throw new AggregateError(errors, "partial git workspace cleanup did not complete safely");
 }
 
 function resolveSource(
@@ -71,7 +200,12 @@ export async function ensureGitAvailable(): Promise<void> {
 
 async function git(
   args: string[],
-  opts: { cwd?: string; env?: Record<string, string> } = {},
+  opts: {
+    cwd?: string;
+    env?: Record<string, string>;
+    rawSource?: string;
+    safeSource?: string;
+  } = {},
 ): Promise<string> {
   const res = await exec("git", args, {
     cwd: opts.cwd,
@@ -79,8 +213,9 @@ async function git(
     timeoutMs: GIT_TIMEOUT_MS,
   });
   if (res.exitCode !== 0) {
-    const detail = (res.stderr || res.stdout).trim();
-    throw new Error(`git ${args.join(" ")} failed (exit ${res.exitCode}): ${detail}`);
+    const detail = sanitizeGitText((res.stderr || res.stdout).trim(), opts.rawSource, opts.safeSource);
+    const command = sanitizeGitText(args.join(" "), opts.rawSource, opts.safeSource);
+    throw new Error(`git ${command} failed (exit ${res.exitCode}): ${detail}`);
   }
   return res.stdout;
 }
@@ -91,57 +226,91 @@ async function git(
 // each repeat's workspace and then into the runtime images.
 export async function materializeRepo(opts: MaterializeRepoOptions): Promise<MaterializedRepo> {
   await ensureGitAvailable();
-  const { resolvedSource, remote } = resolveSource(opts.source, opts.benchmarkDir);
+  const { resolvedSource: cloneSource, remote } = resolveSource(opts.source, opts.benchmarkDir);
+  const source = remote ? sanitizeGitSource(opts.source) : opts.source;
+  const resolvedSource = remote ? sanitizeGitSource(cloneSource) : cloneSource;
+  const sourceSanitizer = remote && cloneSource !== resolvedSource
+    ? { rawSource: cloneSource, safeSource: resolvedSource }
+    : {};
+  const runGit = (
+    args: string[],
+    callOpts: { cwd?: string; env?: Record<string, string> } = {},
+  ): Promise<string> => git(args, { ...callOpts, ...sourceSanitizer });
 
-  // Full clone (no --depth): any commit reachable from a branch or tag — which a
-  // pinned `ref` almost always is — can then be checked out. --no-checkout keeps
-  // the working tree empty until we detach onto the requested ref.
-  await git(["clone", "--quiet", "--no-checkout", resolvedSource, opts.destDir]);
+  try {
+    // Full clone (no --depth): any commit reachable from a branch or tag — which a
+    // pinned `ref` almost always is — can then be checked out. --no-checkout keeps
+    // the working tree empty until we detach onto the requested ref.
+    await runGit(["clone", "--quiet", "--no-checkout", cloneSource, opts.destDir]);
 
-  // Materialize the requested ref (detached so it works for a branch, tag, or
-  // bare commit alike); otherwise check out the clone's default HEAD.
-  if (opts.ref) {
-    try {
-      await git(["checkout", "--quiet", "--detach", opts.ref], { cwd: opts.destDir });
-    } catch {
-      // The ref may not be among the cloned branch tips (e.g. a server-side-only
-      // ref). Fetch it explicitly and retry against FETCH_HEAD.
-      await git(["fetch", "--quiet", "origin", opts.ref], { cwd: opts.destDir });
-      await git(["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: opts.destDir });
+    // Materialize the requested ref (detached so it works for a branch, tag, or
+    // bare commit alike); otherwise check out the clone's default HEAD.
+    if (opts.ref) {
+      try {
+        await runGit(["checkout", "--quiet", "--detach", opts.ref], { cwd: opts.destDir });
+      } catch {
+        // The ref may not be among the cloned branch tips (e.g. a server-side-only
+        // ref). Fetch it explicitly and retry against FETCH_HEAD.
+        await runGit(["fetch", "--quiet", "origin", opts.ref], { cwd: opts.destDir });
+        await runGit(["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: opts.destDir });
+      }
+    } else {
+      await runGit(["checkout", "--quiet", "--detach", "HEAD"], { cwd: opts.destDir });
     }
-  } else {
-    await git(["checkout", "--quiet", "--detach", "HEAD"], { cwd: opts.destDir });
+
+    // Capture provenance BEFORE erasing history — once .git is gone this is
+    // unrecoverable, and the resolved commit is the only durable record of what the
+    // agent actually received.
+    const resolvedCommit = (await runGit(["rev-parse", "HEAD"], { cwd: opts.destDir })).trim();
+
+    // `git clone` persists its transport URL as origin. Remove credentials before
+    // a history=keep workspace is exposed to the agent.
+    if (remote) {
+      await runGit(["remote", "set-url", "origin", resolvedSource], { cwd: opts.destDir });
+      if (opts.history === "keep") {
+        await sanitizeRetainedGitMetadata(opts.destDir, cloneSource, resolvedSource);
+      }
+    }
+
+    if (opts.history === "strip") {
+      // No git at all: the agent gets a plain directory of files.
+      await rm(join(opts.destDir, ".git"), { recursive: true, force: true });
+    } else if (opts.history === "squash") {
+      // Drop all history, then re-init a fresh single-commit repo with no remotes.
+      await rm(join(opts.destDir, ".git"), { recursive: true, force: true });
+      const env = GIT_IDENTITY_ENV;
+      await runGit(["-c", "init.defaultBranch=main", "init", "--quiet"], { cwd: opts.destDir, env });
+      await runGit(["add", "--all"], { cwd: opts.destDir, env });
+      const label = `metabench: initial state (${source}${opts.ref ? `@${opts.ref}` : ""})`;
+      await runGit(["-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", label], {
+        cwd: opts.destDir,
+        env,
+      });
+    }
+    // "keep": leave .git (and its remote) intact — the caller warns about this.
+
+    return {
+      dir: opts.destDir,
+      source,
+      resolvedSource,
+      ...(opts.ref ? { ref: opts.ref } : {}),
+      resolvedCommit,
+      history: opts.history,
+      remote,
+    };
+  } catch (error) {
+    const message = sanitizeGitText(error instanceof Error ? error.message : String(error), cloneSource, resolvedSource);
+    try {
+      await cleanupFailedMaterialization(opts.destDir, cloneSource, resolvedSource);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [
+          new Error(message),
+          cleanupError,
+        ],
+        "git workspace materialization and cleanup failed",
+      );
+    }
+    throw new Error(message);
   }
-
-  // Capture provenance BEFORE erasing history — once .git is gone this is
-  // unrecoverable, and the resolved commit is the only durable record of what the
-  // agent actually received.
-  const resolvedCommit = (await git(["rev-parse", "HEAD"], { cwd: opts.destDir })).trim();
-
-  if (opts.history === "strip") {
-    // No git at all: the agent gets a plain directory of files.
-    await rm(join(opts.destDir, ".git"), { recursive: true, force: true });
-  } else if (opts.history === "squash") {
-    // Drop all history, then re-init a fresh single-commit repo with no remotes.
-    await rm(join(opts.destDir, ".git"), { recursive: true, force: true });
-    const env = GIT_IDENTITY_ENV;
-    await git(["-c", "init.defaultBranch=main", "init", "--quiet"], { cwd: opts.destDir, env });
-    await git(["add", "--all"], { cwd: opts.destDir, env });
-    const label = `metabench: initial state (${opts.source}${opts.ref ? `@${opts.ref}` : ""})`;
-    await git(["-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", label], {
-      cwd: opts.destDir,
-      env,
-    });
-  }
-  // "keep": leave .git (and its remote) intact — the caller warns about this.
-
-  return {
-    dir: opts.destDir,
-    source: opts.source,
-    resolvedSource,
-    ...(opts.ref ? { ref: opts.ref } : {}),
-    resolvedCommit,
-    history: opts.history,
-    remote,
-  };
 }

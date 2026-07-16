@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,8 +15,14 @@ import {
   resolveHarnessCliVersion,
 } from "../adapters/harness-images.js";
 import { defaultAllowFor } from "../runner/network-allowlist.js";
-import { CustomAdapter, customHarnessEnv, planCustomInvocation } from "../adapters/custom.js";
+import {
+  CustomAdapter,
+  customHarnessEnv,
+  customHarnessSecretValues,
+  planCustomInvocation,
+} from "../adapters/custom.js";
 import { HARNESS_SMOKE_PROMPT, resolveSmokeBaseImage } from "../adapters/harness-smoke.js";
+import { SecretRegistry } from "../adapters/secrets.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "bin", "metabench.js");
@@ -117,6 +123,16 @@ test("customHarnessEnv loads a dotenv file and lets declared process env win", a
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("customHarnessSecretValues excludes ordinary dotenv flags and includes declared or secret-named values", () => {
+  assert.deepEqual(
+    customHarnessSecretValues(
+      { FEATURE_FLAG: "1", MODE: "oauth", MY_API_KEY: "key-secret", OPAQUE: "declared-secret" },
+      ["OPAQUE"],
+    ),
+    ["key-secret", "declared-secret"],
+  );
 });
 
 test("resolveSmokeBaseImage defaults to debian and honors the env override", () => {
@@ -296,10 +312,15 @@ test("harness validate flags a missing custom envFile", async () => {
 // The run.json API, end to end on the open launch path (no docker): the command
 // sees $METABENCH_RUN, its metrics become the adapter result, and the file is
 // removed from the workspace so it never reaches the diff or grading.
-async function runCustomWithScript(script: string) {
+async function runCustomWithScript(script: string, options: { authEnv?: string[] } = {}) {
   const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-ws-"));
   const logDir = await mkdtemp(join(tmpdir(), "metabench-custom-log-"));
-  const adapter = new CustomAdapter({ name: "mycli", command: ["sh", "-c", script], model: "my-model-1" });
+  const adapter = new CustomAdapter({
+    name: "mycli",
+    command: ["sh", "-c", script],
+    model: "my-model-1",
+    ...options,
+  });
   try {
     const result = await adapter.run({
       prompt: "solve it",
@@ -307,11 +328,14 @@ async function runCustomWithScript(script: string) {
       manifest: {} as never,
       instruction: {} as never,
       env: { runId: "test-run", logDir },
+      secrets: new SecretRegistry(),
     });
     return {
       result,
       runJsonGone: !existsSync(join(workspaceDir, ".metabench", "run.json")),
       siblingPreserved: existsSync(join(workspaceDir, ".metabench", "keep.txt")),
+      transcript: await readFile(join(logDir, "transcript.log"), "utf8"),
+      stderr: await readFile(join(logDir, "custom.stderr.log"), "utf8").catch(() => ""),
     };
   } finally {
     await rm(workspaceDir, { recursive: true, force: true });
@@ -362,4 +386,41 @@ test("custom adapter preserves siblings beside the reserved run.json path", asyn
     `mkdir -p "$(dirname "$METABENCH_RUN")"; printf keep > "$(dirname "$METABENCH_RUN")/keep.txt"; printf '%s' '{"tokens_in":0,"tokens_out":0,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0}' > "$METABENCH_RUN"`,
   );
   assert.ok(siblingPreserved);
+});
+
+test("custom adapter redacts forwarded credentials from logs and completion fields", async () => {
+  const prior = process.env.MY_API_KEY;
+  process.env.MY_API_KEY = "fake-secret-token";
+  try {
+    const { result, transcript, stderr } = await runCustomWithScript(
+      `printf '{"success":false,"error":"%s","outputs":[]}\\n' "$MY_API_KEY"; printf '%s\\n' "$MY_API_KEY" >&2`,
+      { authEnv: ["MY_API_KEY"] },
+    );
+    const persisted = JSON.stringify({ result, transcript, stderr });
+    assert.equal(persisted.includes("fake-secret-token"), false);
+    assert.match(transcript, /\[REDACTED\]/);
+    assert.match(stderr, /\[REDACTED\]/);
+    assert.equal(result.completion?.error, "[REDACTED]");
+  } finally {
+    if (prior === undefined) delete process.env.MY_API_KEY;
+    else process.env.MY_API_KEY = prior;
+  }
+});
+
+test("custom adapter rejects an unsafe-short declared credential before launch", async () => {
+  const prior = process.env.SHORT_AUTH_TOKEN;
+  process.env.SHORT_AUTH_TOKEN = "1";
+  try {
+    await assert.rejects(
+      () => runCustomWithScript("exit 99", { authEnv: ["SHORT_AUTH_TOKEN"] }),
+      (error: unknown) => {
+        assert.match((error as Error).message, /cannot be safely scrubbed/);
+        assert.equal((error as Error).message.includes('credential "1"'), false);
+        return true;
+      },
+    );
+  } finally {
+    if (prior === undefined) delete process.env.SHORT_AUTH_TOKEN;
+    else process.env.SHORT_AUTH_TOKEN = prior;
+  }
 });

@@ -1,14 +1,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import {
   buildDockerRunArgs,
   collectAuthEnv,
+  collectSecretValues,
   formatDockerEnvFile,
+  LaunchCleanupError,
   mergeHostEnv,
+  launchHarness,
+  removeDockerContainer,
   toLaunchNetwork,
+  waitForLaunchExit,
   type LaunchSpec,
 } from "../adapters/launch.js";
 import { harnessImageKey } from "../adapters/harness-images.js";
+import { REDACTED, SecretRegistry } from "../adapters/secrets.js";
 
 function flagValues(argv: string[], flag: string): string[] {
   const out: string[] = [];
@@ -112,6 +119,47 @@ test("formatDockerEnvFile writes single-line docker env-file content", () => {
   assert.throws(() => formatDockerEnvFile({ OK: "line\nbreak" }), /single-line/);
 });
 
+test("removeDockerContainer retries until docker confirms the container is absent", async () => {
+  const calls: string[][] = [];
+  let checks = 0;
+  await removeDockerContainer("metabench-harness-fixed", async (_command, args) => {
+    calls.push(args);
+    if (args[0] === "rm") {
+      return { exitCode: checks === 0 ? 1 : 0, signal: null, stdout: "", stderr: "busy", timedOut: false, wallClockMs: 1 };
+    }
+    checks += 1;
+    return {
+      exitCode: 0,
+      signal: null,
+      stdout: checks === 1 ? "metabench-harness-fixed\nother\n" : "other\n",
+      stderr: "",
+      timedOut: false,
+      wallClockMs: 1,
+    };
+  });
+  assert.equal(calls.filter((args) => args[0] === "rm").length, 2);
+  assert.equal(calls.filter((args) => args[0] === "ps").length, 2);
+});
+
+test("removeDockerContainer rejects when removal cannot be verified", async () => {
+  let attempts = 0;
+  await assert.rejects(
+    () => removeDockerContainer("stuck", async (_command, args) => {
+      if (args[0] === "rm") attempts += 1;
+      return {
+        exitCode: args[0] === "rm" ? 1 : 0,
+        signal: null,
+        stdout: args[0] === "ps" ? "stuck\n" : "",
+        stderr: "daemon busy",
+        timedOut: false,
+        wallClockMs: 1,
+      };
+    }),
+    /cleanup failed for stuck after 3 attempts/,
+  );
+  assert.equal(attempts, 3);
+});
+
 test("toLaunchNetwork maps the orchestrator field (or its absence) to a LaunchNetwork", () => {
   assert.deepEqual(toLaunchNetwork(undefined), { mode: "open" });
   assert.deepEqual(
@@ -146,6 +194,149 @@ test("collectAuthEnv forwards only present auth keys per harness", () => {
   });
   assert.deepEqual(collectAuthEnv("codex", { OPENAI_API_KEY: "k" }), { OPENAI_API_KEY: "k" });
   assert.deepEqual(collectAuthEnv("opencode", { OPENROUTER_API_KEY: "r" }), { OPENROUTER_API_KEY: "r" });
+});
+
+test("collectSecretValues excludes non-secret transport settings and includes declared references", () => {
+  assert.deepEqual(
+    collectSecretValues("claude-code", {
+      ANTHROPIC_API_KEY: "secret-key-value",
+      ANTHROPIC_BASE_URL: "https://proxy.example",
+      MCP_TOKEN: "mcp-secret-value",
+    }, ["MCP_TOKEN"]),
+    ["secret-key-value", "mcp-secret-value"],
+  );
+});
+
+test("collectSecretValues captures credentials embedded in forwarded base URLs", () => {
+  const url =
+    "https://proxy-user-name:embedded-token-value@proxy.example/v1?api_key=query-token-value&api-version=2026";
+  const values = collectSecretValues("claude-code", {
+    ANTHROPIC_API_KEY: "secret-key-value",
+    ANTHROPIC_BASE_URL: url,
+  });
+  assert.deepEqual(
+    values,
+    [
+      "secret-key-value",
+      url,
+      "proxy-user-name",
+      "embedded-token-value",
+      "query-token-value",
+    ],
+  );
+  const persisted = new SecretRegistry(values).redact(
+    `request failed for ${url}: embedded-token-value query-token-value`,
+  );
+  assert.equal(persisted.includes(url), false);
+  assert.equal(persisted, `request failed for ${REDACTED}: ${REDACTED} ${REDACTED}`);
+});
+
+test("launchHarness releases an owned config clone after an open-path child exits", async () => {
+  let cleanupCount = 0;
+  const handle = await launchHarness({
+    bin: process.execPath,
+    args: ["-e", "process.stdout.write('ok')"],
+    env: {},
+    workspaceDir: process.cwd(),
+    network: { mode: "open" },
+    cleanup: () => { cleanupCount += 1; },
+  });
+  handle.stdin.end();
+  assert.deepEqual(await waitForLaunchExit(handle), { code: 0 });
+  assert.equal(cleanupCount, 1);
+});
+
+test("launchHarness releases its owned clone when secret env-file creation fails", async () => {
+  let cleanupCount = 0;
+  await assert.rejects(
+    () => launchHarness(restrictedSpec({
+      secretEnv: { TOKEN: "line\nbreak" },
+      cleanup: () => { cleanupCount += 1; },
+    })),
+    /single-line/,
+  );
+  assert.equal(cleanupCount, 1);
+});
+
+test("launchHarness reports spawn errors only after asynchronous cleanup finishes", async () => {
+  let cleaned = false;
+  const handle = await launchHarness({
+    bin: join(process.cwd(), "definitely-missing-metabench-binary"),
+    args: [],
+    env: {},
+    workspaceDir: process.cwd(),
+    network: { mode: "open" },
+    cleanup: async () => {
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      cleaned = true;
+    },
+  });
+  const result = await waitForLaunchExit(handle);
+  assert.equal(cleaned, true);
+  assert.equal(result.code, null);
+  assert.match(result.spawnError?.message ?? "", /ENOENT/);
+});
+
+test("launchHarness rejects with the cleanup failure when spawning also fails", async () => {
+  const literalCleanupError = new Error("spawn cleanup failure");
+  let cleanupCount = 0;
+  const handle = await launchHarness({
+    bin: join(process.cwd(), "definitely-missing-metabench-binary"),
+    args: [],
+    env: {},
+    workspaceDir: process.cwd(),
+    network: { mode: "open" },
+    cleanup: async () => {
+      cleanupCount += 1;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      throw literalCleanupError;
+    },
+  });
+  await assert.rejects(
+    () => waitForLaunchExit(handle),
+    (error: unknown) => {
+      assert.equal(error instanceof LaunchCleanupError, true);
+      assert.equal((error as LaunchCleanupError).cause, literalCleanupError);
+      return true;
+    },
+  );
+  assert.equal(cleanupCount, 1);
+});
+
+test("launchHarness rejects its caller with the literal finalizer failure", async () => {
+  const literalCleanupError = new Error("literal cleanup failure");
+  let cleanupCount = 0;
+  let cleanupFinished = false;
+  let normalResultProduced = false;
+  const handle = await launchHarness({
+    bin: process.execPath,
+    args: ["-e", "process.stdout.write('ok')"],
+    env: {},
+    workspaceDir: process.cwd(),
+    network: { mode: "open" },
+    cleanup: async () => {
+      cleanupCount += 1;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      cleanupFinished = true;
+      throw literalCleanupError;
+    },
+  });
+  handle.stdin.end();
+  await assert.rejects(
+    async () => {
+      const result = await waitForLaunchExit(handle);
+      normalResultProduced = true;
+      return result;
+    },
+    (error: unknown) => {
+      assert.equal(error instanceof LaunchCleanupError, true);
+      assert.equal((error as LaunchCleanupError).cause, literalCleanupError);
+      assert.equal(cleanupFinished, true, "caller observes rejection only after async cleanup settles");
+      return true;
+    },
+  );
+  assert.equal(cleanupCount, 1);
+  assert.equal(normalResultProduced, false);
 });
 
 test("harnessImageKey maps variants and rejects unknown harnesses", () => {

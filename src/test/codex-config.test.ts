@@ -5,6 +5,8 @@ import {
   codexConfigArgs,
   codexEventMessage,
   codexLoginPlan,
+  codexMcpEnvConfigArgs,
+  codexMcpEnvironment,
   codexSetupPlan,
   hasCodexAuth,
   hasCodexWork,
@@ -93,15 +95,43 @@ test("planCodexSetup: marketplaces, then plugins, then MCP", () => {
   const spec: CodexExtensionSpec = {
     marketplaces: ["openai/codex-plugins"],
     plugins: ["reviewer@codex-plugins"],
-    mcpServers: [{ name: "fs", command: "npx", args: ["@mcp/fs"], env: { ROOT: "/w" } }],
+    mcpServers: [{ name: "fs", command: "npx", args: ["@mcp/fs"], env: { API_KEY: "FS_API_KEY" } }],
   };
   assert.deepEqual(
     planCodexSetup(spec).map((c) => c.args),
     [
       ["plugin", "marketplace", "add", "openai/codex-plugins"],
       ["plugin", "add", "reviewer@codex-plugins"],
-      ["mcp", "add", "fs", "--env", "ROOT=/w", "--", "npx", "@mcp/fs"],
+      ["mcp", "add", "fs", "--", "npx", "@mcp/fs"],
     ],
+  );
+  assert.deepEqual(planCodexSetup(spec).map((command) => command.label), [
+    "plugin marketplace add 1",
+    "plugin add 1",
+    "mcp add fs",
+  ]);
+  assert.ok(!planCodexSetup(spec).some((command) =>
+    command.label.includes("openai/codex-plugins") || command.label.includes("reviewer@codex-plugins")));
+  assert.deepEqual(codexMcpEnvConfigArgs(spec), [
+    "-c",
+    'mcp_servers.fs.env_vars=["API_KEY"]',
+  ]);
+  assert.deepEqual(codexMcpEnvironment(spec, { FS_API_KEY: "secret" }), { API_KEY: "secret" });
+  assert.deepEqual(codexMcpEnvironment(spec, {}), {});
+  assert.throws(
+    () => planCodexSetup({ mcpServers: [{ name: "bad", command: "x", env: { API_KEY: "fake-secret" } }] }),
+    (error: unknown) => {
+      assert.match((error as Error).message, /environment-variable names/);
+      assert.equal((error as Error).message.includes("fake-secret"), false);
+      return true;
+    },
+  );
+  assert.throws(
+    () => codexMcpEnvironment({ mcpServers: [
+      { name: "one", command: "x", env: { API_KEY: "FIRST_KEY" } },
+      { name: "two", command: "y", env: { API_KEY: "SECOND_KEY" } },
+    ] }, { FIRST_KEY: "first", SECOND_KEY: "second" }),
+    /maps to both/,
   );
 });
 
@@ -132,6 +162,53 @@ test("codexConfigArgs: emits -c key=value per entry", () => {
   );
 });
 
+test("codexConfigArgs: rejects secret-bearing literal overrides before argv construction", () => {
+  const literal = "fake-literal-secret";
+  assert.throws(
+    () => codexConfigArgs({ "mcp_servers.service.http_headers.Authorization": literal }),
+    (error: unknown) => {
+      assert.match((error as Error).message, /environment-variable reference/);
+      assert.match((error as Error).message, /mcpServers\[\]\.env/);
+      assert.equal((error as Error).message.includes(literal), false);
+      return true;
+    },
+  );
+  assert.throws(() => codexConfigArgs({ "provider.key": literal }), /secret-bearing/);
+});
+
+test("codexConfigArgs: rejects nested composite secrets without echoing them", () => {
+  const literal = "Bearer nested-fake-secret";
+  for (const value of [
+    `{ Authorization = "${literal}" }`,
+    `{ http_headers = { "X-Api-Key" = "${literal}" } }`,
+    `{ "Authoriza\\u0074ion" = "${literal}" }`,
+    JSON.stringify({ http_headers: { Authorization: literal } }),
+    `[{ name = "remote", credential = "${literal}" }]`,
+  ]) {
+    assert.throws(
+      () => codexConfigArgs({ "mcp_servers.service.http_headers": value }),
+      (error: unknown) => {
+        assert.match((error as Error).message, /secret-bearing/);
+        assert.equal((error as Error).message.includes(literal), false);
+        assert.equal((error as Error).message.includes(value), false);
+        return true;
+      },
+    );
+  }
+});
+
+test("codexConfigArgs: preserves non-secret composite overrides", () => {
+  assert.deepEqual(codexConfigArgs({
+    sandbox_workspace_write: `{ network_access = true, writable_roots = ["/tmp"] }`,
+    features: `["shell_tool", "web_search"]`,
+    model_catalog: JSON.stringify({ primary: { model: "gpt-5.6-sol", enabled: true } }),
+  }), [
+    "-c", `sandbox_workspace_write={ network_access = true, writable_roots = ["/tmp"] }`,
+    "-c", `features=["shell_tool", "web_search"]`,
+    "-c", `model_catalog={"primary":{"model":"gpt-5.6-sol","enabled":true}}`,
+  ]);
+});
+
 test("hasCodexAuth / codexLoginPlan: env token only, api key preferred over access token", () => {
   assert.equal(hasCodexAuth({}), false);
   assert.equal(hasCodexAuth({ OPENAI_API_KEY: "sk" }), true);
@@ -149,13 +226,13 @@ test("hasCodexAuth / codexLoginPlan: env token only, api key preferred over acce
   });
 });
 
-test("buildCodexProvenance: installed from {installed:[...]}, marketplaces+config from spec", () => {
+test("buildCodexProvenance: records installed extensions and only a deterministic config digest", () => {
   const prov = buildCodexProvenance({
     configDir: "/tmp/codex-home",
     spec: {
-      marketplaces: ["openai/codex-plugins"],
+      marketplaces: ["openai/codex-plugins", "/Users/alice/private/local-market"],
       mcpServers: [{ name: "fs", command: "x" }],
-      config: { model_reasoning_effort: "high" },
+      config: { sandbox_mode: "workspace-write", model_reasoning_effort: "high" },
     },
     pluginListJson: JSON.stringify({
       installed: [
@@ -164,14 +241,32 @@ test("buildCodexProvenance: installed from {installed:[...]}, marketplaces+confi
       ],
       available: [],
     }),
-    skills: [{ name: "probe", source: "/abs/probe" }],
+    skills: [{ name: "probe", content_sha256: "b".repeat(64) }],
+    marketplaces: [
+      { source: "openai/codex-plugins" },
+      { source: "local-market", content_sha256: "c".repeat(64) },
+    ],
   });
-  assert.equal(prov.config_dir, "/tmp/codex-home");
+  assert.equal(prov.schema, "metabench/harness-extensions/v2");
+  assert.equal("config_dir" in prov, false);
+  assert.equal("config" in prov, false);
   assert.deepEqual(prov.installed, [{ id: "reviewer@codex-plugins", version: "1.0.0", enabled: true }]);
-  assert.deepEqual(prov.marketplaces, [{ source: "openai/codex-plugins" }]);
+  assert.deepEqual(prov.marketplaces, [
+    { source: "openai/codex-plugins" },
+    { source: "local-market", content_sha256: "c".repeat(64) },
+  ]);
   assert.deepEqual(prov.mcp_servers, ["fs"]);
-  assert.deepEqual(prov.skills, [{ name: "probe", source: "/abs/probe" }]);
-  assert.deepEqual(prov.config, { model_reasoning_effort: "high" });
+  assert.deepEqual(prov.skills, [{ name: "probe", content_sha256: "b".repeat(64) }]);
+  assert.deepEqual(prov.config_keys, ["model_reasoning_effort", "sandbox_mode"]);
+  assert.equal(prov.config_sha256, "5b54e3344975010d2b1b85977f6d2e456f3f310cf470439702ec8784884d54db");
+
+  const reordered = buildCodexProvenance({
+    configDir: "/another/host/path",
+    spec: { config: { model_reasoning_effort: "high", sandbox_mode: "workspace-write" } },
+    pluginListJson: "[]",
+    skills: [],
+  });
+  assert.equal(reordered.config_sha256, prov.config_sha256);
 
   // garbage / no installed key degrades to []
   const empty = buildCodexProvenance({
@@ -182,7 +277,8 @@ test("buildCodexProvenance: installed from {installed:[...]}, marketplaces+confi
   });
   assert.deepEqual(empty.installed, []);
   assert.deepEqual(empty.marketplaces, []);
-  assert.equal(empty.config, undefined);
+  assert.equal(empty.config_keys, undefined);
+  assert.equal(empty.config_sha256, undefined);
 });
 
 test("registry: codex is registered as a harness named 'codex'", () => {

@@ -5,7 +5,11 @@
 // here too, kept pure so they are unit-tested without spawning `opencode`.
 // Verified against opencode 1.17.7.
 import { planSkillInstalls, parseSkillsEnv, type ClaudeCodeSkill } from "./claude-code-plugins.js";
-import type { HarnessPluginProvenance } from "../results/schema.js";
+import {
+  HARNESS_EXTENSION_PROVENANCE_SCHEMA,
+  harnessConfigProvenance,
+  type HarnessPluginProvenance,
+} from "../results/schema.js";
 
 // opencode skills are the same SKILL.md-directory shape as claude/codex skills.
 export type OpencodeSkill = ClaudeCodeSkill;
@@ -52,8 +56,8 @@ export interface OpencodeSetupCommand {
 
 // `opencode plugin <module>` installs an npm plugin and records it in the config.
 export function planOpencodePlugins(spec: OpencodeSpec): OpencodeSetupCommand[] {
-  return (spec.plugins ?? []).map((module) => ({
-    label: `plugin ${module}`,
+  return (spec.plugins ?? []).map((module, index) => ({
+    label: `plugin install ${index + 1}`,
     args: ["plugin", module],
   }));
 }
@@ -236,17 +240,17 @@ export function hasOpencodeError(events: Record<string, unknown>[]): boolean {
 export function buildOpencodeProvenance(args: {
   configDir: string;
   spec: OpencodeSpec;
-  skills: { name: string; source: string }[];
+  skills: HarnessPluginProvenance["skills"];
 }): HarnessPluginProvenance {
   const prov: HarnessPluginProvenance = {
-    config_dir: args.configDir,
+    schema: HARNESS_EXTENSION_PROVENANCE_SCHEMA,
     marketplaces: [],
     // opencode plugins are npm modules; record the configured selectors.
     installed: (args.spec.plugins ?? []).map((id) => ({ id })),
     mcp_servers: mcpNames(args.spec.config),
     skills: args.skills,
+    ...harnessConfigProvenance(args.spec.config),
   };
-  if (args.spec.config && Object.keys(args.spec.config).length) prov.config = args.spec.config;
   return prov;
 }
 

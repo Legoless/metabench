@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec } from "../util/exec.js";
-import { ensureDockerAvailable } from "./docker.js";
+import { ensureDockerAvailable, removeDockerArtifact } from "./docker.js";
 import { PROXY_SOURCE } from "./proxy-source.js";
 
 // The airtight egress gateway for the agent phase: an `--internal` Docker network
@@ -15,7 +15,7 @@ export interface EgressGateway {
   proxyName: string;
   proxyUrl: string; // what the agent container points HTTP(S)_PROXY at
   allow: string[];
-  auditLogPath: string; // host path of proxy.log (ALLOW/DENY audit trail)
+  auditLogPath: string; // host path of proxy.log (decision/reason only; never request authority)
   teardown(): Promise<void>;
 }
 
@@ -36,17 +36,12 @@ export async function startEgressGateway(opts: {
   const networkName = `metabench-net-${tag}`;
   const proxyName = `metabench-proxy-${tag}`;
   const hostProxyDir = await mkdtemp(join(tmpdir(), "metabench-proxy-"));
-  await writeFile(join(hostProxyDir, "proxy.js"), PROXY_SOURCE, "utf8");
   const auditLogPath = join(opts.auditLogDir, "proxy.log");
 
-  const teardown = async (): Promise<void> => {
-    // Remove the proxy first (a network refuses removal while endpoints remain).
-    await exec("docker", ["rm", "-f", proxyName], { timeoutMs: 60_000 }).catch(() => {});
-    await exec("docker", ["network", "rm", networkName], { timeoutMs: 60_000 }).catch(() => {});
-    await rm(hostProxyDir, { recursive: true, force: true }).catch(() => {});
-  };
+  const teardown = (): Promise<void> => cleanupEgressGateway({ proxyName, networkName, hostProxyDir });
 
   try {
+    await writeFile(join(hostProxyDir, "proxy.js"), PROXY_SOURCE, "utf8");
     const created = await exec("docker", ["network", "create", "--internal", networkName], {
       timeoutMs: 60_000,
     });
@@ -95,9 +90,45 @@ export async function startEgressGateway(opts: {
       teardown,
     };
   } catch (err) {
-    await teardown();
+    try {
+      await teardown();
+    } catch (cleanupError) {
+      throw new AggregateError([err, cleanupError], "egress gateway startup and cleanup failed");
+    }
     throw err;
   }
+}
+
+export async function cleanupEgressGateway(
+  opts: { proxyName: string; networkName: string; hostProxyDir: string },
+  run: typeof exec = exec,
+  removeHostDir: (path: string) => Promise<void> = (path) => rm(path, { recursive: true, force: true }),
+): Promise<void> {
+  const errors: unknown[] = [];
+  // Remove the proxy first (a network refuses removal while endpoints remain),
+  // but still attempt every later cleanup when an earlier one fails.
+  try {
+    await removeDockerArtifact("container", ["rm", "-f", opts.proxyName], ["inspect", opts.proxyName], run);
+  } catch (error) {
+    errors.push(error);
+  }
+  try {
+    await removeDockerArtifact(
+      "network",
+      ["network", "rm", opts.networkName],
+      ["network", "inspect", opts.networkName],
+      run,
+    );
+  } catch (error) {
+    errors.push(error);
+  }
+  try {
+    await removeHostDir(opts.hostProxyDir);
+  } catch (error) {
+    errors.push(error);
+  }
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, "egress gateway teardown failed");
 }
 
 // Block until the proxy logs that it is listening (so the repeat loop never runs

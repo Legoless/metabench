@@ -1,16 +1,15 @@
-import { createWriteStream, rmSync } from "node:fs";
-import { access, appendFile, cp, mkdtemp, mkdir, readFile, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { createWriteStream } from "node:fs";
+import { access, appendFile, cp, mkdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
-import { exec } from "../util/exec.js";
 import {
   buildCodexProvenance,
   codexConfigArgs,
   codexEventMessage,
   codexLoginPlan,
+  codexMcpEnvConfigArgs,
+  codexMcpEnvironment,
   codexSetupPlan,
-  hasCodexAuth,
   isCodexMetadataFallback,
   planCodexSetup,
   planSkillInstalls,
@@ -18,7 +17,15 @@ import {
 } from "./codex-config.js";
 import { parseCompletionFromText } from "./completion.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
-import { collectAuthEnv, launchHarness, toLaunchNetwork, type ConfigMount } from "./launch.js";
+import { extensionContentSha256, marketplaceProvenance } from "./extension-provenance.js";
+import {
+  collectAuthEnv,
+  collectSecretValues,
+  launchHarness,
+  toLaunchNetwork,
+  waitForLaunchExit,
+  type ConfigMount,
+} from "./launch.js";
 import type {
   AdapterRunInput,
   AdapterRunResult,
@@ -27,7 +34,14 @@ import type {
   HarnessAdapter,
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
-import { copyStandardAuthFile } from "./auth-files.js";
+import {
+  cloneCredentialHome,
+  credentialFilePath,
+  createHarnessHomeSeed,
+  type HarnessHomeSeed,
+} from "./harness-home.js";
+import { registerSensitiveConfigValues } from "./secrets.js";
+import { runSetupCommand, stageLocalMarketplaces } from "./setup-command.js";
 
 // Where the host-built CODEX_HOME (incl. seeded auth.json) is mounted in the
 // agent container, and where the codex last-message lands (under the copied
@@ -44,6 +58,7 @@ export interface CodexAdapterOptions {
   name?: string;
   // Plugins / MCP / skills / config installed into an isolated CODEX_HOME.
   extensions?: CodexExtensionSpec;
+  authEnv?: string[];
 }
 
 // One-time setup (login + clone/install) timeout; override via env.
@@ -82,13 +97,16 @@ export class CodexAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
   private codexHome: string | undefined;
+  private homeSeed: HarnessHomeSeed | undefined;
   private extProvenance: HarnessPluginProvenance | undefined;
   private setupPromise: Promise<void> | undefined;
+  private setupContainerized: boolean | undefined;
   // Linux harness image holding the `codex` CLI, built/resolved in describe() for
   // the containerized harness path; undefined only for trusted/manual host use.
   private harnessImage: DockerImageIdentity | undefined;
 
   constructor(private readonly opts: CodexAdapterOptions = {}) {
+    codexConfigArgs(opts.extensions?.config);
     this.name = opts.name ?? "codex";
   }
 
@@ -127,99 +145,141 @@ export class CodexAdapter implements HarnessAdapter {
     // before the repeat loop, so the one-time setup — the isolated CODEX_HOME +
     // auth.json synthesis (every run) plus any extension installs — belongs here,
     // not in run().
-    await this.ensureSetup();
+    await this.ensureSetup(containerize);
     return { version: this.version };
   }
 
-  private ensureSetup(): Promise<void> {
-    if (!this.setupPromise) this.setupPromise = this.doSetup();
+  private ensureSetup(containerize: boolean): Promise<void> {
+    if (this.setupPromise && this.setupContainerized !== containerize) {
+      return Promise.reject(new Error("[codex] setup execution mode changed after initialization"));
+    }
+    this.setupContainerized = containerize;
+    if (!this.setupPromise) this.setupPromise = this.doSetup(containerize);
     return this.setupPromise;
   }
 
-  private async doSetup(): Promise<void> {
+  private async doSetup(containerize: boolean): Promise<void> {
     // The codex harness always builds an isolated CODEX_HOME and installs only
     // the extensions the spec defines. Host state is excluded except for the
     // optional auth.json-only copy. See codexSetupPlan.
     const plan = codexSetupPlan(this.opts.extensions);
-    if (plan.prepareHome) await this.prepareCodexHome();
-    if (plan.installExtensions) await this.installExtensions(this.opts.extensions!);
+    if (plan.prepareHome) await this.prepareCodexHome(containerize);
+    if (plan.installExtensions) await this.installExtensions(this.opts.extensions!, containerize);
   }
 
   // Build the isolated CODEX_HOME and seed auth.json from explicit env auth or
   // the standard host login. Only auth.json is copied; host config stays isolated.
-  private async prepareCodexHome(): Promise<void> {
+  private async prepareCodexHome(containerize: boolean): Promise<void> {
     const bin = this.bin();
 
     // Explicit env auth wins. Otherwise reuse only the standard auth.json from
     // CODEX_HOME/~/.codex; never copy the rest of the host home.
     const operatorDir = process.env.METABENCH_CODEX_HOME;
-    const codexHome = operatorDir ?? (await mkdtemp(join(tmpdir(), "metabench-codex-")));
-    this.codexHome = codexHome;
-
     const login = codexLoginPlan(process.env);
-    if (!operatorDir && !login) {
-      const copied = await copyStandardAuthFile("codex", codexHome);
-      if (copied) process.stderr.write("[codex] setup: auth.json from standard host login\n");
-    }
-    const hasHomeAuth = await fileExists(join(codexHome, "auth.json"));
-    if ((!login || !hasCodexAuth(process.env)) && !hasHomeAuth) {
-      throw new Error(
-        "[codex] no Codex auth found. Log in with Codex (auth.json under CODEX_HOME/~/.codex), set " +
-          "OPENAI_API_KEY or CODEX_ACCESS_TOKEN, or provide METABENCH_CODEX_HOME.",
-      );
-    }
-
-    if (!operatorDir) {
-      process.once("exit", () => {
-        try {
-          rmSync(codexHome, { recursive: true, force: true });
-        } catch {
-          /* best effort */
-        }
-      });
-    }
-
-    if (login) {
-      const env = { CODEX_HOME: codexHome };
-
-      // Seed auth.json from the env token (login reads it from stdin). Without
-      // this, `codex exec` against a fresh home is 401 Unauthorized. A copied
-      // operator-managed home with auth.json can run without env auth.
-      process.stderr.write("[codex] setup: login (auth.json from env token)\n");
-      const loginRes = await exec(bin, login.args, { env, input: login.token, timeoutMs: 60_000 });
-      if (loginRes.exitCode !== 0) {
+    const seed = await createHarnessHomeSeed("codex", {
+      ...(operatorDir ? { sourceHome: operatorDir } : {}),
+      copyAuth: !login,
+    });
+    const codexHome = seed.path;
+    try {
+      if (seed.copiedAuth) process.stderr.write("[codex] setup: auth.json from file-backed login\n");
+      const hasHomeAuth = await fileExists(join(codexHome, "auth.json"));
+      if (!login && !hasHomeAuth) {
         throw new Error(
-          `[codex] login failed: exit=${loginRes.exitCode}\n${loginRes.stderr || loginRes.stdout}`,
+          "[codex] no Codex auth found. Log in with Codex (auth.json under CODEX_HOME/~/.codex), set " +
+            "OPENAI_API_KEY or CODEX_ACCESS_TOKEN, or provide METABENCH_CODEX_HOME.",
         );
       }
+      if (login) {
+        if (containerize && !this.harnessImage) throw new Error("[codex] containerized setup requires a composed image");
+        const home = { hostDir: codexHome, containerDir: CONTAINER_CODEX_HOME };
+        const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
+        process.stderr.write("[codex] setup: login (auth.json from env token)\n");
+        const loginRes = await runSetupCommand({
+          hostBin: bin,
+          containerBin: "codex",
+          args: login.args,
+          home,
+          env: { CODEX_HOME: containerize ? CONTAINER_CODEX_HOME : codexHome },
+          secretEnv,
+          ...(containerize ? { image: this.harnessImage! } : {}),
+          input: login.token,
+          timeoutMs: 60_000,
+          credentialFiles: [credentialFilePath("codex", codexHome)],
+        });
+        if (loginRes.exitCode !== 0) {
+          throw new Error(
+            `[codex] login failed: exit=${loginRes.exitCode}\n${loginRes.stderr || loginRes.stdout}`,
+          );
+        }
+      }
+      this.homeSeed = seed;
+      this.codexHome = codexHome;
+    } catch (error) {
+      await seed.cleanup();
+      throw error;
     }
   }
 
-  private async installExtensions(spec: CodexExtensionSpec): Promise<void> {
+  private async installExtensions(spec: CodexExtensionSpec, containerize: boolean): Promise<void> {
     const bin = this.bin();
     const codexHome = this.codexHome!;
-    const env = { CODEX_HOME: codexHome };
+    if (containerize && !this.harnessImage) throw new Error("[codex] containerized setup requires a composed image");
+    const home = { hostDir: codexHome, containerDir: CONTAINER_CODEX_HOME };
+    const env = { CODEX_HOME: containerize ? CONTAINER_CODEX_HOME : codexHome };
+    const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
 
     // Skills are a filesystem drop: copy each SKILL.md dir into
     // <CODEX_HOME>/skills/<name>/. Done before installs so a bad source fails fast.
     const skillInstalls = planSkillInstalls(spec.skills ?? [], codexHome);
-    const skillProvenance: { name: string; source: string }[] = [];
+    const skillProvenance: HarnessPluginProvenance["skills"] = [];
     for (const sk of skillInstalls) {
       const src = resolve(sk.source);
       try {
         await stat(join(src, "SKILL.md"));
       } catch {
-        throw new Error(`[codex] skill "${sk.name}" source has no SKILL.md: ${src}`);
+        throw new Error(`[codex] skill "${sk.name}" source has no SKILL.md`);
       }
-      process.stderr.write(`[codex] setup: skill ${sk.name} <- ${src}\n`);
+      process.stderr.write(`[codex] setup: skill ${sk.name}\n`);
       await mkdir(dirname(sk.dest), { recursive: true });
       await cp(src, sk.dest, { recursive: true });
-      skillProvenance.push({ name: sk.name, source: src });
+      skillProvenance.push({ name: sk.name, content_sha256: await extensionContentSha256(sk.dest) });
     }
 
-    for (const cmd of planCodexSetup(spec)) {
+    const setupSpec = containerize && spec.marketplaces?.length
+      ? { ...spec, marketplaces: await stageLocalMarketplaces(spec.marketplaces, home) }
+      : spec;
+    const configuredMarketplaces = spec.marketplaces ?? [];
+    const stagedMarketplaces = setupSpec.marketplaces ?? [];
+    const marketplaceContentPaths = configuredMarketplaces.map((source, index) =>
+      stagedMarketplaces[index] === source
+        ? source
+        : join(home.hostDir, ".metabench-setup", `marketplace-${index + 1}`),
+    );
+    const configuredMarketplaceProvenance = await marketplaceProvenance(
+      configuredMarketplaces,
+      marketplaceContentPaths,
+    );
+    const redactions = [
+      ...(spec.marketplaces ?? []),
+      ...(spec.mcpServers ?? []).flatMap((server) => server.url ? [server.url] : []),
+    ];
+    const run = (args: string[], timeoutMs: number) => runSetupCommand({
+      hostBin: bin,
+      containerBin: "codex",
+      args,
+      home,
+      env,
+      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
+      ...(containerize ? { image: this.harnessImage! } : {}),
+      timeoutMs,
+      redactions,
+      credentialFiles: [credentialFilePath("codex", codexHome)],
+    });
+
+    for (const cmd of planCodexSetup(setupSpec)) {
       process.stderr.write(`[codex] setup: ${cmd.label}\n`);
-      const res = await exec(bin, cmd.args, { env, timeoutMs: CODEX_SETUP_TIMEOUT_MS });
+      const res = await run(cmd.args, CODEX_SETUP_TIMEOUT_MS);
       if (res.exitCode !== 0) {
         const why = res.timedOut ? " (timed out)" : "";
         throw new Error(
@@ -231,7 +291,7 @@ export class CodexAdapter implements HarnessAdapter {
     // Best-effort provenance: install commands above already threw on failure,
     // so a flaky list shouldn't abort a paid run — warn so empty provenance is
     // never misread as "no plugins".
-    const pluginList = await exec(bin, ["plugin", "list", "--json"], { env, timeoutMs: 30_000 });
+    const pluginList = await run(["plugin", "list", "--json"], 30_000);
     if (pluginList.exitCode !== 0) {
       process.stderr.write(
         `[codex] warning: \`plugin list --json\` exited ${pluginList.exitCode}; ` +
@@ -243,6 +303,7 @@ export class CodexAdapter implements HarnessAdapter {
       spec,
       pluginListJson: pluginList.stdout,
       skills: skillProvenance,
+      ...(configuredMarketplaces.length ? { marketplaces: configuredMarketplaceProvenance } : {}),
     });
   }
 
@@ -250,7 +311,7 @@ export class CodexAdapter implements HarnessAdapter {
     const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op (describe() already ran setup before the timed
     // loop), so this does not add setup time to the measured run.
-    await this.ensureSetup();
+    await this.ensureSetup(containerize);
 
     // In container mode run the image's `codex` (a host METABENCH_CODEX_BIN path
     // would not exist inside the container), cd to the copied /workspace, and
@@ -274,6 +335,7 @@ export class CodexAdapter implements HarnessAdapter {
       "--output-last-message", lastMessageArg,
       ...(model ? ["-m", model] : []),
       ...codexConfigArgs(this.opts.extensions?.config),
+      ...codexMcpEnvConfigArgs(this.opts.extensions),
       ...(this.opts.extraArgs ?? []),
     ];
     const prompt = input.prompt;
@@ -298,26 +360,34 @@ export class CodexAdapter implements HarnessAdapter {
     // via the launcher's docker env-file (alongside the mounted auth.json).
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
     const configMounts: ConfigMount[] = [];
-    let secretEnv: Record<string, string> | undefined;
+    const authEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
+    const mcpEnv = codexMcpEnvironment(this.opts.extensions, process.env);
+    const secretEnv = { ...authEnv, ...mcpEnv };
+    input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));
+    input.secrets.addMany(Object.values(mcpEnv), "Codex MCP environment value");
+    registerSensitiveConfigValues(input.secrets, this.opts.extensions?.config);
+    const runHome = this.codexHome
+      ? await cloneCredentialHome(this.codexHome, "codex", "codex", input.secrets)
+      : undefined;
     if (containerize) {
-      if (this.codexHome) {
-        configMounts.push({ hostDir: this.codexHome, containerDir: CONTAINER_CODEX_HOME });
+      if (runHome) {
+        configMounts.push({ hostDir: runHome.path, containerDir: CONTAINER_CODEX_HOME });
         env.CODEX_HOME = CONTAINER_CODEX_HOME;
       }
-      secretEnv = collectAuthEnv(this.name, process.env);
-    } else if (this.codexHome) {
-      env.CODEX_HOME = this.codexHome;
+    } else if (runHome) {
+      env.CODEX_HOME = runHome.path;
     }
 
     const handle = await launchHarness({
       bin: launchBin,
       args,
       env,
-      ...(secretEnv ? { secretEnv } : {}),
+      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
       workspaceDir: input.workspaceDir,
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
+      ...(runHome ? { cleanup: runHome.cleanup } : {}),
     });
 
     handle.stdin.write(prompt);
@@ -337,7 +407,7 @@ export class CodexAdapter implements HarnessAdapter {
 
     const handleLine = (line: string): void => {
       if (line.length === 0) return;
-      transcript.write(line + "\n");
+      transcript.write(input.secrets.redact(line) + "\n");
       let event: unknown;
       try {
         event = JSON.parse(line);
@@ -397,13 +467,11 @@ export class CodexAdapter implements HarnessAdapter {
       if (isCodexMetadataFallback(text)) warnModelUnrecognized();
     });
 
-    const exitCode = await new Promise<number | null>((resolvePromise) => {
-      handle.onClose((code) => resolvePromise(code));
-      handle.onError((err) => {
-        stderrCaptured += `\nspawn error: ${err.message}\n`;
-        resolvePromise(null);
-      });
-    });
+    const launchExit = await waitForLaunchExit(handle);
+    const exitCode = launchExit.code;
+    if (launchExit.spawnError) {
+      stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
+    }
 
     if (lineBuffer.trim()) handleLine(lineBuffer);
     await new Promise<void>((res) => transcript.end(res));
@@ -411,7 +479,7 @@ export class CodexAdapter implements HarnessAdapter {
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
     if (stderrCaptured.length > 0) {
-      await appendFile(stderrPath, stderrCaptured, "utf8");
+      await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }
 
     let finalMessageText: string | undefined;
@@ -461,7 +529,15 @@ export class CodexAdapter implements HarnessAdapter {
         harness_image_id: handle.containerImage.id,
       };
     }
-    return result;
+    return input.secrets.redactValue(result);
+  }
+
+  async dispose(): Promise<void> {
+    await this.homeSeed?.cleanup();
+    this.homeSeed = undefined;
+    this.codexHome = undefined;
+    this.setupPromise = undefined;
+    this.setupContainerized = undefined;
   }
 }
 

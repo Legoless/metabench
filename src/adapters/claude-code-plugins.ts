@@ -11,7 +11,11 @@
 //     runs against the same config dir — no interactive `/plugin` step, no
 //     `.mcp.json` pending-approval gate.
 import { basename, join } from "node:path";
-import type { HarnessPluginProvenance } from "../results/schema.js";
+import {
+  HARNESS_EXTENSION_PROVENANCE_SCHEMA,
+  type HarnessPluginProvenance,
+} from "../results/schema.js";
+import { safeProvenanceSource } from "./extension-provenance.js";
 
 // A skill is a directory containing SKILL.md. Copying it into the isolated
 // config dir's skills/ folder makes it load (and resolve as /<name>) on the
@@ -29,6 +33,8 @@ export interface ClaudeCodeMcpServer {
   // stdio transport: the command + args claude spawns (e.g. "npx", ["ruflo@latest","mcp","start"]).
   command?: string;
   args?: string[];
+  // MCP variable name -> host environment-variable name. Literal values are
+  // rejected so secrets never enter setup argv or the generated config.
   env?: Record<string, string>;
   // remote transports use `url` instead of command/args.
   transport?: "http" | "sse";
@@ -78,7 +84,7 @@ export function planSkillInstalls(skills: ClaudeCodeSkill[], configDir: string):
   const seen = new Set<string>();
   return skills.map((sk) => {
     const name = sk.name?.trim() || basename(sk.source.replace(/[\\/]+$/, ""));
-    if (!name) throw new Error(`[claude-code] skill source has no usable name: "${sk.source}"`);
+    if (!name) throw new Error("[claude-code] skill source has no usable name");
     if (seen.has(name)) {
       throw new Error(`[claude-code] duplicate skill name "${name}" (set distinct "name"s)`);
     }
@@ -118,15 +124,15 @@ export function parseSkillsEnv(value: string | undefined): ClaudeCodeSkill[] {
 // before the plugins that reference them; MCP servers are added last.
 export function planPluginSetup(spec: ClaudeCodePluginSpec): PluginSetupCommand[] {
   const cmds: PluginSetupCommand[] = [];
-  for (const source of spec.marketplaces ?? []) {
+  for (const [index, source] of (spec.marketplaces ?? []).entries()) {
     cmds.push({
-      label: `marketplace add ${source}`,
+      label: `marketplace add ${index + 1}`,
       args: ["plugin", "marketplace", "add", source, "--scope", "user"],
     });
   }
-  for (const plugin of spec.install ?? []) {
+  for (const [index, plugin] of (spec.install ?? []).entries()) {
     cmds.push({
-      label: `plugin install ${plugin}`,
+      label: `plugin install ${index + 1}`,
       args: ["plugin", "install", plugin, "--scope", "user"],
     });
   }
@@ -150,9 +156,33 @@ function mcpAddArgs(mcp: ClaudeCodeMcpServer): string[] {
     throw new Error(`[claude-code] MCP server "${mcp.name}" has no command (and no http/sse transport)`);
   }
   const args = ["mcp", "add", mcp.name];
-  for (const [k, v] of Object.entries(mcp.env ?? {})) args.push("-e", `${k}=${v}`);
+  for (const [key, source] of Object.entries(mcp.env ?? {})) {
+    assertEnvReference(key, source, "claude-code", mcp.name);
+    args.push("-e", `${key}=\${${source}}`);
+  }
   args.push("--scope", "user", "--", mcp.command, ...(mcp.args ?? []));
   return args;
+}
+
+export function claudeMcpEnvReferences(spec: ClaudeCodePluginSpec | undefined): string[] {
+  const references = new Set<string>();
+  for (const mcp of spec?.mcpServers ?? []) {
+    for (const [key, source] of Object.entries(mcp.env ?? {})) {
+      assertEnvReference(key, source, "claude-code", mcp.name);
+      references.add(source);
+    }
+  }
+  return [...references].sort();
+}
+
+function assertEnvReference(key: string, source: string, harness: string, server: string): void {
+  const valid = /^[A-Za-z_][A-Za-z0-9_]*$/;
+  if (!valid.test(key) || !valid.test(source)) {
+    throw new Error(
+      `[${harness}] MCP server "${server}" env must map variable names to host environment-variable names; ` +
+        "the configured mapping contains an invalid variable name",
+    );
+  }
 }
 
 // Parse the JSON emitted by `claude plugin list --json` /
@@ -164,15 +194,32 @@ export function buildPluginProvenance(args: {
   pluginListJson: string;
   marketplaceListJson: string;
   mcpServerNames: string[];
-  skills: { name: string; source: string }[];
+  skills: HarnessPluginProvenance["skills"];
+  marketplaces?: HarnessPluginProvenance["marketplaces"];
 }): HarnessPluginProvenance {
+  const parsedMarketplaces = parseMarketplaces(args.marketplaceListJson);
   return {
-    config_dir: args.configDir,
-    marketplaces: parseMarketplaces(args.marketplaceListJson),
+    schema: HARNESS_EXTENSION_PROVENANCE_SCHEMA,
+    marketplaces: mergeConfiguredMarketplaces(parsedMarketplaces, args.marketplaces),
     installed: parseInstalled(args.pluginListJson),
     mcp_servers: args.mcpServerNames,
     skills: args.skills,
   };
+}
+
+function mergeConfiguredMarketplaces(
+  parsed: HarnessPluginProvenance["marketplaces"],
+  configured: HarnessPluginProvenance["marketplaces"] | undefined,
+): HarnessPluginProvenance["marketplaces"] {
+  if (!configured) return parsed;
+  const remaining = [...parsed];
+  const merged = configured.map((entry, index) => {
+    const match = remaining.findIndex((candidate) =>
+      candidate.source === entry.source ||
+      (entry.content_sha256 !== undefined && candidate.source === `marketplace-${index + 1}`));
+    return match < 0 ? entry : { ...remaining.splice(match, 1)[0], ...entry };
+  });
+  return [...merged, ...remaining];
 }
 
 function parseJsonArray(text: string): unknown[] {
@@ -209,7 +256,7 @@ function parseMarketplaces(json: string): HarnessPluginProvenance["marketplaces"
     // Prefer the concrete locator (repo/url) over `source`, which claude reports
     // as the bare type string (e.g. "github") rather than "ruvnet/ruflo".
     const source = r.repo ?? r.url ?? r.source;
-    if (typeof source === "string") entry.source = source;
+    if (typeof source === "string") entry.source = safeProvenanceSource(source);
     if (entry.name || entry.source) out.push(entry);
   }
   return out;

@@ -1,6 +1,8 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
+  HarnessPluginProvenanceSchema,
   RunCostSchema,
   TestResultSchema,
   type RunArtifact,
@@ -9,11 +11,12 @@ import {
 } from "./schema.js";
 
 export async function writeRunArtifact(path: string, run: RunArtifact): Promise<void> {
-  await writeJson(path, run);
+  assertRunArtifact(run);
+  await writeJsonAtomic(path, run);
 }
 
 export async function writeJudgeArtifact(path: string, judge: TestResultJson): Promise<void> {
-  await writeJson(path, judge);
+  await writeJsonAtomic(path, TestResultSchema.parse(judge));
 }
 
 export async function readRunArtifact(path: string): Promise<RunArtifact | undefined> {
@@ -27,6 +30,10 @@ export async function readRunArtifact(path: string): Promise<RunArtifact | undef
   ) return undefined;
   if (!isRecord(parsed.benchmark) || typeof parsed.benchmark.suite !== "string") return undefined;
   if (!isRecord(parsed.harness) || typeof parsed.harness.name !== "string") return undefined;
+  if (
+    parsed.harness.plugins !== undefined &&
+    !HarnessPluginProvenanceSchema.safeParse(parsed.harness.plugins).success
+  ) return undefined;
   if (
     !Array.isArray(parsed.missing_required_files) ||
     !parsed.missing_required_files.every((file) => typeof file === "string")
@@ -65,9 +72,27 @@ async function readJson(path: string): Promise<unknown> {
   }
 }
 
-async function writeJson(path: string, value: unknown): Promise<void> {
+export async function writeJsonAtomic(path: string, value: unknown): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
-  await writeFile(path, JSON.stringify(value, null, 2) + "\n", "utf8");
+  const temporary = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    await writeFile(temporary, JSON.stringify(value, null, 2) + "\n", {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await rename(temporary, path);
+  } finally {
+    await rm(temporary, { force: true }).catch(() => undefined);
+  }
+}
+
+function assertRunArtifact(run: RunArtifact): void {
+  if (run.schema !== "metabench/run/v1") throw new Error("invalid run artifact schema");
+  if (!run.run_id || !Number.isInteger(run.repeat_index) || run.repeat_index < 0) {
+    throw new Error("invalid run artifact identity");
+  }
+  RunCostSchema.parse(run.run_cost);
+  if (run.harness.plugins !== undefined) HarnessPluginProvenanceSchema.parse(run.harness.plugins);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

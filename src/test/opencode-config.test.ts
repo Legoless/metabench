@@ -35,10 +35,12 @@ test("opencodeSetupPlan: ALWAYS prepares the isolated home, even for a bare run"
 });
 
 test("planOpencodePlugins: one `plugin <module>` install per module", () => {
+  const plan = planOpencodePlugins({ plugins: ["@acme/oc-plugin", "another"] });
   assert.deepEqual(
-    planOpencodePlugins({ plugins: ["@acme/oc-plugin", "another"] }).map((c) => c.args),
+    plan.map((c) => c.args),
     [["plugin", "@acme/oc-plugin"], ["plugin", "another"]],
   );
+  assert.deepEqual(plan.map((c) => c.label), ["plugin install 1", "plugin install 2"]);
   assert.deepEqual(planOpencodePlugins({}), []);
 });
 
@@ -171,21 +173,72 @@ test("hasOpencodeError: detects error events / error fields", () => {
   assert.equal(hasOpencodeError(parseOpencodeEvents('[{"type":"step_finish","error":"x"}]')), true);
 });
 
-test("buildOpencodeProvenance: plugins->installed, mcp from config.mcp, config recorded", () => {
+test("buildOpencodeProvenance: records config keys and a canonical digest without raw values", () => {
   const prov = buildOpencodeProvenance({
     configDir: "/tmp/oc-home",
     spec: {
-      config: { model: "openai/gpt-5", mcp: { fs: { type: "local" }, web: { type: "remote" } } },
+      config: {
+        provider: { openai: { options: { apiKey: "super-secret" } } },
+        model: "openai/gpt-5",
+        mcp: { web: { type: "remote" }, fs: { type: "local" } },
+      },
       plugins: ["@acme/p"],
     },
-    skills: [{ name: "probe", source: "/abs/probe" }],
+    skills: [{ name: "probe", content_sha256: "d".repeat(64) }],
   });
-  assert.equal(prov.config_dir, "/tmp/oc-home");
+  assert.equal(prov.schema, "metabench/harness-extensions/v2");
+  assert.equal("config_dir" in prov, false);
+  assert.equal("config" in prov, false);
   assert.deepEqual(prov.marketplaces, []);
   assert.deepEqual(prov.installed, [{ id: "@acme/p" }]);
   assert.deepEqual(prov.mcp_servers.sort(), ["fs", "web"]);
-  assert.deepEqual(prov.skills, [{ name: "probe", source: "/abs/probe" }]);
-  assert.deepEqual(prov.config, { model: "openai/gpt-5", mcp: { fs: { type: "local" }, web: { type: "remote" } } });
+  assert.deepEqual(prov.skills, [{ name: "probe", content_sha256: "d".repeat(64) }]);
+  assert.deepEqual(prov.config_keys, ["mcp", "model", "provider"]);
+  assert.equal(prov.config_sha256, "c5daac52db2aeef3f861eb73b1b03349d199c8a946dd1a280cc24dc54400e415");
+  assert.equal(JSON.stringify(prov).includes("super-secret"), false);
+
+  const reordered = buildOpencodeProvenance({
+    configDir: "/another/host/path",
+    spec: {
+      config: {
+        mcp: { fs: { type: "local" }, web: { type: "remote" } },
+        model: "openai/gpt-5",
+        provider: { openai: { options: { apiKey: "super-secret" } } },
+      },
+    },
+    skills: [],
+  });
+  assert.equal(reordered.config_sha256, prov.config_sha256);
+
+  const differentSecret = buildOpencodeProvenance({
+    configDir: "/tmp/elsewhere",
+    spec: {
+      config: {
+        provider: { openai: { options: { apiKey: "different-secret" } } },
+        model: "openai/gpt-5",
+        mcp: { web: { type: "remote" }, fs: { type: "local" } },
+      },
+    },
+    skills: [],
+  });
+  assert.equal(
+    differentSecret.config_sha256,
+    prov.config_sha256,
+    "secret values must not become offline-verifiable provenance",
+  );
+
+  const differentModel = buildOpencodeProvenance({
+    configDir: "/tmp/elsewhere",
+    spec: {
+      config: {
+        provider: { openai: { options: { apiKey: "super-secret" } } },
+        model: "openai/gpt-5-mini",
+        mcp: { web: { type: "remote" }, fs: { type: "local" } },
+      },
+    },
+    skills: [],
+  });
+  assert.notEqual(differentModel.config_sha256, prov.config_sha256);
 });
 
 test("registry: opencode is registered as a harness named 'opencode'", () => {

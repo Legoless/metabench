@@ -659,7 +659,7 @@ rm -rf "$tmp"`}</CodeBlock>
           <p>
             Export credentials or put them in the current directory's <code>.env</code>; exported values win. Set
             <code>METABENCH_ENV_FILE</code> to load another file. When neither supplies built-in auth, Metabench copies
-            only the CLI's standard credential file into its isolated home. Do not commit credential files.
+            only the CLI's standard credential file into a disposable per-repeat home. Do not commit credential files.
           </p>
           <CodeBlock>{`# .env — keep this out of version control
 # Codex: choose one
@@ -674,11 +674,19 @@ ANTHROPIC_API_KEY=...
 # OPENROUTER_API_KEY=...`}</CodeBlock>
           <p>
             Claude Code also accepts <code>ANTHROPIC_AUTH_TOKEN</code>. Bedrock and Vertex flags satisfy its auth
-            preflight, but the flags are not credentials: cloud credentials must already be available inside the
-            container. opencode receives only its recognized provider-key variables; provider config does not forward
+            preflight, but the flags are not credentials: declare the cloud credential variables in a named profile's
+            <code>authEnv</code> or bake them into the image. opencode receives only its recognized provider-key variables; provider config does not forward
             arbitrary credential variables. A custom harness can name an <code>envFile</code> and/or list overrides in
             <code>authEnv</code>. Under <code>network.mode: "model-apis"</code>, it must also declare provider hosts in
             <code>allowHosts</code>. Keep secret values out of <code>harness.json</code>.
+          </p>
+          <p>
+            Use dedicated, revocable, least-privilege credentials. Metabench redacts exact matches for known secret
+            values before persisting outputs, including content, entry names, symlink targets, and returned report
+            values. Raw-scrubbed credential values must be at least 12 UTF-8 bytes and not numeric or trivially common;
+            unsafe-short values are rejected before launch. Transformed, encoded, or reconstructed values may remain. Stronger secrecy requires
+            an external credential broker that keeps reusable secrets outside the agent and grants scoped,
+            short-lived access.
           </p>
 
           <h3>3. Add a built-in CLI profile</h3>
@@ -697,10 +705,10 @@ metabench run --harness my-codex --benchmark examples/sha256-node`}</CodeBlock>
             structure; the first benchmark run verifies the CLI, authentication, skills, and runtime.
           </p>
           <p>
-            Environment-token setup invokes <code>codex login</code> on the host before the container starts, so install
-            a compatible Codex CLI or point <code>METABENCH_CODEX_BIN</code> at one. A standard host
-            <code>auth.json</code> is copied directly when no environment token is set; alternatively, set
-            <code>METABENCH_CODEX_HOME</code> to an explicit home that already contains <code>auth.json</code>.
+            Environment-token setup invokes <code>codex login</code> inside the composed harness image against a
+            Metabench-owned seed. A standard host <code>auth.json</code> is copied directly when no environment token is
+            set; alternatively, use <code>METABENCH_CODEX_HOME</code> as a credential source when it contains
+            <code>auth.json</code>.
           </p>
           <p>
             Repeat <code>--skill</code>, <code>--plugin</code>, <code>--marketplace</code>, or <code>--extra-arg</code> as
@@ -1142,9 +1150,9 @@ function ReferencePage() {
             },
             {
               field: "authEnv",
-              need: "custom only",
+              need: "optional",
               defaultValue: "[]",
-              children: <>Environment variable names forwarded as secrets. Their shell/caller-dotenv values override matching <code>envFile</code> entries.</>,
+              children: <>Extra environment-variable names forwarded as secrets. For custom harnesses, their shell/caller-dotenv values override matching <code>envFile</code> entries.</>,
             },
             {
               field: "envFile",
@@ -1175,13 +1183,13 @@ function ReferencePage() {
               field: "mcpServers",
               need: "optional",
               defaultValue: "[]",
-              children: <>Named Claude Code or Codex stdio or remote MCP server definitions.</>,
+              children: <>Named Claude Code or Codex stdio or remote MCP server definitions. A stdio <code>env</code> object maps MCP variable names to host environment-variable names; literal secret values are rejected and referenced values are forwarded automatically.</>,
             },
             {
               field: "config",
               need: "optional",
               defaultValue: "{}",
-              children: <>Codex TOML overrides or an arbitrary opencode config object.</>,
+              children: <>Non-secret Codex TOML overrides or an opencode config object. Secret-looking literal Codex keys are rejected; use referenced environment variables for credentials.</>,
             },
             {
               field: "agent",
@@ -1207,8 +1215,15 @@ function ReferencePage() {
         <h3 id="built-in-harnesses">Built-in harnesses</h3>
         <p>
           Every built-in runs in Room A inside the benchmark image with its pinned CLI layered on top. Metabench
-          prepares an isolated CLI home before the timed repeats, runs the CLI in <code>/workspace</code>, and parses
-          its event stream for completion and usage. The Room B judge image does not receive the harness CLI layer.
+          prepares a Metabench-owned seed, clones a disposable CLI home for each timed repeat, runs the CLI in
+          <code>/workspace</code>, and parses its event stream for completion and usage. The Room B judge image does
+          not receive the harness CLI layer.
+        </p>
+        <p>
+          Login and configured plugin, marketplace, and MCP setup commands run inside the composed harness image with
+          only that owned seed mounted and an explicit environment. Local marketplace sources are copied into the seed;
+          no extension setup runs against the ambient host filesystem. Extensions still receive harness credentials,
+          so install only extensions you trust.
         </p>
         <div className="doc-table">
           <div>
@@ -1258,9 +1273,9 @@ function ReferencePage() {
         <h3 id="authentication">Authentication</h3>
         <p>
           Built-in precedence is exported variables, then unset values from <code>.env</code> in the invocation
-          directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file. Metabench copies only
-          that file into the isolated Room A home with mode 0600; settings, plugins, history, Room B, and results never
-          receive it. Keep credential files out of version control.
+          directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file. For each repeat,
+          Metabench copies only the required artifact into a disposable Room A home with mode 0600. Keep credential
+          files out of version control.
         </p>
         <div className="doc-table">
           <div>
@@ -1268,9 +1283,9 @@ function ReferencePage() {
             <p>
               Set <code>OPENAI_API_KEY</code> for API billing or <code>CODEX_ACCESS_TOKEN</code> for a ChatGPT plan.
               If both exist, the API key wins. When either is set, Metabench runs <code>codex login</code> to seed the
-              isolated home, so a compatible host Codex CLI must be on <code>PATH</code> or named by
-              <code>METABENCH_CODEX_BIN</code>. Otherwise it copies <code>{"${CODEX_HOME:-~/.codex}/auth.json"}</code>.
-              An authenticated explicit <code>METABENCH_CODEX_HOME</code> needs no login step.
+              isolated home inside the composed harness image. Otherwise it copies
+              <code>{"${CODEX_HOME:-~/.codex}/auth.json"}</code>. An authenticated explicit
+              <code>METABENCH_CODEX_HOME</code> can be used as the credential source and needs no login step.
             </p>
           </div>
           <div>
@@ -1279,7 +1294,8 @@ function ReferencePage() {
               Set <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, or
               <code>CLAUDE_CODE_OAUTH_TOKEN</code>. <code>CLAUDE_CODE_USE_BEDROCK</code> and
               <code>CLAUDE_CODE_USE_VERTEX</code> satisfy preflight, but do not forward AWS or Google credentials;
-              those credentials must already be available inside the container. Without explicit auth, Metabench
+              declare the required variables in a named profile's <code>authEnv</code> or bake them into the image.
+              Without explicit auth, Metabench
               copies <code>{"${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"}</code> when present. macOS
               Keychain-only login needs an environment token because the private Keychain schema is not portable.
             </p>
@@ -1303,10 +1319,21 @@ ANTHROPIC_API_KEY=...
 OPENROUTER_API_KEY=...`}</CodeBlock>
         <p>
           Container runs forward explicit credentials through a temporary mode-0600 env file rather than CLI arguments;
-          cleanup removes it even if runtime image creation fails. To opt into an existing prepared home instead, set
+          cleanup removes it even if runtime image creation fails. Named setup and agent containers plus throwaway
+          workspace images use checked removal; an unconfirmed cleanup prevents a clean harness exit. To use an
+          existing home as the credential source, set{" "}
           <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or
           <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only login needs an environment token, or an explicit home
           containing <code>auth.json</code>.
+        </p>
+        <p>
+          These controls reduce exposure; the agent process still receives credentials. Metabench redacts exact matches
+          for known secret values before writing persisted outputs, including content, entry names, symlink targets, and
+          returned report values. Raw-scrubbed credential values must be at least 12 UTF-8 bytes and not numeric or
+          trivially common; unsafe-short values are rejected before launch. Transformed, encoded, or reconstructed values
+          are not guaranteed to be removed. Use
+          dedicated, revocable, least-privilege credentials. Stronger secrecy requires an external
+          credential broker that keeps reusable secrets outside the agent and grants scoped, short-lived access.
         </p>
 
         <h3>Custom harness</h3>
