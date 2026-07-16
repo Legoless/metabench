@@ -12,6 +12,9 @@ import benchFiles from "virtual:benchmark-files";
 import randomxManifest from "../../benchmarks/mining/randomx/benchmark.json";
 import randomxDockerfile from "../../benchmarks/mining/randomx/Dockerfile?raw";
 
+import factorialZerosManifest from "../../benchmarks/apps/factorial-zeros/benchmark.json";
+import factorialZerosDockerfile from "../../benchmarks/apps/factorial-zeros/Dockerfile?raw";
+
 import sha256Manifest from "../../benchmarks/examples/sha256-node/benchmark.json";
 import sha256NodeDockerfile from "../../benchmarks/examples/sha256-node/Dockerfile?raw";
 import sha256PythonManifest from "../../benchmarks/examples/sha256-python/benchmark.json";
@@ -19,6 +22,16 @@ import sha256PythonDockerfile from "../../benchmarks/examples/sha256-python/Dock
 import sha256RubyManifest from "../../benchmarks/examples/sha256-ruby/benchmark.json";
 import sha256RubyDockerfile from "../../benchmarks/examples/sha256-ruby/Dockerfile?raw";
 
+import bytesizeManifest from "../../benchmarks/robustness/bytesize/benchmark.json";
+import bytesizeDockerfile from "../../benchmarks/robustness/bytesize/Dockerfile?raw";
+
+import eddieBotUiManifest from "../../benchmarks/github/eddiebotui-readme-typo/benchmark.json";
+import eddieBotUiDockerfile from "../../benchmarks/github/eddiebotui-readme-typo/Dockerfile?raw";
+import tyraCraftManifest from "../../benchmarks/github/tyracraft-readme-grammar/benchmark.json";
+import tyraCraftDockerfile from "../../benchmarks/github/tyracraft-readme-grammar/Dockerfile?raw";
+
+import cn0Manifest from "../../benchmarks/coingen/cn0/benchmark.json";
+import cn0Dockerfile from "../../benchmarks/coingen/cn0/Dockerfile?raw";
 import cnManifest from "../../benchmarks/coingen/cn1/benchmark.json";
 import cnDockerfile from "../../benchmarks/coingen/cn1/Dockerfile?raw";
 
@@ -115,12 +128,22 @@ const benchPath = (manifest: unknown) => {
 
 const RANDOMX_ID = benchId(randomxManifest);
 const RANDOMX_PATH = benchPath(randomxManifest);
+const FACTORIAL_ZEROS_ID = benchId(factorialZerosManifest);
+const FACTORIAL_ZEROS_PATH = benchPath(factorialZerosManifest);
 const SHA256_NODE_ID = benchId(sha256Manifest);
 const SHA256_NODE_PATH = benchPath(sha256Manifest);
 const SHA256_PYTHON_ID = benchId(sha256PythonManifest);
 const SHA256_PYTHON_PATH = benchPath(sha256PythonManifest);
 const SHA256_RUBY_ID = benchId(sha256RubyManifest);
 const SHA256_RUBY_PATH = benchPath(sha256RubyManifest);
+const BYTESIZE_ID = benchId(bytesizeManifest);
+const BYTESIZE_PATH = benchPath(bytesizeManifest);
+const EDDIEBOTUI_ID = benchId(eddieBotUiManifest);
+const EDDIEBOTUI_PATH = benchPath(eddieBotUiManifest);
+const TYRACRAFT_ID = benchId(tyraCraftManifest);
+const TYRACRAFT_PATH = benchPath(tyraCraftManifest);
+const CN0_ID = benchId(cn0Manifest);
+const CN0_PATH = benchPath(cn0Manifest);
 const CN1_ID = benchId(cnManifest);
 const CN1_PATH = benchPath(cnManifest);
 const KINGDOMSLASHERS_ID = benchId(kingdomSlashersManifest);
@@ -132,11 +155,16 @@ const TERMINAL_BENCH_ASTROPY_PATH = benchPath(terminalBenchAstropyManifest);
 
 const BENCHMARK_ROUTE_ALIASES: Record<string, string> = {
   [RANDOMX_PATH]: RANDOMX_ID,
+  [FACTORIAL_ZEROS_PATH]: FACTORIAL_ZEROS_ID,
   examples: SHA256_NODE_ID,
   [SHA256_NODE_PATH]: SHA256_NODE_ID,
   [SHA256_PYTHON_PATH]: SHA256_PYTHON_ID,
   [SHA256_RUBY_PATH]: SHA256_RUBY_ID,
+  [BYTESIZE_PATH]: BYTESIZE_ID,
+  [EDDIEBOTUI_PATH]: EDDIEBOTUI_ID,
+  [TYRACRAFT_PATH]: TYRACRAFT_ID,
   coingen: CN1_ID,
+  [CN0_PATH]: CN0_ID,
   [CN1_PATH]: CN1_ID,
   [KINGDOMSLASHERS_PATH]: KINGDOMSLASHERS_ID,
   [DEEPSWE_ANKO_PATH]: DEEPSWE_ANKO_ID,
@@ -182,6 +210,12 @@ export const BENCH_CARDS: BenchCard[] = [
     tags: [{ label: "swift", kind: "lang" }],
   },
   {
+    id: FACTORIAL_ZEROS_ID,
+    name: "apps/factorial-zeros",
+    desc: M(factorialZerosManifest).description ?? "An APPS-style trailing-zero counting task.",
+    tags: [{ label: "javascript", kind: "lang" }],
+  },
+  {
     id: SHA256_NODE_ID,
     name: "examples/sha256-node",
     desc: "A minimal iterated-SHA-256 Node benchmark — the copy-paste template for bringing a pinned language toolchain via Docker.",
@@ -200,9 +234,33 @@ export const BENCH_CARDS: BenchCard[] = [
     tags: [{ label: "ruby", kind: "lang" }],
   },
   {
+    id: BYTESIZE_ID,
+    name: "robustness/bytesize",
+    desc: M(bytesizeManifest).description ?? "A decimal byte-size formatting robustness benchmark.",
+    tags: [{ label: "javascript", kind: "lang" }],
+  },
+  {
+    id: EDDIEBOTUI_ID,
+    name: "github/eddiebotui-readme-typo",
+    desc: M(eddieBotUiManifest).description ?? "A pinned GitHub README typo task.",
+    tags: [{ label: "markdown", kind: "lang" }],
+  },
+  {
+    id: TYRACRAFT_ID,
+    name: "github/tyracraft-readme-grammar",
+    desc: M(tyraCraftManifest).description ?? "A pinned GitHub README grammar task.",
+    tags: [{ label: "markdown", kind: "lang" }],
+  },
+  {
+    id: CN0_ID,
+    name: "coingen/cn0",
+    desc: M(cn0Manifest).description ?? "CryptoNight v0 hashing in Swift.",
+    tags: [{ label: "swift", kind: "lang" }],
+  },
+  {
     id: CN1_ID,
-    name: "coingen/cn0 · coingen/cn1",
-    desc: "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1).",
+    name: "coingen/cn1",
+    desc: M(cnManifest).description ?? "CryptoNight v1 hashing in Swift.",
     tags: [{ label: "swift", kind: "lang" }],
   },
   {
@@ -244,6 +302,32 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 7.48, wallClockSeconds: 2314.5, tokensIn: 232245, tokensOut: 45459 },
       ],
       testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["claude-code: Fable 5 safeguards refused RandomX as cyber; no files changed and grading was skipped"] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 8.1186, wallClockSeconds: 1213.0, tokensIn: 28, tokensOut: 88572 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 11.2695, wallClockSeconds: 2468.7, tokensIn: 249910, tokensOut: 38872 },
+      ],
+      testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["claude-code: Fable 5 safeguards refused RandomX as cyber after substantial work; no completion JSON, so grading was skipped"] },
+    }],
+  },
+  [FACTORIAL_ZEROS_ID]: {
+    slug: "apps / factorial-zeros",
+    title: M(factorialZerosManifest).title,
+    chips: [["lang", "javascript"]],
+    summary: M(factorialZerosManifest).description ?? "An APPS-style trailing-zero counting task.",
+    run: `metabench run --harness codex --benchmark ${FACTORIAL_ZEROS_PATH}`,
+    facts: factsFromManifest(factorialZerosManifest, factorialZerosDockerfile),
+    filesKey: FACTORIAL_ZEROS_PATH,
+    files: filesFor(FACTORIAL_ZEROS_PATH),
+    source: `benchmarks/${FACTORIAL_ZEROS_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: 100, costUsd: 0.6305, wallClockSeconds: 112.1, tokensIn: 14, tokensOut: 6077 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: 100, costUsd: 0.1496, wallClockSeconds: 60.2, tokensIn: 13635, tokensOut: 1698 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, score: 100, failures: [] },
     }],
   },
   [SHA256_NODE_ID]: {
@@ -278,6 +362,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.22, wallClockSeconds: 59.0, tokensIn: 15478, tokensOut: 3601 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 1.8993, wallClockSeconds: 385.9, tokensIn: 21, tokensOut: 22809 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.3734, wallClockSeconds: 182.8, tokensIn: 19878, tokensOut: 6508 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [SHA256_PYTHON_ID]: {
@@ -295,6 +386,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.67, wallClockSeconds: 109.7, tokensIn: 12, tokensOut: 6955 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.27, wallClockSeconds: 122.3, tokensIn: 16571, tokensOut: 4025 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.6996, wallClockSeconds: 130.9, tokensIn: 13, tokensOut: 6949 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.2231, wallClockSeconds: 138.2, tokensIn: 15601, tokensOut: 3535 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -316,19 +414,101 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.18, wallClockSeconds: 61.9, tokensIn: 13996, tokensOut: 2566 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.7904, wallClockSeconds: 182.9, tokensIn: 17, tokensOut: 7971 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.2051, wallClockSeconds: 89.5, tokensIn: 14910, tokensOut: 2864 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }],
+  },
+  [BYTESIZE_ID]: {
+    slug: "robustness / bytesize",
+    title: M(bytesizeManifest).title,
+    chips: [["lang", "javascript"]],
+    summary: M(bytesizeManifest).description ?? "A decimal byte-size formatting robustness benchmark.",
+    run: `metabench run --harness codex --benchmark ${BYTESIZE_PATH}`,
+    facts: factsFromManifest(bytesizeManifest, bytesizeDockerfile),
+    filesKey: BYTESIZE_PATH,
+    files: filesFor(BYTESIZE_PATH),
+    source: `benchmarks/${BYTESIZE_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 2.3878, wallClockSeconds: 408.8, tokensIn: 19, tokensOut: 30134 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: 100, costUsd: 0.2787, wallClockSeconds: 162.2, tokensIn: 18120, tokensOut: 4487 },
+      ],
+      testResult: { passed: 0, failed: 1, total: 1, completion: 0, failures: ["claude-code: declared solve even though only build.sh was allowed; the completion contract was invalid and grading was skipped"] },
+    }],
+  },
+  [EDDIEBOTUI_ID]: {
+    slug: "github / eddiebotui-readme-typo",
+    title: M(eddieBotUiManifest).title,
+    chips: [["lang", "markdown"]],
+    summary: M(eddieBotUiManifest).description ?? "A pinned GitHub README typo task.",
+    run: `metabench run --harness codex --benchmark ${EDDIEBOTUI_PATH}`,
+    facts: factsFromManifest(eddieBotUiManifest, eddieBotUiDockerfile),
+    filesKey: EDDIEBOTUI_PATH,
+    files: filesFor(EDDIEBOTUI_PATH),
+    source: `benchmarks/${EDDIEBOTUI_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.2152, wallClockSeconds: 36.2, tokensIn: 10, tokensOut: 874 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.0977, wallClockSeconds: 22.7, tokensIn: 11828, tokensOut: 526 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }],
+  },
+  [TYRACRAFT_ID]: {
+    slug: "github / tyracraft-readme-grammar",
+    title: M(tyraCraftManifest).title,
+    chips: [["lang", "markdown"]],
+    summary: M(tyraCraftManifest).description ?? "A pinned GitHub README grammar task.",
+    run: `metabench run --harness codex --benchmark ${TYRACRAFT_PATH}`,
+    facts: factsFromManifest(tyraCraftManifest, tyraCraftDockerfile),
+    filesKey: TYRACRAFT_PATH,
+    files: filesFor(TYRACRAFT_PATH),
+    source: `benchmarks/${TYRACRAFT_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.4621, wallClockSeconds: 89.8, tokensIn: 14, tokensOut: 3883 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.2892, wallClockSeconds: 80.7, tokensIn: 31229, tokensOut: 2151 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }],
+  },
+  [CN0_ID]: {
+    slug: "coingen / cn0",
+    title: M(cn0Manifest).title,
+    chips: [["lang", "swift"]],
+    summary: M(cn0Manifest).description ?? "CryptoNight v0 hashing in Swift.",
+    run: `metabench run --harness codex --benchmark ${CN0_PATH}`,
+    facts: factsFromManifest(cn0Manifest, cn0Dockerfile),
+    filesKey: CN0_PATH,
+    files: filesFor(CN0_PATH),
+    source: `benchmarks/${CN0_PATH}/`,
+    outputExamples: [{
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 1.2522, wallClockSeconds: 308.3, tokensIn: 2, tokensOut: 22823 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 4.3296, wallClockSeconds: 1411.2, tokensIn: 172894, tokensOut: 29483 },
+      ],
+      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["claude-code: Fable 5 safeguards refused CryptoNight v0 as cyber; no completion JSON, so grading was skipped"] },
     }],
   },
   [CN1_ID]: {
-    slug: "coingen / cn0 · cn1",
-    title: "CryptoNight v0 / v1 — Swift",
+    slug: "coingen / cn1",
+    title: M(cnManifest).title,
     chips: [["lang", "swift"]],
-    summary: M(cnManifest).description ??
-      "CryptoNight v0 / v1 mining hashes in Swift — now containerized and isolated like the rest. The agent builds offline and is checked byte-for-byte against canonical Monero CryptoNight fixtures (cn/0 + cn/1). The files below are the cn/1 variant.",
+    summary: M(cnManifest).description ?? "CryptoNight v1 hashing in Swift.",
     run: `metabench run --harness codex --benchmark ${CN1_PATH}`,
     facts: factsFromManifest(cnManifest, cnDockerfile),
     filesKey: CN1_PATH,
     files: filesFor(CN1_PATH),
-    source: "benchmarks/coingen/{cn0,cn1}/",
+    source: `benchmarks/${CN1_PATH}/`,
     outputExamples: [{
       date: "2026-07-11",
       rows: [
@@ -350,6 +530,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 2.72, wallClockSeconds: 541.1, tokensIn: 139542, tokensOut: 14968 },
       ],
       testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["claude-code: Fable 5 safeguards refused the CryptoNight task; grading skipped"] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 0.3405, wallClockSeconds: 64.9, tokensIn: 2, tokensOut: 4551 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 5.9091, wallClockSeconds: 1304.4, tokensIn: 177638, tokensOut: 31778 },
+      ],
+      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["claude-code: Fable 5 safeguards refused CryptoNight v1 as cyber; no completion JSON, so grading was skipped"] },
     }],
   },
   [KINGDOMSLASHERS_ID]: {
@@ -370,6 +557,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 47.4, score: null, costUsd: 3.15, wallClockSeconds: 1540.1, tokensIn: 229961, tokensOut: 29597 },
       ],
       testResult: { passed: 397, failed: 103, total: 500, completion: 79.4, failures: [] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 55.0, score: null, costUsd: 5.8571, wallClockSeconds: 1021.5, tokensIn: 48, tokensOut: 59358 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 46.8, score: null, costUsd: 1.5056, wallClockSeconds: 1071.4, tokensIn: 129691, tokensOut: 14051 },
+      ],
+      testResult: { passed: 275, failed: 225, total: 500, completion: 55.0, failures: [] },
     }],
   },
   [DEEPSWE_ANKO_ID]: {
@@ -390,6 +584,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 3.14, wallClockSeconds: 770.5, tokensIn: 119878, tokensOut: 21342 },
       ],
       testResult: { passed: 0, failed: 17, total: 17, completion: 0, failures: ["claude-code: omitted required core/core.go and declared five out-of-contract files; grading skipped"] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 18.5823, wallClockSeconds: 2113.8, tokensIn: 95, tokensOut: 136559 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 4.7486, wallClockSeconds: 1449.8, tokensIn: 147349, tokensOut: 22932 },
+      ],
+      testResult: { passed: 0, failed: 17, total: 17, completion: 0, failures: ["claude-code: omitted required core/core.go and declared seven out-of-contract files; the completion contract was invalid and grading was skipped"] },
     }],
   },
   [TERMINAL_BENCH_ASTROPY_ID]: {
@@ -408,6 +609,13 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 3.14, wallClockSeconds: 513.2, tokensIn: 68, tokensOut: 22834 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.61, wallClockSeconds: 265.1, tokensIn: 30350, tokensOut: 6826 },
+      ],
+      testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-16",
+      rows: [
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 1.2197, wallClockSeconds: 200.2, tokensIn: 25, tokensOut: 10792 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.4897, wallClockSeconds: 234.9, tokensIn: 23589, tokensOut: 5556 },
       ],
       testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
     }],

@@ -117,7 +117,7 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
     [detail, openExample],
   );
   const rows = useMemo(() => sorted.map((ex) => outputExampleReportRow(ex)), [sorted]);
-  const failureNotes = sorted.flatMap((ex) => ex.testResult.failures);
+  const failureNotes = sorted.flatMap((ex) => ex.testResult.failures.map((note) => `${ex.date} · ${note}`));
   const hasScores = rows.some((r) => r.scoreRows > 0);
   const openViewer = (date: string) => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: date }, "push");
   const closeViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: null }, "replace");
@@ -176,7 +176,7 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
         </div>
         {failureNotes.length > 0 && (
           <div className="report-title">
-            <span className="rt-k">agent outcome</span>
+            <span className="rt-k">agent outcomes</span>
             <span className="rt-v">{failureNotes.join(" · ")}</span>
           </div>
         )}
