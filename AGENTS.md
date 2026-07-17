@@ -112,6 +112,19 @@ loop.
 Per-stage timeouts live in `src/runner/stage.ts` and the judge stage can be
 overridden with `judge.timeout`.
 
+Post-run cleanup is `metabench run --cleanup <none|container|full>` (env
+`METABENCH_CLEANUP`, policy in `src/runner/cleanup.ts`). The default
+`container` removes every per-run container and per-repeat scratch image but
+keeps the cached benchmark/agent images; `full` also removes every image the
+run built, after the whole matrix (combos share the benchmark image); `none`
+keeps per-run containers and images for debugging. Timed-out containers are
+still stopped in `none`, and the egress gateway is always torn down. A kept
+agent container's recorded config includes forwarded auth env (`docker
+inspect`), so `none` is local-debugging only; its leftovers can also block a
+later `full` from reclaiming cached images on graphdriver engines (commit
+children) until pruned. Deep seams read the mode via non-throwing
+`keepContainers()`; only `metabench run` validates it strictly.
+
 ## Pipeline
 
 For every configured harness and benchmark:

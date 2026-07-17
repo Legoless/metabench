@@ -4,7 +4,13 @@ import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createWorkspaceImage, removeImage, workspacePreparationDockerfile } from "../runner/docker.js";
+import {
+  createWorkspaceImage,
+  removeImage,
+  stageRunArgv,
+  stopDockerContainer,
+  workspacePreparationDockerfile,
+} from "../runner/docker.js";
 import { cleanupEgressGateway } from "../runner/docker-network.js";
 import { loadManifest, resolveDockerConfig, findInstruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
@@ -214,3 +220,57 @@ for (const slug of SWIFT_BENCHMARKS) {
     assert.equal(resolveDockerConfig(loaded.manifest, findInstruction(loaded.manifest)).prepare, SWIFT_PREPARE);
   });
 }
+
+test("stageRunArgv includes --rm by default and drops it for cleanup=none", () => {
+  const req = {
+    benchmarkDir: "/bench",
+    command: "./judge/run.sh",
+    mounts: [{ host: "/host/out", container: "/out", readonly: false }],
+    env: { METABENCH_OUT: "/out/judge.json" },
+    workdir: "/workspace",
+    runArgs: ["--network=none"],
+  };
+  const removing = stageRunArgv(req, "img:latest", "metabench-abc", true);
+  assert.deepEqual(removing.slice(0, 4), ["run", "--rm", "--name", "metabench-abc"]);
+  const keeping = stageRunArgv(req, "img:latest", "metabench-abc", false);
+  assert.deepEqual(keeping.slice(0, 3), ["run", "--name", "metabench-abc"]);
+  assert.deepEqual(removing.filter((arg) => arg !== "--rm"), keeping);
+  assert.deepEqual(keeping.slice(-3), ["/bin/sh", "-c", "./judge/run.sh"]);
+});
+
+test("stopDockerContainer stops a running container without removing it", async () => {
+  const calls: string[][] = [];
+  let killIssued = false;
+  await stopDockerContainer("metabench-harness-x", async (_command, args) => {
+    calls.push(args);
+    if (args[0] === "kill") {
+      killIssued = true;
+      return dockerResult();
+    }
+    return { ...dockerResult(), stdout: killIssued ? "false\n" : "true\n" };
+  });
+  assert.equal(killIssued, true);
+  assert.ok(!calls.some((args) => args[0] === "rm" || args[0] === "rmi"));
+});
+
+test("stopDockerContainer treats an already-removed container as stopped", async () => {
+  await stopDockerContainer("metabench-harness-gone", async (_command, args) => {
+    if (args[0] === "kill") return dockerResult(1, "No such container");
+    return dockerResult(1, "Error: No such object: metabench-harness-gone");
+  });
+});
+
+test("stopDockerContainer fails closed when the container keeps running", async () => {
+  let kills = 0;
+  await assert.rejects(
+    () => stopDockerContainer("metabench-harness-stuck", async (_command, args) => {
+      if (args[0] === "kill") {
+        kills += 1;
+        return dockerResult(1, "kill refused");
+      }
+      return { ...dockerResult(), stdout: "true\n" };
+    }),
+    /container stop failed after 3 attempts/,
+  );
+  assert.equal(kills, 3);
+});

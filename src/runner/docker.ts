@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec, type ExecResult } from "../util/exec.js";
 import type { DockerMount } from "../benchmarks/manifest.js";
+import { keepContainers, trackImageForCleanup } from "./cleanup.js";
 
 export interface DockerImageIdentity {
   ref: string; // tag actually used, e.g. metabench-mining-randomx:latest
@@ -110,6 +111,7 @@ export async function buildImage(
 
   const identity = await inspectImage(ref);
   builtImages.set(key, identity);
+  trackImageForCleanup(ref);
   return identity;
 }
 
@@ -195,6 +197,8 @@ export async function createWorkspaceImage(
 
   const errors: unknown[] = operationError ? [operationError] : [];
   try {
+    // Always removed regardless of the cleanup mode: this commit helper is
+    // build plumbing whose filesystem IS the committed image, not a run artifact.
     await removeDockerArtifact("container", ["rm", "-f", name], ["inspect", name], run);
   } catch (error) {
     errors.push(error);
@@ -253,6 +257,57 @@ async function checkedDocker(
   return res;
 }
 
+// Pure: the `docker run` argv for one benchmark stage. removeOnExit=false
+// (cleanup=none) drops --rm so the exited container stays behind for debugging.
+export function stageRunArgv(
+  req: DockerRunRequest,
+  imageRef: string,
+  name: string,
+  removeOnExit: boolean,
+): string[] {
+  return [
+    "run",
+    ...(removeOnExit ? ["--rm"] : []),
+    "--name",
+    name,
+    ...req.mounts.flatMap((m) => ["-v", `${m.host}:${m.container}${m.readonly ? ":ro" : ""}`]),
+    ...Object.entries(req.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
+    ...(req.workdir ? ["-w", req.workdir] : []),
+    ...(req.runArgs ?? []),
+    imageRef,
+    "/bin/sh",
+    "-c",
+    req.command,
+  ];
+}
+
+// Stop a container without removing it (cleanup=none keeps it for debugging).
+// A container that already exited or no longer exists counts as stopped.
+export async function stopDockerContainer(
+  name: string,
+  run: typeof exec = exec,
+): Promise<void> {
+  let last = "not attempted";
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const killed = await run("docker", ["kill", name], { timeoutMs: 30_000 });
+    const inspected = await run(
+      "docker",
+      ["inspect", "--format", "{{.State.Running}}", name],
+      { timeoutMs: 30_000 },
+    );
+    const inspectText = `${inspected.stderr}\n${inspected.stdout}`;
+    const missing =
+      inspected.exitCode !== 0 && !inspected.timedOut && /no such (?:object|container)/i.test(inspectText);
+    const stopped = inspected.exitCode === 0 && inspected.stdout.trim() === "false";
+    if (missing || stopped) return;
+    last =
+      `kill exit=${killed.exitCode ?? "signal"}, timedOut=${killed.timedOut}; ` +
+      `inspect exit=${inspected.exitCode ?? "signal"}, timedOut=${inspected.timedOut}, ` +
+      `state=${inspected.stdout.trim() || "<empty>"}`;
+  }
+  throw new Error(`docker container stop failed after 3 attempts (${last})`);
+}
+
 export async function runInContainer(
   req: DockerRunRequest,
   image: DockerImageIdentity,
@@ -261,25 +316,19 @@ export async function runInContainer(
   // the docker CLI client, and --rm cleanup is daemon-side — it never fires for
   // a container whose process keeps running.
   const name = `metabench-${randomBytes(6).toString("hex")}`;
-  const argv = [
-    "run",
-    "--rm",
-    "--name",
-    name,
-    ...req.mounts.flatMap((m) => ["-v", `${m.host}:${m.container}${m.readonly ? ":ro" : ""}`]),
-    ...Object.entries(req.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
-    ...(req.workdir ? ["-w", req.workdir] : []),
-    ...(req.runArgs ?? []),
-    image.ref,
-    "/bin/sh",
-    "-c",
-    req.command,
-  ];
+  const keep = keepContainers();
+  const argv = stageRunArgv(req, image.ref, name, !keep);
   const result = await exec("docker", argv, { cwd: req.benchmarkDir, timeoutMs: req.timeoutMs });
   if (result.timedOut) {
-    // The docker client was killed, so daemon-side --rm may never run. Do not
-    // report a completed stage unless removal is confirmed.
-    await removeDockerArtifact("container", ["rm", "-f", name], ["inspect", name], exec);
+    if (keep) {
+      // cleanup=none keeps the container, but its process is still running
+      // after the client was killed — stop it without removing it.
+      await stopDockerContainer(name);
+    } else {
+      // The docker client was killed, so daemon-side --rm may never run. Do not
+      // report a completed stage unless removal is confirmed.
+      await removeDockerArtifact("container", ["rm", "-f", name], ["inspect", name], exec);
+    }
   }
   return result;
 }

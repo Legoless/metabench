@@ -12,10 +12,12 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { exec } from "../util/exec.js";
+import { keepContainers } from "../runner/cleanup.js";
 import {
   createWorkspaceImage,
   ephemeralImageTag,
   removeImage,
+  stopDockerContainer,
   type DockerImageIdentity,
 } from "../runner/docker.js";
 import { harnessImageKey } from "./harness-images.js";
@@ -376,6 +378,12 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
     throw new Error("containerized launch requires a harness image");
   }
   const owner = currentDockerUser();
+  // Read the cleanup policy before any container artifact exists: cleanup=none
+  // keeps the exited container and its runtime image for debugging; reaping
+  // then only ensures a killed container is actually stopped (a no-op for one
+  // that exited on its own). Secret env files and credential clones are
+  // removed in every mode.
+  const keep = keepContainers();
   let runtimeImage: DockerImageIdentity;
   try {
     runtimeImage = await createWorkspaceImage(
@@ -414,21 +422,21 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
     // A docker-client spawn error means no container exists to copy from.
     killed = true;
   });
-  let containerRemoval: Promise<void> | undefined;
-  const removeContainer = (): Promise<void> => {
-    containerRemoval ??= removeDockerContainer(name);
-    return containerRemoval;
+  let containerReaped: Promise<void> | undefined;
+  const reapContainer = (): Promise<void> => {
+    containerReaped ??= keep ? stopDockerContainer(name) : removeDockerContainer(name);
+    return containerReaped;
   };
   const handle = wrapChild(child, () => {
     killed = true;
-    void removeContainer().catch(() => {});
+    void reapContainer().catch(() => {});
   }, async () => {
     try {
       if (!killed) await copyWorkspaceBack(name, spec.workspaceDir);
     } finally {
       await completeCleanup([
-        removeContainer,
-        () => removeImage(runtimeImage.ref),
+        reapContainer,
+        ...(keep ? [] : [() => removeImage(runtimeImage.ref)]),
         () => secretFile?.cleanup(),
         cleanup,
       ]);

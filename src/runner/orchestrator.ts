@@ -62,6 +62,7 @@ import {
   type ProvisionedWorkspace,
   type WorkspaceDiff,
 } from "./workspace.js";
+import { keepContainers } from "./cleanup.js";
 import { materializeRepo, type MaterializedRepo } from "./repo.js";
 import { shouldIgnore } from "./ignore.js";
 import { buildAllowlist } from "./network-allowlist.js";
@@ -1085,7 +1086,9 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
       // Non-zero exit: the agent's output failed to build/run/grade. Score 0.
       return writeSkippedJudge(judgeOutPath, `grading failed: ${err.message}`, opts.secrets);
     } finally {
-      await removeImage(judgeImage.ref);
+      // cleanup=none keeps the per-repeat judge image (its kept containers
+      // reference it); container/full remove this scratch image immediately.
+      if (!keepContainers()) await removeImage(judgeImage.ref);
     }
     const judge = opts.secrets.redactValue(
       await parseOutput(containerJudgePath, res, TestResultSchema, "judge"),

@@ -34,6 +34,8 @@ import {
 import type { RunSummary } from "./results/aggregate.js";
 import { loadPricingTable } from "./results/pricing-file.js";
 import type { RunResult } from "./results/schema.js";
+import { cleanupMode, removeTrackedImages } from "./runner/cleanup.js";
+import { removeImage } from "./runner/docker.js";
 import { runBenchmark } from "./runner/orchestrator.js";
 import {
   heading,
@@ -635,7 +637,15 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--all", "Run every selected harness against every selected benchmark")
     .option("--model <model>", "Model alias to pass to the adapter")
     .option("--results-dir <path>", "Results output directory", "results")
+    .option("--cleanup <mode>", "Docker cleanup after the run: none, container, or full (default: container)")
     .action(async (opts) => {
+      if (typeof opts.cleanup === "string") process.env.METABENCH_CLEANUP = opts.cleanup.trim();
+      try {
+        cleanupMode(); // fail fast on an invalid --cleanup / METABENCH_CLEANUP
+      } catch (err) {
+        failCommand(err instanceof Error ? err.message : String(err), isJson(), "run");
+        return;
+      }
       const benchmarkRoots = await findBenchmarkRoots(process.cwd());
       const resultsRoot = resolve(opts.resultsDir);
       // Runs execute once per benchmark; the repeat count is no longer configurable.
@@ -978,6 +988,30 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       return;
     }
     throw err;
+  } finally {
+    await removeBuiltImagesIfRequested();
+  }
+}
+
+// --cleanup full: remove every image this process built, after the WHOLE run —
+// matrix combos share the benchmark image, so per-combo removal would break
+// later combos (and the in-process build memoization). Runs in main's finally
+// so a failed run still cleans up; a removal failure warns instead of masking
+// the run's own outcome.
+async function removeBuiltImagesIfRequested(): Promise<void> {
+  let full = false;
+  try {
+    full = cleanupMode() === "full";
+  } catch {
+    return; // invalid mode was already reported by the command that used it
+  }
+  if (!full) return;
+  try {
+    await removeTrackedImages((ref) => removeImage(ref));
+  } catch (err) {
+    process.stderr.write(
+      `[metabench] WARNING: --cleanup full image removal failed: ${err instanceof Error ? err.message : String(err)}\n`,
+    );
   }
 }
 

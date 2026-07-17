@@ -62,6 +62,14 @@ Steps 0–3 run **once per harness+benchmark, outside the timed loop**. Steps 4�
 run **per repeat**; only step 5 (the agent) is inside the measured cost window.
 Restricted network mode also runs one shared egress-proxy container (§6).
 
+The container/image removal shown above is the default cleanup policy.
+`metabench run --cleanup <none|container|full>` (env `METABENCH_CLEANUP`,
+default `container`) changes it: `none` drops `--rm` from stage runs and keeps
+the per-run containers and throwaway runtime images for debugging (timed-out
+containers are stopped, not removed; the egress gateway is always torn down),
+while `full` additionally removes the built benchmark/agent images after the
+whole run.
+
 ---
 
 ## 2. Shared seams (same code for all three harnesses)
@@ -161,6 +169,8 @@ Key invariants:
 - On exit, Metabench copies `/workspace` back, then retries and verifies removal
   of the named container and throwaway runtime image. Cleanup failure prevents a
   clean harness exit. A timeout also reaps the daemon-side container explicitly.
+  With `--cleanup none` the container and runtime image are kept instead; a
+  killed container is stopped rather than removed.
 
 ### `runInContainer` (`src/runner/docker.ts`) — step 7, Room B (grading)
 ```sh
@@ -168,8 +178,9 @@ docker run --rm --name metabench-<rand> \
   -v <mount> ... -e <k>=<v> ... -w <workdir> <runArgs...> \
   <judgeImage.ref> /bin/sh -c '<command>'
 ```
-Grading always uses `/bin/sh -c`. The concrete grading run is in §5 (it is
-identical for all harnesses because it uses the benchmark image **without** the CLI).
+Grading always uses `/bin/sh -c`; `--rm` is dropped when `--cleanup none` keeps
+stage containers. The concrete grading run is in §5 (it is identical for all
+harnesses because it uses the benchmark image **without** the CLI).
 
 ---
 
@@ -326,7 +337,7 @@ docker run --rm --name metabench-<rand> \
 Mount order and env come from `planStage` (`stage.ts:65-124`); the judge command
 comes from the loaded manifest defaults. A non-zero exit here scores completion 0
 (the agent's output failed to build/run/grade). `--network=none` is appended last
-so it wins over any manifest `run_args`. The private output directory contains
+so it wins over any manifest `run_args`; `--rm` is omitted under `--cleanup none`. The private output directory contains
 only `judge.json`, so agent-controlled code executed during grading cannot rewrite
 the repeat's `run.json` or other diagnostics.
 

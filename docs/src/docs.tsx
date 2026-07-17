@@ -860,6 +860,7 @@ function CommandsPage() {
                 { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Pin it for a comparable cost identity across harnesses.</> },
                 { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory. Matrix reports are written to <code>&lt;results-dir&gt;/report</code>.</> },
+                { field: "--cleanup <mode>", need: "optional", defaultValue: "container", children: <>Docker cleanup after the run. <code>container</code> removes per-run containers and scratch images but keeps the cached benchmark/agent images; <code>full</code> also removes those images once the whole run finishes; <code>none</code> keeps per-run containers and images for debugging.</> },
               ],
             },
           ]}
@@ -1665,6 +1666,27 @@ function DockerPage() {
           Non-mounting does not make public fixtures secret. The default <code>model-apis</code> policy blocks direct
           arbitrary egress; cases that must remain secret belong outside the public repository and must be injected only
           into Room B.
+        </p>
+
+        <h3>Cleanup after the run</h3>
+        <p>
+          By default Metabench cleans up after itself: each per-run container and per-repeat scratch image is removed
+          as soon as its stage or repeat finishes, while the cached benchmark and composed agent images are kept so the
+          next run reuses them. <code>metabench run --cleanup &lt;mode&gt;</code> picks a different policy:
+        </p>
+        <ul className="doc-list">
+          <li><code>container</code> (default) — remove per-run containers and scratch images; keep the cached benchmark/agent images.</li>
+          <li><code>full</code> — additionally remove every image the run built, once the whole run (or matrix) finishes.</li>
+          <li><code>none</code> — keep per-run containers and their images in place for debugging.</li>
+        </ul>
+        <p>
+          Even with <code>none</code>, a timed-out container is still stopped (without being removed) and the egress
+          gateway's proxy container and network are always torn down — those are live infrastructure, not run artifacts.
+          Note that a kept agent container's recorded config includes any auth environment forwarded to the harness
+          (visible via <code>docker inspect</code>), so <code>none</code> is for local debugging only. Leftovers from an
+          earlier <code>none</code> run can also block a later <code>full</code> run from reclaiming the cached images
+          on some Docker engines ("image has dependent child images") — remove them with <code>docker rm</code> /{" "}
+          <code>docker rmi</code> first.
         </p>
         <p>Next: <a href={hrefTo("tutorial-run")}>run one benchmark and expand it to multiple harnesses</a>.</p>
       </section>

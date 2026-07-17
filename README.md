@@ -89,6 +89,11 @@ not secrecy — use dedicated, revocable, least-privilege credentials.
 non-zero scores `agent_error` (completion 0); a judge that dies on
 infrastructure records `infra_error` and is excluded from summary stats.
 
+Metabench cleans up after itself: per-run containers and scratch images are
+removed, while cached benchmark/agent images are kept for the next run.
+`run --cleanup full` also deletes the built images; `run --cleanup none`
+keeps per-run containers and images in place for debugging.
+
 The exact `docker` commands per harness are documented in
 [HARNESS_DOCKER.md](HARNESS_DOCKER.md).
 
