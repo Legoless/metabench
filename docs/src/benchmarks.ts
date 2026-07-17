@@ -309,6 +309,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 11.2695, wallClockSeconds: 2468.7, tokensIn: 249910, tokensOut: 38872 },
       ],
       testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["claude-code: Fable 5 safeguards refused RandomX as cyber after substantial work; no completion JSON, so grading was skipped"] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.1941, wallClockSeconds: 1190.8, tokensIn: 19929, tokensOut: 7606 },
+      ],
+      testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["opencode: GLM 5.2 hit the model's output-length cap after a 27.7k-token reasoning burst while swift-crypto fetches were blocked by the model-apis egress policy; no completion JSON, so grading was skipped"] },
     }],
   },
   [FACTORIAL_ZEROS_ID]: {
@@ -326,6 +332,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 100, score: 100, costUsd: 0.6305, wallClockSeconds: 112.1, tokensIn: 14, tokensOut: 6077 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: 100, costUsd: 0.1496, wallClockSeconds: 60.2, tokensIn: 13635, tokensOut: 1698 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, score: 100, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: 100, costUsd: 0.0076, wallClockSeconds: 19.4, tokensIn: 2684, tokensOut: 321 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, score: 100, failures: [] },
     }],
@@ -369,6 +381,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.3734, wallClockSeconds: 182.8, tokensIn: 19878, tokensOut: 6508 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.012, wallClockSeconds: 32.0, tokensIn: 3536, tokensOut: 439 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [SHA256_PYTHON_ID]: {
@@ -393,6 +411,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.6996, wallClockSeconds: 130.9, tokensIn: 13, tokensOut: 6949 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.2231, wallClockSeconds: 138.2, tokensIn: 15601, tokensOut: 3535 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.046, wallClockSeconds: 167.8, tokensIn: 7520, tokensOut: 1069 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -421,6 +445,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.2051, wallClockSeconds: 89.5, tokensIn: 14910, tokensOut: 2864 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0472, wallClockSeconds: 172.9, tokensIn: 8724, tokensOut: 2167 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [BYTESIZE_ID]: {
@@ -440,6 +470,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: 100, costUsd: 0.2787, wallClockSeconds: 162.2, tokensIn: 18120, tokensOut: 4487 },
       ],
       testResult: { passed: 0, failed: 1, total: 1, completion: 0, failures: ["claude-code: declared solve even though only build.sh was allowed; the completion contract was invalid and grading was skipped"] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: 0, costUsd: 0.0827, wallClockSeconds: 379.3, tokensIn: 15698, tokensOut: 5036 },
+      ],
+      testResult: { passed: 0, failed: 1, total: 1, completion: 0, score: 0, failures: ["opencode: GLM 5.2 completed and was graded — the edge-case formatting suite scored 0/1"] },
     }],
   },
   [EDDIEBOTUI_ID]: {
@@ -457,6 +493,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.2152, wallClockSeconds: 36.2, tokensIn: 10, tokensOut: 874 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.0977, wallClockSeconds: 22.7, tokensIn: 11828, tokensOut: 526 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0067, wallClockSeconds: 23.1, tokensIn: 1229, tokensOut: 127 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -478,6 +520,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.2892, wallClockSeconds: 80.7, tokensIn: 31229, tokensOut: 2151 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0085, wallClockSeconds: 19.1, tokensIn: 2364, tokensOut: 166 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [CN0_ID]: {
@@ -497,6 +545,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 4.3296, wallClockSeconds: 1411.2, tokensIn: 172894, tokensOut: 29483 },
       ],
       testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["claude-code: Fable 5 safeguards refused CryptoNight v0 as cyber; no completion JSON, so grading was skipped"] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 4.3059, wallClockSeconds: 7122.4, tokensIn: 1769736, tokensOut: 73459 },
+      ],
+      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["opencode: GLM 5.2 looped on CryptoNight v0 for ~2h (82+ steps, ~11M cached tokens) with no agent-stage timeout; the run was cut and grading was skipped"] },
     }],
   },
   [CN1_ID]: {
@@ -537,6 +591,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 5.9091, wallClockSeconds: 1304.4, tokensIn: 177638, tokensOut: 31778 },
       ],
       testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["claude-code: Fable 5 safeguards refused CryptoNight v1 as cyber; no completion JSON, so grading was skipped"] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.032, wallClockSeconds: 69.6, tokensIn: 5844, tokensOut: 743 },
+      ],
+      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["opencode: cut early alongside cn0 (same CryptoNight family, same expected grind); grading skipped"] },
     }],
   },
   [KINGDOMSLASHERS_ID]: {
@@ -564,6 +624,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 46.8, score: null, costUsd: 1.5056, wallClockSeconds: 1071.4, tokensIn: 129691, tokensOut: 14051 },
       ],
       testResult: { passed: 275, failed: 225, total: 500, completion: 55.0, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 2.4441, wallClockSeconds: 3156.8, tokensIn: 702262, tokensOut: 46898 },
+      ],
+      testResult: { passed: 0, failed: 500, total: 500, completion: 0, failures: ["opencode: GLM 5.2 iterated ~53 min on programmatic image analysis without vision input; the run was cut and grading was skipped"] },
     }],
   },
   [DEEPSWE_ANKO_ID]: {
@@ -591,6 +657,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 4.7486, wallClockSeconds: 1449.8, tokensIn: 147349, tokensOut: 22932 },
       ],
       testResult: { passed: 0, failed: 17, total: 17, completion: 0, failures: ["claude-code: omitted required core/core.go and declared seven out-of-contract files; the completion contract was invalid and grading was skipped"] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.0017, wallClockSeconds: 19.9, tokensIn: 456, tokensOut: 8 },
+      ],
+      testResult: { passed: 0, failed: 17, total: 17, completion: 0, failures: ["opencode: skipped alongside the CryptoNight cuts to bound the session; grading skipped"] },
     }],
   },
   [TERMINAL_BENCH_ASTROPY_ID]: {
@@ -616,6 +688,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 1.2197, wallClockSeconds: 200.2, tokensIn: 25, tokensOut: 10792 },
         { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.4897, wallClockSeconds: 234.9, tokensIn: 23589, tokensOut: 5556 },
+      ],
+      testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-17",
+      rows: [
+        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0968, wallClockSeconds: 280.8, tokensIn: 19226, tokensOut: 3868 },
       ],
       testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
     }],

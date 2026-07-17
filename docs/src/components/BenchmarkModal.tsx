@@ -237,6 +237,7 @@ const SAMPLE_MODEL_EFFORT: Record<string, string> = {
   "claude-fable-5": "max",
   "gpt-5.5": "xhigh",
   "gpt-5.6-sol": "ultra",
+  "z-ai/glm-5.2": "default",
 };
 
 function outputExampleReportRow(ex: OutputExample) {
