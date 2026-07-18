@@ -312,7 +312,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.1941, wallClockSeconds: 1190.8, tokensIn: 19929, tokensOut: 7606 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.1941, wallClockSeconds: 1190.8, tokensIn: 19929, tokensOut: 7606 },
       ],
       testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["opencode: GLM 5.2 hit the model's output-length cap after a 27.7k-token reasoning burst while swift-crypto fetches were blocked by the model-apis egress policy; no completion JSON, so grading was skipped"] },
     }],
@@ -337,7 +337,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: 100, costUsd: 0.0076, wallClockSeconds: 19.4, tokensIn: 2684, tokensOut: 321 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: 100, costUsd: 0.0076, wallClockSeconds: 19.4, tokensIn: 2684, tokensOut: 321 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, score: 100, failures: [] },
     }],
@@ -384,7 +384,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.012, wallClockSeconds: 32.0, tokensIn: 3536, tokensOut: 439 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.012, wallClockSeconds: 32.0, tokensIn: 3536, tokensOut: 439 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -416,7 +416,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.046, wallClockSeconds: 167.8, tokensIn: 7520, tokensOut: 1069 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.046, wallClockSeconds: 167.8, tokensIn: 7520, tokensOut: 1069 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -448,7 +448,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0472, wallClockSeconds: 172.9, tokensIn: 8724, tokensOut: 2167 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0472, wallClockSeconds: 172.9, tokensIn: 8724, tokensOut: 2167 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -473,7 +473,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: 0, costUsd: 0.0827, wallClockSeconds: 379.3, tokensIn: 15698, tokensOut: 5036 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: 0, costUsd: 0.0827, wallClockSeconds: 379.3, tokensIn: 15698, tokensOut: 5036 },
       ],
       testResult: { passed: 0, failed: 1, total: 1, completion: 0, score: 0, failures: ["opencode: GLM 5.2 completed and was graded — the edge-case formatting suite scored 0/1"] },
     }],
@@ -498,7 +498,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0067, wallClockSeconds: 23.1, tokensIn: 1229, tokensOut: 127 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0067, wallClockSeconds: 23.1, tokensIn: 1229, tokensOut: 127 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -523,7 +523,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0085, wallClockSeconds: 19.1, tokensIn: 2364, tokensOut: 166 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0085, wallClockSeconds: 19.1, tokensIn: 2364, tokensOut: 166 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -548,7 +548,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 4.3059, wallClockSeconds: 7122.4, tokensIn: 1769736, tokensOut: 73459 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 4.3059, wallClockSeconds: 7122.4, tokensIn: 1769736, tokensOut: 73459 },
       ],
       testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["opencode: GLM 5.2 looped on CryptoNight v0 for ~2h (82+ steps, ~11M cached tokens) with no agent-stage timeout; the run was cut and grading was skipped"] },
     }],
@@ -594,7 +594,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.032, wallClockSeconds: 69.6, tokensIn: 5844, tokensOut: 743 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.032, wallClockSeconds: 69.6, tokensIn: 5844, tokensOut: 743 },
       ],
       testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["opencode: cut early alongside cn0 (same CryptoNight family, same expected grind); grading skipped"] },
     }],
@@ -627,7 +627,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 2.4441, wallClockSeconds: 3156.8, tokensIn: 702262, tokensOut: 46898 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 2.4441, wallClockSeconds: 3156.8, tokensIn: 702262, tokensOut: 46898 },
       ],
       testResult: { passed: 0, failed: 500, total: 500, completion: 0, failures: ["opencode: GLM 5.2 iterated ~53 min on programmatic image analysis without vision input; the run was cut and grading was skipped"] },
     }],
@@ -660,7 +660,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.0017, wallClockSeconds: 19.9, tokensIn: 456, tokensOut: 8 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.0017, wallClockSeconds: 19.9, tokensIn: 456, tokensOut: 8 },
       ],
       testResult: { passed: 0, failed: 17, total: 17, completion: 0, failures: ["opencode: skipped alongside the CryptoNight cuts to bound the session; grading skipped"] },
     }],
@@ -693,7 +693,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0968, wallClockSeconds: 280.8, tokensIn: 19226, tokensOut: 3868 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0968, wallClockSeconds: 280.8, tokensIn: 19226, tokensOut: 3868 },
       ],
       testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
     }],
