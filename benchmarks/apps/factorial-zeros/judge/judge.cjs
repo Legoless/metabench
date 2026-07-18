@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// APPS-style grading over one problem's I/O tests:
-//   completion = Strict Accuracy  (1.0 iff every case passes, else 0.0)
-//   score      = Test Case Average (percent of cases passed, 1 decimal)
+// Completion is the fraction of exact-output I/O cases passed.
 const { readFileSync, writeFileSync } = require("node:fs");
 
 function load(p) {
@@ -33,12 +31,11 @@ function main() {
   }
 
   const total = cases.length;
-  const completion = total > 0 && correct === total ? 1 : 0;
-  const score = total > 0 ? Math.round((correct / total) * 1000) / 10 : 0;
+  const completion = total > 0 ? correct / total : 0;
   const duration = Number(process.hrtime.bigint() - start) / 1e9;
 
-  writeFileSync(outPath, `${JSON.stringify({ completion, score, duration }, null, 2)}\n`, "utf8");
-  console.error(`[judge] correct=${correct}/${total} completion=${completion} score=${score}`);
+  writeFileSync(outPath, `${JSON.stringify({ completion, duration }, null, 2)}\n`, "utf8");
+  console.error(`[judge] correct=${correct}/${total} completion=${completion}`);
 }
 
 main();

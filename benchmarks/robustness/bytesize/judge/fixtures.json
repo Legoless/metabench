@@ -1,6 +1,6 @@
 {
   "task": "bytesize",
-  "note": "Format each stdin integer as a decimal byte size. completion=core fraction, score=% of edge battery.",
+  "note": "Format each stdin integer as a decimal byte size. completion is the fraction of all exact-output cases passed.",
   "cases": {
     "core": [
       {

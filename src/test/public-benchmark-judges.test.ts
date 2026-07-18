@@ -28,6 +28,38 @@ function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<v
   });
 }
 
+test("case-based judges report partial correctness as completion only", async () => {
+  const benchmarks = [
+    ["apps", "factorial-zeros"],
+    ["robustness", "bytesize"],
+  ] as const;
+  const root = await mkdtemp(join(tmpdir(), "metabench-completion-judges-"));
+
+  try {
+    for (const [suite, benchmark] of benchmarks) {
+      const judgeDir = join(repoRoot, "benchmarks", suite, benchmark, "judge");
+      const fixturesPath = join(judgeDir, "fixtures.json");
+      const fixtures = JSON.parse(await readFile(fixturesPath, "utf8"));
+      const cases = [...fixtures.cases.core, ...fixtures.cases.edge];
+      const outputs = cases.map((entry: { expected: unknown }) => String(entry.expected));
+      outputs[outputs.length - 1] = "__wrong__";
+      const responsesPath = join(root, `${benchmark}-responses.json`);
+      const outPath = join(root, `${benchmark}-out.json`);
+      await writeFile(responsesPath, JSON.stringify({ outputs }), "utf8");
+
+      await run(process.execPath, [join(judgeDir, "judge.cjs"), fixturesPath, responsesPath], {
+        ...process.env,
+        METABENCH_OUT: outPath,
+      });
+      const result = JSON.parse(await readFile(outPath, "utf8"));
+      assert.equal(result.completion, (cases.length - 1) / cases.length);
+      assert.equal("score" in result, false);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("pathways matches path IDs and ignores sample density while enforcing direction", async () => {
   const judgeDir = join(repoRoot, "benchmarks", "kingdomslashers", "pathways", "judge");
   const expectedPath = join(judgeDir, "expected-paths.json");

@@ -45,11 +45,7 @@ You work in a fresh workspace directory. You must produce:
 The image is `node:22-slim` (pinned). Node.js 22 + its standard library are
 available; no network at build time. `BigInt` is available.
 
-## How you are scored
+## How you are graded
 
-- **completion** — the fraction of the **core** happy-path cases your `solve` gets
-  right (basic B/kB/MB values).
-- **score** — the percentage of a large hidden **edge-case** battery (unit
-  boundaries, half-up ties, unit carry, values up to `10^18`) your `solve` gets
-  right. A solution that nails the happy path but botches rounding or overflow
-  scores high completion but a lower quality score.
+- **completion** — the fraction of all exact-output cases your `solve` gets right,
+  including unit boundaries, half-up ties, unit carry, and values up to `10^18`.

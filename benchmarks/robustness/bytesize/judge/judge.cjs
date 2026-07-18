@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-// Robustness grading with a distinct completion vs quality signal:
-//   completion = fraction of CORE happy-path cases passed (0.0-1.0)
-//   score      = percent of the hidden EDGE-case battery passed (1 decimal)
+// Completion is the fraction of all exact-output cases passed.
 // Responses are ordered core-first then edge (see respond.cjs).
 const { readFileSync, writeFileSync } = require("node:fs");
 
@@ -40,12 +38,12 @@ function main() {
   const coreCorrect = countCorrect(core, outputs, 0);
   const edgeCorrect = countCorrect(edge, outputs, core.length);
 
-  const completion = core.length > 0 ? coreCorrect / core.length : 0;
-  const score = edge.length > 0 ? Math.round((edgeCorrect / edge.length) * 1000) / 10 : 0;
+  const total = core.length + edge.length;
+  const completion = total > 0 ? (coreCorrect + edgeCorrect) / total : 0;
   const duration = Number(process.hrtime.bigint() - start) / 1e9;
 
-  writeFileSync(outPath, `${JSON.stringify({ completion, score, duration }, null, 2)}\n`, "utf8");
-  console.error(`[judge] core=${coreCorrect}/${core.length} edge=${edgeCorrect}/${edge.length} completion=${completion} score=${score}`);
+  writeFileSync(outPath, `${JSON.stringify({ completion, duration }, null, 2)}\n`, "utf8");
+  console.error(`[judge] core=${coreCorrect}/${core.length} edge=${edgeCorrect}/${edge.length} completion=${completion}`);
 }
 
 main();

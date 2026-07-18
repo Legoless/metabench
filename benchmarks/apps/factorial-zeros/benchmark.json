@@ -2,7 +2,7 @@
   "suite": "apps",
   "id": "factorial-zeros",
   "title": "APPS-style: trailing zeros of N!",
-  "description": "Introductory competitive-style STDIN/STDOUT task graded like APPS: completion is Strict Accuracy (all I/O tests pass) and score is Test Case Average (percent of I/O tests passed).",
+  "description": "Introductory competitive-style STDIN/STDOUT task graded by the fraction of exact-output I/O cases passed.",
   "language": "javascript",
   "output": {
     "files": [

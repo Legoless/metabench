@@ -1,5 +1,5 @@
 {
   "suite": "robustness",
-  "title": "Robustness kernels (edge-case-fraction scored)",
-  "description": "Small self-authored function kernels with an exact, idiosyncratic spec and a large hidden edge-case battery. completion measures the happy-path core; score measures the percentage of adversarial edge cases (boundaries, rounding ties, overflow) passed. The spec is authored rather than borrowed, so memorized library solutions do not match — a leak-resistant way to get a continuous quality score at function size."
+  "title": "Robustness kernels",
+  "description": "Small self-authored function kernels with an exact, idiosyncratic spec and adversarial edge cases covering boundaries, rounding ties, and overflow. completion is the fraction of all exact-output cases passed. The spec is authored rather than borrowed, so memorized library solutions do not match."
 }

@@ -33,9 +33,7 @@ You work in a fresh workspace directory. You must produce:
 The image is `node:22-slim` (pinned). Node.js 22 + its standard library are
 available; no network at build time. `BigInt` is available.
 
-## How you are scored
+## How you are graded
 
-- **completion** — *Strict Accuracy*: `1.0` only if every hidden I/O test passes,
-  else `0.0`.
-- **score** — *Test Case Average*: the percentage of hidden I/O tests your `solve`
-  answered correctly (a continuous quality signal, so a near-miss still ranks).
+- **completion** — the fraction of I/O tests your `solve` answers correctly.
+  `1.0` means every case passed; partial solutions receive partial completion.

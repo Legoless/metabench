@@ -1,6 +1,6 @@
 {
   "task": "factorial-trailing-zeros",
-  "note": "Count trailing zeros of N! for each stdin line. completion=strict (all pass), score=% of cases (Test Case Average).",
+  "note": "Count trailing zeros of N! for each stdin line. completion is the fraction of exact-output cases passed.",
   "cases": {
     "core": [
       {

@@ -2,7 +2,7 @@
   "suite": "robustness",
   "id": "bytesize",
   "title": "Robustness: decimal byte-size formatter",
-  "description": "Implement a precise decimal (1000-based) byte-size formatter from an exact spec. completion is the fraction of core happy-path cases; score is the percent of a large hidden edge-case battery (unit boundaries, half-up rounding ties, unit carry, up to 10^18) passed.",
+  "description": "Implement a precise decimal (1000-based) byte-size formatter from an exact spec. completion is the fraction of exact-output cases passed across happy paths, unit boundaries, half-up rounding ties, unit carry, and values up to 10^18.",
   "language": "javascript",
   "output": {
     "files": [

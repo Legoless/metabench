@@ -329,16 +329,16 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     outputExamples: [{
       date: "2026-07-16",
       rows: [
-        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: 100, costUsd: 0.6305, wallClockSeconds: 112.1, tokensIn: 14, tokensOut: 6077 },
-        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: 100, costUsd: 0.1496, wallClockSeconds: 60.2, tokensIn: 13635, tokensOut: 1698 },
+        { harness: "claude-code", model: "claude-fable-5", completion: 100, score: null, costUsd: 0.6305, wallClockSeconds: 112.1, tokensIn: 14, tokensOut: 6077 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.1496, wallClockSeconds: 60.2, tokensIn: 13635, tokensOut: 1698 },
       ],
-      testResult: { passed: 1, failed: 0, total: 1, completion: 100, score: 100, failures: [] },
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: 100, costUsd: 0.0076, wallClockSeconds: 19.4, tokensIn: 2684, tokensOut: 321 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0076, wallClockSeconds: 19.4, tokensIn: 2684, tokensOut: 321 },
       ],
-      testResult: { passed: 1, failed: 0, total: 1, completion: 100, score: 100, failures: [] },
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [SHA256_NODE_ID]: {
@@ -466,15 +466,15 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-16",
       rows: [
         { harness: "claude-code", model: "claude-fable-5", completion: 0, score: null, costUsd: 2.3878, wallClockSeconds: 408.8, tokensIn: 19, tokensOut: 30134 },
-        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: 100, costUsd: 0.2787, wallClockSeconds: 162.2, tokensIn: 18120, tokensOut: 4487 },
+        { harness: "codex", model: "gpt-5.6-sol", completion: 100, score: null, costUsd: 0.2787, wallClockSeconds: 162.2, tokensIn: 18120, tokensOut: 4487 },
       ],
       testResult: { passed: 0, failed: 1, total: 1, completion: 0, failures: ["claude-code: declared solve even though only build.sh was allowed; the completion contract was invalid and grading was skipped"] },
     }, {
       date: "2026-07-17",
       rows: [
-        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: 0, costUsd: 0.0827, wallClockSeconds: 379.3, tokensIn: 15698, tokensOut: 5036 },
+        { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.0827, wallClockSeconds: 379.3, tokensIn: 15698, tokensOut: 5036 },
       ],
-      testResult: { passed: 0, failed: 1, total: 1, completion: 0, score: 0, failures: ["opencode: GLM 5.2 completed and was graded — the edge-case formatting suite scored 0/1"] },
+      testResult: { passed: 0, failed: 1, total: 1, completion: 0, failures: ["opencode: GLM 5.2 completed and was graded — all formatting cases failed"] },
     }],
   },
   [EDDIEBOTUI_ID]: {
