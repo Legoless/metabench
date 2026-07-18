@@ -8,7 +8,6 @@ interface HarnessTag {
 interface HarnessFile {
   path: string;
   content: string | null;
-  held?: boolean;
   mediaType?: string;
   previewUrl?: string;
 }

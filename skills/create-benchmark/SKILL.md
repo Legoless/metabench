@@ -1,8 +1,8 @@
 ---
 name: create-benchmark
 description: >
-  Scaffold a new Metabench benchmark under benchmarks/<suite>/<task>/. Use when
-  adding a benchmark/task, wiring a correctness + perf harness for a coding kernel,
+  Scaffolds a new Metabench benchmark under benchmarks/<suite>/<task>/. Use when
+  adding a benchmark/task, wiring deterministic completion or score grading,
   or porting a task to a new toolchain. Covers the manifest schema, the
   single judge shell contract, the Docker isolation model,
   network/sandbox policy, and validation. Source of truth: src/benchmarks/manifest.ts
@@ -12,9 +12,8 @@ description: >
 # Create a Metabench benchmark
 
 A benchmark runs a harness against a coding task, then **independently** grades
-**correctness** (the agent's output over fixtures, byte-for-byte) and
-**performance** (throughput vs a reference impl). The agent's code must never run
-where it can read the answers — that's enforced by the Docker isolation split.
+completion and an optional deterministic score. The agent's code must never run
+where it can read grading fixtures — that's enforced by the Docker isolation split.
 
 Read first: `CLAUDE.md` sections **Shell contracts** and **Isolation (anti-cheat)**,
 and the Zod schema in `src/benchmarks/manifest.ts` (the authoritative field list).
@@ -26,10 +25,10 @@ Copy a working benchmark dir and edit — never start from scratch:
 | Need | Copy from |
 |---|---|
 | Simplest, single-language, fixtures-compare | `benchmarks/examples/sha256-node` (also `-ruby`, `-python`) |
-| Multi-stage Docker with a baked C++ reference | `benchmarks/coingen/cn1` |
+| Swift package benchmark with fixtures | `benchmarks/coingen/cn1` |
 | Source the workspace from a **git repo** (history stripped) | `benchmarks/deepswe/anko-default-function-arguments` |
 
-```
+```bash
 cp -R benchmarks/examples/sha256-node benchmarks/<suite>/<task>
 ```
 If the suite is new, add `benchmarks/<suite>/suite.json` (copy `benchmarks/examples/suite.json`)
@@ -47,10 +46,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
   `/workspace`, `/benchmark`, `/_shared`, and `/out` setup.
 - `workspace/build.sh` — the agent's **starting** workspace (a STUB that
   the agent replaces). It must produce an executable `./solve`.
-- `reference/<language>/solution/build.sh` — a correct, **self-contained** reference
-  (perf baseline + the `echo` adapter's known-good copy).
 - `judge/run.sh` — mandatory single judge script: builds/runs the agent output and grades it.
-- `perf/run-perf.sh` + `perf/run-reference-perf.sh` (+ a frozen `perf.py` driver).
 - `<suite>/_shared/parity-fixtures.json` — curated input→`expected_hex` vectors,
   grouped by key. Shared across the suite's tasks.
 
@@ -161,21 +157,19 @@ restricted container gateway. Real harnesses are containerized regardless. See A
 
 ## 9. Validate (always do this)
 
-```
+```bash
 npm run build
 test -x benchmarks/<suite>/<task>/judge/run.sh
-./bin/metabench validate <suite>/<task>          # schema + structure checks
-./bin/metabench run --harness echo --benchmark <suite>/<task>
+node bin/metabench.js benchmark validate <suite>/<task>
 ```
-The `echo` adapter copies the reference `solution/` into the workspace, so a correct
-benchmark scores **100%** with throughput_ratio ≈ 1.0. If echo doesn't pass, the
-contract/isolation wiring is wrong — fix before trying a real harness.
+Run the smallest direct judge check that proves both a correct output and a
+representative failure are scored as expected.
 
 ## Constraints
 
 - Benchmarks must **not** import from `src/` — shell contract only.
-- Swift solutions must be Linux-portable (tests/perf run on `swift:6.1-jammy`); guard
+- Swift solutions must be Linux-portable (judges run on `swift:6.1-jammy`); guard
   platform APIs with `#if canImport(Glibc)/(Darwin)`.
 - Build-artifact dirs are auto-ignored (`src/runner/ignore.ts`); add a basename there
-  if your toolchain emits a new one. Add a `.dockerignore` if the reference is heavy.
+  if your toolchain emits a new one.
 - No core changes needed — a new folder under `benchmarks/<suite>/<task>/` is enough.

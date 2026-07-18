@@ -16,8 +16,6 @@ const TEXT_EXT = new Set([
   ".html", ".css",
 ]);
 const TEXT_NAME = new Set(["Dockerfile", ".dockerignore", ".gitignore", "Makefile"]);
-const MAX_BYTES = 200 * 1024;
-const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const IMAGE_MIME = new Map([
   [".png", "image/png"],
   [".jpg", "image/jpeg"],
@@ -29,7 +27,6 @@ const IMAGE_MIME = new Map([
 interface BenchFile {
   path: string;
   content: string | null;
-  held?: boolean;
   mediaType?: string;
   previewUrl?: string;
 }
@@ -73,7 +70,6 @@ function moduleFromTree(tree: Record<string, BenchFile[]>, assets: AssetImport[]
 }
 
 function walk(dir: string, taskDir: string, acc: BenchFile[], assets: AssetImport[]) {
-  const exposeReferenceFixtures = taskDir.split(path.sep).slice(-2).join("/") === "kingdomslashers/pathways";
   for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
     if (IGNORE.has(ent.name)) continue;
     const full = path.join(dir, ent.name);
@@ -82,29 +78,26 @@ function walk(dir: string, taskDir: string, acc: BenchFile[], assets: AssetImpor
       continue;
     }
     const rel = path.relative(taskDir, full).split(path.sep).join("/");
-    const held = rel.startsWith("reference/") && !exposeReferenceFixtures; // legacy safety
     let content: string | null = null;
     let mediaType: string | undefined;
     let previewUrl: string | undefined;
-    if (!held && isText(ent.name)) {
+    if (isText(ent.name)) {
       try {
-        if (fs.statSync(full).size <= MAX_BYTES) content = fs.readFileSync(full, "utf8");
+        content = fs.readFileSync(full, "utf8");
       } catch {
         content = null;
       }
-    } else if (!held) {
+    } else {
       mediaType = imageMime(ent.name);
       if (mediaType) {
         try {
-          if (fs.statSync(full).size <= MAX_IMAGE_BYTES) {
-            previewUrl = addAssetImport(full, assets);
-          }
+          previewUrl = addAssetImport(full, assets);
         } catch {
           previewUrl = undefined;
         }
       }
     }
-    acc.push({ path: rel, content, held: held || undefined, mediaType, previewUrl });
+    acc.push({ path: rel, content, mediaType, previewUrl });
   }
 }
 

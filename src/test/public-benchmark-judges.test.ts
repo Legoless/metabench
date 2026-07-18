@@ -1,12 +1,23 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { copyFile, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+test("bundled benchmarks do not ship legacy reference directories", async () => {
+  const suites = await readdir(join(repoRoot, "benchmarks"), { withFileTypes: true });
+  for (const suite of suites.filter((entry) => entry.isDirectory())) {
+    const tasks = await readdir(join(repoRoot, "benchmarks", suite.name), { withFileTypes: true });
+    for (const task of tasks.filter((entry) => entry.isDirectory())) {
+      const entries = await readdir(join(repoRoot, "benchmarks", suite.name, task.name));
+      assert.equal(entries.includes("reference"), false, `${suite.name}/${task.name} has a legacy reference directory`);
+    }
+  }
+});
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
   return new Promise((resolveRun, rejectRun) => {
@@ -55,7 +66,7 @@ test("pathways matches path IDs and ignores sample density while enforcing direc
   }
 });
 
-test("README typo judges accept only the complete corrected reference", async () => {
+test("README typo judges accept only the complete corrected expected file", async () => {
   const cases = [
     ["eddiebotui-readme-typo", "- [Running the tests](#running-the-tests)\n"],
     ["tyracraft-readme-grammar", "It's a Minecraft for Play Station 2 built with Tyra Engine!\n"],
@@ -76,7 +87,7 @@ test("README typo judges accept only the complete corrected reference", async ()
       });
       assert.equal(JSON.parse(await readFile(outPath, "utf8")).completion, 0);
 
-      await copyFile(join(judgeDir, "..", "reference", "text", "solution", "README.md"), join(workspace, "README.md"));
+      await copyFile(join(judgeDir, "expected", "README.md"), join(workspace, "README.md"));
       await run("sh", [join(judgeDir, "run.sh")], {
         ...process.env,
         METABENCH_WORKSPACE: workspace,

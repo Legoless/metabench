@@ -13,8 +13,7 @@ the licenses published with their packages.
 ## mattn/anko — MIT
 
 - **Used in:** the pinned workspace and base implementation for
-  `benchmarks/deepswe/anko-default-function-arguments/`, including the Anko code
-  carried in its reference solution.
+  `benchmarks/deepswe/anko-default-function-arguments/`.
 - **Source:** [`mattn/anko` at `9d2d84bb1564e9513287998c56ccf16c01c19008`](https://github.com/mattn/anko/tree/9d2d84bb1564e9513287998c56ccf16c01c19008)
 - **License:** [MIT](third_party/licenses/anko-MIT.txt)
 
@@ -22,7 +21,7 @@ The DeepSWE changes layered onto these files are identified separately below.
 
 ## DataCurve DeepSWE task — Apache License 2.0
 
-- **Used in:** the task text and reference implementation for
+- **Used in:** the task text for
   `benchmarks/deepswe/anko-default-function-arguments/`.
 - **Source:** [`datacurve-ai/deep-swe` task snapshot at `6db64a40f3318d8659238ff34a8cc4b491c49205`](https://github.com/datacurve-ai/deep-swe/tree/6db64a40f3318d8659238ff34a8cc4b491c49205/tasks/anko-default-function-arguments)
 - **License:** [Apache License 2.0](third_party/licenses/Apache-2.0.txt)
@@ -34,14 +33,13 @@ and received the Harbor name `datacurve/anko-default-function-arguments` in
 Both snapshots predate the repository's Apache-2.0 license, added in
 [`f2975d3457b8add60d4ee6e8a65ad3aaffe86fd2`](https://github.com/datacurve-ai/deep-swe/commit/f2975d3457b8add60d4ee6e8a65ad3aaffe86fd2).
 The licensed snapshot retains the same substantive prompt plus an appended
-branch/commit instruction, and its solution patch is byte-identical. Metabench
-adapted the prompt to its benchmark contract, and the reference source files
-carry modification notices. The pinned upstream snapshot has no `NOTICE` file.
+branch/commit instruction. Metabench adapted the prompt to its benchmark
+contract. The pinned upstream snapshot has no `NOTICE` file.
 
 ## EddieHubCommunity/EddieBotUI — MIT
 
 - **Used in:**
-  `benchmarks/github/eddiebotui-readme-typo/reference/text/solution/README.md`.
+  `benchmarks/github/eddiebotui-readme-typo/judge/expected/README.md`.
 - **Source:** [`EddieHubCommunity/EddieBotUI` at `5e89e9a9955f1408766785903f20905044387b0a`](https://github.com/EddieHubCommunity/EddieBotUI/tree/5e89e9a9955f1408766785903f20905044387b0a)
 - **Issue provenance:** [`EddieBotUI#18`](https://github.com/EddieHubCommunity/EddieBotUI/issues/18),
   stored locally with content digest
@@ -50,13 +48,11 @@ carry modification notices. The pinned upstream snapshot has no `NOTICE` file.
 
 ## astropy/astropy — BSD 3-Clause
 
-- **Used in:** the pinned workspace and
-  `benchmarks/terminal-bench/swe-bench-astropy-separability/reference/python/solution/astropy/modeling/separable.py`.
+- **Used in:** the pinned workspace for
+  `benchmarks/terminal-bench/swe-bench-astropy-separability/`.
 - **Starting source:** [`astropy/astropy` at `d16bfe05a744909de4b27f5875fe0d4ed41ce607`](https://github.com/astropy/astropy/tree/d16bfe05a744909de4b27f5875fe0d4ed41ce607)
-- **Reference fix:** [`astropy/astropy` at `738068e5d397490e4b1565b026a95301dc1cddec`](https://github.com/astropy/astropy/commit/738068e5d397490e4b1565b026a95301dc1cddec)
+- **Known fix:** [`astropy/astropy` at `738068e5d397490e4b1565b026a95301dc1cddec`](https://github.com/astropy/astropy/commit/738068e5d397490e4b1565b026a95301dc1cddec)
 - **License:** [BSD 3-Clause](third_party/licenses/astropy-BSD-3-Clause.txt)
-
-The upstream file's license header is preserved in the reference solution.
 
 ## Terminal-Bench task — Apache License 2.0
 
@@ -84,14 +80,14 @@ revision has no `NOTICE` file.
 ## Wellinator/tyracraft — Apache License 2.0
 
 - **Used in:**
-  `benchmarks/github/tyracraft-readme-grammar/reference/text/solution/README.md`.
+  `benchmarks/github/tyracraft-readme-grammar/judge/expected/README.md`.
 - **Source:** [`Wellinator/tyracraft` at `04cc36fc9304f92dde55199a86e4b1a6bdab9bc9`](https://github.com/Wellinator/tyracraft/tree/04cc36fc9304f92dde55199a86e4b1a6bdab9bc9)
 - **Issue provenance:** [`Wellinator/tyracraft#13`](https://github.com/Wellinator/tyracraft/issues/13),
   stored locally with content digest
   `6c64a6747d53dae4eb0df26d6c42c0b47841ce97427829fe32f67ab65bf96b72`.
 - **License:** [Apache License 2.0](third_party/licenses/Apache-2.0.txt)
 
-The reference README carries a prominent notice for Metabench's grammar fix.
+The expected README carries a prominent notice for Metabench's grammar fix.
 The judge ignores only that notice while comparing the expected edit. The pinned
 upstream revision has no `NOTICE` file.
 

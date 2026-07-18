@@ -6,7 +6,6 @@ import { CheckIcon, CopyIcon } from "./DetailModalParts";
 export interface BrowserFile {
   path: string;
   content: string | null;
-  held?: boolean;
   mediaType?: string;
   previewUrl?: string;
 }
@@ -17,7 +16,6 @@ interface Row {
   depth: number;
   path: string;
   viewable?: boolean;
-  held?: boolean;
   role?: string;
 }
 
@@ -85,7 +83,6 @@ function roleFor(p: string, isDir: boolean): string | undefined {
       workspace: "agent input",
       judge: "judge",
       tests: "legacy judge",
-      reference: "legacy answer",
       home: "runtime home",
       ".codex": "CODEX_HOME",
       ".claude": "resources",
@@ -128,7 +125,6 @@ function buildRows(files: BrowserFile[]): Row[] {
       depth: segs.length - 1,
       path: f.path,
       viewable: canPreview(f),
-      held: f.held,
       role: roleFor(segs[segs.length - 1], false),
     });
   }
@@ -242,7 +238,6 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
               className={
                 "frow file" +
                 (r.viewable ? " viewable" : "") +
-                (r.held ? " held" : "") +
                 (r.path === selected ? " sel" : "")
               }
               style={{ paddingLeft: 6 + r.depth * 14 }}
@@ -256,7 +251,7 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
                 }
               }}
             >
-              <span className="ficon">{r.held ? "🔒" : "·"}</span>
+              <span className="ficon">·</span>
               <span className="fn">{r.name}</span>
               {r.role && <span className="frole">{r.role}</span>}
             </div>
@@ -295,11 +290,9 @@ export function FileBrowser({ files }: { files: BrowserFile[] }) {
               </div>
             ) : current.content == null ? (
               <div className="fnote">
-                {current.held
-                  ? "🔒 held-back answer — the reference is never given to the agent. Listed here for structure only."
-                  : current.mediaType?.startsWith("image/")
-                    ? "image file is too large to inline."
-                    : "binary or large file — not shown."}
+                {current.mediaType?.startsWith("image/")
+                  ? "image preview unavailable."
+                  : "binary file — preview unavailable."}
               </div>
             ) : current.path.endsWith(".md") ? (
               <div className="md fmd">

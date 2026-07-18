@@ -66,7 +66,6 @@ interface Manifest {
 export interface BenchFile {
   path: string;
   content: string | null;
-  held?: boolean;
   mediaType?: string;
   previewUrl?: string;
 }
