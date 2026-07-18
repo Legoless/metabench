@@ -391,7 +391,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     }, {
       date: "2026-07-18",
       rows: [
-        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, wallClockSeconds: 267.922488375, tokensIn: 6250, tokensOut: 1939, cacheReadTokens: 155648, cacheCreationTokens: 0 },
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0945, wallClockSeconds: 267.922488375, tokensIn: 6250, tokensOut: 1939, cacheReadTokens: 155648, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
