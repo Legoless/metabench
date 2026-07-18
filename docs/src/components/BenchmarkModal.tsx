@@ -94,18 +94,24 @@ export function BenchmarkModal({ openKey, onClose }: { openKey: string | null; o
 
 function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: string; detail: BenchDetail; examples: OutputExample[] }) {
   const route = usePopupRoute();
-  // Newest report first; each dated report opens its own viewer.
+  const allReportsRoute = "all";
   const sorted = useMemo(() => [...examples].sort((a, b) => b.date.localeCompare(a.date)), [examples]);
   const openDate = route?.kind === "benchmark" && route.key === benchmarkKey ? route.report : null;
-  const openExample = openDate ? sorted.find((e) => e.date === openDate) ?? null : null;
+  const viewingAll = openDate === allReportsRoute;
+  const openExamples = useMemo(() => {
+    if (viewingAll) return sorted;
+    const example = openDate ? sorted.find((e) => e.date === openDate) : null;
+    return example ? [example] : [];
+  }, [openDate, sorted, viewingAll]);
+  const openExample = viewingAll ? null : openExamples[0] ?? null;
   // Empty price table: the viewer falls back to each result's harness-reported
   // cost_usd, so the embedded sample shows the example's costs rather than
   // pricing its illustrative token counts.
   const viewerHtml = useMemo(
     () =>
-      openExample
+      openExamples.length > 0
         ? renderViewerHtml(
-            buildReport(outputExampleToResults(detail, openExample)),
+            buildReport(openExamples.flatMap((example) => outputExampleToResults(detail, example))),
             { asOf: "", rules: [] },
             {
               embedded: true,
@@ -114,10 +120,9 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
             },
           )
         : "",
-    [detail, openExample],
+    [detail, openExamples],
   );
   const rows = useMemo(() => sorted.map((ex) => outputExampleReportRow(ex)), [sorted]);
-  const failureNotes = sorted.flatMap((ex) => ex.testResult.failures.map((note) => `${ex.date} · ${note}`));
   const hasScores = rows.some((r) => r.scoreRows > 0);
   const openViewer = (date: string) => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: date }, "push");
   const closeViewer = () => navigatePopup({ kind: "benchmark", key: benchmarkKey, report: null }, "replace");
@@ -132,7 +137,9 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
       <div className="report-panel ox-report-panel">
         <div className="report-title">
           <span className="rt-k">reports</span>
-          <span className="rt-v">{examples.length} available</span>
+          <button className="report-all" type="button" onClick={() => openViewer(allReportsRoute)}>
+            View all {examples.length} reports
+          </button>
         </div>
         <div className="report-table-wrap">
           <table className="report-table ox-report-table">
@@ -174,17 +181,11 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
             </tbody>
           </table>
         </div>
-        {failureNotes.length > 0 && (
-          <div className="report-title">
-            <span className="rt-k">agent outcomes</span>
-            <span className="rt-v">{failureNotes.join(" · ")}</span>
-          </div>
-        )}
       </div>
       <ReportViewerPopup
-        title={openExample ? `${detail.title} · ${openExample.date}` : detail.title}
+        title={viewingAll ? `${detail.title} · all reports` : openExample ? `${detail.title} · ${openExample.date}` : detail.title}
         html={viewerHtml}
-        open={!!openExample}
+        open={openExamples.length > 0}
         onClose={closeViewer}
       />
     </div>
@@ -258,13 +259,13 @@ function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResu
   const [suite, task] = detail.filesKey.includes("/")
     ? [detail.filesKey.slice(0, detail.filesKey.indexOf("/")), detail.filesKey.slice(detail.filesKey.indexOf("/") + 1)]
     : [detail.filesKey, ""];
-  const runId = `docs-${detail.filesKey.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}`;
+  const runId = `docs-${detail.filesKey.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}-${ex.date}`;
   const scored = (row: OutputExample["rows"][number]) => row.score !== null && row.score !== undefined;
   return ex.rows.map((row) => ({
     schema: "metabench/result/v1",
     run_id: runId,
     repeat_index: 0,
-    timestamp: "2026-01-01T00:00:00.000Z",
+    timestamp: `${ex.date}T00:00:00.000Z`,
     metabench: { version: "example" },
     host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
     benchmark: {

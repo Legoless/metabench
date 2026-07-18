@@ -516,6 +516,8 @@
   .ox{display:flex;flex-direction:column;gap:16px}
   .ox-report-panel{background:var(--ink-2)}
   .ox-report-table{min-width:640px}
+  .report-all{font-family:var(--mono);font-size:.72rem;color:var(--bone-dim);background:transparent;border:1px solid var(--line-2);border-radius:3px;padding:7px 10px;cursor:pointer;transition:.2s}
+  .report-all:hover,.report-all:focus-visible{color:var(--signal);border-color:var(--signal)}
   .ox-report-row{cursor:pointer}
   .ox-report-row:hover td{background:linear-gradient(100deg,rgba(205,242,74,.055),rgba(16,19,22,.5) 72%)}
   .ox-report-row:focus-visible{outline:2px solid var(--signal);outline-offset:-2px}
