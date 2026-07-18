@@ -29,9 +29,10 @@ Each scored repeat exposes only:
 
 - `correctness.completion` — normalized 0.0–1.0 fraction.
 - `correctness.score` — optional deterministic benchmark metric.
-- `run_cost` — wall-clock seconds, tokens, and USD, plus an optional per-model
+- `run_cost` — wall-clock seconds, tokens, and USD availability, plus an optional per-model
   `models` breakdown when the harness attributed usage to the models it invoked
-  (claude-code subagents, opencode multi-model steps, custom usage files).
+  (claude-code subagents, kimicode journals, opencode multi-model steps, custom
+  usage files).
   Consumers fall back to the flat totals + `harness.model` when it is absent.
 
 Each repeat writes exactly two reporting records. `run.json` is finalized from
@@ -229,6 +230,15 @@ policy.
   first and otherwise copying only a standard file-backed Claude credential.
 - `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env or the
   standard `CODEX_HOME`/`~/.codex/auth.json`, and runs `codex exec`.
+- `kimicode` installs `@moonshot-ai/kimi-code` 0.27.0 plus `ripgrep`, requires
+  Node 22.19+, creates an isolated `KIMI_CODE_HOME`, and runs the configured
+  `KIMI_MODEL_*` API model through Kimi's in-memory env alias at maximum
+  thinking. Subscription/OAuth credentials and `api.kimi.com` are rejected
+  because Kimi subscriptions prohibit non-interactive batch use; configure an
+  automation-permitted API or local deployment instead. Its runtime allowlist is
+  derived from `KIMI_MODEL_BASE_URL`/provider type. The internal usage journal
+  supplies tokens; absent machine-readable pricing is reported as unavailable,
+  not zero.
 - `opencode` builds isolated config/data homes, using provider env first and
   otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
@@ -260,7 +270,8 @@ Built-in auth precedence is exported environment, caller-CWD `.env`, then the
 standard credential file. Only the auth artifact is copied into the isolated home;
 host settings, plugins, history, and other config are never copied. Claude macOS
 Keychain-only and Codex keyring-only logins cannot be copied; use an environment
-token, or an explicit `METABENCH_*_HOME` containing file-backed auth.
+token, or an explicit `METABENCH_*_HOME` containing file-backed auth. Kimi Code
+uses only the explicit `KIMI_MODEL_*` API channel for automation.
 
 ## Constraints
 

@@ -370,7 +370,9 @@ const VIEWER_SCRIPT = `'use strict';
       wall_clock_seconds:statBlock(pick(scored,function(r){return r.run_cost.wall_clock_seconds;})),
       tokens_in:statBlock(pick(scored,function(r){return r.run_cost.tokens_in;})),
       tokens_out:statBlock(pick(scored,function(r){return r.run_cost.tokens_out;})),
-      cost_usd:statBlock(pick(scored,function(r){return r.run_cost.cost_usd;})),
+      cost_usd:statBlock(pick(scored,function(r){
+        return r.run_cost.cost_usd_available===false?undefined:r.run_cost.cost_usd;
+      })),
       computed_cost_usd:statBlock(pick(scored,computedRepeatCost)),
       exit_reasons:exitReasons
     };
@@ -438,8 +440,9 @@ const VIEWER_SCRIPT = `'use strict';
   function chartPoint(e){
     var s=e.summary;
     var score=s.correctness.score.n>0?s.correctness.score.mean:undefined;
+    var cost=statVal(prefCost(s));
     var p={suite:e.suite,task:e.task,harness:e.harness,model:e.model,
-      cost_usd:prefCost(s).mean,completion:s.correctness.completion.mean,source:e.source};
+      cost_usd:cost===null?undefined:cost,completion:s.correctness.completion.mean,source:e.source};
     if(s.run_cost.models&&s.run_cost.models.length)p.models=s.run_cost.models;
     if(typeof score==='number')p.score=score;
     return p;
@@ -466,12 +469,13 @@ const VIEWER_SCRIPT = `'use strict';
     for(var i=0;i<entries.length;i++){
       var e=entries[i];
       var label=harnessLbl(e);
-      if(!out[label])out[label]={count:0,completionTotal:0,fullPasses:0,costTotal:0,wallTotal:0};
+      if(!out[label])out[label]={count:0,completionTotal:0,fullPasses:0,costTotal:0,costCount:0,wallTotal:0};
       var s=out[label];
       var c=statVal(e.summary.correctness.completion)||0;
+      var cost=statVal(prefCost(e.summary));
       s.count++;s.completionTotal+=c;
       s.fullPasses+=c>=1?1:0;
-      s.costTotal+=prefCost(e.summary).mean;
+      if(cost!==null){s.costTotal+=cost;s.costCount++;}
       s.wallTotal+=statVal(e.summary.run_cost.wall_clock_seconds)||0;
     }
     var sorted=Object.keys(out).sort();
@@ -498,6 +502,8 @@ const VIEWER_SCRIPT = `'use strict';
     for(var i=0;i<list.length;i++){
       if(list[i].model==='<unknown>')
         out.push('model unknown for '+list[i].harness+' (pin --model / METABENCH_*_MODEL \\u2014 cost not computed)');
+      if(prefCost(list[i].summary).n===0)
+        out.push('cost unavailable for '+list[i].harness+' \\u00b7 '+list[i].model);
     }
     return out;
   }
@@ -509,7 +515,8 @@ const VIEWER_SCRIPT = `'use strict';
       '<h3>',fmtNum(avg*100,1),'%</h3>',
       '<div class="src-stats">',
         '<span><b>',s.fullPasses,'/',s.count,'</b> fully passed</span>',
-        '<span><b>$',fmtNum(s.costTotal,4),'</b> total cost</span>',
+        '<span><b>',s.costCount===0?'\\u2014':'$'+fmtNum(s.costTotal,4),'</b> ',
+          s.costCount===0?'cost unavailable':'known cost','</span>',
         '<span><b>',fmtNum(s.wallTotal,1),'s</b> wall time</span>',
       '</div>',
       '<div class="meter"><i style="width:',clamp(avg*100,0,100).toFixed(1),'%"></i></div>',
@@ -522,11 +529,12 @@ const VIEWER_SCRIPT = `'use strict';
     var c=statVal(s.correctness.completion);
     var sc=statVal(s.correctness.score);
     var w=statVal(s.run_cost.wall_clock_seconds);
+    var cost=statVal(prefCost(s));
     var tone=c===null?'missing':c>=1?'ok':c>0?'warn':'bad';
     return ['<td class="',tone,'">',
       '<b>',c===null?'-':fmtNum(c*100,1)+'%','</b>',
       sc===null?'':'<span>score '+fmtNum(sc,3)+'</span>',
-      '<span>$',fmtNum(prefCost(s).mean,4),' / ',w===null?'-':fmtNum(w,1)+'s','</span>',
+      '<span>',cost===null?'\\u2014':'$'+fmtNum(cost,4),' / ',w===null?'-':fmtNum(w,1)+'s','</span>',
     '</td>'].join('');
   }
 

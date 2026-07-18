@@ -10,6 +10,7 @@ interface RunOverrides {
   tokens_in?: number;
   tokens_out?: number;
   cost_usd?: number;
+  cost_usd_available?: boolean;
   models?: ModelUsageBreakdown[];
   exit_reason?: string;
   // Completion as a 0.0–1.0 fraction.
@@ -50,6 +51,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
       cost_usd: overrides.cost_usd ?? 1,
+      ...(overrides.cost_usd_available === false ? { cost_usd_available: false } : {}),
       ...(overrides.models ? { models: overrides.models } : {}),
       exit_reason: overrides.exit_reason ?? "success",
     },
@@ -146,6 +148,14 @@ test("infra_error repeats are excluded from the scored stat blocks", () => {
   assert.equal(summary.run_cost.cost_usd.mean, 3);
   // The infra repeat still shows up where it belongs.
   assert.equal(summary.run_cost.exit_reasons.infra_error, 1);
+});
+
+test("unavailable raw cost is not reported as zero", () => {
+  const summary = summarize([
+    makeRun({ repeat_index: 0, cost_usd: 0, cost_usd_available: false }),
+  ]);
+  assert.equal(summary.run_cost.cost_usd.n, 0);
+  assert.equal(summary.run_cost.computed_cost_usd.n, 0);
 });
 
 const TEST_PRICES: PriceRule[] = [

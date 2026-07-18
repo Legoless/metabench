@@ -193,6 +193,19 @@ test("collectAuthEnv forwards only present auth keys per harness", () => {
     CLAUDE_CODE_OAUTH_TOKEN: "t",
   });
   assert.deepEqual(collectAuthEnv("codex", { OPENAI_API_KEY: "k" }), { OPENAI_API_KEY: "k" });
+  assert.deepEqual(
+    collectAuthEnv("kimicode", {
+      KIMI_MODEL_API_KEY: "k",
+      KIMI_MODEL_NAME: "kimi-k3",
+      KIMI_MODEL_DISPLAY_NAME: "Kimi K3",
+      KIMI_CODE_BASE_URL: "https://api.kimi.com/coding/v1",
+    }),
+    {
+      KIMI_MODEL_NAME: "kimi-k3",
+      KIMI_MODEL_API_KEY: "k",
+      KIMI_MODEL_DISPLAY_NAME: "Kimi K3",
+    },
+  );
   assert.deepEqual(collectAuthEnv("opencode", { OPENROUTER_API_KEY: "r" }), { OPENROUTER_API_KEY: "r" });
 });
 
@@ -343,6 +356,7 @@ test("harnessImageKey maps variants and rejects unknown harnesses", () => {
   assert.equal(harnessImageKey("claude-code"), "claude-code");
   assert.equal(harnessImageKey("claude-code-ruflo"), "claude-code");
   assert.equal(harnessImageKey("codex"), "codex");
+  assert.equal(harnessImageKey("kimicode"), "kimicode");
   assert.equal(harnessImageKey("opencode"), "opencode");
   assert.throws(() => harnessImageKey("echo"), /no harness image/);
 });

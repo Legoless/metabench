@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { agentImageTag, buildImage, type DockerImageIdentity } from "../runner/docker.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
-export type HarnessImageKey = "claude-code" | "codex" | "opencode";
+export type HarnessImageKey = "claude-code" | "codex" | "kimicode" | "opencode";
 
 // Layer the agent CLI onto the benchmark's agent-stage image (passed as
 // BASE_IMAGE). Node/npm and the system CA bundle are bootstrapped only when the
@@ -23,7 +23,12 @@ export type HarnessImageKey = "claude-code" | "codex" | "opencode";
 // The layer installs the CLI plus any missing runtime prerequisites — no
 // WORKDIR/workspace setup. Metabench copies the per-repeat workspace into a
 // throwaway runtime image and runs the CLI at /workspace (see launch.ts).
-function dockerfile(pkg: string): string {
+function dockerfile(pkg: string, minNode?: { major: number; minor: number }): string {
+  const nodeVersionCheck = minNode
+    ? [
+        `  if [ "$need_node" = 0 ] && ! node -e 'const [major,minor]=process.versions.node.split(".").map(Number); process.exit(major>${minNode.major}||(major===${minNode.major}&&minor>=${minNode.minor})?0:1)'; then need_node=1; fi; \\`,
+      ]
+    : [];
   return (
     [
       "# syntax=docker/dockerfile:1",
@@ -34,6 +39,7 @@ function dockerfile(pkg: string): string {
       "  need_node=0; \\",
       "  need_certs=1; \\",
       "  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || need_node=1; \\",
+      ...nodeVersionCheck,
       "  if [ -n \"${SSL_CERT_FILE:-}\" ] && [ -s \"$SSL_CERT_FILE\" ]; then need_certs=0; fi; \\",
       "  for ca_file in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/pki/tls/cacert.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do \\",
       "    if [ -s \"$ca_file\" ]; then need_certs=0; break; fi; \\",
@@ -57,10 +63,32 @@ function dockerfile(pkg: string): string {
   );
 }
 
+function requireAptCommand(dockerfileText: string, command: string, aptPackage: string): string {
+  return dockerfileText + [
+    `RUN if ! command -v ${command} >/dev/null 2>&1; then \\`,
+    "      command -v apt-get >/dev/null 2>&1 || { \\",
+    `        echo 'metabench: composed agent image needs ${command}; install ${aptPackage} in a non-apt benchmark base image' >&2; \\`,
+    "        exit 1; \\",
+    "      }; \\",
+    "      apt-get update; \\",
+    `      apt-get install -y --no-install-recommends ${aptPackage}; \\`,
+    "      rm -rf /var/lib/apt/lists/*; \\",
+    "    fi",
+  ].join("\n") + "\n";
+}
+
 // The npm packages that ship each CLI.
 export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
   "claude-code": dockerfile("@anthropic-ai/claude-code"),
   codex: dockerfile("@openai/codex"),
+  // Kimi 0.27 requires Node >=22.19 and otherwise downloads ripgrep lazily from
+  // code.kimi.com. Install it in the composed image so Grep/Glob work without
+  // broadening the runtime model-API allowlist.
+  kimicode: requireAptCommand(
+    dockerfile("@moonshot-ai/kimi-code", { major: 22, minor: 19 }),
+    "rg",
+    "ripgrep",
+  ),
   opencode: dockerfile("opencode-ai"),
 };
 
@@ -68,6 +96,7 @@ export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
 const VERSION_ENV: Record<HarnessImageKey, string> = {
   "claude-code": "METABENCH_CLAUDE_HARNESS_VERSION",
   codex: "METABENCH_CODEX_HARNESS_VERSION",
+  kimicode: "METABENCH_KIMICODE_HARNESS_VERSION",
   opencode: "METABENCH_OPENCODE_HARNESS_VERSION",
 };
 
@@ -78,6 +107,7 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
   "claude-code": "2.1.207",
   codex: "0.144.3",
+  kimicode: "0.27.0",
   opencode: "1.17.12",
 };
 
@@ -131,6 +161,7 @@ export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefin
   if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
+  if (harness.startsWith("kimicode")) return "kimicode";
   if (harness.startsWith("opencode")) return "opencode";
   return undefined;
 }

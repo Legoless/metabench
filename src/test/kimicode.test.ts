@@ -1,0 +1,183 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  aggregateKimiUsage,
+  extractKimiFinalMessage,
+  KimicodeAdapter,
+  parseKimiJsonLines,
+} from "../adapters/kimicode.js";
+import { SecretRegistry } from "../adapters/secrets.js";
+
+test("Kimi stream parser returns the last assistant text", () => {
+  const stream = [
+    '{"role":"meta","type":"system.version","version":"0.27.0"}',
+    '{"role":"assistant","content":"checking","tool_calls":[{"id":"1"}]}',
+    "not-json",
+    '{"role":"tool","tool_call_id":"1","content":"ok"}',
+    '{"role":"assistant","content":"done\\n```json\\n{\\"success\\":true,\\"outputs\\":[\\"answer.txt\\"]}\\n```"}',
+  ].join("\n");
+
+  assert.equal(parseKimiJsonLines(stream).length, 4);
+  assert.equal(
+    extractKimiFinalMessage(stream),
+    'done\n```json\n{"success":true,"outputs":["answer.txt"]}\n```',
+  );
+});
+
+test("Kimi usage sums turn records by model and excludes session compaction usage", () => {
+  const usage = aggregateKimiUsage([
+    {
+      type: "usage.record",
+      model: "kimi-code/k3",
+      usageScope: "turn",
+      usage: { inputOther: 100, output: 20, inputCacheRead: 300, inputCacheCreation: 4 },
+    },
+    {
+      type: "usage.record",
+      model: "kimi-code/k3",
+      usageScope: "session",
+      usage: { inputOther: 9999, output: 9999, inputCacheRead: 9999, inputCacheCreation: 9999 },
+    },
+    {
+      type: "usage.record",
+      model: "subagent-model",
+      usageScope: "turn",
+      usage: { inputOther: 7, output: 3, inputCacheRead: 11, inputCacheCreation: 2 },
+    },
+    {
+      type: "usage.record",
+      model: "kimi-code/k3",
+      usageScope: "turn",
+      usage: { inputOther: 50, output: 5, inputCacheRead: 25, inputCacheCreation: 1 },
+    },
+  ]);
+
+  assert.deepEqual(usage, {
+    tokensIn: 157,
+    tokensOut: 28,
+    cacheReadTokens: 336,
+    cacheCreationTokens: 7,
+    models: [
+      {
+        modelId: "kimi-code/k3",
+        tokensIn: 150,
+        tokensOut: 25,
+        cacheReadTokens: 325,
+        cacheCreationTokens: 5,
+      },
+      {
+        modelId: "subagent-model",
+        tokensIn: 7,
+        tokensOut: 3,
+        cacheReadTokens: 11,
+        cacheCreationTokens: 2,
+      },
+    ],
+  });
+});
+
+test("KimicodeAdapter uses the isolated env-model channel and reports unknown USD cost", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-kimicode-adapter-"));
+  const workspace = join(root, "workspace");
+  const bin = join(root, "fake-kimi");
+  const priorKey = process.env.KIMI_MODEL_API_KEY;
+  const priorName = process.env.KIMI_MODEL_NAME;
+  const priorBase = process.env.KIMI_MODEL_BASE_URL;
+  const priorMaxContext = process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
+  process.env.KIMI_MODEL_API_KEY = "fake-kimi-api-key";
+  delete process.env.KIMI_MODEL_NAME;
+  process.env.KIMI_MODEL_BASE_URL = "https://models.example.test/v1";
+  delete process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
+  await mkdir(workspace);
+
+  await writeFile(
+    bin,
+    [
+      "#!/bin/sh",
+      "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
+      "printf '%s\\n' \"$KIMI_MODEL_NAME\" \"$KIMI_MODEL_THINKING_EFFORT\" \"$KIMI_MODEL_MAX_CONTEXT_SIZE\" > \"$PWD/model-env.txt\"",
+      "cp \"$KIMI_CODE_HOME/config.toml\" \"$PWD/kimi-config.toml\"",
+      "mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
+      "printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"kimi-k3\",\"usage\":{\"inputOther\":12,\"output\":4,\"inputCacheRead\":9,\"inputCacheCreation\":1}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
+      "printf '%s\\n' '{\"role\":\"assistant\",\"content\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(bin, 0o755);
+
+  const adapter = new KimicodeAdapter({ binPath: bin, model: "kimi-k3", extraArgs: ["--verbose"] });
+  try {
+    await adapter.describe();
+    const result = await adapter.run({
+      prompt: "solve it",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test", logDir: join(root, "logs") },
+      secrets: new SecretRegistry(),
+    });
+
+    assert.deepEqual((await readFile(join(workspace, "argv.txt"), "utf8")).trim().split("\n"), [
+      "--verbose",
+      "-m",
+      "__kimi_env_model__",
+      "-p",
+      "solve it",
+      "--output-format",
+      "stream-json",
+    ]);
+    assert.equal(await readFile(join(workspace, "model-env.txt"), "utf8"), "kimi-k3\nmax\n1000000\n");
+    const config = await readFile(join(workspace, "kimi-config.toml"), "utf8");
+    assert.match(config, /enabled = true/);
+    assert.match(config, /effort = "max"/);
+    assert.doesNotMatch(config, /managed:kimi-code|moonshot_search|moonshot_fetch/);
+    assert.equal(result.exitReason, "success");
+    assert.equal(result.modelId, "kimi-k3");
+    assert.deepEqual(result.completion, { success: true, outputs: ["answer.txt"] });
+    assert.equal(result.tokensIn, 12);
+    assert.equal(result.tokensOut, 4);
+    assert.equal(result.cacheReadTokens, 9);
+    assert.equal(result.cacheCreationTokens, 1);
+    assert.deepEqual(result.models, [{
+      modelId: "kimi-k3",
+      tokensIn: 12,
+      tokensOut: 4,
+      cacheReadTokens: 9,
+      cacheCreationTokens: 1,
+    }]);
+    assert.equal(result.costUsd, 0);
+    assert.equal(result.costUsdAvailable, false);
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.KIMI_MODEL_API_KEY;
+    else process.env.KIMI_MODEL_API_KEY = priorKey;
+    if (priorName === undefined) delete process.env.KIMI_MODEL_NAME;
+    else process.env.KIMI_MODEL_NAME = priorName;
+    if (priorBase === undefined) delete process.env.KIMI_MODEL_BASE_URL;
+    else process.env.KIMI_MODEL_BASE_URL = priorBase;
+    if (priorMaxContext === undefined) delete process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
+    else process.env.KIMI_MODEL_MAX_CONTEXT_SIZE = priorMaxContext;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("KimicodeAdapter refuses subscription-backed automation", async () => {
+  const priorKey = process.env.KIMI_MODEL_API_KEY;
+  const priorBase = process.env.KIMI_MODEL_BASE_URL;
+  process.env.KIMI_MODEL_API_KEY = "fake-kimi-api-key";
+  process.env.KIMI_MODEL_BASE_URL = "https://api.kimi.com/coding/v1";
+  const adapter = new KimicodeAdapter();
+  try {
+    await assert.rejects(() => adapter.describe(), /subscription-backed.*cannot be used/);
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.KIMI_MODEL_API_KEY;
+    else process.env.KIMI_MODEL_API_KEY = priorKey;
+    if (priorBase === undefined) delete process.env.KIMI_MODEL_BASE_URL;
+    else process.env.KIMI_MODEL_BASE_URL = priorBase;
+  }
+});

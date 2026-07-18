@@ -107,6 +107,35 @@ test("defaultAllowFor gets codex model/auth hosts from harness config", () => {
   assert.ok(chatgpt.includes("auth.openai.com"));
 });
 
+test("defaultAllowFor gets only the Kimi env-model API host", () => {
+  assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.ai"]);
+  assert.deepEqual(
+    defaultAllowFor("kimicode", { KIMI_MODEL_PROVIDER_TYPE: "openai" }),
+    ["api.openai.com"],
+  );
+  assert.deepEqual(
+    defaultAllowFor("kimicode", {
+      KIMI_MODEL_NAME: "kimi-k3",
+      KIMI_MODEL_API_KEY: "secret",
+    }),
+    ["api.moonshot.ai"],
+  );
+  assert.deepEqual(
+    defaultAllowFor("kimicode", {
+      KIMI_MODEL_NAME: "claude-sonnet",
+      KIMI_MODEL_API_KEY: "secret",
+      KIMI_MODEL_PROVIDER_TYPE: "anthropic",
+    }),
+    ["api.anthropic.com"],
+  );
+  assert.deepEqual(
+    defaultAllowFor("kimicode", {
+      KIMI_MODEL_BASE_URL: "https://models.kimi.internal/v1",
+    }),
+    ["models.kimi.internal"],
+  );
+});
+
 test("defaultAllowFor honors a custom ANTHROPIC_BASE_URL for claude", () => {
   const hosts = defaultAllowFor("claude-code", { ANTHROPIC_BASE_URL: "https://llm.internal:8443/v1" });
   assert.ok(hosts.includes("llm.internal"));

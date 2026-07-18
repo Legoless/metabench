@@ -1,0 +1,7 @@
+{
+  "name": "kimicode",
+  "type": "kimicode",
+  "model": "kimi-k3",
+  "allowHosts": [],
+  "version": "0.27.0"
+}

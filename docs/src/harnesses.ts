@@ -32,6 +32,7 @@ export interface HarnessExample {
 const NPM_PKG: Record<string, string> = {
   codex: "@openai/codex",
   "claude-code": "@anthropic-ai/claude-code",
+  kimicode: "@moonshot-ai/kimi-code",
   opencode: "opencode-ai",
 };
 
@@ -118,6 +119,35 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["CLI type", "Codex CLI"],
     ],
     source: "harnesses/codex · src/adapters/registry.ts · src/adapters/codex.ts",
+  },
+  {
+    key: "kimicode",
+    name: "kimicode",
+    desc:
+      "Default Kimi Code harness with Kimi K3 at max effort.",
+    tags: [
+      { label: "kimi-code", kind: "lang" },
+      { label: "KIMI K3 - MAX" },
+      { label: `v${bundleCliVersion("kimicode") ?? "0.27.0"}` },
+    ],
+    slug: "built-in harness / kimicode",
+    title: "Kimi Code harness",
+    chips: [["lang", "kimi-code"], ["", "kimi-k3"], ["", "max effort"], ["", "KIMI_MODEL_*"]],
+    summary:
+      "Use this built-in harness for Kimi K3 through the pinned Kimi Code CLI v0.27.0 and an automation-permitted API or local deployment. Metabench creates an isolated KIMI_CODE_HOME, uses Kimi's explicit KIMI_MODEL_* channel at max effort with K3's 1M-token context, installs ripgrep, derives the network allowlist from the configured endpoint, and reports unavailable USD pricing truthfully. Subscription OAuth is rejected because Kimi subscriptions prohibit non-interactive batch use.",
+    commands: "metabench run --harness kimicode --benchmark examples/sha256-node",
+    bundleRoot: "harnesses/kimicode",
+    files: bundleWithDockerfile("kimicode"),
+    facts: [
+      ["model", "kimi-k3"],
+      ["effort", "max"],
+      ["context", "1M tokens"],
+      ["cli version", bundleCliVersion("kimicode") ?? "0.27.0"],
+      ["authentication", "KIMI_MODEL_API_KEY (env-file)"],
+      ["allowed hosts", "derived model API host"],
+      ["CLI type", "Kimi Code CLI"],
+    ],
+    source: "harnesses/kimicode · src/adapters/registry.ts · src/adapters/kimicode.ts",
   },
   {
     key: "claude-code",

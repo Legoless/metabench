@@ -5,16 +5,16 @@ description: >
   (harness.json with type "custom" + a Dockerfile) that ships its own image and
   invocation command, so an arbitrary agent CLI (Kilo Code, Cline, an internal
   wrapper, your own runner) can be benchmarked like the built-ins. Use when the
-  agent is NOT claude-code / codex / opencode. For configuring a variant of one of
-  those three (model, plugins, MCP, skills, auth), use create-harness-config
+  agent is NOT claude-code / codex / kimicode / opencode. For configuring a variant of one of
+  those four (model, plugins, MCP, skills, auth), use create-harness-config
   instead. Source of truth: src/adapters/user-harness.ts (UserHarnessManifest),
   src/adapters/harness-images.ts, src/adapters/custom.ts, and CLAUDE.md (Harnesses).
 ---
 
 # Create a custom Metabench harness
 
-A **custom harness** runs a completely different agent CLI than the three built-in
-types (`claude-code`, `codex`, `opencode`). It is a **hand-authored bundle**: a
+A **custom harness** runs a completely different agent CLI than the four built-in
+types (`claude-code`, `codex`, `kimicode`, `opencode`). It is a **hand-authored bundle**: a
 directory `harnesses/<name>/` holding a `harness.json` (`type: "custom"`) plus a
 `Dockerfile`. Metabench builds the composed agent image **FROM the benchmark image**
 using your Dockerfile, runs your `command` against the task, and grades the result
@@ -39,7 +39,7 @@ mkdir -p harnesses/my-harness
 ```
 
 The `<name>` must match `harness.json`'s `name` and cannot collide with a reserved
-name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `opencode`).
+name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `kimicode`, `opencode`).
 
 ## 2. Write `harness.json`
 

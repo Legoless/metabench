@@ -15,8 +15,8 @@ reasonable window to ship a fix before any public disclosure.
 
 Metabench is a test harness whose whole purpose is to **execute untrusted code**:
 
-- It runs **AI-agent CLIs** (Claude Code, Codex, OpenCode, or a custom harness)
-  that generate and execute arbitrary code while solving a task.
+- It runs **AI-agent CLIs** (Claude Code, Codex, Kimi Code, OpenCode, or a
+  custom harness) that generate and execute arbitrary code while solving a task.
 - It builds and runs **benchmark code** — including third-party solutions and
   fixtures — and grades the agent's output.
 
@@ -50,7 +50,9 @@ agent process:
 - Each repeat uses a disposable credential/config home. Metabench copies only
   the required standard credential artifact into it with mode `0600`, and
   forwards explicit auth through a temporary mode-`0600` `--env-file` rather
-  than command-line arguments.
+  than command-line arguments. Kimi Code is env-only: Metabench forwards
+  `KIMI_MODEL_API_KEY` through that protected file and refuses subscription/OAuth
+  credentials and the subscription-backed `api.kimi.com` endpoint.
 - MCP configuration accepts environment-variable references rather than literal
   secret values; referenced values use the same temporary env-file path.
   Secret-looking literal Codex config overrides are rejected.

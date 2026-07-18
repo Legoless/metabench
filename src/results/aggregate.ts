@@ -154,7 +154,11 @@ export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunS
       wall_clock_seconds: stats(scored.map((r) => r.run_cost.wall_clock_seconds)),
       tokens_in: stats(scored.map((r) => r.run_cost.tokens_in)),
       tokens_out: stats(scored.map((r) => r.run_cost.tokens_out)),
-      cost_usd: stats(scored.map((r) => r.run_cost.cost_usd)),
+      cost_usd: stats(
+        scored
+          .filter((r) => r.run_cost.cost_usd_available !== false)
+          .map((r) => r.run_cost.cost_usd),
+      ),
       // Derived at aggregation time from raw tokens × the active price table —
       // computed_cost_usd is no longer persisted on each result.
       computed_cost_usd: stats(

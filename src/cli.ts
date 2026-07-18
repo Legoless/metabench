@@ -854,7 +854,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .command("create")
     .description("Create a harness profile")
     .argument("<name>", "Harness profile name")
-    .option("--type <type>", "Base harness type: claude-code, codex, or opencode (custom harnesses are hand-authored bundles)")
+    .option("--type <type>", "Base harness type: claude-code, codex, kimicode, or opencode (custom harnesses are hand-authored bundles)")
     .option("--model <model>", "Default model for the profile")
     .option("--skill <path>", "Add a SKILL.md directory to the profile", collectOption, [])
     .option("--plugin <selector>", "Add a plugin selector/module to the profile", collectOption, [])
@@ -1017,7 +1017,7 @@ async function removeBuiltImagesIfRequested(): Promise<void> {
 
 function parseHarnessType(value: unknown): UserHarnessType | undefined {
   if (value === undefined) return undefined;
-  if (value === "claude-code" || value === "codex" || value === "opencode" || value === "custom") return value;
+  if (value === "claude-code" || value === "codex" || value === "kimicode" || value === "opencode" || value === "custom") return value;
   throw new Error(`unsupported harness type "${String(value)}"`);
 }
 

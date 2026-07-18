@@ -238,17 +238,22 @@ const SAMPLE_MODEL_EFFORT: Record<string, string> = {
   "claude-fable-5": "max",
   "gpt-5.5": "xhigh",
   "gpt-5.6-sol": "ultra",
+  "kimi-k3": "max",
+  "kimi-code/k3": "max",
   "openrouter/z-ai/glm-5.2": "default",
 };
 
 function outputExampleReportRow(ex: OutputExample) {
+  const costs = ex.rows.map((row) => row.costUsd);
   return {
     date: ex.date,
     harnesses: [...new Set(ex.rows.map((row) => row.harness))],
     models: [...new Set(ex.rows.map((row) => row.model ? `${row.model} (${SAMPLE_MODEL_EFFORT[row.model] ?? "unknown"})` : "—"))],
     averageCompletion: ex.rows.reduce((total, row) => total + row.completion, 0) / ex.rows.length,
     scoreRows: ex.rows.filter((row) => row.score !== null && row.score !== undefined).length,
-    totalCost: ex.rows.reduce((total, row) => total + (row.costUsd ?? 0), 0),
+    totalCost: costs.every((cost): cost is number => cost !== undefined)
+      ? costs.reduce((total, cost) => total + cost, 0)
+      : undefined,
   };
 }
 
@@ -282,9 +287,10 @@ function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResu
       adapter_reported_wall_clock_seconds: row.wallClockSeconds ?? 0,
       tokens_in: row.tokensIn ?? 0,
       tokens_out: row.tokensOut ?? 0,
-      cache_read_tokens: 0,
-      cache_creation_tokens: 0,
+      cache_read_tokens: row.cacheReadTokens ?? 0,
+      cache_creation_tokens: row.cacheCreationTokens ?? 0,
       cost_usd: row.costUsd ?? 0,
+      ...(row.costUsd === undefined ? { cost_usd_available: false } : {}),
       exit_reason: "success",
     },
     agent_claim: {
@@ -310,6 +316,6 @@ function formatPercent(value: number) {
   return `${Number.isInteger(value) ? value.toFixed(0) : value.toFixed(1)}%`;
 }
 
-function formatCost(value: number) {
-  return "$" + value.toFixed(2);
+function formatCost(value: number | undefined) {
+  return value === undefined ? "—" : "$" + value.toFixed(2);
 }

@@ -83,6 +83,10 @@ export interface AdapterRunResult {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   costUsd: number;
+  // False when the harness exposes token usage but no machine-readable dollar
+  // total. costUsd remains zero for the canonical numeric payload; consumers
+  // must omit it from cost statistics instead of treating that zero as free.
+  costUsdAvailable?: boolean;
   wallClockSeconds: number;
   // Per-model breakdown when the harness can attribute usage to the models it
   // invoked (subagents, multi-model steps, custom usage files). The flat totals

@@ -18,7 +18,7 @@ import { main } from "../cli.js";
 
 test("built-in harness profiles load from root harnesses by default", async () => {
   const names = listHarnessProfilesSync().map((p) => p.manifest.name);
-  for (const name of ["codex", "claude-code"]) {
+  for (const name of ["codex", "claude-code", "kimicode"]) {
     assert.ok(names.includes(name), `expected built-in profile ${name}`);
   }
 
@@ -33,6 +33,12 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.equal(claude.profileDir, join(process.cwd(), "harnesses", "claude-code"));
   assert.equal(harnessImageKey("claude-code"), "claude-code");
   assert.ok(defaultAllowFor("claude-code", {}).includes("api.anthropic.com"));
+
+  const kimi = loadHarnessProfileSync("kimicode");
+  assert.ok(kimi);
+  assert.equal(kimi.profileDir, join(process.cwd(), "harnesses", "kimicode"));
+  assert.equal(harnessImageKey("kimicode"), "kimicode");
+  assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.ai"]);
 
   const adapter = getAdapter("codex") as unknown as {
     name: string;
@@ -70,6 +76,9 @@ test("stock built-in harness profiles provide defaults while env still overrides
     const claude = getAdapter("claude-code") as unknown as { opts: { model?: string; extraArgs?: string[] } };
     assert.equal(claude.opts.model, "claude-fable-5");
     assert.deepEqual(claude.opts.extraArgs, ["--effort", "max"]);
+
+    const kimi = getAdapter("kimicode") as unknown as { opts: { model?: string } };
+    assert.equal(kimi.opts.model, "kimi-k3");
 
     process.env.METABENCH_CODEX_MODEL = "codex-env-model";
     process.env.METABENCH_CODEX_CONFIG = JSON.stringify({
@@ -246,6 +255,36 @@ test("user harness profiles use root settings for every CLI type", async () => {
   } finally {
     if (priorHome === undefined) delete process.env.METABENCH_HOME;
     else process.env.METABENCH_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("kimicode profiles reject extension fields the adapter cannot apply", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-kimicode-profile-"));
+  const env = { METABENCH_HOME: root };
+  try {
+    await assert.rejects(
+      () => createUserHarnessProfile({
+        env,
+        name: "kimi-with-plugin",
+        type: "kimicode",
+        plugins: ["ignored-plugin"],
+      }),
+      /kimicode harness profiles do not support --plugin/,
+    );
+
+    const profileDir = join(root, "harnesses", "kimi-with-config");
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(
+      join(profileDir, "harness.json"),
+      JSON.stringify({ name: "kimi-with-config", type: "kimicode", config: { ignored: true } }),
+      "utf8",
+    );
+    assert.throws(
+      () => loadUserHarnessSync("kimi-with-config", env),
+      /kimicode harness manifest .* does not support: config/,
+    );
+  } finally {
     await rm(root, { recursive: true, force: true });
   }
 });

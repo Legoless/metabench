@@ -102,6 +102,8 @@ export interface OutputExampleRow {
   wallClockSeconds?: number;
   tokensIn?: number;
   tokensOut?: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
 }
 
 export interface OutputExample {
@@ -384,6 +386,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-17",
       rows: [
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.012, wallClockSeconds: 32.0, tokensIn: 3536, tokensOut: 439 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-18",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, wallClockSeconds: 267.922488375, tokensIn: 6250, tokensOut: 1939, cacheReadTokens: 155648, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],

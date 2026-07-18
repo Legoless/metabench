@@ -25,18 +25,22 @@ export function credentialFilePath(harness: BuiltInHarnessAuth, home: string): s
 }
 
 export async function createHarnessHomeSeed(
-  harness: BuiltInHarnessAuth,
+  harness: BuiltInHarnessAuth | "kimicode",
   options: { sourceHome?: string; env?: NodeJS.ProcessEnv; copyAuth?: boolean } = {},
 ): Promise<HarnessHomeSeed> {
   const env = options.env ?? process.env;
   const path = await mkdtemp(join(tmpdir(), `metabench-${harness}-seed-`));
   await chmod(path, 0o700);
   try {
-    const copiedAuth = options.copyAuth === false
-      ? false
-      : options.sourceHome
+    let copiedAuth = false;
+    if (options.copyAuth !== false) {
+      if (harness === "kimicode") {
+        throw new Error("kimicode homes are env-authenticated; copyAuth must be false");
+      }
+      copiedAuth = options.sourceHome
         ? await copyCredentialFromHome(harness, resolve(expandHome(options.sourceHome, env)), path)
         : await copyStandardAuthFile(harness, path, env);
+    }
     return {
       path,
       copiedAuth,

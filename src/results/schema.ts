@@ -131,6 +131,7 @@ export const RunMetricsSchema = z.object({
 export const RunCostSchema = RunMetricsSchema.extend({
   wall_clock_seconds: z.number().finite().nonnegative(),
   adapter_reported_wall_clock_seconds: z.number().finite().nonnegative(),
+  cost_usd_available: z.boolean().optional(),
   exit_reason: z.string(),
 });
 
@@ -217,6 +218,9 @@ export interface RunResult {
     cache_read_tokens: number;
     cache_creation_tokens: number;
     cost_usd: number;
+    // Absent means true for backward compatibility. False means the numeric
+    // zero is only a canonical placeholder, not a reported or computed price.
+    cost_usd_available?: boolean;
     // Per-model breakdown when the harness attributed usage to the models it
     // invoked (claude-code subagents, opencode multi-model steps, custom usage
     // files). The flat totals above stay authoritative; consumers fall back to

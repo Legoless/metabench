@@ -267,7 +267,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         process.stderr.write(
           `[metabench] repeat ${i + 1}/${opts.repeat}: ` +
             `completion=${(result.correctness.completion * 100).toFixed(1)}% ` +
-            `cost=$${result.run_cost.cost_usd.toFixed(4)}\n`,
+            `cost=${result.run_cost.cost_usd_available === false
+              ? "unavailable"
+              : `$${result.run_cost.cost_usd.toFixed(4)}`}\n`,
         );
       } catch (err) {
         if (err instanceof ArtifactCleanupError) throw err;
@@ -773,6 +775,7 @@ function buildRunCost(
     cache_read_tokens: r.cacheReadTokens,
     cache_creation_tokens: r.cacheCreationTokens,
     cost_usd: r.costUsd,
+    ...(r.costUsdAvailable === false ? { cost_usd_available: false } : {}),
     ...(r.models?.length
       ? {
           models: r.models.map((m) => ({

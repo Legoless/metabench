@@ -35,6 +35,19 @@ function hostOf(value: string | undefined): string | undefined {
   }
 }
 
+function kimiModelHost(env: NodeJS.ProcessEnv): string | undefined {
+  const explicit = hostOf(env.KIMI_MODEL_BASE_URL);
+  if (explicit) return explicit;
+  switch (env.KIMI_MODEL_PROVIDER_TYPE?.trim().toLowerCase()) {
+    case "anthropic":
+      return "api.anthropic.com";
+    case "openai":
+      return "api.openai.com";
+    default:
+      return "api.moonshot.ai";
+  }
+}
+
 // The model host(s) the configured harness actually calls, given its detected
 // auth mode. Harness profile allowHosts are the default for network:model-apis;
 // env-derived hosts cover custom base URLs and legacy profiles without allowHosts.
@@ -57,6 +70,10 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
       const openaiBase = hostOf(env.OPENAI_BASE_URL);
       if (openaiBase) hosts.push(openaiBase);
     }
+    if (family === "kimicode") {
+      const kimiBase = kimiModelHost(env);
+      if (kimiBase) hosts.push(kimiBase);
+    }
     return cleanHosts(hosts);
   }
   if (family === "claude-code") {
@@ -66,6 +83,8 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     // ChatGPT-plan token routes model calls to chatgpt.com, NOT api.openai.com.
     if (env.CODEX_ACCESS_TOKEN && !env.OPENAI_API_KEY) hosts.push("chatgpt.com", "auth.openai.com");
     else hosts.push("api.openai.com");
+  } else if (family === "kimicode") {
+    hosts.push(kimiModelHost(env) ?? "api.moonshot.ai");
   } else if (family === "opencode") {
     let detectedProvider = false;
     for (const [key, host] of Object.entries(OPENCODE_PROVIDER_HOST)) {
@@ -85,11 +104,12 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
 function harnessFamily(
   harness: string,
   profile?: LoadedUserHarness,
-): "claude-code" | "codex" | "opencode" | undefined {
+): "claude-code" | "codex" | "kimicode" | "opencode" | undefined {
   // custom is handled by the caller (its own allowHosts); it has no CLI family.
   if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
+  if (harness.startsWith("kimicode")) return "kimicode";
   if (harness.startsWith("opencode")) return "opencode";
   return undefined;
 }

@@ -109,6 +109,10 @@ export function formatStat(stat: StatBlock, digits = 3): string {
   return `${stat.mean.toFixed(digits)} +/- ${stat.stddev.toFixed(digits)}`;
 }
 
+function formatCost(stat: StatBlock): string {
+  return stat.n === 0 ? "-" : `$${formatStat(stat, 4)}`;
+}
+
 // Completion is stored as a 0.0–1.0 fraction; present it as a percentage.
 function formatPercent(stat: StatBlock, digits = 1): string {
   if (stat.n === 0) return "-";
@@ -159,7 +163,7 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
       [
         { metric: "Completion", value: formatPercent(correctness.completion) },
         { metric: "Score", value: score },
-        { metric: "Cost", value: `$${formatStat(preferredCost(summary), 4)}` },
+        { metric: "Cost", value: formatCost(preferredCost(summary)) },
         { metric: "Tokens", value: `${Math.round(cost.tokens_in.mean)} in / ${Math.round(cost.tokens_out.mean)} out` },
         ...(cost.models ?? []).map((m) => ({
           metric: `  ${m.model}`,
@@ -242,7 +246,7 @@ export function renderReportSummary(
         },
         {
           header: "Cost",
-          value: (entry) => `$${formatStat(preferredCost(entry.summary), 4)}`,
+          value: (entry) => formatCost(preferredCost(entry.summary)),
           align: "right",
         },
         {

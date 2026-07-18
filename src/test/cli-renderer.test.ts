@@ -91,6 +91,14 @@ test("renderReportSummary renders CLI tables instead of markdown", () => {
   assert.doesNotMatch(output, /Chart data/);
 });
 
+test("renderReportSummary renders unavailable cost as a dash, not $0", () => {
+  const summary = makeSummary();
+  summary.run_cost.cost_usd = stat(0, 0, 0);
+  const output = renderReportSummary([entryFor(summary)], "2026-01-01T00:00:00.000Z", { color: false });
+  assert.match(output, /mining\/randomx\s+echo\s+m1\s+3\s+100\.0%\s+-\s+-\s+12\.3s/);
+  assert.doesNotMatch(output, /\$0\.0000/);
+});
+
 test("renderReportSummary surfaces comparability warnings", () => {
   const summary = makeSummary();
   summary.harness.model = undefined;

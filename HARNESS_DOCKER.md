@@ -1,9 +1,10 @@
 # Harness Docker Commands — Built-in Reference
 
 What `docker` commands Metabench actually runs for each built-in harness
-(`claude-code`, `codex`, `opencode`), from building the benchmark image through
-grading. This is a derived reference; the source of truth is the files linked at
-the end. Trusted `echo` runs no CLI and is not containerized, so it is not covered.
+(`claude-code`, `codex`, `kimicode`, `opencode`), from building the benchmark
+image through grading. This is a derived reference; the source of truth is the
+files linked at the end. Trusted `echo` runs no CLI and is not containerized, so
+it is not covered.
 
 Placeholders: `<benchmarkDir>` = the benchmark folder, `<suite>`/`<task>` are
 the benchmark directory slug (`<task>` is manifest `id`; `<benchmark>` = `<suite>-<task>`), `<model>` is the pinned
@@ -72,7 +73,7 @@ whole run.
 
 ---
 
-## 2. Shared seams (same code for all three harnesses)
+## 2. Shared seams (same code for all four harnesses)
 
 Every Docker call goes through one of these. Per-harness differences are the CLI
 package, setup commands, and Room A `<bin> <args>` + config env.
@@ -189,22 +190,22 @@ harnesses because it uses the benchmark image **without** the CLI).
 For each harness, step 2 installs a different npm package into the agent image;
 steps 3 and 5 use that CLI's setup and run arguments with its config home.
 
-| | `claude-code` | `codex` | `opencode` |
-|---|---|---|---|
-| npm package | `@anthropic-ai/claude-code` | `@openai/codex` | `opencode-ai` |
-| locked version | `2.1.207` | `0.144.3` | `1.17.12` |
-| in-container bin | `claude` | `codex` | `opencode` |
-| subcommand | `-p` (print) | `exec` | `run` |
-| config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-opencode` |
-| config env var | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
-| model flag | `--model <model>` | `-m <model>` | `-m <model>` |
-| prompt delivery | **stdin** | **stdin** | **positional argv** (after `--`) |
-| model env fallback | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_OPENCODE_MODEL` |
-| version env override | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
+| | `claude-code` | `codex` | `kimicode` | `opencode` |
+|---|---|---|---|---|
+| npm package | `@anthropic-ai/claude-code` | `@openai/codex` | `@moonshot-ai/kimi-code` | `opencode-ai` |
+| locked version | `2.1.207` | `0.144.3` | `0.27.0` | `1.17.12` |
+| in-container bin | `claude` | `codex` | `kimi` | `opencode` |
+| subcommand | `-p` (print) | `exec` | `-p` (prompt) | `run` |
+| config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-kimicode-home` | `/harness-opencode` |
+| config env var | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `KIMI_CODE_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
+| model flag | `--model <model>` | `-m <model>` | `-m __kimi_env_model__` | `-m <model>` |
+| prompt delivery | **stdin** | **stdin** | **positional argv** (after `-p`) | **positional argv** (after `--`) |
+| model env fallback | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_KIMICODE_MODEL` | `METABENCH_OPENCODE_MODEL` |
+| version env override | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_KIMICODE_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
 
-In every case the model flag is omitted entirely when no model is resolved, and
-the CLI falls back to its own / its config's default. Non-secret env always
-includes `FORCE_COLOR=0` and `NO_COLOR=1`.
+Except for Kimi's fixed in-memory env alias, the model flag is omitted when no
+model is resolved and the CLI falls back to its own/config default. Non-secret
+env always includes `FORCE_COLOR=0` and `NO_COLOR=1`.
 
 The locked version is resolved (`resolveHarnessCliVersion`) in precedence order:
 `METABENCH_*_HARNESS_VERSION` env override → the bundle's `harness.json`
@@ -309,6 +310,39 @@ Forwarded provider keys = `OPENCODE_PROVIDER_ENV` (OpenAI, Anthropic, OpenRouter
 Gemini, Groq, xAI, Mistral, DeepSeek, Cerebras, Together, Fireworks) + `OPENAI_BASE_URL`,
 `ANTHROPIC_BASE_URL`. Refs: `opencode.ts:233-244,255-279`, `opencode-config.ts:66`.
 
+### 4.4 `kimicode`
+
+**Step 2 — compose the agent image**
+```sh
+docker build -f <tmp>/Dockerfile \
+  -t metabench-agent-kimicode-mining-randomx:latest \
+  --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
+  --build-arg CLI_VERSION=0.27.0 <tmp>              # Node >=22.19, npm CLI + ripgrep
+```
+
+**Step 5 — Room A**
+```sh
+docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
+  --user 501:20 -e HOME=/tmp \
+  -v <disposableKimicodeHome>:/harness-kimicode-home \
+  -w /workspace \
+  -e FORCE_COLOR=0 -e NO_COLOR=1 -e KIMI_CODE_HOME=/harness-kimicode-home \
+  <agentRuntimeImage.ref> \
+  kimi -m __kimi_env_model__ -p "<prompt>" --output-format stream-json
+```
+Metabench generates a minimal maximum-thinking config and supplies the chosen
+model through Kimi's explicit `KIMI_MODEL_*` in-memory alias. `kimi-k3` defaults
+to its 1,000,000-token context, overridable with
+`KIMI_MODEL_MAX_CONTEXT_SIZE`. The protected env file must carry
+`KIMI_MODEL_API_KEY`; `KIMI_MODEL_BASE_URL` and
+`KIMI_MODEL_PROVIDER_TYPE` select an automation-permitted API or local
+deployment. Subscription/OAuth credentials and `api.kimi.com` are rejected
+because Kimi subscriptions prohibit non-interactive batch use. The restricted
+network allowlist is derived from that API endpoint. The image guarantees Node
+22.19+ and installs `ripgrep`, avoiding Kimi's runtime tool download. Token
+counts come from Kimi Code's internal usage journal; absent machine-readable USD
+pricing is represented as unavailable rather than zero.
+
 ---
 
 ## 5. Grading (Room B) — identical for every harness
@@ -393,5 +427,6 @@ not receive harness credentials.
 | `DescribeContext.benchmarkSlug` (agent image name input) | `src/adapters/types.ts` |
 | `claude-code` bin/args/config/auth | `src/adapters/claude-code.ts`, `claude-code-plugins.ts` |
 | `codex` bin/args/config/auth | `src/adapters/codex.ts`, `codex-config.ts` |
+| `kimicode` bin/args/config/auth/usage | `src/adapters/kimicode.ts` |
 | `opencode` bin/args/config/auth | `src/adapters/opencode.ts`, `opencode-config.ts` |
 | Egress gateway (restricted network) | `src/runner/docker-network.ts` |

@@ -7,11 +7,14 @@ import { codexConfigArgs, type CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 
-export type UserHarnessType = "claude-code" | "codex" | "opencode" | "custom";
+export type UserHarnessType = "claude-code" | "codex" | "kimicode" | "opencode" | "custom";
 
 export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
   "claude-code": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
   codex: ["api.openai.com", "chatgpt.com", "auth.openai.com"],
+  // Kimi profiles use the explicit KIMI_MODEL_* API channel. The model host is
+  // derived from its provider/base URL instead of granting subscription hosts.
+  kimicode: [],
   opencode: [
     "api.openai.com",
     "api.anthropic.com",
@@ -28,7 +31,7 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
   ],
 };
 
-const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "opencode"]);
+const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "kimicode", "opencode"]);
 
 export interface UserHarnessManifest {
   name: string;
@@ -251,6 +254,7 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
         "root \"command\", and optional root \"dockerfile\") plus the Dockerfile it names. See the docs.",
     );
   }
+  if (type === "kimicode") validateKimicodeCreateOptions(opts);
   if (type === "codex" && opts.config) stringifyConfigValues(opts.config);
   const profileDir = userHarnessProfileDir(opts.name, env);
   const manifestPath = join(profileDir, "harness.json");
@@ -367,7 +371,45 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
     throw new Error(`[metabench] user harness manifest ${path} "authEnv" must be an environment-variable name string[]`);
   }
   if (parsed.type === "custom") validateCustomManifest(parsed, path);
+  if (parsed.type === "kimicode") validateKimicodeManifest(parsed, path);
   return parsed as unknown as UserHarnessManifest;
+}
+
+const KIMICODE_UNSUPPORTED_FIELDS = [
+  "command",
+  "dockerfile",
+  "envFile",
+  "skills",
+  "plugins",
+  "marketplaces",
+  "mcpServers",
+  "config",
+  "agent",
+] as const;
+
+function validateKimicodeManifest(manifest: Record<string, unknown>, path: string): void {
+  const unsupported = KIMICODE_UNSUPPORTED_FIELDS.filter((field) => manifest[field] !== undefined);
+  if (unsupported.length > 0) {
+    throw new Error(
+      `[metabench] kimicode harness manifest ${path} does not support: ${unsupported.join(", ")}`,
+    );
+  }
+}
+
+function validateKimicodeCreateOptions(opts: CreateUserHarnessOptions): void {
+  const unsupported = [
+    ...(opts.skills?.length ? ["--skill"] : []),
+    ...(opts.plugins?.length ? ["--plugin"] : []),
+    ...(opts.marketplaces?.length ? ["--marketplace"] : []),
+    ...(opts.config !== undefined ? ["--config"] : []),
+    ...(opts.agent !== undefined ? ["--agent"] : []),
+  ];
+  if (unsupported.length > 0) {
+    throw new Error(
+      `[metabench] kimicode harness profiles do not support ${unsupported.join(", ")}; ` +
+        "use model, authEnv, allowHosts, version, and extraArgs only",
+    );
+  }
 }
 
 // A custom harness must declare how Metabench invokes it: a non-empty `command`
@@ -409,7 +451,7 @@ function isReservedHarnessName(name: string): boolean {
 }
 
 function isHarnessType(v: unknown): v is UserHarnessType {
-  return v === "claude-code" || v === "codex" || v === "opencode" || v === "custom";
+  return v === "claude-code" || v === "codex" || v === "kimicode" || v === "opencode" || v === "custom";
 }
 
 function resolveSkills(

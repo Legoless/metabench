@@ -16,6 +16,7 @@ import { loadHarnessProfileSync } from "../adapters/user-harness.js";
 const PKG: Record<HarnessImageKey, string> = {
   "claude-code": "@anthropic-ai/claude-code",
   codex: "@openai/codex",
+  kimicode: "@moonshot-ai/kimi-code",
   opencode: "opencode-ai",
 };
 
@@ -58,6 +59,7 @@ test("harnessImageKeyMaybe maps harness names and variants to an image key", () 
   assert.equal(harnessImageKeyMaybe("claude-code"), "claude-code");
   assert.equal(harnessImageKeyMaybe("claude-code-ruflo"), "claude-code");
   assert.equal(harnessImageKeyMaybe("codex"), "codex");
+  assert.equal(harnessImageKeyMaybe("kimicode"), "kimicode");
   assert.equal(harnessImageKeyMaybe("opencode"), "opencode");
   assert.equal(harnessImageKeyMaybe("echo"), undefined);
   assert.equal(harnessImageKeyMaybe("nope"), undefined);
@@ -71,6 +73,14 @@ test("HARNESS_CLI_VERSION locks a concrete semver for every built-in harness", (
       `${key} must lock a concrete CLI version (no probe container records it)`,
     );
   }
+});
+
+test("kimicode image supplies its stricter runtime prerequisites", () => {
+  const df = HARNESS_DOCKERFILES.kimicode;
+  assert.match(df, /major>22\|\|\(major===22&&minor>=19\)/);
+  assert.match(df, /command -v rg/);
+  assert.match(df, /apt-get install -y --no-install-recommends ripgrep/);
+  assert.match(df, /without broadening the runtime model-API allowlist|composed agent image needs rg/);
 });
 
 test("slugifyImageComponent collapses separator runs and trims boundaries", () => {

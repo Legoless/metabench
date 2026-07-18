@@ -58,9 +58,9 @@ export function HarnessExamples() {
           Or create your <em>own</em>
         </h3>
         <p className="harness-orcreate-lead reveal">
-          Default <span className="hname">Claude Code</span>, <span className="hname">Codex</span> and{" "}
-          <span className="hname">OpenCode</span> configurations are supported out of the box. Need
-          something custom?
+          Default <span className="hname">Claude Code</span>, <span className="hname">Codex</span>,{" "}
+          <span className="hname">Kimi Code</span>, and <span className="hname">OpenCode</span> configurations
+          are supported out of the box. Need something custom?
         </p>
         <div className="hintro reveal" style={{ margin: 0 }}>
           <div className="benchlist-label" style={{ marginBottom: 12 }}>

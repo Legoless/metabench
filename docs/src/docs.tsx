@@ -641,9 +641,10 @@ rm -rf "$tmp"`}</CodeBlock>
             <article>
               <h4>Built-in CLI profile</h4>
               <p>
-                Choose <code>claude-code</code>, <code>codex</code>, or <code>opencode</code> when you only need a stable
-                name for a model, skills, plugins, config, agent, or extra arguments. Use
-                <code>metabench harness create</code>.
+                Choose <code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, or <code>opencode</code>{" "}
+                when you only need a stable name for settings that CLI supports. Kimi Code profiles accept a model,
+                version, allowlisted hosts, auth environment names, and extra arguments; extension and config fields are
+                rejected. Use <code>metabench harness create</code>.
               </p>
             </article>
             <article>
@@ -658,8 +659,9 @@ rm -rf "$tmp"`}</CodeBlock>
           <h3>2. Provide authentication</h3>
           <p>
             Export credentials or put them in the current directory's <code>.env</code>; exported values win. Set
-            <code>METABENCH_ENV_FILE</code> to load another file. When neither supplies built-in auth, Metabench copies
-            only the CLI's standard credential file into a disposable per-repeat home. Do not commit credential files.
+            <code>METABENCH_ENV_FILE</code> to load another file. For CLIs with portable file auth, Metabench copies only
+            the standard credential file into a disposable per-repeat home when explicit auth is absent. Kimi Code is
+            env-only. Do not commit credential files.
           </p>
           <CodeBlock>{`# .env — keep this out of version control
 # Codex: choose one
@@ -670,6 +672,11 @@ OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
 # CLAUDE_CODE_OAUTH_TOKEN=...
 
+# Kimi Code: automation-permitted API or local deployment
+KIMI_MODEL_API_KEY=...
+KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
+KIMI_MODEL_NAME=kimi-k3
+
 # opencode: use the key for the configured provider
 # OPENROUTER_API_KEY=...`}</CodeBlock>
           <p>
@@ -679,6 +686,15 @@ ANTHROPIC_API_KEY=...
             arbitrary credential variables. A custom harness can name an <code>envFile</code> and/or list overrides in
             <code>authEnv</code>. Under <code>network.mode: "model-apis"</code>, it must also declare provider hosts in
             <code>allowHosts</code>. Keep secret values out of <code>harness.json</code>.
+          </p>
+          <p>
+            The Kimi adapter does not forward subscription or OAuth credentials and rejects <code>api.kimi.com</code>.
+            Kimi's{" "}
+            <a href="https://www.kimi.com/code/docs/en/kimi-code/community-guidelines.html">
+              subscription guidelines
+            </a>{" "}
+            prohibit non-interactive automation and scripted batch execution, so benchmark runs require an
+            automation-permitted API or local deployment.
           </p>
           <p>
             Use dedicated, revocable, least-privilege credentials. Metabench redacts exact matches for known secret
@@ -713,7 +729,9 @@ metabench run --harness my-codex --benchmark examples/sha256-node`}</CodeBlock>
           <p>
             Repeat <code>--skill</code>, <code>--plugin</code>, <code>--marketplace</code>, or <code>--extra-arg</code> as
             needed. <code>--config</code> configures Codex or opencode; <code>--agent</code> is opencode-only. Use
-            <code>metabench run --model</code> for a one-off model override instead of creating another profile.
+            <code>metabench run --model</code> for a one-off model override instead of creating another profile. Kimi
+            profiles reject <code>--skill</code>, <code>--plugin</code>, <code>--marketplace</code>,
+            <code>--config</code>, and <code>--agent</code>.
           </p>
 
           <h3>4. Or add a different agent CLI</h3>
@@ -931,7 +949,7 @@ function CommandsPage() {
               children: <>Create a harness profile. Custom harnesses are hand-authored bundles, not scaffolded here.</>,
               rows: [
                 { field: "<name>", need: "required", defaultValue: "none", children: <>Harness profile name.</> },
-                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, or <code>opencode</code>.</> },
+                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, or <code>opencode</code>.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Default model for the profile.</> },
                 { field: "--skill <path>", need: "optional", defaultValue: "—", children: <>Add a <code>SKILL.md</code> directory to the profile. Repeatable.</> },
                 { field: "--plugin <selector>", need: "optional", defaultValue: "—", children: <>Add a plugin selector/module to the profile. Repeatable.</> },
@@ -1117,7 +1135,7 @@ function ReferencePage() {
               field: "type",
               need: "required",
               defaultValue: "none",
-              children: <><code>claude-code</code>, <code>codex</code>, <code>opencode</code>, or <code>custom</code>.</>,
+              children: <><code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, <code>opencode</code>, or <code>custom</code>.</>,
             },
             {
               field: "model",
@@ -1236,6 +1254,15 @@ function ReferencePage() {
             </p>
           </div>
           <div>
+            <b><code>kimicode</code></b>
+            <p>
+              A stored profile for Kimi Code CLI v0.27.0. It defaults to <code>kimi-k3</code> at max effort with its
+              1M-token context, creates an isolated <code>KIMI_CODE_HOME</code>, and maps the selected model to Kimi's explicit
+              <code>KIMI_MODEL_*</code> API channel. The composed image guarantees Node 22.19+ and
+              <code>ripgrep</code>. Subscription/OAuth credentials and <code>api.kimi.com</code> are rejected.
+            </p>
+          </div>
+          <div>
             <b><code>claude-code</code></b>
             <p>
               A stored profile for <code>claude -p</code>. It defaults to <code>claude-fable-5</code> at max effort,
@@ -1274,9 +1301,9 @@ function ReferencePage() {
         <h3 id="authentication">Authentication</h3>
         <p>
           Built-in precedence is exported variables, then unset values from <code>.env</code> in the invocation
-          directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file. For each repeat,
-          Metabench copies only the required artifact into a disposable Room A home with mode 0600. Keep credential
-          files out of version control.
+          directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file where supported. For
+          each repeat, Metabench copies only the required artifact into a disposable Room A home with mode 0600. Kimi
+          Code instead requires its explicit env-only API channel. Keep credential files out of version control.
         </p>
         <div className="doc-table">
           <div>
@@ -1287,6 +1314,16 @@ function ReferencePage() {
               isolated home inside the composed harness image. Otherwise it copies
               <code>{"${CODEX_HOME:-~/.codex}/auth.json"}</code>. An authenticated explicit
               <code>METABENCH_CODEX_HOME</code> can be used as the credential source and needs no login step.
+            </p>
+          </div>
+          <div>
+            <b>Kimi Code</b>
+            <p>
+              Set <code>KIMI_MODEL_API_KEY</code>, optional <code>KIMI_MODEL_BASE_URL</code> and
+              <code>KIMI_MODEL_PROVIDER_TYPE</code>, plus <code>KIMI_MODEL_NAME</code> or
+              <code>METABENCH_KIMICODE_MODEL</code>. The endpoint must permit automated use; Metabench does not copy
+              Kimi subscription/OAuth credentials and rejects <code>api.kimi.com</code>. Token usage comes from the
+              Kimi journal, while absent machine-readable USD pricing is reported as unavailable rather than zero.
             </p>
           </div>
           <div>
@@ -1317,13 +1354,16 @@ function ReferencePage() {
         <CodeBlock>{`# .env — do not commit
 OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
+KIMI_MODEL_API_KEY=...
+KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
+KIMI_MODEL_NAME=kimi-k3
 OPENROUTER_API_KEY=...`}</CodeBlock>
         <p>
           Container runs forward explicit credentials through a temporary mode-0600 env file rather than CLI arguments;
           cleanup removes it even if runtime image creation fails. Named setup and agent containers plus throwaway
           workspace images use checked removal; an unconfirmed cleanup prevents a clean harness exit. To use an
           existing home as the credential source, set{" "}
-          <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or
+          <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or{" "}
           <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only login needs an environment token, or an explicit home
           containing <code>auth.json</code>.
         </p>
@@ -1440,7 +1480,9 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           the agent run; the harness-reported figure is kept alongside as{" "}
           <code>adapter_reported_wall_clock_seconds</code> for cross-checking only. Cross-harness
           comparable cost is not persisted — reports derive it at read time from the raw tokens ×
-          the versioned price table.
+          the versioned price table. <code>cost_usd_available</code> is omitted when the raw USD
+          total is known; a value of <code>false</code> marks <code>cost_usd: 0</code> as a numeric
+          placeholder that aggregators exclude rather than treating it as a free run.
         </p>
       </section>
       )}

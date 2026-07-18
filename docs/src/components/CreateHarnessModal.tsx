@@ -63,9 +63,9 @@ export function CreateHarnessModal() {
         <div className="bmodal-body">
           <Section label="overview">
             <p>
-              <code>claude-code</code>, <code>codex</code>, and <code>opencode</code> are supported out of the
-              box. A <b>custom harness</b> lets you benchmark any other agent CLI — Kilo Code, Cline, an
-              internal wrapper, or your own runner.
+              <code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, and <code>opencode</code> are
+              supported out of the box. A <b>custom harness</b> lets you benchmark any other agent CLI — Kilo
+              Code, Cline, an internal wrapper, or your own runner.
             </p>
             <p>
               You author a small bundle; Metabench builds it into the benchmark image, runs your CLI on the
