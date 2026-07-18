@@ -103,7 +103,7 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
       "printf '%s\\n' \"$KIMI_MODEL_NAME\" \"$KIMI_MODEL_THINKING_EFFORT\" \"$KIMI_MODEL_MAX_CONTEXT_SIZE\" \"$KIMI_MODEL_BASE_URL\" \"$KIMI_MODEL_PROVIDER_TYPE\" > \"$PWD/model-env.txt\"",
       "cp \"$KIMI_CODE_HOME/config.toml\" \"$PWD/kimi-config.toml\"",
       "mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
-      "printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"kimi-k3\",\"usage\":{\"inputOther\":12,\"output\":4,\"inputCacheRead\":9,\"inputCacheCreation\":1}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
+      "printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"__kimi_env_model__\",\"usage\":{\"inputOther\":12,\"output\":4,\"inputCacheRead\":9,\"inputCacheCreation\":1}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
       "printf '%s\\n' '{\"role\":\"assistant\",\"content\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
       "",
     ].join("\n"),

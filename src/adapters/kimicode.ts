@@ -95,7 +95,10 @@ export function aggregateKimiUsage(
 
   for (const event of events) {
     if (event.type !== "usage.record" || event.usageScope !== "turn" || !isRecord(event.usage)) continue;
-    const model = typeof event.model === "string" && event.model.length > 0 ? event.model : fallbackModel;
+    const reportedModel = typeof event.model === "string" && event.model.length > 0
+      ? event.model
+      : fallbackModel;
+    const model = reportedModel === ENV_MODEL_ALIAS ? fallbackModel : reportedModel;
     const current = byModel.get(model) ?? {
       tokensIn: 0,
       tokensOut: 0,

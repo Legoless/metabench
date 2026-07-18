@@ -79,7 +79,8 @@ or local deployment with `KIMI_MODEL_API_KEY`. The built-in profile supplies
 `KIMI_MODEL_BASE_URL`/`KIMI_MODEL_PROVIDER_TYPE` and `KIMI_MODEL_NAME` (or
 `METABENCH_KIMICODE_MODEL`) override those defaults. Metabench derives Kimi
 token counts from its internal usage journal; when the endpoint exposes no
-machine-readable USD total, reports show cost as unavailable rather than `$0`.
+machine-readable USD total, raw adapter cost stays unavailable while reports
+compute comparable K3 cost from Kimi's published token rates.
 Isolation is risk reduction, not secrecy — use dedicated, revocable,
 least-privilege credentials.
 

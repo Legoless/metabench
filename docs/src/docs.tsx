@@ -1336,7 +1336,8 @@ function ReferencePage() {
               <code>KIMI_MODEL_NAME</code> (or <code>METABENCH_KIMICODE_MODEL</code>) override those defaults. The
               endpoint must permit automated use; Metabench does not copy Kimi subscription/OAuth credentials and
               rejects <code>api.kimi.com</code>. Token usage comes from the Kimi journal, while absent
-              machine-readable USD pricing is reported as unavailable rather than zero.
+              machine-readable USD pricing leaves raw adapter cost unavailable; reports compute comparable K3 cost
+              from Kimi&apos;s published token rates.
             </p>
           </div>
           <div>

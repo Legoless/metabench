@@ -33,6 +33,13 @@ test("priceFor matches most-specific prefix and tolerates date suffixes", () => 
   assert.equal(priceFor("gpt-5.4-mini", BUILTIN_PRICES)?.input, 0.75);
   assert.equal(priceFor("openai/gpt-5.3-codex", BUILTIN_PRICES)?.output, 14);
   assert.equal(priceFor("gpt-5", BUILTIN_PRICES)?.input, 1.25);
+  assert.deepEqual(priceFor("kimi-k3", BUILTIN_PRICES), {
+    input: 3,
+    output: 15,
+    cacheRead: 0.3,
+    cacheWrite: 3,
+  });
+  assert.equal(priceFor("kimi-code/k3", BUILTIN_PRICES)?.output, 15);
 });
 
 test("priceFor returns undefined for an unknown or missing model", () => {
@@ -59,6 +66,20 @@ test("computeCost falls back cache rates to the input rate when unpriced", () =>
   assert.equal(
     computeCost({ tokens_in: 0, tokens_out: 0, cache_read_tokens: 1_000_000, cache_creation_tokens: 0 }, price),
     2,
+  );
+});
+
+test("computeCost prices the recorded Kimi K3 benchmark usage", () => {
+  const price = priceFor("k3", BUILTIN_PRICES);
+  assert.ok(price);
+  assert.equal(
+    computeCost({
+      tokens_in: 8_935,
+      tokens_out: 4_675,
+      cache_read_tokens: 214_016,
+      cache_creation_tokens: 0,
+    }, price),
+    0.1611348,
   );
 });
 

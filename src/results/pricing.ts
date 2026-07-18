@@ -25,10 +25,10 @@ export interface PriceRule {
 
 // Verified against provider pricing pages on this date. UPDATE or override via
 // METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-07-13";
+export const BUILTIN_AS_OF = "2026-07-18";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
-// ai.google.dev/gemini-api/docs/pricing (July 2026).
+// ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3 (July 2026).
 export const BUILTIN_PRICES: PriceRule[] = [
   // --- Anthropic (base input / output; cache 5m-write / read) ---
   { match: "claude-fable-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
@@ -54,6 +54,9 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "gpt-5-codex", price: { input: 1.75, output: 14, cacheRead: 0.175 } },
   { match: "gpt-5-mini", price: { input: 0.25, output: 2, cacheRead: 0.025 } },
   { match: "gpt-5", price: { input: 1.25, output: 10, cacheRead: 0.125 } },
+  // --- Kimi (cache-miss input / cache-hit input / output) ---
+  { match: "kimi-k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
+  { match: "k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   // --- Google Gemini (input / output) ---
   { match: "gemini-3.1-pro", price: { input: 2, output: 12 } },
   { match: "gemini-3-pro", price: { input: 2, output: 12 } },
