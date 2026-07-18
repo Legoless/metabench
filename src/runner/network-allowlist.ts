@@ -35,17 +35,27 @@ function hostOf(value: string | undefined): string | undefined {
   }
 }
 
-function kimiModelHost(env: NodeJS.ProcessEnv): string | undefined {
-  const explicit = hostOf(env.KIMI_MODEL_BASE_URL);
-  if (explicit) return explicit;
-  switch (env.KIMI_MODEL_PROVIDER_TYPE?.trim().toLowerCase()) {
+function kimiProviderHost(providerType: string | undefined): string | undefined {
+  switch (providerType?.trim().toLowerCase()) {
     case "anthropic":
       return "api.anthropic.com";
     case "openai":
       return "api.openai.com";
-    default:
+    case "kimi":
       return "api.moonshot.ai";
+    default:
+      return undefined;
   }
+}
+
+function kimiModelHost(env: NodeJS.ProcessEnv, profile?: LoadedUserHarness): string | undefined {
+  const explicit = hostOf(env.KIMI_MODEL_BASE_URL);
+  if (explicit) return explicit;
+  const envProvider = kimiProviderHost(env.KIMI_MODEL_PROVIDER_TYPE);
+  if (envProvider) return envProvider;
+  const profileBase = hostOf(profile?.manifest.baseUrl);
+  if (profileBase) return profileBase;
+  return kimiProviderHost(profile?.manifest.providerType) ?? "api.moonshot.ai";
 }
 
 // The model host(s) the configured harness actually calls, given its detected
@@ -71,7 +81,7 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
       if (openaiBase) hosts.push(openaiBase);
     }
     if (family === "kimicode") {
-      const kimiBase = kimiModelHost(env);
+      const kimiBase = kimiModelHost(env, profile);
       if (kimiBase) hosts.push(kimiBase);
     }
     return cleanHosts(hosts);
@@ -84,7 +94,7 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     if (env.CODEX_ACCESS_TOKEN && !env.OPENAI_API_KEY) hosts.push("chatgpt.com", "auth.openai.com");
     else hosts.push("api.openai.com");
   } else if (family === "kimicode") {
-    hosts.push(kimiModelHost(env) ?? "api.moonshot.ai");
+    hosts.push(kimiModelHost(env, profile) ?? "api.moonshot.ai");
   } else if (family === "opencode") {
     let detectedProvider = false;
     for (const [key, host] of Object.entries(OPENCODE_PROVIDER_HOST)) {

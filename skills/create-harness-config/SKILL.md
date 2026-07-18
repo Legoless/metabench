@@ -36,7 +36,7 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 |---|---|---|---|
 | `claude-code` | `ClaudeCodeAdapter` | root harness settings | env/caller `.env`, then `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
 | `codex` | `CodexAdapter` | root harness settings | env/caller `.env`, then `${CODEX_HOME:-~/.codex}/auth.json` |
-| `kimicode` | `KimicodeAdapter` | model/version/allowHosts/authEnv/extraArgs | `KIMI_MODEL_*` env/caller `.env` only |
+| `kimicode` | `KimicodeAdapter` | model/baseUrl/providerType/version/allowHosts/authEnv/extraArgs | `KIMI_MODEL_*` env/caller `.env` only |
 | `opencode` | `OpencodeAdapter` | root harness settings | provider env/caller `.env`, then `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 | `echo` | `EchoAdapter` | — (trusted; copies the reference) | none |
 
@@ -129,7 +129,9 @@ Other useful flags: `--agent <name>` (opencode default agent) and
 The root fields are translated according to `type`:
 
 - Claude Code, Codex, and OpenCode use root `skills` and `plugins` arrays.
-- Kimi Code profiles use `model`, `version`, `allowHosts`, `authEnv`, and `extraArgs`;
+- Kimi Code profiles use `model`, `baseUrl`, `providerType`, `version`,
+  `allowHosts`, `authEnv`, and `extraArgs`; caller `KIMI_MODEL_BASE_URL` and
+  `KIMI_MODEL_PROVIDER_TYPE` values override the profile endpoint defaults.
   Metabench generates a minimal maximum-thinking config for the fixed env-model alias.
   `skills`, `plugins`, `marketplaces`, `mcpServers`, `config`, and `agent` are rejected.
 - `marketplaces` and `mcpServers`: Claude Code and Codex.

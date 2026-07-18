@@ -41,7 +41,9 @@ Pass `--json` before any command for parseable output.
 - `codex` — runs `codex exec` from an isolated `CODEX_HOME`.
 - `kimicode` — runs Kimi Code 0.27.0 through the explicit `KIMI_MODEL_*` API
   channel at maximum thinking and K3's 1M-token context from an isolated
-  `KIMI_CODE_HOME`; token usage comes from its internal journal.
+  `KIMI_CODE_HOME`; the built-in profile selects `kimi-k3` at
+  `https://api.moonshot.cn/v1` through the OpenAI-compatible provider, and token
+  usage comes from its internal journal.
 - `opencode` — runs `opencode run` from isolated config/data homes.
 - `custom` — a hand-authored bundle (`harness.json` + its own `Dockerfile`) for
   benchmarking any other agent CLI. Author one with the `create-custom-harness`
@@ -64,7 +66,7 @@ disposable credential home and copies in only the required artifact
 |---|---|---|
 | Claude Code | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
 | Codex | `OPENAI_API_KEY`, `CODEX_ACCESS_TOKEN` | `${CODEX_HOME:-~/.codex}/auth.json` |
-| Kimi Code | `KIMI_MODEL_API_KEY` plus `KIMI_MODEL_*` provider settings | none |
+| Kimi Code | `KIMI_MODEL_API_KEY`; optional `KIMI_MODEL_*` endpoint overrides | none |
 | OpenCode | provider keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) | `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 
 Keychain/keyring-only logins can't be copied; use an environment token or point
@@ -72,12 +74,14 @@ Keychain/keyring-only logins can't be copied; use an environment token or point
 `METABENCH_OPENCODE_HOME` at a home with file-backed auth. Kimi Code subscription
 and OAuth credentials are intentionally not forwarded: Kimi's subscription
 terms prohibit non-interactive batch use. Configure an automation-permitted API
-or local deployment with `KIMI_MODEL_API_KEY`, optional
-`KIMI_MODEL_BASE_URL`/`KIMI_MODEL_PROVIDER_TYPE`, and `KIMI_MODEL_NAME` (or
-`METABENCH_KIMICODE_MODEL`). Metabench derives Kimi token counts from its
-internal usage journal; when the endpoint exposes no machine-readable USD total,
-reports show cost as unavailable rather than `$0`. Isolation is risk reduction,
-not secrecy — use dedicated, revocable, least-privilege credentials.
+or local deployment with `KIMI_MODEL_API_KEY`. The built-in profile supplies
+`kimi-k3`, `https://api.moonshot.cn/v1`, and provider type `openai`; optional
+`KIMI_MODEL_BASE_URL`/`KIMI_MODEL_PROVIDER_TYPE` and `KIMI_MODEL_NAME` (or
+`METABENCH_KIMICODE_MODEL`) override those defaults. Metabench derives Kimi
+token counts from its internal usage journal; when the endpoint exposes no
+machine-readable USD total, reports show cost as unavailable rather than `$0`.
+Isolation is risk reduction, not secrecy — use dedicated, revocable,
+least-privilege credentials.
 
 ## How a run works
 

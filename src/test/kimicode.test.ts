@@ -86,10 +86,12 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
   const priorKey = process.env.KIMI_MODEL_API_KEY;
   const priorName = process.env.KIMI_MODEL_NAME;
   const priorBase = process.env.KIMI_MODEL_BASE_URL;
+  const priorProvider = process.env.KIMI_MODEL_PROVIDER_TYPE;
   const priorMaxContext = process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
   process.env.KIMI_MODEL_API_KEY = "fake-kimi-api-key";
   delete process.env.KIMI_MODEL_NAME;
-  process.env.KIMI_MODEL_BASE_URL = "https://models.example.test/v1";
+  delete process.env.KIMI_MODEL_BASE_URL;
+  delete process.env.KIMI_MODEL_PROVIDER_TYPE;
   delete process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
   await mkdir(workspace);
 
@@ -98,7 +100,7 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     [
       "#!/bin/sh",
       "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
-      "printf '%s\\n' \"$KIMI_MODEL_NAME\" \"$KIMI_MODEL_THINKING_EFFORT\" \"$KIMI_MODEL_MAX_CONTEXT_SIZE\" > \"$PWD/model-env.txt\"",
+      "printf '%s\\n' \"$KIMI_MODEL_NAME\" \"$KIMI_MODEL_THINKING_EFFORT\" \"$KIMI_MODEL_MAX_CONTEXT_SIZE\" \"$KIMI_MODEL_BASE_URL\" \"$KIMI_MODEL_PROVIDER_TYPE\" > \"$PWD/model-env.txt\"",
       "cp \"$KIMI_CODE_HOME/config.toml\" \"$PWD/kimi-config.toml\"",
       "mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
       "printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"kimi-k3\",\"usage\":{\"inputOther\":12,\"output\":4,\"inputCacheRead\":9,\"inputCacheCreation\":1}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
@@ -109,7 +111,13 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
   );
   await chmod(bin, 0o755);
 
-  const adapter = new KimicodeAdapter({ binPath: bin, model: "kimi-k3", extraArgs: ["--verbose"] });
+  const adapter = new KimicodeAdapter({
+    binPath: bin,
+    model: "kimi-k3",
+    baseUrl: "https://models.example.test/v1",
+    providerType: "openai",
+    extraArgs: ["--verbose"],
+  });
   try {
     await adapter.describe();
     const result = await adapter.run({
@@ -130,7 +138,10 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
       "--output-format",
       "stream-json",
     ]);
-    assert.equal(await readFile(join(workspace, "model-env.txt"), "utf8"), "kimi-k3\nmax\n1000000\n");
+    assert.equal(
+      await readFile(join(workspace, "model-env.txt"), "utf8"),
+      "kimi-k3\nmax\n1000000\nhttps://models.example.test/v1\nopenai\n",
+    );
     const config = await readFile(join(workspace, "kimi-config.toml"), "utf8");
     assert.match(config, /enabled = true/);
     assert.match(config, /effort = "max"/);
@@ -151,6 +162,20 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     }]);
     assert.equal(result.costUsd, 0);
     assert.equal(result.costUsdAvailable, false);
+
+    process.env.KIMI_MODEL_PROVIDER_TYPE = "anthropic";
+    await adapter.run({
+      prompt: "solve it again",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test-override", logDir: join(root, "logs-override") },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(
+      await readFile(join(workspace, "model-env.txt"), "utf8"),
+      "kimi-k3\nmax\n1000000\n\nanthropic\n",
+    );
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.KIMI_MODEL_API_KEY;
@@ -159,6 +184,8 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     else process.env.KIMI_MODEL_NAME = priorName;
     if (priorBase === undefined) delete process.env.KIMI_MODEL_BASE_URL;
     else process.env.KIMI_MODEL_BASE_URL = priorBase;
+    if (priorProvider === undefined) delete process.env.KIMI_MODEL_PROVIDER_TYPE;
+    else process.env.KIMI_MODEL_PROVIDER_TYPE = priorProvider;
     if (priorMaxContext === undefined) delete process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
     else process.env.KIMI_MODEL_MAX_CONTEXT_SIZE = priorMaxContext;
     await rm(root, { recursive: true, force: true });

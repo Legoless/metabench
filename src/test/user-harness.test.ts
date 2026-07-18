@@ -38,7 +38,10 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.ok(kimi);
   assert.equal(kimi.profileDir, join(process.cwd(), "harnesses", "kimicode"));
   assert.equal(harnessImageKey("kimicode"), "kimicode");
-  assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.ai"]);
+  assert.equal(kimi.manifest.model, "kimi-k3");
+  assert.equal(kimi.manifest.baseUrl, "https://api.moonshot.cn/v1");
+  assert.equal(kimi.manifest.providerType, "openai");
+  assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.cn"]);
 
   const adapter = getAdapter("codex") as unknown as {
     name: string;
@@ -62,10 +65,12 @@ test("stock built-in harness profiles provide defaults while env still overrides
   const priorCodexModel = process.env.METABENCH_CODEX_MODEL;
   const priorCodexConfig = process.env.METABENCH_CODEX_CONFIG;
   const priorClaudeModel = process.env.METABENCH_CLAUDE_MODEL;
+  const priorKimiModel = process.env.KIMI_MODEL_NAME;
   try {
     delete process.env.METABENCH_CODEX_MODEL;
     delete process.env.METABENCH_CODEX_CONFIG;
     delete process.env.METABENCH_CLAUDE_MODEL;
+    delete process.env.KIMI_MODEL_NAME;
 
     const codex = getAdapter("codex") as unknown as {
       opts: { model?: string; extensions?: { config?: Record<string, string> } };
@@ -77,8 +82,18 @@ test("stock built-in harness profiles provide defaults while env still overrides
     assert.equal(claude.opts.model, "claude-fable-5");
     assert.deepEqual(claude.opts.extraArgs, ["--effort", "max"]);
 
-    const kimi = getAdapter("kimicode") as unknown as { opts: { model?: string } };
+    const kimi = getAdapter("kimicode") as unknown as {
+      opts: { model?: string; baseUrl?: string; providerType?: string };
+    };
     assert.equal(kimi.opts.model, "kimi-k3");
+    assert.equal(kimi.opts.baseUrl, "https://api.moonshot.cn/v1");
+    assert.equal(kimi.opts.providerType, "openai");
+
+    process.env.KIMI_MODEL_NAME = "kimi-env-model";
+    assert.equal(
+      (getAdapter("kimicode") as unknown as { opts: { model?: string } }).opts.model,
+      "kimi-env-model",
+    );
 
     process.env.METABENCH_CODEX_MODEL = "codex-env-model";
     process.env.METABENCH_CODEX_CONFIG = JSON.stringify({
@@ -103,6 +118,8 @@ test("stock built-in harness profiles provide defaults while env still overrides
     else process.env.METABENCH_CODEX_CONFIG = priorCodexConfig;
     if (priorClaudeModel === undefined) delete process.env.METABENCH_CLAUDE_MODEL;
     else process.env.METABENCH_CLAUDE_MODEL = priorClaudeModel;
+    if (priorKimiModel === undefined) delete process.env.KIMI_MODEL_NAME;
+    else process.env.KIMI_MODEL_NAME = priorKimiModel;
   }
 });
 
@@ -283,6 +300,54 @@ test("kimicode profiles reject extension fields the adapter cannot apply", async
     assert.throws(
       () => loadUserHarnessSync("kimi-with-config", env),
       /kimicode harness manifest .* does not support: config/,
+    );
+
+    const invalidBaseDir = join(root, "harnesses", "kimi-invalid-base");
+    await mkdir(invalidBaseDir, { recursive: true });
+    await writeFile(
+      join(invalidBaseDir, "harness.json"),
+      JSON.stringify({ name: "kimi-invalid-base", type: "kimicode", baseUrl: "not a URL" }),
+      "utf8",
+    );
+    assert.throws(
+      () => loadUserHarnessSync("kimi-invalid-base", env),
+      /kimicode harness manifest .* "baseUrl" must be a valid URL/,
+    );
+
+    await writeFile(
+      join(invalidBaseDir, "harness.json"),
+      JSON.stringify({ name: "kimi-invalid-base", type: "kimicode", baseUrl: "file:///tmp/model" }),
+      "utf8",
+    );
+    assert.throws(
+      () => loadUserHarnessSync("kimi-invalid-base", env),
+      /kimicode harness manifest .* "baseUrl" must be an HTTP\(S\) URL/,
+    );
+
+    await writeFile(
+      join(invalidBaseDir, "harness.json"),
+      JSON.stringify({
+        name: "kimi-invalid-base",
+        type: "kimicode",
+        baseUrl: "https://user:password@example.test/v1",
+      }),
+      "utf8",
+    );
+    assert.throws(
+      () => loadUserHarnessSync("kimi-invalid-base", env),
+      /kimicode harness manifest .* "baseUrl" must not contain credentials/,
+    );
+
+    const invalidProviderDir = join(root, "harnesses", "kimi-invalid-provider");
+    await mkdir(invalidProviderDir, { recursive: true });
+    await writeFile(
+      join(invalidProviderDir, "harness.json"),
+      JSON.stringify({ name: "kimi-invalid-provider", type: "kimicode", providerType: "other" }),
+      "utf8",
+    );
+    assert.throws(
+      () => loadUserHarnessSync("kimi-invalid-provider", env),
+      /kimicode harness manifest .* "providerType" must be kimi, openai, or anthropic/,
     );
   } finally {
     await rm(root, { recursive: true, force: true });

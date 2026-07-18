@@ -334,14 +334,16 @@ Metabench generates a minimal maximum-thinking config and supplies the chosen
 model through Kimi's explicit `KIMI_MODEL_*` in-memory alias. `kimi-k3` defaults
 to its 1,000,000-token context, overridable with
 `KIMI_MODEL_MAX_CONTEXT_SIZE`. The protected env file must carry
-`KIMI_MODEL_API_KEY`; `KIMI_MODEL_BASE_URL` and
-`KIMI_MODEL_PROVIDER_TYPE` select an automation-permitted API or local
-deployment. Subscription/OAuth credentials and `api.kimi.com` are rejected
-because Kimi subscriptions prohibit non-interactive batch use. The restricted
-network allowlist is derived from that API endpoint. The image guarantees Node
+`KIMI_MODEL_API_KEY`. The built-in harness profile supplies
+`KIMI_MODEL_BASE_URL=https://api.moonshot.cn/v1` and
+`KIMI_MODEL_PROVIDER_TYPE=openai`; caller environment values override those
+defaults for another automation-permitted API or local deployment.
+Subscription/OAuth credentials and `api.kimi.com` are rejected because Kimi
+subscriptions prohibit non-interactive batch use. The restricted network
+allowlist is derived from the resolved API endpoint. The image guarantees Node
 22.19+ and installs `ripgrep`, avoiding Kimi's runtime tool download. Token
-counts come from Kimi Code's internal usage journal; absent machine-readable USD
-pricing is represented as unavailable rather than zero.
+counts come from Kimi Code's internal usage journal; absent machine-readable
+USD pricing is represented as unavailable rather than zero.
 
 ---
 

@@ -108,7 +108,7 @@ test("defaultAllowFor gets codex model/auth hosts from harness config", () => {
 });
 
 test("defaultAllowFor gets only the Kimi env-model API host", () => {
-  assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.ai"]);
+  assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.cn"]);
   assert.deepEqual(
     defaultAllowFor("kimicode", { KIMI_MODEL_PROVIDER_TYPE: "openai" }),
     ["api.openai.com"],
@@ -118,7 +118,7 @@ test("defaultAllowFor gets only the Kimi env-model API host", () => {
       KIMI_MODEL_NAME: "kimi-k3",
       KIMI_MODEL_API_KEY: "secret",
     }),
-    ["api.moonshot.ai"],
+    ["api.moonshot.cn"],
   );
   assert.deepEqual(
     defaultAllowFor("kimicode", {

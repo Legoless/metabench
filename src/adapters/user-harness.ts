@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import type { ClaudeCodeMcpServer, ClaudeCodePluginSpec, ClaudeCodeSkill } from "./claude-code-plugins.js";
 import { codexConfigArgs, type CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
+import { credentialBearingUrlValues } from "./secrets.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 
 export type UserHarnessType = "claude-code" | "codex" | "kimicode" | "opencode" | "custom";
@@ -37,6 +38,9 @@ export interface UserHarnessManifest {
   name: string;
   type: UserHarnessType;
   model?: string;
+  // Kimi env-model endpoint defaults. Caller KIMI_MODEL_* values override them.
+  baseUrl?: string;
+  providerType?: "kimi" | "openai" | "anthropic";
   // Model/auth hosts allowed by default when a benchmark uses network:model-apis.
   allowHosts?: string[];
   // Locked CLI version for this harness (e.g. "0.144.3"). Baked into the composed
@@ -394,6 +398,34 @@ function validateKimicodeManifest(manifest: Record<string, unknown>, path: strin
       `[metabench] kimicode harness manifest ${path} does not support: ${unsupported.join(", ")}`,
     );
   }
+  if (manifest.baseUrl !== undefined) {
+    if (typeof manifest.baseUrl !== "string" || !manifest.baseUrl.trim()) {
+      throw new Error(`[metabench] kimicode harness manifest ${path} "baseUrl" must be a non-empty URL`);
+    }
+    let url: URL;
+    try {
+      url = new URL(manifest.baseUrl);
+    } catch {
+      throw new Error(`[metabench] kimicode harness manifest ${path} "baseUrl" must be a valid URL`);
+    }
+    if (!["http:", "https:"].includes(url.protocol) || !url.hostname) {
+      throw new Error(`[metabench] kimicode harness manifest ${path} "baseUrl" must be an HTTP(S) URL`);
+    }
+    if (credentialBearingUrlValues(manifest.baseUrl).length > 0) {
+      throw new Error(
+        `[metabench] kimicode harness manifest ${path} "baseUrl" must not contain credentials; use environment variables`,
+      );
+    }
+  }
+  if (
+    manifest.providerType !== undefined &&
+    (typeof manifest.providerType !== "string" ||
+      !["kimi", "openai", "anthropic"].includes(manifest.providerType))
+  ) {
+    throw new Error(
+      `[metabench] kimicode harness manifest ${path} "providerType" must be kimi, openai, or anthropic`,
+    );
+  }
 }
 
 function validateKimicodeCreateOptions(opts: CreateUserHarnessOptions): void {
@@ -407,7 +439,7 @@ function validateKimicodeCreateOptions(opts: CreateUserHarnessOptions): void {
   if (unsupported.length > 0) {
     throw new Error(
       `[metabench] kimicode harness profiles do not support ${unsupported.join(", ")}; ` +
-        "use model, authEnv, allowHosts, version, and extraArgs only",
+        "use model, baseUrl, providerType, authEnv, allowHosts, version, and extraArgs only",
     );
   }
 }

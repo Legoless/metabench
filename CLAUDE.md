@@ -236,9 +236,11 @@ policy.
   thinking. Subscription/OAuth credentials and `api.kimi.com` are rejected
   because Kimi subscriptions prohibit non-interactive batch use; configure an
   automation-permitted API or local deployment instead. Its runtime allowlist is
-  derived from `KIMI_MODEL_BASE_URL`/provider type. The internal usage journal
-  supplies tokens; absent machine-readable pricing is reported as unavailable,
-  not zero.
+  derived from the harness profile's `baseUrl`/`providerType`, with caller
+  `KIMI_MODEL_*` values taking precedence. The built-in profile selects K3 at
+  `https://api.moonshot.cn/v1` through the OpenAI-compatible provider. The
+  internal usage journal supplies tokens; absent machine-readable pricing is
+  reported as unavailable, not zero.
 - `opencode` builds isolated config/data homes, using provider env first and
   otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench

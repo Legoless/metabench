@@ -2,6 +2,8 @@
   "name": "kimicode",
   "type": "kimicode",
   "model": "kimi-k3",
+  "baseUrl": "https://api.moonshot.cn/v1",
+  "providerType": "openai",
   "allowHosts": [],
   "version": "0.27.0"
 }

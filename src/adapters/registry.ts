@@ -124,8 +124,14 @@ registry.set("codex", (opts: AdapterOptions) => {
 registry.set("kimicode", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("kimicode");
   const kOpts: KimicodeAdapterOptions = {};
-  const model = opts.model ?? process.env.METABENCH_KIMICODE_MODEL ?? profile?.manifest.model;
+  const model =
+    opts.model ??
+    process.env.METABENCH_KIMICODE_MODEL ??
+    process.env.KIMI_MODEL_NAME ??
+    profile?.manifest.model;
   if (model) kOpts.model = model;
+  if (profile?.manifest.baseUrl) kOpts.baseUrl = profile.manifest.baseUrl;
+  if (profile?.manifest.providerType) kOpts.providerType = profile.manifest.providerType;
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) kOpts.extraArgs = profileExtraArgs;
   if (profile?.manifest.authEnv?.length) kOpts.authEnv = profile.manifest.authEnv;
@@ -249,7 +255,9 @@ function mergeOpencodeSpec(base: OpencodeSpec | undefined, overlay: OpencodeSpec
 
 function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions): HarnessAdapter {
   const { manifest, profileDir } = profile;
-  const model = opts.model ?? manifest.model;
+  const model = manifest.type === "kimicode"
+    ? opts.model ?? process.env.METABENCH_KIMICODE_MODEL ?? process.env.KIMI_MODEL_NAME ?? manifest.model
+    : opts.model ?? manifest.model;
   if (manifest.type === "claude-code") {
     const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };
     if (model) ccOpts.model = model;
@@ -271,6 +279,8 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
   if (manifest.type === "kimicode") {
     const kOpts: KimicodeAdapterOptions = { name: manifest.name };
     if (model) kOpts.model = model;
+    if (manifest.baseUrl) kOpts.baseUrl = manifest.baseUrl;
+    if (manifest.providerType) kOpts.providerType = manifest.providerType;
     if (manifest.extraArgs?.length) kOpts.extraArgs = manifest.extraArgs;
     if (manifest.authEnv?.length) kOpts.authEnv = manifest.authEnv;
     return new KimicodeAdapter(kOpts);

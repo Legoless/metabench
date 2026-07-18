@@ -643,8 +643,8 @@ rm -rf "$tmp"`}</CodeBlock>
               <p>
                 Choose <code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, or <code>opencode</code>{" "}
                 when you only need a stable name for settings that CLI supports. Kimi Code profiles accept a model,
-                version, allowlisted hosts, auth environment names, and extra arguments; extension and config fields are
-                rejected. Use <code>metabench harness create</code>.
+                API base URL, provider type, version, allowlisted hosts, auth environment names, and extra arguments;
+                extension and config fields are rejected. Use <code>metabench harness create</code>.
               </p>
             </article>
             <article>
@@ -672,10 +672,10 @@ OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
 # CLAUDE_CODE_OAUTH_TOKEN=...
 
-# Kimi Code: automation-permitted API or local deployment
+# Kimi Code: the built-in profile supplies the K3 model/base/provider
 KIMI_MODEL_API_KEY=...
-KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
-KIMI_MODEL_NAME=kimi-k3
+# KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
+# KIMI_MODEL_NAME=kimi-k3
 
 # opencode: use the key for the configured provider
 # OPENROUTER_API_KEY=...`}</CodeBlock>
@@ -1144,6 +1144,18 @@ function ReferencePage() {
               children: <>Default model passed to the adapter. <code>metabench run --model</code> overrides it for one run.</>,
             },
             {
+              field: "baseUrl",
+              need: "kimicode only",
+              defaultValue: "provider default",
+              children: <>HTTP(S) model API base URL. <code>KIMI_MODEL_BASE_URL</code> overrides it; keep credentials out of this field.</>,
+            },
+            {
+              field: "providerType",
+              need: "kimicode only",
+              defaultValue: "kimi",
+              children: <><code>kimi</code>, <code>openai</code>, or <code>anthropic</code>. <code>KIMI_MODEL_PROVIDER_TYPE</code> overrides it.</>,
+            },
+            {
               field: "allowHosts",
               need: "optional",
               defaultValue: "CLI family defaults",
@@ -1319,11 +1331,12 @@ function ReferencePage() {
           <div>
             <b>Kimi Code</b>
             <p>
-              Set <code>KIMI_MODEL_API_KEY</code>, optional <code>KIMI_MODEL_BASE_URL</code> and
-              <code>KIMI_MODEL_PROVIDER_TYPE</code>, plus <code>KIMI_MODEL_NAME</code> or
-              <code>METABENCH_KIMICODE_MODEL</code>. The endpoint must permit automated use; Metabench does not copy
-              Kimi subscription/OAuth credentials and rejects <code>api.kimi.com</code>. Token usage comes from the
-              Kimi journal, while absent machine-readable USD pricing is reported as unavailable rather than zero.
+              Set <code>KIMI_MODEL_API_KEY</code>. The built-in profile supplies the K3 model, API base, and provider
+              type; optional <code>KIMI_MODEL_BASE_URL</code>, <code>KIMI_MODEL_PROVIDER_TYPE</code>, and
+              <code>KIMI_MODEL_NAME</code> (or <code>METABENCH_KIMICODE_MODEL</code>) override those defaults. The
+              endpoint must permit automated use; Metabench does not copy Kimi subscription/OAuth credentials and
+              rejects <code>api.kimi.com</code>. Token usage comes from the Kimi journal, while absent
+              machine-readable USD pricing is reported as unavailable rather than zero.
             </p>
           </div>
           <div>
@@ -1355,8 +1368,8 @@ function ReferencePage() {
 OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
 KIMI_MODEL_API_KEY=...
-KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
-KIMI_MODEL_NAME=kimi-k3
+# KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
+# KIMI_MODEL_NAME=kimi-k3
 OPENROUTER_API_KEY=...`}</CodeBlock>
         <p>
           Container runs forward explicit credentials through a temporary mode-0600 env file rather than CLI arguments;

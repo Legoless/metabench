@@ -38,6 +38,8 @@ effort = "max"
 
 export interface KimicodeAdapterOptions {
   model?: string;
+  baseUrl?: string;
+  providerType?: "kimi" | "openai" | "anthropic";
   binPath?: string;
   extraArgs?: string[];
   name?: string;
@@ -143,6 +145,19 @@ export class KimicodeAdapter implements HarnessAdapter {
     return this.opts.model ?? process.env.METABENCH_KIMICODE_MODEL ?? process.env.KIMI_MODEL_NAME ?? DEFAULT_MODEL;
   }
 
+  private configuredBaseUrl(): string | undefined {
+    const envBaseUrl = process.env.KIMI_MODEL_BASE_URL?.trim();
+    if (envBaseUrl) return envBaseUrl;
+    // A provider-only env override selects that provider's own default base;
+    // retaining the profile base would create a mismatched protocol/endpoint.
+    if (process.env.KIMI_MODEL_PROVIDER_TYPE?.trim()) return undefined;
+    return this.opts.baseUrl?.trim() || undefined;
+  }
+
+  private configuredProviderType(): string | undefined {
+    return process.env.KIMI_MODEL_PROVIDER_TYPE?.trim() || this.opts.providerType?.trim() || undefined;
+  }
+
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     if (containerize && !this.harnessImage) {
@@ -184,13 +199,17 @@ export class KimicodeAdapter implements HarnessAdapter {
             "are not forwarded because Kimi's subscription terms prohibit non-interactive batch use.",
         );
       }
-      const baseUrl = process.env.KIMI_MODEL_BASE_URL?.trim();
+      const baseUrl = this.configuredBaseUrl();
       if (baseUrl) {
         let host: string;
         try {
           host = new URL(baseUrl).hostname.toLowerCase();
         } catch {
           throw new Error("[kimicode] KIMI_MODEL_BASE_URL must be a valid URL");
+        }
+        const url = new URL(baseUrl);
+        if (!["http:", "https:"].includes(url.protocol) || !url.hostname) {
+          throw new Error("[kimicode] KIMI_MODEL_BASE_URL must be an HTTP(S) URL");
         }
         if (host === "api.kimi.com") {
           throw new Error(
@@ -230,6 +249,10 @@ export class KimicodeAdapter implements HarnessAdapter {
 
     const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
     secretEnv.KIMI_MODEL_NAME = modelId;
+    const baseUrl = this.configuredBaseUrl();
+    if (baseUrl) secretEnv.KIMI_MODEL_BASE_URL = baseUrl;
+    const providerType = this.configuredProviderType();
+    if (providerType) secretEnv.KIMI_MODEL_PROVIDER_TYPE = providerType;
     secretEnv.KIMI_MODEL_THINKING_EFFORT =
       process.env.KIMI_MODEL_THINKING_EFFORT?.trim() || "max";
     if (!secretEnv.KIMI_MODEL_MAX_CONTEXT_SIZE && modelId.toLowerCase() === DEFAULT_MODEL) {
