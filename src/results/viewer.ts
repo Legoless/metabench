@@ -172,14 +172,15 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-hit{fill:transparent;pointer-events:all}
 .chart-tooltip{opacity:0;pointer-events:none;transition:opacity .12s}
 .chart-tooltip-scale{transform-box:fill-box;transform:scale(.35);transition:transform .16s cubic-bezier(.22,.9,.28,1.2)}
-.chart-point:hover .chart-tooltip-scale{transform:scale(1)}
+.chart-tooltip.active .chart-tooltip-scale{transform:scale(1)}
 @media (prefers-reduced-motion:reduce){.chart-tooltip-scale{transition:none;transform:none}}
-.chart-point:hover .chart-tooltip{opacity:1}
+.chart-tooltip.active{opacity:1}
 .chart-label-pill.chart-tooltip-pill{fill:var(--ink);stroke:var(--cost)}
 .chart-label-text.chart-tooltip-cost{fill:var(--cost)}
 .chart-label-pill{fill:rgba(16,19,22,.94);stroke:rgba(233,238,245,.22);stroke-width:1}
 .chart-label-text{fill:var(--bone);font-family:var(--mono);font-size:12px;letter-spacing:.04em;pointer-events:none}
-.chart-label>.chart-label-text{font-size:9px}
+.chart-label>.chart-label-text{font-size:8px}
+.chart-tooltip .chart-label-text{font-size:10px;letter-spacing:.02em}
 .chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.66rem}
 .chart-caption b{color:var(--bone-dim);font-weight:500}
 .chart-empty{padding:36px 18px;color:var(--mute);font-family:var(--mono);font-size:.72rem;line-height:1.6}
@@ -563,7 +564,7 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function chartLabelWidth(label){
-    return Math.max(64,label.length*8.2+24);
+    return Math.max(56,label.length*6.5+20);
   }
 
   function renderScatterChart(points,yKey,title,yLabel,toneClass,emptyLabel,fixedMaxY,yFmt){
@@ -610,46 +611,64 @@ const VIEWER_SCRIPT = `'use strict';
     svg.push('<text class="chart-axis-title" x="',left+plotW/2,'" y="',h-14,'" text-anchor="middle">cost usd</text>');
     svg.push('<text class="chart-axis-title" transform="translate(16 ',top+plotH/2,') rotate(-90)" text-anchor="middle">',esc(yLabel),'</text>');
 
-    var dots=[];
+    // ponytail: greedy placement fits small report charts; dense charts omit a pill before needing a layout library.
+    var dots=[],tooltips=[],labelBoxes=[];
     for(var k=0;k<valid.length;k++){
       var point=valid[k];
       var metric=point[yKey];
       var px=left+(point.cost_usd/xMax)*plotW;
       var py=top+plotH-(metric/yMax)*plotH;
       var label=chartHarnessLabel(point);
-      var labelW=Math.max(48,label.length*6+14);
-      var labelH=17;
+      var labelW=Math.max(42,label.length*5+14);
+      var labelH=15;
       var plotRight=left+plotW;
       var lx=px+11;
       if(lx+labelW>plotRight)lx=px-labelW-9;
       lx=clamp(lx,left+2,plotRight-labelW-2);
-      var ly=py-labelH-11;
-      if(ly<top+2)ly=py+12;
-      ly=clamp(ly,top+2,top+plotH-labelH-2);
+      var ly=null;
+      for(var row=0;row<=valid.length;row++){
+        var candidates=[py-labelH-9-row*(labelH+3),py+9+row*(labelH+3)];
+        for(var c=0;c<candidates.length;c++){
+          var candidate=candidates[c];
+          if(candidate<top+2||candidate+labelH>top+plotH-2)continue;
+          var overlaps=false;
+          for(var b=0;b<labelBoxes.length;b++){
+            var box=labelBoxes[b];
+            if(lx<box.x+box.w+4&&lx+labelW+4>box.x&&candidate<box.y+box.h+3&&candidate+labelH+3>box.y){overlaps=true;break;}
+          }
+          if(!overlaps){ly=candidate;break;}
+        }
+        if(ly!==null)break;
+      }
       var costLabel='cost $'+fmtNum(point.cost_usd,4);
       var harnessDetail='harness '+String(point.harness||'harness');
       var modelDetail='model '+String(point.model||'<unknown>');
       var effort=VIEWER_CONFIG.modelEfforts&&VIEWER_CONFIG.modelEfforts[point.model];
       var effortDetail=effort?'effort '+effort:'';
       var tip=point.suite+'/'+point.task+' | '+point.harness+' \\u00b7 '+point.model+(effortDetail?' | '+effortDetail:'')+' | '+fmtCost(point.cost_usd)+' | '+metricLabel(yKey,metric,point);
-      var tooltipW=Math.min(plotW-4,Math.max(152,chartLabelWidth(harnessDetail),chartLabelWidth(modelDetail),chartLabelWidth(effortDetail),chartLabelWidth(costLabel)));
-      var tooltipH=effortDetail?88:68;
+      var tooltipW=Math.min(plotW-4,Math.max(132,chartLabelWidth(harnessDetail),chartLabelWidth(modelDetail),chartLabelWidth(effortDetail),chartLabelWidth(costLabel)));
+      var tooltipH=effortDetail?72:56;
       var tooltipX=px+11;
       if(tooltipX+tooltipW>plotRight)tooltipX=px-tooltipW-9;
       tooltipX=clamp(tooltipX,left+2,plotRight-tooltipW-2);
       var tooltipY=py-tooltipH-11;
       if(tooltipY<top+2)tooltipY=py+12;
       tooltipY=clamp(tooltipY,top+2,top+plotH-tooltipH-2);
-      var effortLine=effortDetail?'<text class="chart-label-text" x="12" y="59">'+esc(effortDetail)+'</text>':'';
-      var costY=effortDetail?79:59;
+      var effortLine=effortDetail?'<text class="chart-label-text" x="10" y="48">'+esc(effortDetail)+'</text>':'';
+      var costY=effortDetail?64:48;
       // Tooltip grows out of the dot: scale origin is the dot relative to the tooltip's own top-left.
       var ox=(px-tooltipX).toFixed(1);
       var oy=(py-tooltipY).toFixed(1);
-      // Label pill lives inside .chart-point so hovering the pill (its filled rect) reveals the same expanded tooltip as the dot.
-      // ponytail: merged draw pass — a neighbor's pill can overlap a hovered tooltip for near-coincident points; two-pass layering if that bites.
-      dots.push('<g class="chart-point"><g class="chart-label" transform="translate(',lx.toFixed(1),' ',ly.toFixed(1),')"><rect class="chart-label-pill" width="',labelW.toFixed(1),'" height="',labelH,'" rx="8"></rect><text class="chart-label-text" x="',(labelW/2).toFixed(1),'" y="12" text-anchor="middle">',esc(label),'</text></g><circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle><g class="chart-tooltip" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><g class="chart-tooltip-scale" style="transform-origin:',ox,'px ',oy,'px"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="12" y="19">',esc(harnessDetail),'</text><text class="chart-label-text" x="12" y="39">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="12" y="',costY,'">',esc(costLabel),'</text></g></g></g>');
+      var pill='';
+      if(ly!==null){
+        labelBoxes.push({x:lx,y:ly,w:labelW,h:labelH});
+        pill='<g class="chart-label" transform="translate('+lx.toFixed(1)+' '+ly.toFixed(1)+')"><rect class="chart-label-pill" width="'+labelW.toFixed(1)+'" height="'+labelH+'" rx="7"></rect><text class="chart-label-text" x="'+(labelW/2).toFixed(1)+'" y="10.5" text-anchor="middle">'+esc(label)+'</text></g>';
+      }
+      var tooltipKey='p'+k;
+      dots.push('<g class="chart-point" onpointerenter="this.ownerSVGElement.querySelector(\\'[data-tooltip=',tooltipKey,']\\').classList.add(\\'active\\')" onpointerleave="this.ownerSVGElement.querySelector(\\'[data-tooltip=',tooltipKey,']\\').classList.remove(\\'active\\')">',pill,'<circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle></g>');
+      tooltips.push('<g class="chart-tooltip" data-tooltip="',tooltipKey,'" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><g class="chart-tooltip-scale" style="transform-origin:',ox,'px ',oy,'px"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="10" y="16">',esc(harnessDetail),'</text><text class="chart-label-text" x="10" y="32">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="10" y="',costY,'">',esc(costLabel),'</text></g></g>');
     }
-    svg.push(dots.join(''));
+    svg.push(dots.join(''),tooltips.join(''));
     svg.push('</svg>');
 
     return ['<article class="chart-panel">',head,

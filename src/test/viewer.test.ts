@@ -42,11 +42,16 @@ test("viewer only renders the score chart when score points exist", () => {
 test("chart points show cost immediately on hover", () => {
   const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
   assert.ok(html.includes("(point.harness||'harness')+' \\u00b7 '+(point.model||'<unknown>')"), "chart pills show harness and model");
-  assert.ok(html.includes(".chart-point:hover .chart-tooltip{opacity:1}"), "hover reveals the tooltip");
+  assert.ok(html.includes(".chart-tooltip.active{opacity:1}"), "hover reveals the tooltip");
   assert.ok(html.includes('class="chart-hit"'), "an invisible hit target makes each point easy to hover");
   assert.ok(html.includes("var costLabel='cost $'"), "tooltip displays the point cost");
   assert.ok(html.includes("var harnessDetail='harness '"), "tooltip displays the harness");
   assert.ok(html.includes("var modelDetail='model '"), "tooltip displays the model");
+  assert.ok(html.includes("var dots=[],tooltips=[],labelBoxes=[]"), "tooltips render after every point");
+  assert.ok(html.includes("data-tooltip="), "points target their top-layer tooltip");
+  assert.ok(html.includes(".chart-tooltip .chart-label-text{font-size:10px"), "tooltip text stays compact");
+  assert.ok(html.includes("labelBoxes=[]"), "chart tracks placed label pills");
+  assert.ok(html.includes("if(!overlaps){ly=candidate;break;}"), "chart moves pills away from collisions");
 });
 
 test("embedded viewer exposes model effort and tap-to-expand task descriptions", () => {
