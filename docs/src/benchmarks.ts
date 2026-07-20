@@ -341,6 +341,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0076, wallClockSeconds: 19.4, tokensIn: 2684, tokensOut: 321 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0663, wallClockSeconds: 93.4, tokensIn: 4488, tokensOut: 1382, cacheReadTokens: 107008, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [SHA256_NODE_ID]: {
@@ -394,6 +400,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0945, wallClockSeconds: 267.922488375, tokensIn: 6250, tokensOut: 1939, cacheReadTokens: 155648, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.1079, wallClockSeconds: 144.4, tokensIn: 9172, tokensOut: 1875, cacheReadTokens: 174336, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [SHA256_PYTHON_ID]: {
@@ -424,6 +436,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-17",
       rows: [
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.046, wallClockSeconds: 167.8, tokensIn: 7520, tokensOut: 1069 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0793, wallClockSeconds: 99.6, tokensIn: 5311, tokensOut: 1605, cacheReadTokens: 130816, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -458,6 +476,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0472, wallClockSeconds: 172.9, tokensIn: 8724, tokensOut: 2167 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.1014, wallClockSeconds: 140.4, tokensIn: 6061, tokensOut: 1990, cacheReadTokens: 177920, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [BYTESIZE_ID]: {
@@ -483,6 +507,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.0827, wallClockSeconds: 379.3, tokensIn: 15698, tokensOut: 5036 },
       ],
       testResult: { passed: 0, failed: 1, total: 1, completion: 0, failures: ["opencode: GLM 5.2 completed and was graded — all formatting cases failed"] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.2172, wallClockSeconds: 294.0, tokensIn: 17664, tokensOut: 7195, cacheReadTokens: 187648, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [EDDIEBOTUI_ID]: {
@@ -508,6 +538,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0067, wallClockSeconds: 23.1, tokensIn: 1229, tokensOut: 127 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0499, wallClockSeconds: 69.2, tokensIn: 3700, tokensOut: 479, cacheReadTokens: 105472, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [TYRACRAFT_ID]: {
@@ -531,6 +567,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-17",
       rows: [
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0085, wallClockSeconds: 19.1, tokensIn: 2364, tokensOut: 166 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0468, wallClockSeconds: 47.8, tokensIn: 6647, tokensOut: 579, cacheReadTokens: 60416, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -604,6 +646,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.032, wallClockSeconds: 69.6, tokensIn: 5844, tokensOut: 743 },
       ],
       testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["opencode: cut early alongside cn0 (same CryptoNight family, same expected grind); grading skipped"] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 0, score: null, costUsd: 10.7093, wallClockSeconds: 8223.8, tokensIn: 399859, tokensOut: 264633, cacheReadTokens: 18467328, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["kimicode: K3 ground ~2.3h at max thinking and was graded — the CryptoNight v1 digests mismatched all six test vectors"] },
     }],
   },
   [KINGDOMSLASHERS_ID]: {
@@ -637,6 +685,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 2.4441, wallClockSeconds: 3156.8, tokensIn: 702262, tokensOut: 46898 },
       ],
       testResult: { passed: 0, failed: 500, total: 500, completion: 0, failures: ["opencode: GLM 5.2 iterated ~53 min on programmatic image analysis without vision input; the run was cut and grading was skipped"] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 82.8, score: null, costUsd: 3.8878, wallClockSeconds: 3371.7, tokensIn: 222608, tokensOut: 67714, cacheReadTokens: 7347395, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 414, failed: 86, total: 500, completion: 82.8, failures: [] },
     }],
   },
   [DEEPSWE_ANKO_ID]: {
@@ -701,6 +755,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-17",
       rows: [
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 100, score: null, costUsd: 0.0968, wallClockSeconds: 280.8, tokensIn: 19226, tokensOut: 3868 },
+      ],
+      testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-20",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.2724, wallClockSeconds: 315.4, tokensIn: 20210, tokensOut: 5991, cacheReadTokens: 406272, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 5, failed: 0, total: 5, completion: 100, failures: [] },
     }],
