@@ -316,6 +316,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 0.1941, wallClockSeconds: 1190.8, tokensIn: 19929, tokensOut: 7606 },
       ],
       testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["opencode: GLM 5.2 hit the model's output-length cap after a 27.7k-token reasoning burst while swift-crypto fetches were blocked by the model-apis egress policy; no completion JSON, so grading was skipped"] },
+    }, {
+      date: "2026-07-21",
+      rows: [
+        { harness: "kimicode", model: "kimi-code/k3", completion: 0, score: null, costUsd: 9.8378, wallClockSeconds: 9082.1, tokensIn: 309315, tokensOut: 311267, cacheReadTokens: 14136064, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 0, failed: 10, total: 10, completion: 0, failures: ["kimicode: K3 built the full light-mode VM with every primitive verified against ground truth (Blake2b 14/14, AES FIPS-197, Argon2d) but the composed digests diverged from the canonical vectors; graded 0/10"] },
     }],
   },
   [FACTORIAL_ZEROS_ID]: {
