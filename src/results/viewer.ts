@@ -35,6 +35,7 @@ export function renderViewerHtml(
     embedded?: boolean;
     modelEfforts?: Record<string, string>;
     taskDescriptions?: Record<string, string>;
+    taskFailures?: Record<string, string[]>;
   },
 ): string {
   const embeddedJson = report
@@ -197,6 +198,7 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .report-table .task{color:var(--bone);white-space:normal;min-width:230px}
 .report-table .task summary{cursor:pointer}
 .report-table .task details p{max-width:420px;margin-top:8px;color:var(--bone-dim);font-size:.68rem;line-height:1.5;white-space:normal}
+.report-table .task details p.fail{color:var(--danger)}
 .report-table b{display:block;color:var(--bone);font-weight:600;margin-bottom:3px}
 .report-table span{display:block;color:var(--mute);font-size:.68rem}
 .report-table .ok,.ok{color:var(--correct)}
@@ -548,9 +550,12 @@ const VIEWER_SCRIPT = `'use strict';
       ?'<tr class="warn-row"><td colspan="'+(harnesses.length+1)+'" class="mute" style="padding:6px 16px;font-size:.66rem">\\u26a0 '+esc(warnings.join('; '))+'</td></tr>'
       :'';
     var descriptions=VIEWER_CONFIG.taskDescriptions||{};
+    var failuresMap=VIEWER_CONFIG.taskFailures||{};
     var description=descriptions[task];
-    var taskCell=typeof description==='string'
-      ?'<td class="task"><details><summary>'+esc(task)+'</summary><p>'+esc(description)+'</p></details></td>'
+    var failures=failuresMap[task]||[];
+    var failHtml=failures.map(function(f){return '<p class="fail">'+esc(f)+'</p>'}).join('');
+    var taskCell=(typeof description==='string'||failures.length>0)
+      ?'<td class="task"><details><summary>'+esc(task)+'</summary>'+(typeof description==='string'?'<p>'+esc(description)+'</p>':'')+failHtml+'</details></td>'
       :'<td class="task">'+esc(task)+'</td>';
     return warnHtml+'<tr>'+taskCell+cells.join('')+'</tr>';
   }

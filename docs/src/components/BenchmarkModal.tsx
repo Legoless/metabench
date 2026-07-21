@@ -117,6 +117,7 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
               embedded: true,
               modelEfforts: SAMPLE_MODEL_EFFORT,
               taskDescriptions: { [detail.filesKey]: detail.summary },
+              taskFailures: taskFailuresFor(detail.filesKey, openExamples),
             },
           )
         : "",
@@ -242,6 +243,11 @@ const SAMPLE_MODEL_EFFORT: Record<string, string> = {
   "kimi-code/k3": "max",
   "openrouter/z-ai/glm-5.2": "default",
 };
+
+function taskFailuresFor(filesKey: string, examples: OutputExample[]): Record<string, string[]> | undefined {
+  const failures = [...new Set(examples.flatMap((example) => example.testResult.failures))];
+  return failures.length > 0 ? { [filesKey]: failures } : undefined;
+}
 
 function outputExampleReportRow(ex: OutputExample) {
   const costs = ex.rows.map((row) => row.costUsd);
