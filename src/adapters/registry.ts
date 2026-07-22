@@ -4,6 +4,7 @@ import { parseSkillsEnv, type ClaudeCodePluginSpec } from "./claude-code-plugins
 import { CodexAdapter, type CodexAdapterOptions } from "./codex.js";
 import { CustomAdapter, type CustomAdapterOptions } from "./custom.js";
 import { hasCodexWork, parseCodexConfigEnv, type CodexExtensionSpec } from "./codex-config.js";
+import { GrokAdapter, type GrokAdapterOptions } from "./grok.js";
 import { KimicodeAdapter, type KimicodeAdapterOptions } from "./kimicode.js";
 import { OpencodeAdapter, type OpencodeAdapterOptions } from "./opencode.js";
 import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec } from "./opencode-config.js";
@@ -136,6 +137,17 @@ registry.set("kimicode", (opts: AdapterOptions) => {
   if (profileExtraArgs.length) kOpts.extraArgs = profileExtraArgs;
   if (profile?.manifest.authEnv?.length) kOpts.authEnv = profile.manifest.authEnv;
   return new KimicodeAdapter(kOpts);
+});
+
+registry.set("grok", (opts: AdapterOptions) => {
+  const profile = loadBuiltInHarnessSync("grok");
+  const gOpts: GrokAdapterOptions = {};
+  const model = opts.model ?? process.env.METABENCH_GROK_MODEL ?? profile?.manifest.model;
+  if (model) gOpts.model = model;
+  const profileExtraArgs = profile?.manifest.extraArgs ?? [];
+  if (profileExtraArgs.length) gOpts.extraArgs = profileExtraArgs;
+  if (profile?.manifest.authEnv?.length) gOpts.authEnv = profile.manifest.authEnv;
+  return new GrokAdapter(gOpts);
 });
 
 // sst/opencode CLI harness (CLI only, via `opencode run`). Config-file driven,
@@ -284,6 +296,13 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     if (manifest.extraArgs?.length) kOpts.extraArgs = manifest.extraArgs;
     if (manifest.authEnv?.length) kOpts.authEnv = manifest.authEnv;
     return new KimicodeAdapter(kOpts);
+  }
+  if (manifest.type === "grok") {
+    const gOpts: GrokAdapterOptions = { name: manifest.name };
+    if (model) gOpts.model = model;
+    if (manifest.extraArgs?.length) gOpts.extraArgs = manifest.extraArgs;
+    if (manifest.authEnv?.length) gOpts.authEnv = manifest.authEnv;
+    return new GrokAdapter(gOpts);
   }
   if (manifest.type === "custom") {
     // The manifest loader guarantees a validated root command.

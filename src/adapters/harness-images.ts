@@ -12,7 +12,43 @@ import { join } from "node:path";
 import { agentImageTag, buildImage, type DockerImageIdentity } from "../runner/docker.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
-export type HarnessImageKey = "claude-code" | "codex" | "kimicode" | "opencode";
+export type HarnessImageKey = "claude-code" | "codex" | "grok" | "kimicode" | "opencode";
+
+// Shared bootstrap for composed agent images: ensure node/npm + CA certs exist
+// (needed by many benchmark workspaces and by npm-installed CLIs). Apt-only
+// fallback when the benchmark base lacks them.
+function agentRuntimeBootstrap(minNode?: { major: number; minor: number }): string[] {
+  const nodeVersionCheck = minNode
+    ? [
+        `  if [ "$need_node" = 0 ] && ! node -e 'const [major,minor]=process.versions.node.split(".").map(Number); process.exit(major>${minNode.major}||(major===${minNode.major}&&minor>=${minNode.minor})?0:1)'; then need_node=1; fi; \\`,
+      ]
+    : [];
+  return [
+    "RUN set -eux; \\",
+    "  need_node=0; \\",
+    "  need_certs=1; \\",
+    "  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || need_node=1; \\",
+    ...nodeVersionCheck,
+    "  if [ -n \"${SSL_CERT_FILE:-}\" ] && [ -s \"$SSL_CERT_FILE\" ]; then need_certs=0; fi; \\",
+    "  for ca_file in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/pki/tls/cacert.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do \\",
+    "    if [ -s \"$ca_file\" ]; then need_certs=0; break; fi; \\",
+    "  done; \\",
+    "  if [ \"$need_node\" = 1 ] || [ \"$need_certs\" = 1 ]; then \\",
+    "    if ! command -v apt-get >/dev/null 2>&1; then \\",
+    "      echo 'metabench: composed agent image needs node, npm, and a CA bundle; missing dependencies require an apt-based benchmark base image' >&2; \\",
+    "      exit 1; \\",
+    "    fi; \\",
+    "    apt-get update; \\",
+    "    apt-get install -y --no-install-recommends ca-certificates; \\",
+    "    if [ \"$need_node\" = 1 ]; then \\",
+    "      apt-get install -y --no-install-recommends curl; \\",
+    "      curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; \\",
+    "      apt-get install -y --no-install-recommends nodejs; \\",
+    "    fi; \\",
+    "    rm -rf /var/lib/apt/lists/*; \\",
+    "  fi; \\",
+  ];
+}
 
 // Layer the agent CLI onto the benchmark's agent-stage image (passed as
 // BASE_IMAGE). Node/npm and the system CA bundle are bootstrapped only when the
@@ -24,41 +60,52 @@ export type HarnessImageKey = "claude-code" | "codex" | "kimicode" | "opencode";
 // WORKDIR/workspace setup. Metabench copies the per-repeat workspace into a
 // throwaway runtime image and runs the CLI at /workspace (see launch.ts).
 function dockerfile(pkg: string, minNode?: { major: number; minor: number }): string {
-  const nodeVersionCheck = minNode
-    ? [
-        `  if [ "$need_node" = 0 ] && ! node -e 'const [major,minor]=process.versions.node.split(".").map(Number); process.exit(major>${minNode.major}||(major===${minNode.major}&&minor>=${minNode.minor})?0:1)'; then need_node=1; fi; \\`,
-      ]
-    : [];
   return (
     [
       "# syntax=docker/dockerfile:1",
       "ARG BASE_IMAGE=node:22-slim",
       "FROM ${BASE_IMAGE}",
       "ARG CLI_VERSION=latest",
-      "RUN set -eux; \\",
-      "  need_node=0; \\",
-      "  need_certs=1; \\",
-      "  command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 || need_node=1; \\",
-      ...nodeVersionCheck,
-      "  if [ -n \"${SSL_CERT_FILE:-}\" ] && [ -s \"$SSL_CERT_FILE\" ]; then need_certs=0; fi; \\",
-      "  for ca_file in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/pki/tls/cacert.pem /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem; do \\",
-      "    if [ -s \"$ca_file\" ]; then need_certs=0; break; fi; \\",
-      "  done; \\",
-      "  if [ \"$need_node\" = 1 ] || [ \"$need_certs\" = 1 ]; then \\",
-      "    if ! command -v apt-get >/dev/null 2>&1; then \\",
-      "      echo 'metabench: composed agent image needs node, npm, and a CA bundle; missing dependencies require an apt-based benchmark base image' >&2; \\",
+      ...agentRuntimeBootstrap(minNode),
+      "  npm i -g " + pkg + "@${CLI_VERSION}",
+    ].join("\n") + "\n"
+  );
+}
+
+// Grok ships a native binary (not an npm package). Download the pinned Linux
+// artifact from x.ai/cli (GCS fallback), matching the public install script.
+function grokDockerfile(): string {
+  return (
+    [
+      "# syntax=docker/dockerfile:1",
+      "ARG BASE_IMAGE=node:22-slim",
+      "FROM ${BASE_IMAGE}",
+      "ARG CLI_VERSION=latest",
+      ...agentRuntimeBootstrap(),
+      "  if ! command -v curl >/dev/null 2>&1; then \\",
+      "    command -v apt-get >/dev/null 2>&1 || { \\",
+      "      echo 'metabench: composed agent image needs curl to install the grok CLI' >&2; \\",
       "      exit 1; \\",
-      "    fi; \\",
+      "    }; \\",
       "    apt-get update; \\",
-      "    apt-get install -y --no-install-recommends ca-certificates; \\",
-      "    if [ \"$need_node\" = 1 ]; then \\",
-      "      apt-get install -y --no-install-recommends curl; \\",
-      "      curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; \\",
-      "      apt-get install -y --no-install-recommends nodejs; \\",
-      "    fi; \\",
+      "    apt-get install -y --no-install-recommends curl ca-certificates; \\",
       "    rm -rf /var/lib/apt/lists/*; \\",
       "  fi; \\",
-      "  npm i -g " + pkg + "@${CLI_VERSION}",
+      "  arch=$(uname -m); \\",
+      "  case \"$arch\" in \\",
+      "    x86_64|amd64) plat=linux-x86_64 ;; \\",
+      "    aarch64|arm64) plat=linux-aarch64 ;; \\",
+      "    *) echo \"metabench: unsupported architecture for grok CLI: $arch\" >&2; exit 1 ;; \\",
+      "  esac; \\",
+      "  version=\"$CLI_VERSION\"; \\",
+      "  if [ \"$version\" = \"latest\" ]; then \\",
+      "    version=$(curl -fsSL https://x.ai/cli/stable | tr -d '\\r' | head -n1 | tr -d '[:space:]'); \\",
+      "  fi; \\",
+      "  url=\"https://x.ai/cli/grok-${version}-${plat}\"; \\",
+      "  fallback=\"https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-${version}-${plat}\"; \\",
+      "  curl -fsSL -o /usr/local/bin/grok \"$url\" || curl -fsSL -o /usr/local/bin/grok \"$fallback\"; \\",
+      "  chmod +x /usr/local/bin/grok; \\",
+      "  /usr/local/bin/grok --version",
     ].join("\n") + "\n"
   );
 }
@@ -77,10 +124,11 @@ function requireAptCommand(dockerfileText: string, command: string, aptPackage: 
   ].join("\n") + "\n";
 }
 
-// The npm packages that ship each CLI.
+// The install layer for each CLI (npm package, or native binary for grok).
 export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
   "claude-code": dockerfile("@anthropic-ai/claude-code"),
   codex: dockerfile("@openai/codex"),
+  grok: grokDockerfile(),
   // Kimi 0.27 requires Node >=22.19 and otherwise downloads ripgrep lazily from
   // code.kimi.com. Install it in the composed image so Grep/Glob work without
   // broadening the runtime model-API allowlist.
@@ -96,6 +144,7 @@ export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
 const VERSION_ENV: Record<HarnessImageKey, string> = {
   "claude-code": "METABENCH_CLAUDE_HARNESS_VERSION",
   codex: "METABENCH_CODEX_HARNESS_VERSION",
+  grok: "METABENCH_GROK_HARNESS_VERSION",
   kimicode: "METABENCH_KIMICODE_HARNESS_VERSION",
   opencode: "METABENCH_OPENCODE_HARNESS_VERSION",
 };
@@ -107,6 +156,7 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
   "claude-code": "2.1.207",
   codex: "0.144.3",
+  grok: "0.2.106",
   kimicode: "0.27.0",
   opencode: "1.17.12",
 };
@@ -161,6 +211,7 @@ export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefin
   if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
+  if (harness.startsWith("grok")) return "grok";
   if (harness.startsWith("kimicode")) return "kimicode";
   if (harness.startsWith("opencode")) return "opencode";
   return undefined;

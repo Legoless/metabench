@@ -18,7 +18,7 @@ import { main } from "../cli.js";
 
 test("built-in harness profiles load from root harnesses by default", async () => {
   const names = listHarnessProfilesSync().map((p) => p.manifest.name);
-  for (const name of ["codex", "claude-code", "kimicode"]) {
+  for (const name of ["codex", "claude-code", "grok", "kimicode"]) {
     assert.ok(names.includes(name), `expected built-in profile ${name}`);
   }
 
@@ -33,6 +33,14 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.equal(claude.profileDir, join(process.cwd(), "harnesses", "claude-code"));
   assert.equal(harnessImageKey("claude-code"), "claude-code");
   assert.ok(defaultAllowFor("claude-code", {}).includes("api.anthropic.com"));
+
+  const grok = loadHarnessProfileSync("grok");
+  assert.ok(grok);
+  assert.equal(grok.profileDir, join(process.cwd(), "harnesses", "grok"));
+  assert.equal(harnessImageKey("grok"), "grok");
+  assert.equal(grok.manifest.model, "grok-4.5");
+  assert.ok(defaultAllowFor("grok", {}).includes("api.x.ai"));
+  assert.ok(defaultAllowFor("grok", {}).includes("auth.x.ai"));
 
   const kimi = loadHarnessProfileSync("kimicode");
   assert.ok(kimi);
@@ -66,11 +74,13 @@ test("stock built-in harness profiles provide defaults while env still overrides
   const priorCodexConfig = process.env.METABENCH_CODEX_CONFIG;
   const priorClaudeModel = process.env.METABENCH_CLAUDE_MODEL;
   const priorKimiModel = process.env.KIMI_MODEL_NAME;
+  const priorGrokModel = process.env.METABENCH_GROK_MODEL;
   try {
     delete process.env.METABENCH_CODEX_MODEL;
     delete process.env.METABENCH_CODEX_CONFIG;
     delete process.env.METABENCH_CLAUDE_MODEL;
     delete process.env.KIMI_MODEL_NAME;
+    delete process.env.METABENCH_GROK_MODEL;
 
     const codex = getAdapter("codex") as unknown as {
       opts: { model?: string; extensions?: { config?: Record<string, string> } };
@@ -81,6 +91,10 @@ test("stock built-in harness profiles provide defaults while env still overrides
     const claude = getAdapter("claude-code") as unknown as { opts: { model?: string; extraArgs?: string[] } };
     assert.equal(claude.opts.model, "claude-fable-5");
     assert.deepEqual(claude.opts.extraArgs, ["--effort", "max"]);
+
+    const grok = getAdapter("grok") as unknown as { opts: { model?: string; extraArgs?: string[] } };
+    assert.equal(grok.opts.model, "grok-4.5");
+    assert.deepEqual(grok.opts.extraArgs, ["--effort", "high"]);
 
     const kimi = getAdapter("kimicode") as unknown as {
       opts: { model?: string; baseUrl?: string; providerType?: string };
@@ -93,6 +107,12 @@ test("stock built-in harness profiles provide defaults while env still overrides
     assert.equal(
       (getAdapter("kimicode") as unknown as { opts: { model?: string } }).opts.model,
       "kimi-env-model",
+    );
+
+    process.env.METABENCH_GROK_MODEL = "grok-env-model";
+    assert.equal(
+      (getAdapter("grok") as unknown as { opts: { model?: string } }).opts.model,
+      "grok-env-model",
     );
 
     process.env.METABENCH_CODEX_MODEL = "codex-env-model";
@@ -120,6 +140,8 @@ test("stock built-in harness profiles provide defaults while env still overrides
     else process.env.METABENCH_CLAUDE_MODEL = priorClaudeModel;
     if (priorKimiModel === undefined) delete process.env.KIMI_MODEL_NAME;
     else process.env.KIMI_MODEL_NAME = priorKimiModel;
+    if (priorGrokModel === undefined) delete process.env.METABENCH_GROK_MODEL;
+    else process.env.METABENCH_GROK_MODEL = priorGrokModel;
   }
 });
 

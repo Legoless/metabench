@@ -238,6 +238,7 @@ const AUTH_ENV_KEYS: Record<string, readonly string[]> = {
     "CLAUDE_CODE_USE_VERTEX",
   ],
   codex: ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"],
+  grok: ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"],
   kimicode: [
     "KIMI_MODEL_NAME",
     "KIMI_MODEL_API_KEY",
@@ -261,6 +262,7 @@ const AUTH_ENV_KEYS: Record<string, readonly string[]> = {
 const AUTH_SECRET_ENV_KEYS: Record<string, readonly string[]> = {
   "claude-code": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
   codex: ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"],
+  grok: ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"],
   kimicode: ["KIMI_MODEL_API_KEY"],
   opencode: OPENCODE_PROVIDER_ENV,
 };

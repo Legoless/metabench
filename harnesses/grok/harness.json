@@ -1,0 +1,8 @@
+{
+  "name": "grok",
+  "type": "grok",
+  "model": "grok-4.5",
+  "allowHosts": ["api.x.ai", "auth.x.ai"],
+  "version": "0.2.106",
+  "extraArgs": ["--effort", "high"]
+}

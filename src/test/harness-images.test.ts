@@ -13,14 +13,16 @@ import { loadHarnessProfileSync } from "../adapters/user-harness.js";
 // The composed agent image LAYERS the CLI onto the benchmark's agent-stage image
 // (BASE_IMAGE), so these are the invariants that keep the agent container equal to
 // the judge container except for the CLI layer.
-const PKG: Record<HarnessImageKey, string> = {
+const NPM_PKG: Partial<Record<HarnessImageKey, string>> = {
   "claude-code": "@anthropic-ai/claude-code",
   codex: "@openai/codex",
   kimicode: "@moonshot-ai/kimi-code",
   opencode: "opencode-ai",
 };
 
-for (const key of Object.keys(PKG) as HarnessImageKey[]) {
+const ALL_KEYS = Object.keys(HARNESS_CLI_VERSION) as HarnessImageKey[];
+
+for (const key of ALL_KEYS) {
   test(`${key} composed Dockerfile layers the CLI onto the benchmark base image`, () => {
     const df = HARNESS_DOCKERFILES[key];
     // Composed FROM the benchmark's agent-stage image, not a fixed generic base.
@@ -28,10 +30,16 @@ for (const key of Object.keys(PKG) as HarnessImageKey[]) {
     assert.match(df, /ARG BASE_IMAGE=/);
     assert.match(df, /FROM \$\{BASE_IMAGE\}/);
     // The CLI is installed as a thin overlay layer, version pinnable via build-arg.
-    assert.ok(
-      df.includes(`npm i -g ${PKG[key]}@\${CLI_VERSION}`),
-      `expected npm global install of ${PKG[key]} pinned to CLI_VERSION`,
-    );
+    if (key === "grok") {
+      assert.match(df, /x\.ai\/cli\/grok-\$/);
+      assert.match(df, /\/usr\/local\/bin\/grok/);
+      assert.doesNotMatch(df, /npm i -g/);
+    } else {
+      assert.ok(
+        df.includes(`npm i -g ${NPM_PKG[key]}@\${CLI_VERSION}`),
+        `expected npm global install of ${NPM_PKG[key]} pinned to CLI_VERSION`,
+      );
+    }
     // The harness layer does not own /workspace or the working dir: the launcher
     // copies the workspace into a runtime image and sets `-w /workspace`.
     assert.doesNotMatch(df, /WORKDIR/);
@@ -59,6 +67,7 @@ test("harnessImageKeyMaybe maps harness names and variants to an image key", () 
   assert.equal(harnessImageKeyMaybe("claude-code"), "claude-code");
   assert.equal(harnessImageKeyMaybe("claude-code-ruflo"), "claude-code");
   assert.equal(harnessImageKeyMaybe("codex"), "codex");
+  assert.equal(harnessImageKeyMaybe("grok"), "grok");
   assert.equal(harnessImageKeyMaybe("kimicode"), "kimicode");
   assert.equal(harnessImageKeyMaybe("opencode"), "opencode");
   assert.equal(harnessImageKeyMaybe("echo"), undefined);
@@ -66,7 +75,7 @@ test("harnessImageKeyMaybe maps harness names and variants to an image key", () 
 });
 
 test("HARNESS_CLI_VERSION locks a concrete semver for every built-in harness", () => {
-  for (const key of Object.keys(PKG) as HarnessImageKey[]) {
+  for (const key of ALL_KEYS) {
     assert.match(
       HARNESS_CLI_VERSION[key],
       /^\d+\.\d+\.\d+/,
@@ -81,6 +90,14 @@ test("kimicode image supplies its stricter runtime prerequisites", () => {
   assert.match(df, /command -v rg/);
   assert.match(df, /apt-get install -y --no-install-recommends ripgrep/);
   assert.match(df, /without broadening the runtime model-API allowlist|composed agent image needs rg/);
+});
+
+test("grok image downloads the pinned native Linux binary", () => {
+  const df = HARNESS_DOCKERFILES.grok;
+  assert.match(df, /linux-x86_64/);
+  assert.match(df, /linux-aarch64/);
+  assert.match(df, /storage\.googleapis\.com\/grok-build-public-artifacts/);
+  assert.match(df, /\/usr\/local\/bin\/grok --version/);
 });
 
 test("slugifyImageComponent collapses separator runs and trims boundaries", () => {

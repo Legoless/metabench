@@ -230,6 +230,12 @@ policy.
   first and otherwise copying only a standard file-backed Claude credential.
 - `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env or the
   standard `CODEX_HOME`/`~/.codex/auth.json`, and runs `codex exec`.
+- `grok` installs the native xAI Grok CLI (pinned binary from `x.ai/cli`, not
+  npm), creates an isolated `GROK_HOME`, prefers `XAI_API_KEY` and otherwise
+  copies only standard `~/.grok/auth.json`, then runs headless
+  `grok -p … --output-format streaming-json --always-approve`. The built-in
+  profile selects `grok-4.5` at high reasoning effort. Token and USD usage come
+  from the stream `end` event; incomplete/partial cost is reported unavailable.
 - `kimicode` installs `@moonshot-ai/kimi-code` 0.27.0 plus `ripgrep`, requires
   Node 22.19+, creates an isolated `KIMI_CODE_HOME`, and runs the configured
   `KIMI_MODEL_*` API model through Kimi's in-memory env alias at maximum

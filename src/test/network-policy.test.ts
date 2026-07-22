@@ -107,6 +107,12 @@ test("defaultAllowFor gets codex model/auth hosts from harness config", () => {
   assert.ok(chatgpt.includes("auth.openai.com"));
 });
 
+test("defaultAllowFor gets Grok model/auth hosts", () => {
+  const hosts = defaultAllowFor("grok", {});
+  assert.ok(hosts.includes("api.x.ai"));
+  assert.ok(hosts.includes("auth.x.ai"));
+});
+
 test("defaultAllowFor gets only the Kimi env-model API host", () => {
   assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.cn"]);
   assert.deepEqual(

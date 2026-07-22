@@ -1,0 +1,122 @@
+{
+  "date": "2026-07-22",
+  "docker": true,
+  "network": "model-apis",
+  "command": "metabench run --harness grok --model grok-4.5 --benchmark apps/factorial-zeros --benchmark examples/sha256-node --benchmark examples/sha256-python --benchmark examples/sha256-ruby --benchmark github/eddiebotui-readme-typo --benchmark github/tyracraft-readme-grammar --benchmark robustness/bytesize --benchmark kingdomslashers/pathways",
+  "harnesses": [
+    {
+      "name": "grok",
+      "version": "0.2.106",
+      "model": "grok-4.5"
+    }
+  ],
+  "note": "Grok short built-ins plus kingdomslashers/pathways. Cost is harness-reported total_cost_usd from Grok headless streaming-json. Short set: 7/7 perfect; pathways graded 52% geometry match. Effort: high (profile default). Raw runs under results/20260722-*.",
+  "results": [
+    {
+      "benchmark": "apps/factorial-zeros",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 100,
+      "costUsd": 0.0319,
+      "wallClockSeconds": 18.2,
+      "tokensIn": 10628,
+      "tokensOut": 670,
+      "cacheReadTokens": 22016,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "examples/sha256-node",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 100,
+      "costUsd": 0.0439,
+      "wallClockSeconds": 28.2,
+      "tokensIn": 12933,
+      "tokensOut": 1318,
+      "cacheReadTokens": 33664,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "examples/sha256-python",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 100,
+      "costUsd": 0.0632,
+      "wallClockSeconds": 28.0,
+      "tokensIn": 21115,
+      "tokensOut": 1135,
+      "cacheReadTokens": 47232,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "examples/sha256-ruby",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 100,
+      "costUsd": 0.039,
+      "wallClockSeconds": 23.1,
+      "tokensIn": 11843,
+      "tokensOut": 898,
+      "cacheReadTokens": 33024,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "github/eddiebotui-readme-typo",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 100,
+      "costUsd": 0.0313,
+      "wallClockSeconds": 11.6,
+      "tokensIn": 11414,
+      "tokensOut": 326,
+      "cacheReadTokens": 21632,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "github/tyracraft-readme-grammar",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 100,
+      "costUsd": 0.0381,
+      "wallClockSeconds": 17.0,
+      "tokensIn": 12185,
+      "tokensOut": 606,
+      "cacheReadTokens": 33792,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "robustness/bytesize",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 100,
+      "costUsd": 0.0694,
+      "wallClockSeconds": 51.4,
+      "tokensIn": 20713,
+      "tokensOut": 3288,
+      "cacheReadTokens": 27648,
+      "exitReason": "success"
+    },
+    {
+      "benchmark": "kingdomslashers/pathways",
+      "harness": "grok",
+      "model": "grok-4.5",
+      "completion": 52.0,
+      "costUsd": 0.6036,
+      "wallClockSeconds": 503.6,
+      "tokensIn": 89629,
+      "tokensOut": 37900,
+      "cacheReadTokens": 656384,
+      "exitReason": "success"
+    }
+  ],
+  "totals": {
+    "benchmarks": 8,
+    "rows": 8,
+    "perfectCompletion": 7,
+    "meanCompletion": 94.0,
+    "totalCostUsd": 0.9204,
+    "totalWallClockSeconds": 681.1,
+    "successfulRuns": 8,
+    "agentErrors": 0
+  }
+}

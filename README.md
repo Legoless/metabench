@@ -39,6 +39,10 @@ Pass `--json` before any command for parseable output.
 
 - `claude-code` — runs Claude Code, capturing token/cost/transcript data.
 - `codex` — runs `codex exec` from an isolated `CODEX_HOME`.
+- `grok` — runs the xAI Grok CLI from an isolated `GROK_HOME`; prefers
+  `XAI_API_KEY`, otherwise copies `~/.grok/auth.json`. The built-in profile
+  selects `grok-4.5` at high effort; token/USD usage comes from headless
+  streaming-json.
 - `kimicode` — runs Kimi Code 0.27.0 through the explicit `KIMI_MODEL_*` API
   channel at maximum thinking and K3's 1M-token context from an isolated
   `KIMI_CODE_HOME`; the built-in profile selects `kimi-k3` at
@@ -66,11 +70,12 @@ disposable credential home and copies in only the required artifact
 |---|---|---|
 | Claude Code | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN` | `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
 | Codex | `OPENAI_API_KEY`, `CODEX_ACCESS_TOKEN` | `${CODEX_HOME:-~/.codex}/auth.json` |
+| Grok | `XAI_API_KEY` | `${GROK_HOME:-~/.grok}/auth.json` |
 | Kimi Code | `KIMI_MODEL_API_KEY`; optional `KIMI_MODEL_*` endpoint overrides | none |
 | OpenCode | provider keys (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …) | `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 
 Keychain/keyring-only logins can't be copied; use an environment token or point
-`METABENCH_CLAUDE_CONFIG_DIR` / `METABENCH_CODEX_HOME` /
+`METABENCH_CLAUDE_CONFIG_DIR` / `METABENCH_CODEX_HOME` / `METABENCH_GROK_HOME` /
 `METABENCH_OPENCODE_HOME` at a home with file-backed auth. Kimi Code subscription
 and OAuth credentials are intentionally not forwarded: Kimi's subscription
 terms prohibit non-interactive batch use. Configure an automation-permitted API

@@ -17,6 +17,7 @@ export interface HarnessHomeSeed extends HarnessHomeLease {
 const CREDENTIAL_PATHS: Record<BuiltInHarnessAuth, string> = {
   "claude-code": ".credentials.json",
   codex: "auth.json",
+  grok: "auth.json",
   opencode: join("data", "opencode", "auth.json"),
 };
 

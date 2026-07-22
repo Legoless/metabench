@@ -4,11 +4,12 @@ description: >
   Configure or register a Metabench harness variant of a BUILT-IN CLI — the agent's
   identity: model, plugins, MCP servers, skills, config, and auth. Use when adding a
   named variant (like claude-code-omc or a codex reasoning-effort preset), loading
-  skills/plugins into claude-code / codex / opencode, configuring kimicode, selecting
-  a model, or wiring auth. For an arbitrary non-built-in CLI use create-custom-harness instead. Source of
-  truth: `metabench harness create` (src/cli.ts), the harness.json manifest
-  (src/adapters/user-harness.ts), and the per-CLI specs (claude-code-plugins.ts,
-  codex-config.ts, kimicode.ts, opencode-config.ts).
+  skills/plugins into claude-code / codex / opencode, configuring kimicode or grok,
+  selecting a model, or wiring auth. For an arbitrary non-built-in CLI use
+  create-custom-harness instead. Source of truth: `metabench harness create`
+  (src/cli.ts), the harness.json manifest (src/adapters/user-harness.ts), and the
+  per-CLI specs (claude-code-plugins.ts, codex-config.ts, grok.ts, kimicode.ts,
+  opencode-config.ts).
 ---
 
 # Configure a Metabench harness
@@ -19,10 +20,10 @@ the agent's **identity** — model, plugins, MCP servers, skills, auth — built
 credential file, but never host settings, plugins, history, or other config.
 Provenance lands in `result.harness.plugins`.
 
-This skill covers **variants of the four built-in CLIs** (`claude-code`, `codex`,
-`kimicode`, `opencode`). For a brand-new CLI that isn't one of those four (Cursor, Kilo Code,
-Cline, an internal wrapper), you author a **custom** harness bundle instead — see the
-`create-custom-harness` skill (`metabench harness install-skill`).
+This skill covers **variants of the five built-in CLIs** (`claude-code`, `codex`,
+`grok`, `kimicode`, `opencode`). For a brand-new CLI that isn't one of those
+(Cursor, Kilo Code, Cline, an internal wrapper), you author a **custom** harness
+bundle instead — see the `create-custom-harness` skill (`metabench harness install-skill`).
 
 **Scope boundary — don't confuse these:** `network`/`sandbox`, perf sampling
 (`METABENCH_PERF_*`), and pricing (`METABENCH_PRICES_FILE`) are **per-benchmark /
@@ -36,6 +37,7 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 |---|---|---|---|
 | `claude-code` | `ClaudeCodeAdapter` | root harness settings | env/caller `.env`, then `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
 | `codex` | `CodexAdapter` | root harness settings | env/caller `.env`, then `${CODEX_HOME:-~/.codex}/auth.json` |
+| `grok` | `GrokAdapter` | model/version/allowHosts/authEnv/extraArgs | `XAI_API_KEY`, then `${GROK_HOME:-~/.grok}/auth.json` |
 | `kimicode` | `KimicodeAdapter` | model/baseUrl/providerType/version/allowHosts/authEnv/extraArgs | `KIMI_MODEL_*` env/caller `.env` only |
 | `opencode` | `OpencodeAdapter` | root harness settings | provider env/caller `.env`, then `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 | `echo` | `EchoAdapter` | — (trusted; copies the reference) | none |
@@ -58,12 +60,14 @@ only extensions you trust.
 - **claude-code skills:** `METABENCH_CLAUDE_SKILLS=/path/a:/path/b` (`:`-separated SKILL.md dirs).
 - **codex:** `METABENCH_CODEX_SKILLS`, `METABENCH_CODEX_PLUGINS`, `METABENCH_CODEX_MARKETPLACES`,
   `METABENCH_CODEX_CONFIG` (inline JSON object of `-c key=value` TOML overrides, e.g. `'{"model_reasoning_effort":"high"}'`).
+- **grok:** `METABENCH_GROK_MODEL`, `METABENCH_GROK_BIN`, `METABENCH_GROK_HOME`,
+  `XAI_API_KEY`.
 - **kimicode:** `METABENCH_KIMICODE_MODEL` plus the official `KIMI_MODEL_*`
   env-only provider settings.
 - **opencode:** `METABENCH_OPENCODE_CONFIG` (inline JSON or a path to an `opencode.json`),
   `METABENCH_OPENCODE_SKILLS`, `METABENCH_OPENCODE_PLUGINS`, `METABENCH_OPENCODE_AGENT`.
-- **Binary / model:** `METABENCH_{CLAUDE,CODEX,KIMICODE,OPENCODE}_BIN`,
-  `METABENCH_{CLAUDE,CODEX,KIMICODE,OPENCODE}_MODEL`. Setup-timeout overrides
+- **Binary / model:** `METABENCH_{CLAUDE,CODEX,GROK,KIMICODE,OPENCODE}_BIN`,
+  `METABENCH_{CLAUDE,CODEX,GROK,KIMICODE,OPENCODE}_MODEL`. Setup-timeout overrides
   remain CLI-specific.
 
 These tweak the built-in harness in place without creating a new named row. Put them in
@@ -80,7 +84,7 @@ discovered automatically from any of (first match wins):
 - `~/.metabench/harnesses/<name>/` — your user harnesses.
 
 The `<name>` must match `harness.json`'s `name` and not collide with a reserved name
-(`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `kimicode`, `opencode`). It shows up as its
+(`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `grok`, `kimicode`, `opencode`). It shows up as its
 own harness in `metabench harness list` and in reports — **no `npm run build`, no code.**
 
 **Scaffold it with the CLI** (writes to `<repo>/.metabench/harnesses/<name>/` by default):
@@ -129,6 +133,8 @@ Other useful flags: `--agent <name>` (opencode default agent) and
 The root fields are translated according to `type`:
 
 - Claude Code, Codex, and OpenCode use root `skills` and `plugins` arrays.
+- Grok profiles use `model`, `version`, `allowHosts`, `authEnv`, and `extraArgs`
+  only (`skills`/`plugins`/`config`/etc. are rejected).
 - Kimi Code profiles use `model`, `baseUrl`, `providerType`, `version`,
   `allowHosts`, `authEnv`, and `extraArgs`; caller `KIMI_MODEL_BASE_URL` and
   `KIMI_MODEL_PROVIDER_TYPE` values override the profile endpoint defaults.
@@ -139,12 +145,12 @@ The root fields are translated according to `type`:
   For stdio MCP servers, `env` maps each MCP variable name to a host
   environment-variable name; never put a literal secret in `harness.json`.
 - `config`: Codex TOML overrides or an opencode `opencode.json` object.
-- `agent`: opencode only. `extraArgs`: all four.
+- `agent`: opencode only. `extraArgs`: all five.
 - Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), and `allowHosts` (model/auth egress for `network: model-apis`).
 - Prefer **pinning** plugin/CLI versions (via the manifest `version` or `METABENCH_RUFLO_PLUGIN`-style env) for reproducibility.
 
 > Legacy note: the built-in adapters (`echo`, `claude-code`, `claude-code-ruflo`, `codex`,
-> `kimicode`, `opencode`) are still registered in code via `registry.set(...)` in
+> `grok`, `kimicode`, `opencode`) are still registered in code via `registry.set(...)` in
 > `src/adapters/registry.ts`, and `getAdapter` checks that code registry before falling
 > back to bundles. You generally do **not** add new variants there anymore — author a
 > `harness.json` bundle instead (no rebuild, and it lives outside the repo if you want).
@@ -164,14 +170,15 @@ machine-readable total.
 
 Real harnesses run the CLI layered onto the benchmark's agent-stage image. Pin it for
 reproducibility: the manifest `version` (build-arg `CLI_VERSION`) or
-`METABENCH_{CLAUDE,CODEX,KIMICODE,OPENCODE}_HARNESS_VERSION` or
-`METABENCH_HARNESS_BASE_IMAGE`.
+`METABENCH_{CLAUDE,CODEX,GROK,KIMICODE,OPENCODE}_HARNESS_VERSION` or
+`METABENCH_HARNESS_BASE_IMAGE`. Grok installs a native binary from `x.ai/cli`
+(not npm).
 
 ## Steps
 
 1. Decide **env** (tweak the bare harness) vs **bundle** (a distinct, reusable, reportable
    variant). Most named variants want a bundle.
-2. Pick the base `--type` (claude-code / codex / kimicode / opencode) and fill the root settings needed.
+2. Pick the base `--type` (claude-code / codex / grok / kimicode / opencode) and fill the root settings needed.
 3. Scaffold with `metabench harness create` or hand-author `harness.json` (under
    `.metabench/harnesses/<name>/` for a personal one, or `harnesses/<name>/` to commit it).
 4. Provide auth in the shell/caller `.env`; explicit environment values win. CLIs with
@@ -195,5 +202,5 @@ reproducibility: the manifest `version` (build-arg `CLI_VERSION`) or
   the harness image if native dependencies are required.
 - Kimi subscription access is for interactive use and cannot back scripted benchmark
   batches; configure an automation-permitted API or local deployment instead.
-- `metabench harness create` scaffolds only the four built-in CLI types; a fully custom
+- `metabench harness create` scaffolds only the five built-in CLI types; a fully custom
   CLI is a hand-authored `type: "custom"` bundle (create-custom-harness skill).

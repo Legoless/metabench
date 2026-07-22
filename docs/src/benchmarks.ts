@@ -353,6 +353,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0663, wallClockSeconds: 93.4, tokensIn: 4488, tokensOut: 1382, cacheReadTokens: 107008, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 100, score: null, costUsd: 0.0319, wallClockSeconds: 18.2, tokensIn: 10628, tokensOut: 670, cacheReadTokens: 22016 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [SHA256_NODE_ID]: {
@@ -412,6 +418,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.1079, wallClockSeconds: 144.4, tokensIn: 9172, tokensOut: 1875, cacheReadTokens: 174336, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 100, score: null, costUsd: 0.0439, wallClockSeconds: 28.2, tokensIn: 12933, tokensOut: 1318, cacheReadTokens: 33664 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [SHA256_PYTHON_ID]: {
@@ -448,6 +460,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-20",
       rows: [
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0793, wallClockSeconds: 99.6, tokensIn: 5311, tokensOut: 1605, cacheReadTokens: 130816, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 100, score: null, costUsd: 0.0632, wallClockSeconds: 28.0, tokensIn: 21115, tokensOut: 1135, cacheReadTokens: 47232 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -488,6 +506,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.1014, wallClockSeconds: 140.4, tokensIn: 6061, tokensOut: 1990, cacheReadTokens: 177920, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 100, score: null, costUsd: 0.0390, wallClockSeconds: 23.1, tokensIn: 11843, tokensOut: 898, cacheReadTokens: 33024 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [BYTESIZE_ID]: {
@@ -517,6 +541,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-20",
       rows: [
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.2172, wallClockSeconds: 294.0, tokensIn: 17664, tokensOut: 7195, cacheReadTokens: 187648, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 100, score: null, costUsd: 0.0694, wallClockSeconds: 51.4, tokensIn: 20713, tokensOut: 3288, cacheReadTokens: 27648 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -550,6 +580,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0499, wallClockSeconds: 69.2, tokensIn: 3700, tokensOut: 479, cacheReadTokens: 105472, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 100, score: null, costUsd: 0.0313, wallClockSeconds: 11.6, tokensIn: 11414, tokensOut: 326, cacheReadTokens: 21632 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
   },
   [TYRACRAFT_ID]: {
@@ -579,6 +615,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       date: "2026-07-20",
       rows: [
         { harness: "kimicode", model: "kimi-code/k3", completion: 100, score: null, costUsd: 0.0468, wallClockSeconds: 47.8, tokensIn: 6647, tokensOut: 579, cacheReadTokens: 60416, cacheCreationTokens: 0 },
+      ],
+      testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 100, score: null, costUsd: 0.0381, wallClockSeconds: 17.0, tokensIn: 12185, tokensOut: 606, cacheReadTokens: 33792 },
       ],
       testResult: { passed: 1, failed: 0, total: 1, completion: 100, failures: [] },
     }],
@@ -697,6 +739,12 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
         { harness: "kimicode", model: "kimi-code/k3", completion: 82.8, score: null, costUsd: 3.8878, wallClockSeconds: 3371.7, tokensIn: 222608, tokensOut: 67714, cacheReadTokens: 7347395, cacheCreationTokens: 0 },
       ],
       testResult: { passed: 414, failed: 86, total: 500, completion: 82.8, failures: [] },
+    }, {
+      date: "2026-07-22",
+      rows: [
+        { harness: "grok", model: "grok-4.5", completion: 52.0, score: null, costUsd: 0.6036, wallClockSeconds: 503.6, tokensIn: 89629, tokensOut: 37900, cacheReadTokens: 656384 },
+      ],
+      testResult: { passed: 260, failed: 240, total: 500, completion: 52.0, failures: [] },
     }],
   },
   [DEEPSWE_ANKO_ID]: {

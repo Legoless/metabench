@@ -8,11 +8,12 @@ import type { OpencodeSpec } from "./opencode-config.js";
 import { credentialBearingUrlValues } from "./secrets.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 
-export type UserHarnessType = "claude-code" | "codex" | "kimicode" | "opencode" | "custom";
+export type UserHarnessType = "claude-code" | "codex" | "grok" | "kimicode" | "opencode" | "custom";
 
 export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
   "claude-code": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
   codex: ["api.openai.com", "chatgpt.com", "auth.openai.com"],
+  grok: ["api.x.ai", "auth.x.ai"],
   // Kimi profiles use the explicit KIMI_MODEL_* API channel. The model host is
   // derived from its provider/base URL instead of granting subscription hosts.
   kimicode: [],
@@ -32,7 +33,15 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
   ],
 };
 
-const RESERVED_HARNESS_NAMES = new Set(["echo", "claude-code", "claude-code-ruflo", "codex", "kimicode", "opencode"]);
+const RESERVED_HARNESS_NAMES = new Set([
+  "echo",
+  "claude-code",
+  "claude-code-ruflo",
+  "codex",
+  "grok",
+  "kimicode",
+  "opencode",
+]);
 
 export interface UserHarnessManifest {
   name: string;
@@ -259,6 +268,7 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
     );
   }
   if (type === "kimicode") validateKimicodeCreateOptions(opts);
+  if (type === "grok") validateGrokCreateOptions(opts);
   if (type === "codex" && opts.config) stringifyConfigValues(opts.config);
   const profileDir = userHarnessProfileDir(opts.name, env);
   const manifestPath = join(profileDir, "harness.json");
@@ -376,6 +386,7 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   }
   if (parsed.type === "custom") validateCustomManifest(parsed, path);
   if (parsed.type === "kimicode") validateKimicodeManifest(parsed, path);
+  if (parsed.type === "grok") validateGrokManifest(parsed, path);
   return parsed as unknown as UserHarnessManifest;
 }
 
@@ -444,6 +455,45 @@ function validateKimicodeCreateOptions(opts: CreateUserHarnessOptions): void {
   }
 }
 
+const GROK_UNSUPPORTED_FIELDS = [
+  "command",
+  "dockerfile",
+  "envFile",
+  "baseUrl",
+  "providerType",
+  "skills",
+  "plugins",
+  "marketplaces",
+  "mcpServers",
+  "config",
+  "agent",
+] as const;
+
+function validateGrokManifest(manifest: Record<string, unknown>, path: string): void {
+  const unsupported = GROK_UNSUPPORTED_FIELDS.filter((field) => manifest[field] !== undefined);
+  if (unsupported.length > 0) {
+    throw new Error(
+      `[metabench] grok harness manifest ${path} does not support: ${unsupported.join(", ")}`,
+    );
+  }
+}
+
+function validateGrokCreateOptions(opts: CreateUserHarnessOptions): void {
+  const unsupported = [
+    ...(opts.skills?.length ? ["--skill"] : []),
+    ...(opts.plugins?.length ? ["--plugin"] : []),
+    ...(opts.marketplaces?.length ? ["--marketplace"] : []),
+    ...(opts.config !== undefined ? ["--config"] : []),
+    ...(opts.agent !== undefined ? ["--agent"] : []),
+  ];
+  if (unsupported.length > 0) {
+    throw new Error(
+      `[metabench] grok harness profiles do not support ${unsupported.join(", ")}; ` +
+        "use model, authEnv, allowHosts, version, and extraArgs only",
+    );
+  }
+}
+
 // A custom harness must declare how Metabench invokes it: a non-empty `command`
 // argv and an optional Dockerfile path. Validated at load time so a malformed
 // bundle fails fast (before any run) instead of at container launch.
@@ -483,7 +533,14 @@ function isReservedHarnessName(name: string): boolean {
 }
 
 function isHarnessType(v: unknown): v is UserHarnessType {
-  return v === "claude-code" || v === "codex" || v === "kimicode" || v === "opencode" || v === "custom";
+  return (
+    v === "claude-code" ||
+    v === "codex" ||
+    v === "grok" ||
+    v === "kimicode" ||
+    v === "opencode" ||
+    v === "custom"
+  );
 }
 
 function resolveSkills(

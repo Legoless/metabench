@@ -29,6 +29,7 @@ export interface HarnessExample {
 }
 
 // The npm package whose CLI each harness type layers into the agent image.
+// Grok installs a native binary from x.ai/cli (not npm); see agentDockerfile.
 const NPM_PKG: Record<string, string> = {
   codex: "@openai/codex",
   "claude-code": "@anthropic-ai/claude-code",
@@ -83,6 +84,13 @@ function bundleOmcVersion(key: string): string | null {
 // Metabench supplies everything else (the `FROM <benchmark image>` base, the
 // workdir). CLI_VERSION is a reusable build arg, filled from harness.json's version.
 function agentDockerfile(key: string): string {
+  if (key === "grok") {
+    return [
+      "ARG CLI_VERSION",
+      "RUN curl -fsSL -o /usr/local/bin/grok \"https://x.ai/cli/grok-${CLI_VERSION}-linux-$(uname -m | sed 's/x86_64/x86_64/;s/aarch64/aarch64/')\" \\",
+      "  && chmod +x /usr/local/bin/grok",
+    ].join("\n");
+  }
   const pkg = NPM_PKG[key] ?? key;
   return [`ARG CLI_VERSION`, `RUN npm i -g ${pkg}@\${CLI_VERSION}`].join("\n");
 }
@@ -119,6 +127,34 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["CLI type", "Codex CLI"],
     ],
     source: "harnesses/codex · src/adapters/registry.ts · src/adapters/codex.ts",
+  },
+  {
+    key: "grok",
+    name: "grok",
+    desc:
+      "Default xAI Grok CLI harness with Grok 4.5 at high effort.",
+    tags: [
+      { label: "grok", kind: "lang" },
+      { label: "GROK 4.5 - HIGH" },
+      { label: `v${bundleCliVersion("grok") ?? "0.2.106"}` },
+    ],
+    slug: "built-in harness / grok",
+    title: "Grok harness",
+    chips: [["lang", "grok"], ["", "grok-4.5"], ["", "high effort"], ["", "GROK_HOME"]],
+    summary:
+      "Use this built-in harness for the xAI Grok coding CLI. Metabench downloads the pinned native Linux binary into the composed agent image, creates an isolated GROK_HOME, prefers XAI_API_KEY and otherwise copies only standard ~/.grok/auth.json, and runs headless with streaming-json output and always-approve tool permissions. The built-in profile pins grok-4.5 at high reasoning effort; token and USD usage come from the stream end event.",
+    commands: "metabench run --harness grok --benchmark examples/sha256-node",
+    bundleRoot: "harnesses/grok",
+    files: bundleWithDockerfile("grok"),
+    facts: [
+      ["model", "grok-4.5"],
+      ["effort", "high"],
+      ["cli version", bundleCliVersion("grok") ?? "0.2.106"],
+      ["authentication", "XAI_API_KEY or ~/.grok/auth.json"],
+      ["allowed hosts", "api.x.ai, auth.x.ai"],
+      ["CLI type", "Grok CLI (native binary)"],
+    ],
+    source: "harnesses/grok · src/adapters/registry.ts · src/adapters/grok.ts",
   },
   {
     key: "kimicode",

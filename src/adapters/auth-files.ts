@@ -2,7 +2,7 @@ import { chmod, copyFile, mkdir, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { expandHome, userHome } from "../util/metabench-paths.js";
 
-export type BuiltInHarnessAuth = "claude-code" | "codex" | "opencode";
+export type BuiltInHarnessAuth = "claude-code" | "codex" | "grok" | "opencode";
 
 export interface AuthFileCandidate {
   source: string;
@@ -31,6 +31,12 @@ export function standardAuthFileCandidates(
     return [{
       source: join(configDir, ".credentials.json"),
       destination: ".credentials.json",
+    }];
+  }
+  if (harness === "grok") {
+    return [{
+      source: join(configuredDir(env.GROK_HOME ?? env.METABENCH_GROK_HOME, join(home, ".grok"), env), "auth.json"),
+      destination: "auth.json",
     }];
   }
   const dataHome = configuredDir(env.XDG_DATA_HOME, join(home, ".local", "share"), env);

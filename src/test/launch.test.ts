@@ -207,6 +207,10 @@ test("collectAuthEnv forwards only present auth keys per harness", () => {
     },
   );
   assert.deepEqual(collectAuthEnv("opencode", { OPENROUTER_API_KEY: "r" }), { OPENROUTER_API_KEY: "r" });
+  assert.deepEqual(
+    collectAuthEnv("grok", { XAI_API_KEY: "xai-secret", GROK_CODE_XAI_API_KEY: "legacy" }),
+    { XAI_API_KEY: "xai-secret", GROK_CODE_XAI_API_KEY: "legacy" },
+  );
 });
 
 test("collectSecretValues excludes non-secret transport settings and includes declared references", () => {
@@ -357,6 +361,7 @@ test("harnessImageKey maps variants and rejects unknown harnesses", () => {
   assert.equal(harnessImageKey("claude-code-ruflo"), "claude-code");
   assert.equal(harnessImageKey("codex"), "codex");
   assert.equal(harnessImageKey("kimicode"), "kimicode");
+  assert.equal(harnessImageKey("grok"), "grok");
   assert.equal(harnessImageKey("opencode"), "opencode");
   assert.throws(() => harnessImageKey("echo"), /no harness image/);
 });
