@@ -73,3 +73,14 @@ test("viewer omits the redundant cost rows section", () => {
   const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
   assert.ok(!html.includes("<h2>Cost rows</h2>"));
 });
+
+test("viewer surfaces failure reasons from the report results themselves", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  assert.ok(html.includes("function failureReasonsFromRun("), "extracts reasons from each result");
+  assert.ok(html.includes("correctness.failure_reasons=failureReasons"), "aggregates reasons onto the summary");
+  assert.ok(html.includes("for(i=0;i<runs.length;i++){"), "includes infra-error failure reasons");
+  assert.ok(html.includes("s.correctness.failure_reasons||[]"), "matrix cells read report failure reasons");
+  assert.ok(html.includes('class="fail"'), "renders failure text with fail class");
+  // No longer depends on injected taskFailures config for display.
+  assert.ok(!html.includes("VIEWER_CONFIG.taskFailures"), "does not read taskFailures for display");
+});

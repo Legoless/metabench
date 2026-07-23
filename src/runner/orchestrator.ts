@@ -603,10 +603,12 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     // Only a "no outputs at all" guard when specific files are required; with
     // includeWorkspace the whole workspace is graded so an empty files list is fine.
     const allMissing = instruction.output.files.length > 0 && missingOnDisk.length === instruction.output.files.length;
+    const missingNote =
+      missingOnDisk.length > 0 ? `; missing required files: ${missingOnDisk.join(", ")}` : "";
     const skipReason = !fingerprintOk
       ? "benchmark directory modified during the agent run (tamper check failed)"
       : !agentClaim.contract_valid
-        ? `completion contract invalid: ${agentClaim.errors.join("; ")}`
+        ? `completion contract invalid: ${agentClaim.errors.join("; ")}${missingNote}`
         : !agentClaim.success
           ? `harness reported failure: ${agentClaim.error ?? "success=false"}`
         : allMissing

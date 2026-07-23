@@ -117,7 +117,9 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
               embedded: true,
               modelEfforts: SAMPLE_MODEL_EFFORT,
               taskDescriptions: { [detail.filesKey]: detail.summary },
-              taskFailures: taskFailuresFor(detail.filesKey, openExamples),
+              // Failure reasons ride on the embedded report results
+              // (skipped_reason / agent_claim.errors); the viewer displays them
+              // from the report only.
             },
           )
         : "",
@@ -245,11 +247,6 @@ const SAMPLE_MODEL_EFFORT: Record<string, string> = {
   "openrouter/z-ai/glm-5.2": "default",
 };
 
-function taskFailuresFor(filesKey: string, examples: OutputExample[]): Record<string, string[]> | undefined {
-  const failures = [...new Set(examples.flatMap((example) => example.testResult.failures))];
-  return failures.length > 0 ? { [filesKey]: failures } : undefined;
-}
-
 function outputExampleReportRow(ex: OutputExample) {
   const costs = ex.rows.map((row) => row.costUsd);
   return {
@@ -264,59 +261,83 @@ function outputExampleReportRow(ex: OutputExample) {
   };
 }
 
+// Map sample-row failure notes onto the result fields the viewer reads from a
+// real report (correctness.skipped_reason + agent_claim.errors). Prefer
+// harness-prefixed notes for multi-harness sample days.
+function sampleFailureReasons(ex: OutputExample, row: OutputExample["rows"][number]): string[] {
+  const failures = ex.testResult.failures ?? [];
+  if (failures.length === 0) return [];
+  const prefixed = failures
+    .filter((f) => f.startsWith(`${row.harness}:`) || f.startsWith(`${row.harness} `))
+    .map((f) => f.replace(new RegExp(`^${row.harness}:\\s*`), "").trim())
+    .filter(Boolean);
+  if (prefixed.length > 0) return prefixed;
+  if (ex.rows.length === 1) return failures.map((f) => f.trim()).filter(Boolean);
+  return [];
+}
+
 // Synthesize one joined raw result per sample row. The report embeds these raw
 // results and the viewer derives the per-benchmark aggregates + charts, exactly
-// as it does for a real report.
+// as it does for a real report. Failure reasons are on the result itself so the
+// viewer does not need a separate taskFailures config injection.
 function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResult[] {
   const [suite, task] = detail.filesKey.includes("/")
     ? [detail.filesKey.slice(0, detail.filesKey.indexOf("/")), detail.filesKey.slice(detail.filesKey.indexOf("/") + 1)]
     : [detail.filesKey, ""];
   const runId = `docs-${detail.filesKey.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "")}-${ex.date}`;
   const scored = (row: OutputExample["rows"][number]) => row.score !== null && row.score !== undefined;
-  return ex.rows.map((row) => ({
-    schema: "metabench/result/v1",
-    run_id: runId,
-    repeat_index: 0,
-    timestamp: `${ex.date}T00:00:00.000Z`,
-    metabench: { version: "example" },
-    host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
-    benchmark: {
-      suite,
-      task,
-      instruction: "default",
-      manifest_sha: "0".repeat(64),
-      content_sha: "1".repeat(64),
-    },
-    harness: { name: row.harness, version: "example", model: row.model },
-    execution: { isolated: true },
-    run_cost: {
-      wall_clock_seconds: row.wallClockSeconds ?? 0,
-      adapter_reported_wall_clock_seconds: row.wallClockSeconds ?? 0,
-      tokens_in: row.tokensIn ?? 0,
-      tokens_out: row.tokensOut ?? 0,
-      cache_read_tokens: row.cacheReadTokens ?? 0,
-      cache_creation_tokens: row.cacheCreationTokens ?? 0,
-      cost_usd: row.costUsd ?? 0,
-      ...(row.costUsd === undefined ? { cost_usd_available: false } : {}),
-      exit_reason: "success",
-    },
-    agent_claim: {
-      contract_present: true,
-      contract_valid: true,
-      success: true,
-      errors: [],
-      outputs: [],
-      files_unverified: [],
-    },
-    correctness: {
-      // Sample rows carry completion as a 0–100 percentage; results store it as
-      // a 0.0–1.0 fraction.
-      completion: row.completion / 100,
-      ...(scored(row) ? { score: row.score as number } : {}),
-      missing_required_files: [],
-    },
-    artifacts: { judge: "judge.json" },
-  }));
+  return ex.rows.map((row) => {
+    const failureReasons = sampleFailureReasons(ex, row);
+    const skipped = failureReasons.some((f) => /grading was skipped|no completion json|contract invalid/i.test(f));
+    const failed = row.completion < 100 || failureReasons.length > 0;
+    return {
+      schema: "metabench/result/v1" as const,
+      run_id: runId,
+      repeat_index: 0,
+      timestamp: `${ex.date}T00:00:00.000Z`,
+      metabench: { version: "example" },
+      host: { os: "linux", arch: "arm64", cpu: "unknown", cores: 8 },
+      benchmark: {
+        suite,
+        task,
+        instruction: "default",
+        manifest_sha: "0".repeat(64),
+        content_sha: "1".repeat(64),
+      },
+      harness: { name: row.harness, version: "example", model: row.model },
+      execution: { isolated: true },
+      run_cost: {
+        wall_clock_seconds: row.wallClockSeconds ?? 0,
+        adapter_reported_wall_clock_seconds: row.wallClockSeconds ?? 0,
+        tokens_in: row.tokensIn ?? 0,
+        tokens_out: row.tokensOut ?? 0,
+        cache_read_tokens: row.cacheReadTokens ?? 0,
+        cache_creation_tokens: row.cacheCreationTokens ?? 0,
+        cost_usd: row.costUsd ?? 0,
+        ...(row.costUsd === undefined ? { cost_usd_available: false } : {}),
+        exit_reason: failed ? "agent_error" : "success",
+      },
+      agent_claim: {
+        contract_present: !skipped,
+        contract_valid: !skipped,
+        success: row.completion >= 100 && failureReasons.length === 0,
+        errors: failureReasons,
+        outputs: [],
+        files_unverified: [],
+      },
+      correctness: {
+        // Sample rows carry completion as a 0–100 percentage; results store it as
+        // a 0.0–1.0 fraction.
+        completion: row.completion / 100,
+        ...(scored(row) ? { score: row.score as number } : {}),
+        ...(skipped && failureReasons[0] ? { skipped_reason: failureReasons[0] } : {}),
+        // Graded failures still carry narrative in agent_claim.errors; skipped
+        // grades also mirror the primary reason onto skipped_reason.
+        missing_required_files: [],
+      },
+      artifacts: { judge: "judge.json" },
+    };
+  });
 }
 
 function formatPercent(value: number) {

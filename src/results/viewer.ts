@@ -35,6 +35,9 @@ export function renderViewerHtml(
     embedded?: boolean;
     modelEfforts?: Record<string, string>;
     taskDescriptions?: Record<string, string>;
+    // Deprecated: failure reasons are read from report results
+    // (correctness.skipped_reason / agent_claim.errors). Kept optional so older
+    // callers still type-check; the client ignores this field.
     taskFailures?: Record<string, string[]>;
   },
 ): string {
@@ -199,6 +202,7 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .report-table .task summary{cursor:pointer}
 .report-table .task details p{max-width:420px;margin-top:8px;color:var(--bone-dim);font-size:.68rem;line-height:1.5;white-space:normal}
 .report-table .task details p.fail{color:var(--danger)}
+.report-table td p.fail{color:var(--danger);white-space:normal;max-width:280px;margin:6px 0 0;font-size:.66rem;line-height:1.4}
 .report-table b{display:block;color:var(--bone);font-weight:600;margin-bottom:3px}
 .report-table span{display:block;color:var(--mute);font-size:.68rem}
 .report-table .ok,.ok{color:var(--correct)}
@@ -354,8 +358,25 @@ const VIEWER_SCRIPT = `'use strict';
     for(var i=0;i<list.length;i++){var v=fn(list[i]);if(typeof v==='number'&&isFinite(v))out.push(v);}
     return out;
   }
+  // Failure reasons live ON the report result (skipped_reason / agent_claim), not
+  // in viewer config. Collect unique non-empty strings for matrix display.
+  function failureReasonsFromRun(r){
+    var out=[],seen={},i,add=function(v){
+      if(typeof v!=='string')return;
+      var t=v.trim();
+      if(!t||seen[t])return;
+      seen[t]=true;out.push(t);
+    };
+    if(r.correctness)add(r.correctness.skipped_reason);
+    if(r.agent_claim){
+      add(r.agent_claim.error);
+      var errs=r.agent_claim.errors;
+      if(Array.isArray(errs))for(i=0;i<errs.length;i++)add(errs[i]);
+    }
+    return out;
+  }
   function summarizeGroup(runs){
-    var scored=[],i;
+    var scored=[],i,j;
     for(i=0;i<runs.length;i++){if(runs[i].run_cost.exit_reason!=='infra_error')scored.push(runs[i]);}
     var head=scored[0]||runs[0];
     var exitReasons={};
@@ -368,6 +389,16 @@ const VIEWER_SCRIPT = `'use strict';
       score:statBlock(pick(scored,function(r){return r.correctness.score;})),
       all_passed_count:allPassed
     };
+    var failureReasons=[],seenFail={};
+    for(i=0;i<runs.length;i++){
+      var fr=failureReasonsFromRun(runs[i]);
+      for(j=0;j<fr.length;j++){
+        if(seenFail[fr[j]])continue;
+        seenFail[fr[j]]=true;
+        failureReasons.push(fr[j]);
+      }
+    }
+    if(failureReasons.length)correctness.failure_reasons=failureReasons;
     var runCost={
       wall_clock_seconds:statBlock(pick(scored,function(r){return r.run_cost.wall_clock_seconds;})),
       tokens_in:statBlock(pick(scored,function(r){return r.run_cost.tokens_in;})),
@@ -533,10 +564,13 @@ const VIEWER_SCRIPT = `'use strict';
     var w=statVal(s.run_cost.wall_clock_seconds);
     var cost=statVal(prefCost(s));
     var tone=c===null?'missing':c>=1?'ok':c>0?'warn':'bad';
+    var fails=s.correctness.failure_reasons||[];
+    var failHtml=fails.map(function(f){return '<p class="fail">'+esc(f)+'</p>';}).join('');
     return ['<td class="',tone,'">',
       '<b>',c===null?'-':fmtNum(c*100,1)+'%','</b>',
       sc===null?'':'<span>score '+fmtNum(sc,3)+'</span>',
       '<span>',cost===null?'\\u2014':'$'+fmtNum(cost,4),' / ',w===null?'-':fmtNum(w,1)+'s','</span>',
+      failHtml,
     '</td>'].join('');
   }
 
@@ -550,12 +584,11 @@ const VIEWER_SCRIPT = `'use strict';
       ?'<tr class="warn-row"><td colspan="'+(harnesses.length+1)+'" class="mute" style="padding:6px 16px;font-size:.66rem">\\u26a0 '+esc(warnings.join('; '))+'</td></tr>'
       :'';
     var descriptions=VIEWER_CONFIG.taskDescriptions||{};
-    var failuresMap=VIEWER_CONFIG.taskFailures||{};
     var description=descriptions[task];
-    var failures=failuresMap[task]||[];
-    var failHtml=failures.map(function(f){return '<p class="fail">'+esc(f)+'</p>'}).join('');
-    var taskCell=(typeof description==='string'||failures.length>0)
-      ?'<td class="task"><details><summary>'+esc(task)+'</summary>'+(typeof description==='string'?'<p>'+esc(description)+'</p>':'')+failHtml+'</details></td>'
+    // Reasons are on the report results (shown in harness cells). Task expand is
+    // only the optional human description of the benchmark itself.
+    var taskCell=typeof description==='string'
+      ?'<td class="task"><details><summary>'+esc(task)+'</summary><p>'+esc(description)+'</p></details></td>'
       :'<td class="task">'+esc(task)+'</td>';
     return warnHtml+'<tr>'+taskCell+cells.join('')+'</tr>';
   }
