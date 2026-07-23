@@ -3,7 +3,53 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createContext, Script } from "node:vm";
 import { buildBenchmarkViewer } from "../benchmarks/viewer.js";
+
+class ViewerNode {
+  readonly children: ViewerNode[] = [];
+  className = "";
+  href?: string;
+  rel?: string;
+  target?: string;
+  textContent = "";
+
+  constructor(readonly tagName: string) {}
+
+  append(...children: ViewerNode[]): void {
+    this.children.push(...children);
+  }
+
+  prepend(...children: ViewerNode[]): void {
+    this.children.unshift(...children);
+  }
+
+  replaceChildren(): void {
+    this.children.length = 0;
+    this.textContent = "";
+  }
+}
+
+function runMarkdownRenderer(html: string, markdown: string): ViewerNode {
+  const start = html.indexOf("function node(");
+  const end = html.indexOf("function rowsFor(");
+  assert.ok(start >= 0 && end > start);
+  const root = new ViewerNode("DIV");
+  const document = {
+    createElement: (tag: string) => new ViewerNode(tag.toUpperCase()),
+    createTextNode: (text: string) => Object.assign(new ViewerNode("#text"), { textContent: text }),
+  };
+  const context = createContext({ document, location: { href: "http://127.0.0.1/" }, markdown, root, URL });
+  new Script(`${html.slice(start, end)}\nrenderMarkdown(root,markdown);`).runInContext(context);
+  return root;
+}
+
+function nodes(root: ViewerNode, tagName: string): ViewerNode[] {
+  return [
+    ...(root.tagName === tagName ? [root] : []),
+    ...root.children.flatMap((child) => nodes(child, tagName)),
+  ];
+}
 
 test("benchmark viewer renders safe interactive details and maps image assets", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-viewer-"));
@@ -28,7 +74,24 @@ test("benchmark viewer renders safe interactive details and maps image assets", 
       }),
       "utf8",
     );
-    await writeFile(join(dir, "prompt.md"), "# Runtime prompt\n", "utf8");
+    await writeFile(
+      join(dir, "prompt.md"),
+      [
+        "# Runtime prompt",
+        "",
+        "**Bold** and [safe](https://example.com) and [bad](javascript:alert(1)).",
+        "",
+        "- [x] done",
+        "",
+        "| A | B |",
+        "|---|---|",
+        "| 1 | 2 |",
+        "",
+        "<script>alert('markdown-xss')</script>",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
     await writeFile(join(dir, "workspace", "answer.ts"), "export const answer = 42;\n", "utf8");
     for (let index = 0; index < 5; index += 1) {
       await writeFile(join(dir, "workspace", `large-${index}.txt`), Buffer.alloc(900 * 1024, 97));
@@ -57,8 +120,15 @@ test("benchmark viewer renders safe interactive details and maps image assets", 
     assert.match(viewer.html, /^<!doctype html>/);
     assert.match(viewer.html, /--signal:#cdf24a/);
     assert.match(viewer.html, /id="modal"/);
+    assert.match(viewer.html, /id="file-markdown"/);
+    assert.match(viewer.html, /function renderMarkdown/);
+    assert.match(viewer.html, /renderMarkdown\(markdown,file\.content\)/);
+    assert.match(viewer.html, /function safeLink\(raw\).*https\?:.*mailto:/);
+    assert.match(viewer.html, /link\.target='_blank';link\.rel='noopener noreferrer'/);
+    assert.doesNotMatch(viewer.html, /innerHTML/);
     assert.match(viewer.html, /suite\/task; touch \/tmp\/pwned/);
     assert.match(viewer.html, /Runtime prompt/);
+    assert.match(viewer.html, /\\u003cscript>alert\('markdown-xss'\)\\u003c\/script>/);
     assert.match(viewer.html, /export const answer = 42/);
     assert.doesNotMatch(viewer.html, /metabench run --harness codex --benchmark .*touch \/tmp\/pwned/);
     assert.match(viewer.html, /rename suite\/task to portable slug characters to enable copying/);
@@ -72,6 +142,21 @@ test("benchmark viewer renders safe interactive details and maps image assets", 
     assert.match(viewer.html, /file listing limit reached/);
     assert.equal(viewer.assets.size, 1);
     assert.equal(viewer.assets.get("/asset/0")?.path, join(dir, "preview.png"));
+
+    const rendered = runMarkdownRenderer(
+      viewer.html,
+      "# Heading\n\n**Bold** [safe](https://example.com) [bad](javascript:alert(1))\n\n<script>bad</script>",
+    );
+    assert.equal(nodes(rendered, "H1").length, 1);
+    assert.equal(nodes(rendered, "STRONG").length, 1);
+    assert.equal(nodes(rendered, "SCRIPT").length, 0);
+    assert.deepEqual(
+      nodes(rendered, "A").map(({ href, target, rel }) => ({ href, target, rel })),
+      [{ href: "https://example.com/", target: "_blank", rel: "noopener noreferrer" }],
+    );
+
+    const deeplyQuoted = runMarkdownRenderer(viewer.html, ">".repeat(5_000) + " deep");
+    assert.ok(deeplyQuoted.children.length > 0, "deep blockquotes must not overflow the call stack");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

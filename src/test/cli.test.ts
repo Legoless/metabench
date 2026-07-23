@@ -304,9 +304,9 @@ test("benchmark view serves discovered benchmarks", async () => {
   await writeFile(join(benchmarkDir, "prompt.md"), "# Runtime prompt\n", "utf8");
   await writeFile(join(benchmarkDir, "preview.png"), Buffer.alloc(8 * 1024 * 1024));
 
-  const child = spawn(process.execPath, [cliPath, "--json", "benchmark", "view"], {
+  const child = spawn(process.execPath, [cliPath, "--json", "--root-dir", home, "benchmark", "view"], {
     cwd: dir,
-    env: { ...process.env, METABENCH_HOME: home },
+    env: process.env,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -345,7 +345,7 @@ test("benchmark view serves discovered benchmarks", async () => {
   try {
     const output = await ready;
     assert.equal(output.ok, true);
-    assert.ok(output.benchmarks > 0);
+    assert.equal(output.benchmarks, 1);
     assert.match(output.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
     const res = await fetch(output.url);
     assert.equal(res.status, 200);
@@ -355,6 +355,7 @@ test("benchmark view serves discovered benchmarks", async () => {
     assert.match(html, /Local viewer benchmark/);
     assert.match(html, /Runtime prompt/);
     assert.match(html, /metabench run --harness codex --benchmark local\/viewer/);
+    assert.doesNotMatch(html, /examples\/sha256-node/);
     const hostileStatus = await new Promise<number>((resolveStatus, rejectStatus) => {
       const req = httpRequest(output.url, { headers: { host: "attacker.example" } }, (res) => {
         res.resume();

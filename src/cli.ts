@@ -969,7 +969,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--no-open", "Serve the viewer without opening the default browser")
     .action(async (opts) => {
       const roots = await findBenchmarkRoots(process.cwd());
-      const benchmarks = await discoverBenchmarks(roots);
+      const configured = process.env.METABENCH_HOME?.trim();
+      const builtInRoot = configured ? await builtInBenchmarksRoot() : undefined;
+      const benchmarks = (await discoverBenchmarks(roots)).filter(
+        (benchmark) => !configured || benchmarkRootType(benchmark.root, builtInRoot) !== "Built-in",
+      );
       const viewer = await buildBenchmarkViewer(benchmarks);
       const server = createServer((req, res) => {
         const port = req.socket.localPort;
