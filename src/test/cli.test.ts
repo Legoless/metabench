@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -98,6 +99,7 @@ test("--json wraps commander help and version output", async () => {
     { args: ["--json", "--help"], expected: /Usage: metabench/ },
     { args: ["--json", "--version"], expected: /^0\.1\.0\n$/ },
     { args: ["--json", "benchmark", "--help"], expected: /Usage: metabench benchmark/ },
+    { args: ["--json", "benchmark", "view", "--help"], expected: /Usage: metabench benchmark view/ },
     { args: ["--json", "help"], expected: /Usage: metabench/ },
     { args: ["--json", "help", "benchmark"], expected: /Usage: metabench benchmark/ },
     { args: ["--json", "help", "run"], expected: /Usage: metabench run/ },
@@ -125,6 +127,7 @@ test("benchmark and harness expose grouped subcommands", async () => {
   assert.equal(benchmark.exitCode, 0, `stdout:\n${benchmark.stdout}\nstderr:\n${benchmark.stderr}`);
   assert.equal(harness.exitCode, 0, `stdout:\n${harness.stdout}\nstderr:\n${harness.stderr}`);
   assert.match(benchmark.stdout, /^\s+list\b/m);
+  assert.match(benchmark.stdout, /^\s+view\b/m);
   assert.match(benchmark.stdout, /^\s+validate\b/m);
   assert.match(benchmark.stdout, /^\s+install-skill\b/m);
   assert.match(harness.stdout, /^\s+create\b/m);
@@ -274,6 +277,106 @@ test("report view serves a report directory", async () => {
       child.kill("SIGTERM");
       await once(child, "exit").catch(() => undefined);
     }
+  }
+});
+
+test("benchmark view serves discovered benchmarks", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-benchmark-view-cli-"));
+  const home = join(dir, "home");
+  const benchmarkDir = join(home, "benchmarks", "local", "viewer");
+  await mkdir(benchmarkDir, { recursive: true });
+  await writeFile(
+    join(benchmarkDir, "benchmark.json"),
+    JSON.stringify(
+      {
+        suite: "local",
+        id: "viewer",
+        title: "Local viewer benchmark",
+        description: "A benchmark discovered at runtime.",
+        language: "typescript",
+        output: { files: ["answer.ts"] },
+      },
+      null,
+      2,
+    ) + "\n",
+    "utf8",
+  );
+  await writeFile(join(benchmarkDir, "prompt.md"), "# Runtime prompt\n", "utf8");
+  await writeFile(join(benchmarkDir, "preview.png"), Buffer.alloc(8 * 1024 * 1024));
+
+  const child = spawn(process.execPath, [cliPath, "--json", "benchmark", "view"], {
+    cwd: dir,
+    env: { ...process.env, METABENCH_HOME: home },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let stdout = "";
+  let stderr = "";
+  let settled = false;
+  const ready = new Promise<{ ok: boolean; url: string; benchmarks: number }>((resolveReady, rejectReady) => {
+    const timer = setTimeout(
+      () => rejectReady(new Error(`timed out waiting for benchmark view URL\nstdout:\n${stdout}\nstderr:\n${stderr}`)),
+      10_000,
+    );
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+      if (settled) return;
+      try {
+        const parsed = JSON.parse(stdout) as { ok: boolean; url: string; benchmarks: number };
+        settled = true;
+        clearTimeout(timer);
+        resolveReady(parsed);
+      } catch {
+      }
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("exit", (code) => {
+      if (!settled) {
+        clearTimeout(timer);
+        rejectReady(new Error(`benchmark view exited before serving, code=${code}\nstdout:\n${stdout}\nstderr:\n${stderr}`));
+      }
+    });
+  });
+
+  let heldAsset: Response | undefined;
+  try {
+    const output = await ready;
+    assert.equal(output.ok, true);
+    assert.ok(output.benchmarks > 0);
+    assert.match(output.url, /^http:\/\/127\.0\.0\.1:\d+\/$/);
+    const res = await fetch(output.url);
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /^<!doctype html>/);
+    assert.match(html, /local\/viewer/);
+    assert.match(html, /Local viewer benchmark/);
+    assert.match(html, /Runtime prompt/);
+    assert.match(html, /metabench run --harness codex --benchmark local\/viewer/);
+    const hostileStatus = await new Promise<number>((resolveStatus, rejectStatus) => {
+      const req = httpRequest(output.url, { headers: { host: "attacker.example" } }, (res) => {
+        res.resume();
+        resolveStatus(res.statusCode ?? 0);
+      });
+      req.once("error", rejectStatus);
+      req.end();
+    });
+    assert.equal(hostileStatus, 421);
+
+    heldAsset = await fetch(new URL("/asset/0", output.url));
+    assert.equal(heldAsset.status, 200);
+    const exited = once(child, "exit", { signal: AbortSignal.timeout(2_000) });
+    child.kill("SIGTERM");
+    await exited;
+  } finally {
+    await heldAsset?.body?.cancel().catch(() => undefined);
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "exit").catch(() => undefined);
+    }
+    await rm(dir, { recursive: true, force: true });
   }
 });
 

@@ -1,4 +1,6 @@
 import { Command } from "commander";
+import { spawn } from "node:child_process";
+import { createReadStream } from "node:fs";
 import { createServer } from "node:http";
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -23,6 +25,7 @@ import {
   resolveBenchmark,
   type DiscoveredBenchmark,
 } from "./benchmarks/discovery.js";
+import { buildBenchmarkViewer } from "./benchmarks/viewer.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import {
   buildReport,
@@ -196,6 +199,20 @@ function logSummary(summary: RunSummary): void {
 
 function logMessage(message: string, tone: "info" | "success" | "warning" | "error" = "info"): void {
   console.error(renderMessage(message, tone));
+}
+
+function openBrowser(url: string): void {
+  const [command, args]: [string, string[]] =
+    process.platform === "darwin"
+      ? ["open", [url]]
+      : process.platform === "win32"
+        ? ["cmd.exe", ["/c", "start", "", url]]
+        : ["xdg-open", [url]];
+  const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  child.once("error", (err) => {
+    logMessage(`could not open the browser: ${err.message}; open ${url}`, "warning");
+  });
+  child.unref();
 }
 
 async function listBenchmarkRecords(): Promise<BenchmarkListRecord[]> {
@@ -944,6 +961,88 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           ],
         ),
       );
+    });
+
+  benchmarkCommand
+    .command("view")
+    .description("Open an interactive browser for available benchmarks")
+    .option("--no-open", "Serve the viewer without opening the default browser")
+    .action(async (opts) => {
+      const roots = await findBenchmarkRoots(process.cwd());
+      const benchmarks = await discoverBenchmarks(roots);
+      const viewer = await buildBenchmarkViewer(benchmarks);
+      const server = createServer((req, res) => {
+        const port = req.socket.localPort;
+        const host = req.headers.host?.toLowerCase();
+        if (!port || (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)) {
+          res.writeHead(421, {
+            "content-type": "text/plain; charset=utf-8",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          });
+          res.end("misdirected request\n");
+          return;
+        }
+        const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+        if (path === "/") {
+          res.writeHead(200, {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+            "content-security-policy":
+              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+            "x-content-type-options": "nosniff",
+          });
+          res.end(viewer.html);
+          return;
+        }
+        const asset = viewer.assets.get(path);
+        if (asset) {
+          const stream = createReadStream(asset.path);
+          stream.once("open", () => {
+            res.writeHead(200, {
+              "content-type": asset.mediaType,
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff",
+            });
+            stream.pipe(res);
+          });
+          stream.once("error", () => {
+            if (!res.headersSent) res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+            res.end("not found\n");
+          });
+          return;
+        }
+        res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+        res.end("not found\n");
+      });
+      await new Promise<void>((resolveListen, rejectListen) => {
+        server.once("error", rejectListen);
+        server.listen(0, "127.0.0.1", () => resolveListen());
+      });
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("benchmark viewer did not bind to a TCP port");
+      const url = `http://127.0.0.1:${address.port}/`;
+      if (isJson()) {
+        printJson({ ok: true, url, benchmarks: benchmarks.length });
+      } else {
+        logMessage(
+          `viewing ${benchmarks.length} benchmark${benchmarks.length === 1 ? "" : "s"}`,
+          "success",
+        );
+        console.log(url);
+        if (opts.open !== false) openBrowser(url);
+      }
+      await new Promise<void>((resolveStop) => {
+        let stopping = false;
+        const stop = () => {
+          if (stopping) return;
+          stopping = true;
+          server.close(() => resolveStop());
+          server.closeAllConnections();
+        };
+        process.once("SIGINT", stop);
+        process.once("SIGTERM", stop);
+      });
     });
 
   benchmarkCommand

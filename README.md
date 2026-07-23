@@ -24,13 +24,15 @@ Requires Node ≥ 24 and a running Docker daemon. Without `npm link`, use
 
 ```sh
 metabench benchmark list
+metabench benchmark view                   # interactive benchmark + file browser
 metabench run --harness claude-code --benchmark examples/sha256-node --model sonnet
 metabench run --all --harness codex --results-dir results
 metabench report merge results/ --out results/report
 metabench report view results/report      # interactive cost-vs-completion viewer
 ```
 
-Other useful commands: `benchmark validate [<suite>/<task>] [--deep]`,
+Other useful commands: `benchmark view [--no-open]`,
+`benchmark validate [<suite>/<task>] [--deep]`,
 `harness create <name> --type <cli>`, `harness validate`,
 `benchmark install-skill` / `harness install-skill` (install authoring skills).
 Pass `--json` before any command for parseable output.
