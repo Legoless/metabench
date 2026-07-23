@@ -202,6 +202,10 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .report-table .task summary{cursor:pointer}
 .report-table .task details p{max-width:420px;margin-top:8px;color:var(--bone-dim);font-size:.68rem;line-height:1.5;white-space:normal}
 .report-table .task details p.fail{color:var(--danger)}
+.report-table .harness-error{max-width:280px;margin-top:6px;color:var(--danger)}
+.report-table .harness-error summary{cursor:pointer;font-size:.66rem;line-height:1.4}
+.report-table .harness-error summary span{display:inline-block;max-width:250px;overflow:hidden;text-overflow:ellipsis;vertical-align:bottom;white-space:nowrap;color:var(--danger);font-size:inherit}
+.report-table .harness-error__body{margin-top:6px}
 .report-table td p.fail{color:var(--danger);white-space:normal;max-width:280px;margin:6px 0 0;font-size:.66rem;line-height:1.4}
 .report-table b{display:block;color:var(--bone);font-weight:600;margin-bottom:3px}
 .report-table span{display:block;color:var(--mute);font-size:.68rem}
@@ -556,6 +560,16 @@ const VIEWER_SCRIPT = `'use strict';
     '</article>'].join('');
   }
 
+  function compactFailureReason(fails){
+    var all=fails.join(' ');
+    if(/no JSON block found/i.test(all))return 'No JSON block found';
+    var reason=String(fails[0]||'Unknown error')
+      .replace(/^completion contract invalid:\\s*/i,'')
+      .split(';')[0].replace(/\\s+/g,' ').trim();
+    if(reason.length>80)reason=reason.slice(0,77)+'...';
+    return reason.charAt(0).toUpperCase()+reason.slice(1);
+  }
+
   function renderMatrixCell(entry){
     if(!entry)return '<td class="missing">-</td>';
     var s=entry.summary;
@@ -565,7 +579,12 @@ const VIEWER_SCRIPT = `'use strict';
     var cost=statVal(prefCost(s));
     var tone=c===null?'missing':c>=1?'ok':c>0?'warn':'bad';
     var fails=s.correctness.failure_reasons||[];
-    var failHtml=fails.map(function(f){return '<p class="fail">'+esc(f)+'</p>';}).join('');
+    var failHtml=fails.length===0?'':[
+      '<details class="harness-error"><summary><span>Harness error: ',esc(compactFailureReason(fails)),'</span></summary>',
+      '<div class="harness-error__body">',
+      fails.map(function(f){return '<p class="fail">'+esc(f)+'</p>';}).join(''),
+      '</div></details>',
+    ].join('');
     return ['<td class="',tone,'">',
       '<b>',c===null?'-':fmtNum(c*100,1)+'%','</b>',
       sc===null?'':'<span>score '+fmtNum(sc,3)+'</span>',

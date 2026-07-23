@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
 import { buildReport, renderViewerHtml } from "../results/viewer.js";
 
 test("embedded mode injects the embedded-config marker; standalone does not", () => {
@@ -80,7 +81,14 @@ test("viewer surfaces failure reasons from the report results themselves", () =>
   assert.ok(html.includes("correctness.failure_reasons=failureReasons"), "aggregates reasons onto the summary");
   assert.ok(html.includes("for(i=0;i<runs.length;i++){"), "includes infra-error failure reasons");
   assert.ok(html.includes("s.correctness.failure_reasons||[]"), "matrix cells read report failure reasons");
-  assert.ok(html.includes('class="fail"'), "renders failure text with fail class");
+  assert.ok(html.includes("function compactFailureReason("), "builds a concise harness-error label");
+  const start = html.indexOf("function compactFailureReason(");
+  const end = html.indexOf("\n  function renderMatrixCell(", start);
+  const compactFailureReason = runInNewContext(`(${html.slice(start, end).trim()})`) as (reasons: string[]) => string;
+  assert.equal(compactFailureReason(["completion contract invalid: no JSON block found in agent's final message"]), "No JSON block found");
+  assert.ok(html.includes('<details class="harness-error"><summary><span>Harness error: '));
+  assert.ok(html.includes('class="harness-error__body"'), "keeps the full message in an expandable body");
+  assert.ok(html.includes('class="fail"'), "renders full failure text with fail class");
   // No longer depends on injected taskFailures config for display.
   assert.ok(!html.includes("VIEWER_CONFIG.taskFailures"), "does not read taskFailures for display");
 });
