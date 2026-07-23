@@ -86,6 +86,13 @@ ${reportViewerCss()}
   </div>
   <div id="report-body"></div>
 </main>
+<dialog id="chart-dialog" class="chart-dialog" aria-labelledby="chart-dialog-title">
+  <div class="chart-dialog__head">
+    <h2 id="chart-dialog-title">Chart</h2>
+    <form method="dialog"><button class="chart-dialog__close" type="submit" aria-label="Close enlarged chart">&times;</button></form>
+  </div>
+  <div id="chart-dialog-body" class="chart-dialog__body"></div>
+</dialog>
 <input type="file" id="file-input" accept=".json,application/json" multiple hidden>${embeddedPrices}${embeddedJson}${embeddedConfig}
 <script>
 ${VIEWER_SCRIPT}
@@ -159,20 +166,26 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch}
 .chart-grid>.chart-panel:only-child{grid-column:1/-1}
 .chart-panel{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);overflow:hidden;min-width:0}
+.chart-panel[data-chart-popup]{cursor:zoom-in;transition:border-color .15s}
+.chart-panel[data-chart-popup]:hover{border-color:var(--line-2)}
 .chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--line)}
-.chart-head h3{font-family:var(--mono);font-size:.95rem;font-weight:500;color:var(--bone);letter-spacing:0;line-height:1.35}
-.chart-head span{font-family:var(--mono);font-size:.64rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);white-space:nowrap}
+.chart-head h3{font-family:var(--mono);font-size:1rem;font-weight:500;color:var(--bone);letter-spacing:0;line-height:1.35}
+.chart-actions{display:flex;align-items:center;gap:10px}
+.chart-head span{font-family:var(--mono);font-size:.68rem;letter-spacing:.12em;text-transform:uppercase;color:var(--mute);white-space:nowrap}
+.chart-expand{border:1px solid var(--line-2);border-radius:4px;background:transparent;color:var(--bone-dim);padding:5px 8px;font-family:var(--mono);font-size:.62rem;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.chart-expand:hover,.chart-expand:focus-visible{border-color:var(--signal);color:var(--signal)}
+.chart-expand:focus-visible,.chart-dialog__close:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
 .chart-frame{padding:14px 14px 16px}
 .scatter{display:block;width:100%;height:auto;overflow:visible}
 .chart-grid-line{stroke:rgba(233,238,245,.08);stroke-width:1}
 .chart-axis{stroke:rgba(233,238,245,.28);stroke-width:1.1}
-.chart-tick{fill:var(--mute);font-family:var(--mono);font-size:11px}
-.chart-axis-title{fill:var(--bone-dim);font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase}
+.chart-tick{fill:var(--mute);font-family:var(--mono);font-size:12px}
+.chart-axis-title{fill:var(--bone-dim);font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase}
 .chart-dot{stroke:var(--ink);stroke-width:2;opacity:.95}
 .chart-dot--completion{fill:var(--correct)}
 .chart-dot--score{fill:var(--score)}
 .chart-point:hover .chart-dot{r:7;opacity:1}
-.chart-point{cursor:help}
+.chart-point{cursor:zoom-in}
 .chart-hit{fill:transparent;pointer-events:all}
 .chart-tooltip{opacity:0;pointer-events:none;transition:opacity .12s}
 .chart-tooltip-scale{transform-box:fill-box;transform:scale(.35);transition:transform .16s cubic-bezier(.22,.9,.28,1.2)}
@@ -183,11 +196,20 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .chart-label-text.chart-tooltip-cost{fill:var(--cost)}
 .chart-label-pill{fill:rgba(16,19,22,.94);stroke:rgba(233,238,245,.22);stroke-width:1}
 .chart-label-text{fill:var(--bone);font-family:var(--mono);font-size:12px;letter-spacing:.04em;pointer-events:none}
-.chart-label>.chart-label-text{font-size:8px}
-.chart-tooltip .chart-label-text{font-size:10px;letter-spacing:.02em}
-.chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.66rem}
+.chart-label>.chart-label-text{font-size:9px}
+.chart-tooltip .chart-label-text{font-size:11px;letter-spacing:.02em}
+.chart-caption{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-top:10px;color:var(--mute);font-family:var(--mono);font-size:.7rem}
 .chart-caption b{color:var(--bone-dim);font-weight:500}
 .chart-empty{padding:36px 18px;color:var(--mute);font-family:var(--mono);font-size:.72rem;line-height:1.6}
+.chart-dialog{width:min(1120px,calc(100vw - 32px));max-width:none;max-height:calc(100dvh - 32px);margin:auto;padding:0;border:1px solid var(--line-2);border-radius:9px;background:linear-gradient(180deg,var(--ink-3),var(--ink-2));color:var(--bone);overflow:hidden}
+.chart-dialog::backdrop{background:rgba(4,5,6,.74);backdrop-filter:blur(7px)}
+.chart-dialog__head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 18px;border-bottom:1px solid var(--line);background:var(--ink-2)}
+.chart-dialog__head h2{font-family:var(--mono);font-size:1rem;font-weight:500}
+.chart-dialog__close{width:36px;height:36px;border:1px solid var(--line-2);border-radius:4px;background:transparent;color:var(--bone);font-size:1.35rem;line-height:1;cursor:pointer}
+.chart-dialog__close:hover{border-color:var(--signal);color:var(--signal)}
+.chart-dialog__body{max-height:calc(100dvh - 98px);padding:18px;overflow:auto}
+.chart-dialog__body .chart-frame{min-width:720px;padding:0}
+.chart-dialog__body .chart-caption{font-size:.78rem}
 .report-panel{border:1px solid var(--line);border-radius:5px;background:var(--ink-2);overflow:hidden}
 .report-title{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px 18px;border-bottom:1px solid var(--line)}
 .report-title .rt-k{font-family:var(--mono);font-size:.66rem;letter-spacing:.16em;text-transform:uppercase;color:var(--signal)}
@@ -248,6 +270,9 @@ const VIEWER_SCRIPT = `'use strict';
   var reportBody=document.getElementById('report-body');
   var emptyState=document.getElementById('empty-state');
   var viewerBar=document.getElementById('viewer-bar');
+  var chartDialog=document.getElementById('chart-dialog');
+  var chartDialogTitle=document.getElementById('chart-dialog-title');
+  var chartDialogBody=document.getElementById('chart-dialog-body');
 
   // Derivation: the report holds only raw results, so per-benchmark aggregates
   // and cross-harness cost are computed here (mirrors src/results aggregate.ts +
@@ -639,7 +664,9 @@ const VIEWER_SCRIPT = `'use strict';
       var y=p[yKey];
       if(Number.isFinite(p.cost_usd)&&Number.isFinite(y))valid.push(p);
     }
-    var head='<div class="chart-head"><h3>'+esc(title)+'</h3><span>'+valid.length+' point(s)</span></div>';
+    var head='<div class="chart-head"><h3>'+esc(title)+'</h3><div class="chart-actions"><span>'+valid.length+' point(s)</span>'+
+      (valid.length?'<button class="chart-expand" type="button" aria-label="Enlarge '+esc(title)+' chart" aria-haspopup="dialog" aria-controls="chart-dialog">Enlarge</button>':'')+
+      '</div></div>';
     if(valid.length===0){
       return '<article class="chart-panel">'+head+'<div class="chart-empty">'+esc(emptyLabel)+'</div></article>';
     }
@@ -684,8 +711,8 @@ const VIEWER_SCRIPT = `'use strict';
       var px=left+(point.cost_usd/xMax)*plotW;
       var py=top+plotH-(metric/yMax)*plotH;
       var label=chartHarnessLabel(point);
-      var labelW=Math.max(42,label.length*5+14);
-      var labelH=15;
+      var labelW=Math.max(46,label.length*5.6+16);
+      var labelH=17;
       var plotRight=left+plotW;
       var lx=px+11;
       if(lx+labelW>plotRight)lx=px-labelW-9;
@@ -727,7 +754,7 @@ const VIEWER_SCRIPT = `'use strict';
       var pill='';
       if(ly!==null){
         labelBoxes.push({x:lx,y:ly,w:labelW,h:labelH});
-        pill='<g class="chart-label" transform="translate('+lx.toFixed(1)+' '+ly.toFixed(1)+')"><rect class="chart-label-pill" width="'+labelW.toFixed(1)+'" height="'+labelH+'" rx="7"></rect><text class="chart-label-text" x="'+(labelW/2).toFixed(1)+'" y="10.5" text-anchor="middle">'+esc(label)+'</text></g>';
+        pill='<g class="chart-label" transform="translate('+lx.toFixed(1)+' '+ly.toFixed(1)+')"><rect class="chart-label-pill" width="'+labelW.toFixed(1)+'" height="'+labelH+'" rx="8"></rect><text class="chart-label-text" x="'+(labelW/2).toFixed(1)+'" y="12" text-anchor="middle">'+esc(label)+'</text></g>';
       }
       var tooltipKey='p'+k;
       dots.push('<g class="chart-point" onpointerenter="this.ownerSVGElement.querySelector(\\'[data-tooltip=',tooltipKey,']\\').classList.add(\\'active\\')" onpointerleave="this.ownerSVGElement.querySelector(\\'[data-tooltip=',tooltipKey,']\\').classList.remove(\\'active\\')">',pill,'<circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle></g>');
@@ -736,7 +763,7 @@ const VIEWER_SCRIPT = `'use strict';
     svg.push(dots.join(''),tooltips.join(''));
     svg.push('</svg>');
 
-    return ['<article class="chart-panel">',head,
+    return ['<article class="chart-panel" data-chart-popup data-chart-title="',esc(title),'">',head,
       '<div class="chart-frame">',svg.join(''),
         '<div class="chart-caption"><span>x axis <b>cost</b></span><span>y axis <b>',esc(yLabel),'</b></span></div>',
       '</div>',
@@ -807,6 +834,17 @@ const VIEWER_SCRIPT = `'use strict';
     emptyState.hidden=true;
     viewerBar.hidden=false;
   }
+
+  reportBody.addEventListener('click',function(e){
+    var panel=e.target.closest&&e.target.closest('[data-chart-popup]');
+    if(!panel)return;
+    var frame=panel.querySelector('.chart-frame').cloneNode(true);
+    var active=frame.querySelectorAll('.chart-tooltip.active');
+    for(var i=0;i<active.length;i++)active[i].classList.remove('active');
+    chartDialogTitle.textContent=panel.getAttribute('data-chart-title');
+    chartDialogBody.replaceChildren(frame);
+    chartDialog.showModal();
+  });
 
   function showEmpty(){
     reportBody.innerHTML='';

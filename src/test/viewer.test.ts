@@ -50,9 +50,19 @@ test("chart points show cost immediately on hover", () => {
   assert.ok(html.includes("var modelDetail='model '"), "tooltip displays the model");
   assert.ok(html.includes("var dots=[],tooltips=[],labelBoxes=[]"), "tooltips render after every point");
   assert.ok(html.includes("data-tooltip="), "points target their top-layer tooltip");
-  assert.ok(html.includes(".chart-tooltip .chart-label-text{font-size:10px"), "tooltip text stays compact");
+  assert.ok(html.includes(".chart-tooltip .chart-label-text{font-size:11px"), "tooltip text stays readable");
   assert.ok(html.includes("labelBoxes=[]"), "chart tracks placed label pills");
   assert.ok(html.includes("if(!overlaps){ly=candidate;break;}"), "chart moves pills away from collisions");
+});
+
+test("populated charts open an enlarged native dialog", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  assert.ok(html.includes('<dialog id="chart-dialog"'), "viewer provides one shared native dialog");
+  assert.ok(html.includes('data-chart-popup data-chart-title="'), "populated chart panels are clickable");
+  assert.ok(html.includes('aria-haspopup="dialog" aria-controls="chart-dialog"'), "expand control identifies its dialog");
+  assert.ok(html.includes("chartDialogBody.replaceChildren(frame)"), "dialog reuses the rendered chart");
+  assert.ok(html.includes("chartDialog.showModal()"), "chart opens modally");
+  assert.ok(html.includes(".chart-tick{fill:var(--mute);font-family:var(--mono);font-size:12px"), "chart labels use the larger type");
 });
 
 test("embedded viewer exposes model effort and tap-to-expand task descriptions", () => {
