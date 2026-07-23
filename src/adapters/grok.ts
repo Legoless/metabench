@@ -200,6 +200,9 @@ export class GrokAdapter implements HarnessAdapter {
   private version: string | undefined;
   private grokHome: string | undefined;
   private homeSeed: HarnessHomeSeed | undefined;
+  // True when isolated GROK_HOME has auth.json (subscription/OIDC login).
+  // When true, XAI_API_KEY is not forwarded so the CLI cannot prefer API billing.
+  private usingFileAuth = false;
   private setupPromise: Promise<void> | undefined;
   private setupContainerized: boolean | undefined;
   private harnessImage: DockerImageIdentity | undefined;
@@ -248,18 +251,28 @@ export class GrokAdapter implements HarnessAdapter {
 
   private async prepareHome(containerize: boolean): Promise<void> {
     const operatorDir = this.opts.homeDir ?? process.env.METABENCH_GROK_HOME;
-    const explicitAuth = hasGrokExplicitAuth(process.env);
+    // Prefer file-backed login (subscription/OIDC ~/.grok/auth.json). Explicit
+    // API keys are only a fallback when no auth.json is available — otherwise a
+    // shell-exported XAI_API_KEY would silently override SuperGrok credentials.
     const seed = await createHarnessHomeSeed("grok", {
       ...(operatorDir ? { sourceHome: operatorDir } : {}),
-      copyAuth: !explicitAuth,
+      copyAuth: true,
     });
     try {
-      if (seed.copiedAuth) process.stderr.write("[grok] setup: credentials from file-backed login\n");
       const hasConfigAuth = await hasGrokHomeAuth(seed.path);
-      if (containerize && !explicitAuth && !hasConfigAuth) {
+      const explicitAuth = hasGrokExplicitAuth(process.env);
+      this.usingFileAuth = hasConfigAuth;
+      if (hasConfigAuth) {
+        process.stderr.write("[grok] setup: credentials from file-backed login\n");
+      } else if (explicitAuth) {
+        process.stderr.write(
+          "[grok] setup: credentials from XAI_API_KEY (no file-backed login found)\n",
+        );
+      }
+      if (containerize && !hasConfigAuth && !explicitAuth) {
         throw new Error(
-          "[grok] no Grok auth found. Set XAI_API_KEY (from console.x.ai), or provide a " +
-            "file-backed ~/.grok/auth.json / METABENCH_GROK_HOME containing auth.json.",
+          "[grok] no Grok auth found. Provide a file-backed ~/.grok/auth.json / METABENCH_GROK_HOME " +
+            "containing auth.json, or set XAI_API_KEY (from console.x.ai) as a fallback.",
         );
       }
       this.homeSeed = seed;
@@ -292,8 +305,20 @@ export class GrokAdapter implements HarnessAdapter {
     await mkdir(dirname(transcriptPath), { recursive: true });
 
     const env = grokRunEnvironment();
-    const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
-    input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));
+    // Only forward API-key env when file-backed auth is absent. If both are
+    // present, subscription/OIDC auth.json must win over shell XAI_API_KEY.
+    // Open (non-docker) launches merge process.env; blank these so a host
+    // XAI_API_KEY cannot override auth.json. Container launches only receive
+    // secrets via secretEnv / --env-file, so omitting them is enough there.
+    const secretEnv = this.usingFileAuth
+      ? {}
+      : collectAuthEnv(this.name, process.env, this.opts.authEnv);
+    if (this.usingFileAuth) {
+      env.XAI_API_KEY = "";
+      env.GROK_CODE_XAI_API_KEY = "";
+    } else {
+      input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));
+    }
     const configMounts: ConfigMount[] = [];
     const runHome = this.grokHome
       ? await cloneCredentialHome(this.grokHome, "grok", "grok", input.secrets)

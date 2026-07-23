@@ -123,59 +123,68 @@ test("Grok stream marks incomplete cost as unavailable", () => {
   assert.equal(usage.tokensIn, 1);
 });
 
-test("GrokAdapter launches headless with isolated home and reports usage", async () => {
+function fakeGrokBinScript(): string {
+  return [
+    "#!/bin/sh",
+    "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
+    "printf '%s\\n' \"$GROK_HOME\" \"$XAI_API_KEY\" \"$GROK_DISABLE_AUTOUPDATER\" > \"$PWD/env.txt\"",
+    "if [ -f \"$GROK_HOME/auth.json\" ]; then printf 'has-auth\\n' > \"$PWD/auth-state.txt\"; else printf 'no-auth\\n' > \"$PWD/auth-state.txt\"; fi",
+    "printf '%s\\n' '{\"type\":\"text\",\"data\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+    "printf '%s\\n' '{\"type\":\"end\",\"stopReason\":\"EndTurn\",\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"cache_read_input_tokens\":9},\"modelUsage\":{\"grok-4.5\":{\"inputTokens\":12,\"outputTokens\":4,\"cacheReadInputTokens\":9,\"costUSD\":0.002}},\"total_cost_usd\":0.002}'",
+    "",
+  ].join("\n");
+}
+
+function adapterRunInput(workspace: string, logDir: string) {
+  return {
+    prompt: "solve the task",
+    workspaceDir: workspace,
+    manifest: {
+      schema: "metabench/benchmark/v1",
+      suite: "examples",
+      id: "sha256-node",
+      name: "sha256-node",
+      instruction: {
+        path: "instruction.md",
+        output: { files: ["answer.txt"] },
+      },
+      judge: { command: ["true"] },
+    } as never,
+    instruction: {
+      path: "instruction.md",
+      output: { files: ["answer.txt"] },
+    } as never,
+    env: { runId: "test", logDir },
+    secrets: new SecretRegistry(),
+  };
+}
+
+test("GrokAdapter falls back to XAI_API_KEY when no file-backed login exists", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-grok-adapter-"));
   const workspace = join(root, "workspace");
   const logDir = join(root, "logs");
+  const emptyHome = join(root, "empty-grok-home");
   const bin = join(root, "fake-grok");
   const priorKey = process.env.XAI_API_KEY;
   process.env.XAI_API_KEY = "fake-xai-api-key";
   await mkdir(workspace);
   await mkdir(logDir);
+  await mkdir(emptyHome);
 
-  await writeFile(
-    bin,
-    [
-      "#!/bin/sh",
-      "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
-      "printf '%s\\n' \"$GROK_HOME\" \"$XAI_API_KEY\" \"$GROK_DISABLE_AUTOUPDATER\" > \"$PWD/env.txt\"",
-      "printf '%s\\n' '{\"type\":\"text\",\"data\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
-      "printf '%s\\n' '{\"type\":\"end\",\"stopReason\":\"EndTurn\",\"usage\":{\"input_tokens\":12,\"output_tokens\":4,\"cache_read_input_tokens\":9},\"modelUsage\":{\"grok-4.5\":{\"inputTokens\":12,\"outputTokens\":4,\"cacheReadInputTokens\":9,\"costUSD\":0.002}},\"total_cost_usd\":0.002}'",
-      "",
-    ].join("\n"),
-    "utf8",
-  );
+  await writeFile(bin, fakeGrokBinScript(), "utf8");
   await chmod(bin, 0o755);
 
+  // Isolate from host ~/.grok so this path exercises API-key fallback only.
   const adapter = new GrokAdapter({
     binPath: bin,
     model: "grok-4.5",
     extraArgs: ["--effort", "max"],
+    homeDir: emptyHome,
   });
 
   try {
     await adapter.describe();
-    const result = await adapter.run({
-      prompt: "solve the task",
-      workspaceDir: workspace,
-      manifest: {
-        schema: "metabench/benchmark/v1",
-        suite: "examples",
-        id: "sha256-node",
-        name: "sha256-node",
-        instruction: {
-          path: "instruction.md",
-          output: { files: ["answer.txt"] },
-        },
-        judge: { command: ["true"] },
-      } as never,
-      instruction: {
-        path: "instruction.md",
-        output: { files: ["answer.txt"] },
-      } as never,
-      env: { runId: "test", logDir },
-      secrets: new SecretRegistry(),
-    });
+    const result = await adapter.run(adapterRunInput(workspace, logDir));
 
     const argv = (await readFile(join(workspace, "argv.txt"), "utf8")).trim().split("\n");
     assert.ok(argv.includes("-p"));
@@ -192,6 +201,7 @@ test("GrokAdapter launches headless with isolated home and reports usage", async
     assert.ok(envLines[0] && envLines[0].length > 0, "GROK_HOME set");
     assert.equal(envLines[1], "fake-xai-api-key");
     assert.equal(envLines[2], "1");
+    assert.equal((await readFile(join(workspace, "auth-state.txt"), "utf8")).trim(), "no-auth");
 
     assert.equal(result.exitReason, "success");
     assert.equal(result.tokensIn, 12);
@@ -202,6 +212,55 @@ test("GrokAdapter launches headless with isolated home and reports usage", async
     assert.equal(result.modelId, "grok-4.5");
     assert.ok(result.finalMessage?.includes("success"));
     assert.ok(result.completion);
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.XAI_API_KEY;
+    else process.env.XAI_API_KEY = priorKey;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("GrokAdapter prefers file-backed login over XAI_API_KEY", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-grok-file-auth-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const fileHome = join(root, "grok-home");
+  const bin = join(root, "fake-grok");
+  const priorKey = process.env.XAI_API_KEY;
+  // Even with an API key present, auth.json must win and the key must not be forwarded.
+  process.env.XAI_API_KEY = "must-not-be-forwarded";
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await mkdir(fileHome);
+  await writeFile(
+    join(fileHome, "auth.json"),
+    JSON.stringify({
+      auth_mode: "oidc",
+      // Secret scrubber requires ≥12 non-trivial UTF-8 bytes for credential values.
+      access_token: "subscription-oidc-access-token-fixture",
+      refresh_token: "subscription-oidc-refresh-token-fixture",
+    }) + "\n",
+    "utf8",
+  );
+  await writeFile(bin, fakeGrokBinScript(), "utf8");
+  await chmod(bin, 0o755);
+
+  const adapter = new GrokAdapter({
+    binPath: bin,
+    model: "grok-4.5",
+    homeDir: fileHome,
+  });
+
+  try {
+    await adapter.describe();
+    const result = await adapter.run(adapterRunInput(workspace, logDir));
+
+    const envLines = (await readFile(join(workspace, "env.txt"), "utf8")).trim().split("\n");
+    assert.ok(envLines[0] && envLines[0].length > 0, "GROK_HOME set");
+    assert.equal(envLines[1], "", "XAI_API_KEY must not be forwarded when auth.json exists");
+    assert.equal(envLines[2], "1");
+    assert.equal((await readFile(join(workspace, "auth-state.txt"), "utf8")).trim(), "has-auth");
+    assert.equal(result.exitReason, "success");
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.XAI_API_KEY;

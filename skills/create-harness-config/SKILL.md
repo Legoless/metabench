@@ -37,7 +37,7 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 |---|---|---|---|
 | `claude-code` | `ClaudeCodeAdapter` | root harness settings | env/caller `.env`, then `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
 | `codex` | `CodexAdapter` | root harness settings | env/caller `.env`, then `${CODEX_HOME:-~/.codex}/auth.json` |
-| `grok` | `GrokAdapter` | model/version/allowHosts/authEnv/extraArgs | `XAI_API_KEY`, then `${GROK_HOME:-~/.grok}/auth.json` |
+| `grok` | `GrokAdapter` | model/version/allowHosts/authEnv/extraArgs | `${GROK_HOME:-~/.grok}/auth.json`, then `XAI_API_KEY` |
 | `kimicode` | `KimicodeAdapter` | model/baseUrl/providerType/version/allowHosts/authEnv/extraArgs | `KIMI_MODEL_*` env/caller `.env` only |
 | `opencode` | `OpencodeAdapter` | root harness settings | provider env/caller `.env`, then `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 | `echo` | `EchoAdapter` | — (trusted; copies the reference) | none |
@@ -60,8 +60,8 @@ only extensions you trust.
 - **claude-code skills:** `METABENCH_CLAUDE_SKILLS=/path/a:/path/b` (`:`-separated SKILL.md dirs).
 - **codex:** `METABENCH_CODEX_SKILLS`, `METABENCH_CODEX_PLUGINS`, `METABENCH_CODEX_MARKETPLACES`,
   `METABENCH_CODEX_CONFIG` (inline JSON object of `-c key=value` TOML overrides, e.g. `'{"model_reasoning_effort":"high"}'`).
-- **grok:** `METABENCH_GROK_MODEL`, `METABENCH_GROK_BIN`, `METABENCH_GROK_HOME`,
-  `XAI_API_KEY`.
+- **grok:** `METABENCH_GROK_MODEL`, `METABENCH_GROK_BIN`, `METABENCH_GROK_HOME`
+  (file-backed auth preferred), `XAI_API_KEY` (fallback only).
 - **kimicode:** `METABENCH_KIMICODE_MODEL` plus the official `KIMI_MODEL_*`
   env-only provider settings.
 - **opencode:** `METABENCH_OPENCODE_CONFIG` (inline JSON or a path to an `opencode.json`),
