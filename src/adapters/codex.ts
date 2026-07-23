@@ -98,6 +98,10 @@ export class CodexAdapter implements HarnessAdapter {
   private version: string | undefined;
   private codexHome: string | undefined;
   private homeSeed: HarnessHomeSeed | undefined;
+  // True when isolated CODEX_HOME has auth.json (ChatGPT plan / file-backed login).
+  // When true, OPENAI_API_KEY / CODEX_ACCESS_TOKEN are not forwarded so the CLI
+  // cannot prefer API billing over the plan credentials in auth.json.
+  private usingFileAuth = false;
   private extProvenance: HarnessPluginProvenance | undefined;
   private setupPromise: Promise<void> | undefined;
   private setupContainerized: boolean | undefined;
@@ -167,34 +171,44 @@ export class CodexAdapter implements HarnessAdapter {
     if (plan.installExtensions) await this.installExtensions(this.opts.extensions!, containerize);
   }
 
-  // Build the isolated CODEX_HOME and seed auth.json from explicit env auth or
-  // the standard host login. Only auth.json is copied; host config stays isolated.
+  // Build the isolated CODEX_HOME and seed auth.json from the standard host
+  // login when present, else from explicit env auth via `codex login`. Only
+  // auth.json is copied; host config stays isolated.
   private async prepareCodexHome(containerize: boolean): Promise<void> {
     const bin = this.bin();
 
-    // Explicit env auth wins. Otherwise reuse only the standard auth.json from
-    // CODEX_HOME/~/.codex; never copy the rest of the host home.
+    // Prefer file-backed login (ChatGPT plan / CODEX_HOME/~/.codex auth.json).
+    // Explicit API/access tokens are only a fallback when no auth.json is
+    // available — otherwise a shell-exported OPENAI_API_KEY would silently
+    // override plan credentials via `codex login`.
     const operatorDir = process.env.METABENCH_CODEX_HOME;
-    const login = codexLoginPlan(process.env);
     const seed = await createHarnessHomeSeed("codex", {
       ...(operatorDir ? { sourceHome: operatorDir } : {}),
-      copyAuth: !login,
+      copyAuth: true,
     });
     const codexHome = seed.path;
     try {
-      if (seed.copiedAuth) process.stderr.write("[codex] setup: auth.json from file-backed login\n");
       const hasHomeAuth = await fileExists(join(codexHome, "auth.json"));
+      const login = hasHomeAuth ? null : codexLoginPlan(process.env);
+      this.usingFileAuth = hasHomeAuth;
+      if (hasHomeAuth) {
+        process.stderr.write("[codex] setup: auth.json from file-backed login\n");
+      } else if (login) {
+        process.stderr.write(
+          "[codex] setup: login (auth.json from env token; no file-backed login found)\n",
+        );
+      }
       if (!login && !hasHomeAuth) {
         throw new Error(
-          "[codex] no Codex auth found. Log in with Codex (auth.json under CODEX_HOME/~/.codex), set " +
-            "OPENAI_API_KEY or CODEX_ACCESS_TOKEN, or provide METABENCH_CODEX_HOME.",
+          "[codex] no Codex auth found. Log in with Codex (auth.json under CODEX_HOME/~/.codex), " +
+            "provide METABENCH_CODEX_HOME containing auth.json, or set OPENAI_API_KEY / " +
+            "CODEX_ACCESS_TOKEN as a fallback.",
         );
       }
       if (login) {
         if (containerize && !this.harnessImage) throw new Error("[codex] containerized setup requires a composed image");
         const home = { hostDir: codexHome, containerDir: CONTAINER_CODEX_HOME };
         const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
-        process.stderr.write("[codex] setup: login (auth.json from env token)\n");
         const loginRes = await runSetupCommand({
           hostBin: bin,
           containerBin: "codex",
@@ -227,7 +241,11 @@ export class CodexAdapter implements HarnessAdapter {
     if (containerize && !this.harnessImage) throw new Error("[codex] containerized setup requires a composed image");
     const home = { hostDir: codexHome, containerDir: CONTAINER_CODEX_HOME };
     const env = { CODEX_HOME: containerize ? CONTAINER_CODEX_HOME : codexHome };
-    const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
+    // File-backed auth already lives in CODEX_HOME; do not re-forward API keys
+    // during extension install (same preference as the timed run).
+    const secretEnv = this.usingFileAuth
+      ? {}
+      : collectAuthEnv(this.name, process.env, this.opts.authEnv);
 
     // Skills are a filesystem drop: copy each SKILL.md dir into
     // <CODEX_HOME>/skills/<name>/. Done before installs so a bad source fails fast.
@@ -356,14 +374,24 @@ export class CodexAdapter implements HarnessAdapter {
 
     // Always use the isolated home (built in describe() for every run) with the
     // spec's plugins/skills/mcp + seeded auth — never the host ~/.codex. In
-    // containerize mode the home is mounted into the container and auth forwarded
-    // via the launcher's docker env-file (alongside the mounted auth.json).
+    // containerize mode the home is mounted into the container. Only forward
+    // API/access-token env when file-backed auth is absent; if both exist, the
+    // plan auth.json must win over a shell OPENAI_API_KEY. Open (non-docker)
+    // launches merge process.env, so blank those keys when using file auth.
+    // Container launches only receive secrets via secretEnv / --env-file.
     const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
     const configMounts: ConfigMount[] = [];
-    const authEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
+    const authEnv = this.usingFileAuth
+      ? {}
+      : collectAuthEnv(this.name, process.env, this.opts.authEnv);
+    if (this.usingFileAuth) {
+      env.OPENAI_API_KEY = "";
+      env.CODEX_ACCESS_TOKEN = "";
+    } else {
+      input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));
+    }
     const mcpEnv = codexMcpEnvironment(this.opts.extensions, process.env);
     const secretEnv = { ...authEnv, ...mcpEnv };
-    input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));
     input.secrets.addMany(Object.values(mcpEnv), "Codex MCP environment value");
     registerSensitiveConfigValues(input.secrets, this.opts.extensions?.config);
     const runHome = this.codexHome
@@ -536,6 +564,7 @@ export class CodexAdapter implements HarnessAdapter {
     await this.homeSeed?.cleanup();
     this.homeSeed = undefined;
     this.codexHome = undefined;
+    this.usingFileAuth = false;
     this.setupPromise = undefined;
     this.setupContainerized = undefined;
   }

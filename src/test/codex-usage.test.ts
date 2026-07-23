@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { CodexAdapter, normalizeCodexUsage } from "../adapters/codex.js";
+import { SecretRegistry } from "../adapters/secrets.js";
 
 test("normalizeCodexUsage splits total input into non-cached plus cache read", () => {
   const usage = normalizeCodexUsage({
@@ -34,4 +38,161 @@ test("CodexAdapter rejects secret-bearing config before any launch can expose ar
     }),
     /environment-variable reference/,
   );
+});
+
+function fakeCodexBinScript(opts: { failOnLogin?: boolean } = {}): string {
+  const loginBranch = opts.failOnLogin
+    ? [
+        'if [ "$1" = "login" ]; then',
+        '  printf "login must not run when auth.json is present\\n" >&2',
+        "  exit 1",
+        "fi",
+      ]
+    : [
+        'if [ "$1" = "login" ]; then',
+        '  printf \'%s\\n\' "$@" > "$CODEX_HOME/login-argv.txt"',
+        // ≥12 non-trivial bytes so registerCredentialFile can scrub safely.
+        '  printf \'{"tokens":{"access_token":"api-key-login-access-token-fixture"}}\\n\' > "$CODEX_HOME/auth.json"',
+        "  exit 0",
+        "fi",
+      ];
+  return [
+    "#!/bin/sh",
+    ...loginBranch,
+    'printf \'%s\\n\' "$@" > "$PWD/argv.txt"',
+    // Trailing END marker so empty OPENAI_API_KEY lines survive .trim() in asserts.
+    'printf \'%s\\n\' "$CODEX_HOME" "$OPENAI_API_KEY" "$CODEX_ACCESS_TOKEN" "END" > "$PWD/env.txt"',
+    'if [ -f "$CODEX_HOME/auth.json" ]; then printf \'has-auth\\n\' > "$PWD/auth-state.txt"; else printf \'no-auth\\n\' > "$PWD/auth-state.txt"; fi',
+    'out=""',
+    'prev=""',
+    'for a in "$@"; do',
+    '  if [ "$prev" = "--output-last-message" ]; then out="$a"; fi',
+    '  prev="$a"',
+    "done",
+    'if [ -n "$out" ]; then printf \'done\\n\' > "$out"; fi',
+    "printf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":2,\"output_tokens\":3,\"reasoning_output_tokens\":1}}'",
+    "",
+  ].join("\n");
+}
+
+function adapterRunInput(workspace: string, logDir: string) {
+  return {
+    prompt: "solve the task",
+    workspaceDir: workspace,
+    manifest: {
+      schema: "metabench/benchmark/v1",
+      suite: "examples",
+      id: "sha256-node",
+      name: "sha256-node",
+      instruction: {
+        path: "instruction.md",
+        output: { files: ["answer.txt"] },
+      },
+      judge: { command: ["true"] },
+    } as never,
+    instruction: {
+      path: "instruction.md",
+      output: { files: ["answer.txt"] },
+    } as never,
+    env: { runId: "test", logDir },
+    secrets: new SecretRegistry(),
+  };
+}
+
+test("CodexAdapter falls back to OPENAI_API_KEY when no file-backed login exists", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-codex-api-fallback-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const emptyHome = join(root, "empty-codex-home");
+  const bin = join(root, "fake-codex");
+  const priorKey = process.env.OPENAI_API_KEY;
+  const priorHome = process.env.METABENCH_CODEX_HOME;
+  process.env.OPENAI_API_KEY = "fake-openai-api-key";
+  process.env.METABENCH_CODEX_HOME = emptyHome;
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await mkdir(emptyHome);
+  await writeFile(bin, fakeCodexBinScript(), "utf8");
+  await chmod(bin, 0o755);
+
+  const adapter = new CodexAdapter({
+    binPath: bin,
+    model: "gpt-5.6-sol",
+  });
+
+  try {
+    await adapter.describe();
+    const result = await adapter.run(adapterRunInput(workspace, logDir));
+
+    const envLines = (await readFile(join(workspace, "env.txt"), "utf8")).trim().split("\n");
+    assert.ok(envLines[0] && envLines[0].length > 0, "CODEX_HOME set");
+    assert.equal(envLines[1], "fake-openai-api-key");
+    assert.equal(envLines[3], "END");
+    // Empty operator home + env token => login must seed auth.json into CODEX_HOME.
+    assert.equal((await readFile(join(workspace, "auth-state.txt"), "utf8")).trim(), "has-auth");
+    assert.equal(result.exitReason, "success");
+    assert.equal(result.tokensIn, 8);
+    assert.equal(result.tokensOut, 3);
+    assert.equal(result.cacheReadTokens, 2);
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    if (priorHome === undefined) delete process.env.METABENCH_CODEX_HOME;
+    else process.env.METABENCH_CODEX_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CodexAdapter prefers file-backed login over OPENAI_API_KEY", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-codex-file-auth-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const fileHome = join(root, "codex-home");
+  const bin = join(root, "fake-codex");
+  const priorKey = process.env.OPENAI_API_KEY;
+  const priorHome = process.env.METABENCH_CODEX_HOME;
+  // Even with an API key present, auth.json must win and the key must not be forwarded.
+  process.env.OPENAI_API_KEY = "must-not-be-forwarded";
+  process.env.METABENCH_CODEX_HOME = fileHome;
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await mkdir(fileHome);
+  await writeFile(
+    join(fileHome, "auth.json"),
+    JSON.stringify({
+      // Secret scrubber requires ≥12 non-trivial UTF-8 bytes for credential values.
+      tokens: {
+        access_token: "chatgpt-plan-access-token-fixture",
+        refresh_token: "chatgpt-plan-refresh-token-fixture",
+      },
+    }) + "\n",
+    "utf8",
+  );
+  await writeFile(bin, fakeCodexBinScript({ failOnLogin: true }), "utf8");
+  await chmod(bin, 0o755);
+
+  const adapter = new CodexAdapter({
+    binPath: bin,
+    model: "gpt-5.6-sol",
+  });
+
+  try {
+    await adapter.describe();
+    const result = await adapter.run(adapterRunInput(workspace, logDir));
+
+    const envLines = (await readFile(join(workspace, "env.txt"), "utf8")).trim().split("\n");
+    assert.ok(envLines[0] && envLines[0].length > 0, "CODEX_HOME set");
+    assert.equal(envLines[1], "", "OPENAI_API_KEY must not be forwarded when auth.json exists");
+    assert.equal(envLines[3], "END");
+    assert.equal((await readFile(join(workspace, "auth-state.txt"), "utf8")).trim(), "has-auth");
+    assert.equal(result.exitReason, "success");
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    if (priorHome === undefined) delete process.env.METABENCH_CODEX_HOME;
+    else process.env.METABENCH_CODEX_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -99,8 +99,9 @@ registry.set("claude-code-ruflo", (opts: AdapterOptions) => {
 // plugins/skills/config — are configurable on the bare harness via env so it is
 // usable without a code change; register a named variant in code for a full
 // CodexExtensionSpec (incl. MCP). An isolated CODEX_HOME is ALWAYS built from the
-// spec for every codex run; auth prefers OPENAI_API_KEY / CODEX_ACCESS_TOKEN and
-// otherwise copies only standard auth.json. Extensions install only when set.
+// spec for every codex run; auth prefers standard auth.json (ChatGPT plan) and
+// only falls back to OPENAI_API_KEY / CODEX_ACCESS_TOKEN via `codex login`.
+// Extensions install only when set.
 registry.set("codex", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("codex");
   const cOpts: CodexAdapterOptions = {};

@@ -289,15 +289,16 @@ export function codexEventMessage(event: Record<string, unknown>): string | unde
   return undefined;
 }
 
-// Codex exec authenticates from CODEX_HOME/auth.json, not from the bare env var.
-// Explicit env auth therefore seeds the isolated home via `codex login`; when
-// env auth is absent, the adapter may instead copy only the standard auth.json.
+// Explicit env tokens available for seeding CODEX_HOME via `codex login`.
+// The adapter prefers a copied file-backed auth.json (ChatGPT plan) over these;
+// env login is only the fallback when no auth.json is present.
 export function hasCodexAuth(env: NodeJS.ProcessEnv): boolean {
   return Boolean(env.OPENAI_API_KEY || env.CODEX_ACCESS_TOKEN);
 }
 
 // The `codex login` invocation that registers the env token into CODEX_HOME.
-// Prefers an API key; falls back to a ChatGPT access token. null when neither set.
+// Among env tokens, prefers an API key over a ChatGPT access token. null when
+// neither is set. Callers must skip this when file-backed auth.json already exists.
 export function codexLoginPlan(env: NodeJS.ProcessEnv): { args: string[]; token: string } | null {
   if (env.OPENAI_API_KEY) return { args: ["login", "--with-api-key"], token: env.OPENAI_API_KEY };
   if (env.CODEX_ACCESS_TOKEN) return { args: ["login", "--with-access-token"], token: env.CODEX_ACCESS_TOKEN };

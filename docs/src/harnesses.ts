@@ -116,7 +116,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     title: "Codex harness",
     chips: [["lang", "codex"], ["", "gpt-5.6-sol"], ["", "ultra effort"], ["", "CODEX_HOME"]],
     summary:
-      "Use this built-in harness when you want the baseline Codex CLI behavior with a declared model and reasoning effort. Metabench creates an isolated CODEX_HOME, preferring explicit environment credentials and otherwise copying only the standard auth.json, and does not add bundled skills or plugins.",
+      "Use this built-in harness when you want the baseline Codex CLI behavior with a declared model and reasoning effort. Metabench creates an isolated CODEX_HOME, preferring standard auth.json (ChatGPT plan / file-backed login) and only falling back to OPENAI_API_KEY or CODEX_ACCESS_TOKEN via codex login when no file-backed login is present, and does not add bundled skills or plugins.",
     commands: "metabench run --harness codex --benchmark examples/sha256-node",
     bundleRoot: "harnesses/codex",
     files: bundleWithDockerfile("codex"),
@@ -124,6 +124,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["model", "gpt-5.6-sol"],
       ["effort", "ultra"],
       ["cli version", bundleCliVersion("codex") ?? "locked"],
+      ["authentication", "~/.codex/auth.json, else OPENAI_API_KEY / CODEX_ACCESS_TOKEN"],
       ["CLI type", "Codex CLI"],
     ],
     source: "harnesses/codex · src/adapters/registry.ts · src/adapters/codex.ts",

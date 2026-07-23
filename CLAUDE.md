@@ -228,11 +228,14 @@ policy.
 - `echo` copies a reference solution into the workspace and is trusted.
 - `claude-code` builds an isolated `CLAUDE_CONFIG_DIR`, using explicit auth env
   first and otherwise copying only a standard file-backed Claude credential.
-- `codex` builds an isolated `CODEX_HOME`, seeds auth from explicit env or the
-  standard `CODEX_HOME`/`~/.codex/auth.json`, and runs `codex exec`.
+- `codex` builds an isolated `CODEX_HOME`, prefers standard
+  `CODEX_HOME`/`~/.codex/auth.json` (ChatGPT plan / file-backed login) and only
+  falls back to `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` via `codex login` when no
+  file-backed login is present, then runs `codex exec`.
 - `grok` installs the native xAI Grok CLI (pinned binary from `x.ai/cli`, not
-  npm), creates an isolated `GROK_HOME`, prefers `XAI_API_KEY` and otherwise
-  copies only standard `~/.grok/auth.json`, then runs headless
+  npm), creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
+  (subscription/OIDC login) and only falls back to `XAI_API_KEY` when no
+  file-backed login is present, then runs headless
   `grok -p … --output-format streaming-json --always-approve`. The built-in
   profile selects `grok-4.5` at high reasoning effort. Token and USD usage come
   from the stream `end` event; incomplete/partial cost is reported unavailable.
@@ -274,12 +277,14 @@ Each real harness runs in the composed agent image — the benchmark's agent-sta
 image with the harness CLI layered on, built once per benchmark in `describe()`
 and captured for provenance. Trusted `echo` is not containerized and runs no CLI.
 
-Built-in auth precedence is exported environment, caller-CWD `.env`, then the
-standard credential file. Only the auth artifact is copied into the isolated home;
-host settings, plugins, history, and other config are never copied. Claude macOS
-Keychain-only and Codex keyring-only logins cannot be copied; use an environment
-token, or an explicit `METABENCH_*_HOME` containing file-backed auth. Kimi Code
-uses only the explicit `KIMI_MODEL_*` API channel for automation.
+Built-in auth for `codex` and `grok` prefers the standard credential file
+(ChatGPT plan / SuperGrok login) over exported environment or caller-CWD `.env`
+API keys; other harnesses still prefer explicit env, then the credential file.
+Only the auth artifact is copied into the isolated home; host settings, plugins,
+history, and other config are never copied. Claude macOS Keychain-only and Codex
+keyring-only logins cannot be copied; use an environment token, or an explicit
+`METABENCH_*_HOME` containing file-backed auth. Kimi Code uses only the explicit
+`KIMI_MODEL_*` API channel for automation.
 
 ## Constraints
 

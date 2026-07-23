@@ -36,7 +36,7 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 | Harness | Adapter | Manifest fields | Auth |
 |---|---|---|---|
 | `claude-code` | `ClaudeCodeAdapter` | root harness settings | env/caller `.env`, then `${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json` |
-| `codex` | `CodexAdapter` | root harness settings | env/caller `.env`, then `${CODEX_HOME:-~/.codex}/auth.json` |
+| `codex` | `CodexAdapter` | root harness settings | `${CODEX_HOME:-~/.codex}/auth.json`, then `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` |
 | `grok` | `GrokAdapter` | model/version/allowHosts/authEnv/extraArgs | `${GROK_HOME:-~/.grok}/auth.json`, then `XAI_API_KEY` |
 | `kimicode` | `KimicodeAdapter` | model/baseUrl/providerType/version/allowHosts/authEnv/extraArgs | `KIMI_MODEL_*` env/caller `.env` only |
 | `opencode` | `OpencodeAdapter` | root harness settings | provider env/caller `.env`, then `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
@@ -59,7 +59,8 @@ only extensions you trust.
 
 - **claude-code skills:** `METABENCH_CLAUDE_SKILLS=/path/a:/path/b` (`:`-separated SKILL.md dirs).
 - **codex:** `METABENCH_CODEX_SKILLS`, `METABENCH_CODEX_PLUGINS`, `METABENCH_CODEX_MARKETPLACES`,
-  `METABENCH_CODEX_CONFIG` (inline JSON object of `-c key=value` TOML overrides, e.g. `'{"model_reasoning_effort":"high"}'`).
+  `METABENCH_CODEX_CONFIG` (inline JSON object of `-c key=value` TOML overrides, e.g. `'{"model_reasoning_effort":"high"}'`),
+  `METABENCH_CODEX_HOME` (file-backed auth preferred), `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` (fallback only).
 - **grok:** `METABENCH_GROK_MODEL`, `METABENCH_GROK_BIN`, `METABENCH_GROK_HOME`
   (file-backed auth preferred), `XAI_API_KEY` (fallback only).
 - **kimicode:** `METABENCH_KIMICODE_MODEL` plus the official `KIMI_MODEL_*`
@@ -181,8 +182,9 @@ reproducibility: the manifest `version` (build-arg `CLI_VERSION`) or
 2. Pick the base `--type` (claude-code / codex / grok / kimicode / opencode) and fill the root settings needed.
 3. Scaffold with `metabench harness create` or hand-author `harness.json` (under
    `.metabench/harnesses/<name>/` for a personal one, or `harnesses/<name>/` to commit it).
-4. Provide auth in the shell/caller `.env`; explicit environment values win. CLIs with
-   portable file auth may fall back to their standard credential file. Kimi requires
+4. Provide auth: for `codex` and `grok`, a standard file-backed login wins over API keys
+   in the shell/caller `.env` (env tokens are fallback only). Other CLIs still prefer
+   explicit environment values, then their standard credential file. Kimi requires
    `KIMI_MODEL_API_KEY` and rejects the subscription-backed `api.kimi.com` endpoint.
 5. **Verify:**
    ```
