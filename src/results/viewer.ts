@@ -733,21 +733,22 @@ const VIEWER_SCRIPT = `'use strict';
         if(ly!==null)break;
       }
       var costLabel='cost $'+fmtNum(point.cost_usd,4);
+      var benchmarkDetail='benchmark '+point.suite+'/'+point.task;
       var harnessDetail='harness '+String(point.harness||'harness');
       var modelDetail='model '+String(point.model||'<unknown>');
       var effort=VIEWER_CONFIG.modelEfforts&&VIEWER_CONFIG.modelEfforts[point.model];
       var effortDetail=effort?'effort '+effort:'';
       var tip=point.suite+'/'+point.task+' | '+point.harness+' \\u00b7 '+point.model+(effortDetail?' | '+effortDetail:'')+' | '+fmtCost(point.cost_usd)+' | '+metricLabel(yKey,metric,point);
-      var tooltipW=Math.min(plotW-4,Math.max(132,chartLabelWidth(harnessDetail),chartLabelWidth(modelDetail),chartLabelWidth(effortDetail),chartLabelWidth(costLabel)));
-      var tooltipH=effortDetail?72:56;
+      var tooltipW=Math.min(plotW-4,Math.max(132,chartLabelWidth(benchmarkDetail),chartLabelWidth(harnessDetail),chartLabelWidth(modelDetail),chartLabelWidth(effortDetail),chartLabelWidth(costLabel)));
+      var tooltipH=effortDetail?88:72;
       var tooltipX=px+11;
       if(tooltipX+tooltipW>plotRight)tooltipX=px-tooltipW-9;
       tooltipX=clamp(tooltipX,left+2,plotRight-tooltipW-2);
       var tooltipY=py-tooltipH-11;
       if(tooltipY<top+2)tooltipY=py+12;
       tooltipY=clamp(tooltipY,top+2,top+plotH-tooltipH-2);
-      var effortLine=effortDetail?'<text class="chart-label-text" x="10" y="48">'+esc(effortDetail)+'</text>':'';
-      var costY=effortDetail?64:48;
+      var effortLine=effortDetail?'<text class="chart-label-text" x="10" y="64">'+esc(effortDetail)+'</text>':'';
+      var costY=effortDetail?80:64;
       // Tooltip grows out of the dot: scale origin is the dot relative to the tooltip's own top-left.
       var ox=(px-tooltipX).toFixed(1);
       var oy=(py-tooltipY).toFixed(1);
@@ -758,7 +759,7 @@ const VIEWER_SCRIPT = `'use strict';
       }
       var tooltipKey='p'+k;
       dots.push('<g class="chart-point" onpointerenter="this.ownerSVGElement.querySelector(\\'[data-tooltip=',tooltipKey,']\\').classList.add(\\'active\\')" onpointerleave="this.ownerSVGElement.querySelector(\\'[data-tooltip=',tooltipKey,']\\').classList.remove(\\'active\\')">',pill,'<circle class="chart-hit" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="14"></circle><circle class="chart-dot ',toneClass,'" cx="',px.toFixed(1),'" cy="',py.toFixed(1),'" r="5"><title>',esc(tip),'</title></circle></g>');
-      tooltips.push('<g class="chart-tooltip" data-tooltip="',tooltipKey,'" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><g class="chart-tooltip-scale" style="transform-origin:',ox,'px ',oy,'px"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="10" y="16">',esc(harnessDetail),'</text><text class="chart-label-text" x="10" y="32">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="10" y="',costY,'">',esc(costLabel),'</text></g></g>');
+      tooltips.push('<g class="chart-tooltip" data-tooltip="',tooltipKey,'" aria-hidden="true" transform="translate(',tooltipX.toFixed(1),' ',tooltipY.toFixed(1),')"><g class="chart-tooltip-scale" style="transform-origin:',ox,'px ',oy,'px"><rect class="chart-label-pill chart-tooltip-pill" width="',tooltipW.toFixed(1),'" height="',tooltipH,'" rx="6"></rect><text class="chart-label-text" x="10" y="16">',esc(benchmarkDetail),'</text><text class="chart-label-text" x="10" y="32">',esc(harnessDetail),'</text><text class="chart-label-text" x="10" y="48">',esc(modelDetail),'</text>',effortLine,'<text class="chart-label-text chart-tooltip-cost" x="10" y="',costY,'">',esc(costLabel),'</text></g></g>');
     }
     svg.push(dots.join(''),tooltips.join(''));
     svg.push('</svg>');

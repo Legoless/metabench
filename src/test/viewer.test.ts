@@ -46,6 +46,7 @@ test("chart points show cost immediately on hover", () => {
   assert.ok(html.includes(".chart-tooltip.active{opacity:1}"), "hover reveals the tooltip");
   assert.ok(html.includes('class="chart-hit"'), "an invisible hit target makes each point easy to hover");
   assert.ok(html.includes("var costLabel='cost $'"), "tooltip displays the point cost");
+  assert.ok(html.includes("var benchmarkDetail='benchmark '+point.suite+'/'+point.task"), "tooltip identifies the benchmark");
   assert.ok(html.includes("var harnessDetail='harness '"), "tooltip displays the harness");
   assert.ok(html.includes("var modelDetail='model '"), "tooltip displays the model");
   assert.ok(html.includes("var dots=[],tooltips=[],labelBoxes=[]"), "tooltips render after every point");
