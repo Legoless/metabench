@@ -1,5 +1,12 @@
 {
   "name": "opencode",
   "type": "opencode",
-  "version": "1.17.12"
+  "version": "1.17.12",
+  "config": {
+    "permission": {
+      "external_directory": {
+        "/tmp/**": "allow"
+      }
+    }
+  }
 }
