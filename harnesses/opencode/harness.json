@@ -2,10 +2,17 @@
   "name": "opencode",
   "type": "opencode",
   "version": "1.17.12",
+  "allowHosts": ["openrouter.ai", "models.dev", "registry.npmjs.org"],
   "config": {
+    "small_model": "openrouter/moonshotai/kimi-k3",
     "permission": {
-      "external_directory": {
-        "/tmp/**": "allow"
+      "external_directory": "allow"
+    },
+    "provider": {
+      "openrouter": {
+        "models": {
+          "moonshotai/kimi-k3": { "name": "Kimi K3" }
+        }
       }
     }
   }
