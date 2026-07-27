@@ -153,10 +153,9 @@ test("defaultAllowFor maps opencode provider keys to their hosts + catalog", () 
   assert.ok(hosts.includes("models.dev"));
 });
 
-test("defaultAllowFor permits built-in opencode providers for standard stored auth", () => {
-  const hosts = defaultAllowFor("opencode", {});
-  assert.ok(hosts.includes("api.openai.com"));
-  assert.ok(hosts.includes("api.anthropic.com"));
-  assert.ok(hosts.includes("openrouter.ai"));
-  assert.ok(hosts.includes("models.dev"));
+test("defaultAllowFor uses the built-in opencode profile's declared egress hosts", () => {
+  const expected = ["openrouter.ai", "models.dev", "registry.npmjs.org"];
+  assert.deepEqual(defaultAllowFor("opencode", {}), expected);
+  // Declared profile allowHosts win over provider env-key detection.
+  assert.deepEqual(defaultAllowFor("opencode", { OPENAI_API_KEY: "x" }), expected);
 });
