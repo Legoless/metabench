@@ -50,6 +50,12 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 - `<suite>/_shared/parity-fixtures.json` — curated input→`expected_hex` vectors,
   grouped by key. Shared across the suite's tasks.
 
+That list is exhaustive: a benchmark root may contain **only** `benchmark.json`
+and the files/dirs its manifest references (`prompt.md`, `Dockerfile`, `judge/`,
+`workspace/`, snapshot/mount/judge.command paths). `metabench benchmark validate`
+errors on any other root entry (`.DS_Store`, scratch notes, leftover tooling) —
+keep them out of the task dir.
+
 ## 3. Manifest (`benchmark.json`) — key fields
 
 ```jsonc

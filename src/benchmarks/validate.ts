@@ -1,11 +1,12 @@
 import { access, constants, readFile, readdir, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
   findInstruction,
   loadManifest,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type LoadedManifest,
+  type DockerConfig,
   type Instruction,
 } from "./manifest.js";
 import type { GitHubIssueFetcher } from "./prompt.js";
@@ -154,6 +155,7 @@ export async function validateBenchmark(
   if (!(await isFile(dockerfileAbs))) {
     issues.push({ level: "error", message: `docker.dockerfile not found: ${dcfg.dockerfile}` });
   }
+  issues.push(...(await checkRootEntries(loaded, instruction, dcfg)));
   issues.push(...(await checkJudgeLanguageStack(loaded.dir, instruction, dcfg.dockerfile)));
   for (const m of dcfg.mounts) {
     if (!m.container.startsWith("/")) {
@@ -282,6 +284,41 @@ async function listJudgeArtifactFiles(root: string): Promise<string[]> {
   }
   await walk(judgeRoot, "");
   return out.sort();
+}
+
+// A benchmark root may contain only the manifest itself and the files/dirs the
+// manifest actually references — stray entries (`.DS_Store`, scratch notes,
+// leftover tooling) are validation errors.
+async function checkRootEntries(
+  loaded: LoadedManifest,
+  instruction: Instruction,
+  dcfg: DockerConfig,
+): Promise<ValidationIssue[]> {
+  const allowed = new Set<string>([basename(loaded.manifestPath), "judge", "AGENTS.md", "CLAUDE.md"]);
+  const allow = (rel: string | undefined): void => {
+    if (!rel) return;
+    const head = rel.split(/[\\/]/, 1)[0];
+    if (head) allowed.add(head);
+  };
+  allow(loaded.manifest.prompt);
+  allow(loaded.manifest.test_prompt_file);
+  allow(loaded.manifest.prompt_source?.snapshot_file);
+  allow(dcfg.dockerfile);
+  if (instruction.workspace.type === "filesystem") {
+    allow(instruction.workspace.path);
+  } else if (!isRemoteUrl(instruction.workspace.source) && !isAbsolute(instruction.workspace.source)) {
+    allow(instruction.workspace.source);
+  }
+  for (const mount of dcfg.mounts) {
+    if (!mount.host.startsWith("/")) allow(mount.host);
+  }
+  for (const rel of collectInstructionScripts(instruction)) allow(rel);
+
+  const unexpected = (await readdir(loaded.dir)).filter((entry) => !allowed.has(entry)).sort();
+  return unexpected.map((entry) => ({
+    level: "error" as const,
+    message: `unexpected entry in benchmark root: ${entry} (keep only the manifest and the files/dirs it references)`,
+  }));
 }
 
 function auditInstruction(loaded: LoadedManifest, instruction: Instruction, scriptChecks: ScriptCheck[]): AuditFinding[] {

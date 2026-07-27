@@ -53,19 +53,8 @@ async function writeBenchmarkAt(
   } = {},
 ): Promise<string> {
   await mkdir(join(dir, "workspace"), { recursive: true });
-  await mkdir(join(dir, "scripts"), { recursive: true });
   await mkdir(join(dir, "judge"), { recursive: true });
 
-  const scripts = [
-    "respond.sh",
-    "judge.sh",
-    "test.sh",
-  ];
-  for (const script of scripts) {
-    const path = join(dir, "scripts", script);
-    await writeFile(path, "#!/bin/sh\nexit 0\n", "utf8");
-    await chmod(path, 0o755);
-  }
   if (!extras.omitJudgeRun) {
     const path = join(dir, "judge", "run.sh");
     await writeFile(path, "#!/bin/sh\nexit 0\n", "utf8");
@@ -218,10 +207,59 @@ test("validation requires judge/run.sh in every benchmark", async () => {
   assert.ok(result.issues.some((issue) => issue.message === "judge/run.sh is required"));
 });
 
+test("validation flags unexpected entries in the benchmark root", async () => {
+  const manifestPath = await writeBenchmark();
+  const dir = dirname(manifestPath);
+  await writeFile(join(dir, "notes.txt"), "scratch\n", "utf8");
+  await writeFile(join(dir, ".DS_Store"), "junk", "utf8");
+  await mkdir(join(dir, "scratch"));
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  for (const entry of [".DS_Store", "notes.txt", "scratch"]) {
+    assert.ok(
+      result.issues.some(
+        (issue) =>
+          issue.level === "error" &&
+          issue.message.includes(`unexpected entry in benchmark root: ${entry}`),
+      ),
+      `expected an unexpected-entry error for ${entry}`,
+    );
+  }
+});
+
+test("validation accepts manifest-referenced root entries", async () => {
+  const url = "https://github.com/acme/widgets/issues/11";
+  const manifestPath = await writeBenchmark(
+    {},
+    {
+      promptSource: { type: "github_issue", url, snapshot_file: "issue-snapshot.json" },
+      promptSnapshot: { file: "issue-snapshot.json", issue: makeIssuePayload() },
+      testPrompt: "# Test prompt\n",
+      guidance: "# Guidance\n",
+    },
+  );
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("unexpected entry in benchmark root")),
+    false,
+  );
+});
+
 test("validation requires judge.command to invoke judge/run.sh", async () => {
   const manifestPath = await writeBenchmark({
     judge: { command: "scripts/respond.sh && scripts/judge.sh" },
   });
+  const scriptsDir = join(dirname(manifestPath), "scripts");
+  await mkdir(scriptsDir, { recursive: true });
+  for (const script of ["respond.sh", "judge.sh"]) {
+    const path = join(scriptsDir, script);
+    await writeFile(path, "#!/bin/sh\nexit 0\n", "utf8");
+    await chmod(path, 0o755);
+  }
   const result = await validateBenchmark(manifestPath);
 
   assert.equal(result.ok, false);

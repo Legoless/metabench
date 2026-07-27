@@ -291,6 +291,10 @@ keyring-only logins cannot be copied; use an environment token, or an explicit
 - Benchmarks must not import from `src/`; use the shell contract only.
 - Adapters must populate `AdapterRunResult` fully; the runner handles file diffs.
 - New benchmarks live under `benchmarks/<suite>/<task>/`.
+- A benchmark task root holds only `benchmark.json` and the files/dirs its
+  manifest references (prompt, Dockerfile, `judge/`, `workspace/`, snapshots,
+  mounts, judge.command scripts); `benchmark validate` errors on any other
+  root entry.
 - Swift solutions must be Linux-portable for container grading. Guard
   platform-specific imports/APIs with `#if canImport(...)`.
 - The workspace ignore list is centralized in `src/runner/ignore.ts`.
