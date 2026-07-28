@@ -1,21 +1,32 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  BUILD_RETRY_DELAY_MS,
+  buildImage,
+  CLEANUP_BACKOFF_MS,
   createWorkspaceImage,
   removeImage,
+  runInContainer,
   stageRunArgv,
   stopDockerContainer,
   workspacePreparationDockerfile,
+  type SleepFn,
 } from "../runner/docker.js";
 import { cleanupEgressGateway } from "../runner/docker-network.js";
 import { loadManifest, resolveDockerConfig, findInstruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const cleanupJournalDir = await mkdtemp(join(tmpdir(), "metabench-cleanup-docker-test-"));
+process.env.METABENCH_CLEANUP_JOURNAL_DIR = cleanupJournalDir;
+after(async () => {
+  delete process.env.METABENCH_CLEANUP_JOURNAL_DIR;
+  await rm(cleanupJournalDir, { recursive: true, force: true });
+});
 const SWIFT_BENCHMARKS = ["coingen/cn0", "coingen/cn1", "mining/randomx"];
 const SWIFT_PREPARE =
   "swift package resolve --scratch-path /tmp/swiftpm-build && rm -rf /tmp/swiftpm-build";
@@ -31,6 +42,15 @@ function dockerResult(exitCode = 0, stderr = ""): ExecResult {
   };
 }
 
+// Retry/backoff waits are injected so tests exercise the retry paths instantly.
+const instantSleep: SleepFn = async () => {};
+
+function recordingSleep(delays: number[]): SleepFn {
+  return async (ms) => {
+    delays.push(ms);
+  };
+}
+
 test("workspace preparation Dockerfile owns the mount and working directory", () => {
   assert.equal(
     workspacePreparationDockerfile(SWIFT_PREPARE),
@@ -42,6 +62,146 @@ test("workspace preparation Dockerfile owns the mount and working directory", ()
       "",
     ].join("\n"),
   );
+});
+
+test("buildImage retries a transient network failure once and surfaces its diagnostic", async (t) => {
+  let builds = 0;
+  const delays: number[] = [];
+  const stderrWrite = t.mock.method(process.stderr, "write", () => true);
+  const identity = await buildImage(
+    "/bench",
+    "Dockerfile",
+    "metabench-build-retry:latest",
+    undefined,
+    undefined,
+    undefined,
+    async (_command, args) => {
+      if (args[0] === "build") {
+        builds += 1;
+        return builds === 1
+          ? dockerResult(
+              1,
+              "unrelated build output with token=do-not-log\n" +
+                "error pulling image configuration: dial tcp: i/o timeout",
+            )
+          : dockerResult();
+      }
+      return { ...dockerResult(), stdout: "sha256:retried\n" };
+    },
+    recordingSleep(delays),
+  );
+  assert.equal(builds, 2);
+  assert.deepEqual(delays, [BUILD_RETRY_DELAY_MS]);
+  assert.deepEqual(identity, { ref: "metabench-build-retry:latest", id: "sha256:retried" });
+  const diagnostic = stderrWrite.mock.calls.map((call) => String(call.arguments[0])).join("");
+  assert.match(diagnostic, /dial tcp: i\/o timeout/);
+  assert.doesNotMatch(diagnostic, /do-not-log/);
+});
+
+test("buildImage throws immediately on a permanent build failure", async () => {
+  let builds = 0;
+  await assert.rejects(
+    () => buildImage(
+      "/bench",
+      "Dockerfile",
+      "metabench-build-permanent:latest",
+      undefined,
+      undefined,
+      undefined,
+      async () => {
+        builds += 1;
+        return dockerResult(1, "dockerfile parse error on line 3: unknown instruction: frobnicate");
+      },
+      instantSleep,
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(
+        error.message,
+        "docker build failed for metabench-build-permanent:latest (exit 1).\n" +
+          "stdout:\n\n" +
+          "stderr:\ndockerfile parse error on line 3: unknown instruction: frobnicate",
+      );
+      return true;
+    },
+  );
+  assert.equal(builds, 1);
+});
+
+test("buildImage does not retry npm test output that merely says timeout", async () => {
+  let builds = 0;
+  await assert.rejects(
+    () =>
+      buildImage(
+        "/bench",
+        "Dockerfile",
+        "metabench-build-command-timeout:latest",
+        undefined,
+        undefined,
+        undefined,
+        async () => {
+          builds += 1;
+          return {
+            ...dockerResult(1, "unit test timeout: expected 5ms"),
+            stdout: "#8 RUN npm test\n",
+          };
+        },
+        instantSleep,
+      ),
+    /unit test timeout/,
+  );
+  assert.equal(builds, 1);
+});
+
+test("buildImage does not retry an npm test assertion containing an HTTP 5xx status", async () => {
+  let builds = 0;
+  await assert.rejects(
+    () =>
+      buildImage(
+        "/bench",
+        "Dockerfile",
+        "metabench-build-command-http-status:latest",
+        undefined,
+        undefined,
+        undefined,
+        async () => {
+          builds += 1;
+          return {
+            ...dockerResult(1, "AssertionError: expected response code: 502 but got 200"),
+            stdout: "#8 RUN npm test\n",
+          };
+        },
+        instantSleep,
+      ),
+    /expected response code: 502/,
+  );
+  assert.equal(builds, 1);
+});
+
+test("buildImage gives up after the retry also fails transiently", async () => {
+  let builds = 0;
+  await assert.rejects(
+    () => buildImage(
+      "/bench",
+      "Dockerfile",
+      "metabench-build-flaky:latest",
+      undefined,
+      undefined,
+      undefined,
+      async () => {
+        builds += 1;
+        return dockerResult(1, "Get https://registry-1.docker.io/v2/: net/http: request canceled");
+      },
+      instantSleep,
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /initial transient failure/);
+      assert.match(error.message, /final failure/);
+      return true;
+    },
+  );
+  assert.equal(builds, 2);
 });
 
 test("removeImage retries and verifies that an ephemeral image is absent", async () => {
@@ -66,12 +226,13 @@ test("removeImage retries and verifies that an ephemeral image is absent", async
       timedOut: false,
       wallClockMs: 1,
     };
-  });
+  }, instantSleep);
   assert.equal(removals, 2);
 });
 
 test("removeImage fails closed when Docker cannot confirm cleanup", async () => {
   let removals = 0;
+  const delays: number[] = [];
   await assert.rejects(
     () => removeImage("metabench-judge-stuck:latest", async (_command, args) => {
       if (args[0] === "rmi") removals += 1;
@@ -83,10 +244,11 @@ test("removeImage fails closed when Docker cannot confirm cleanup", async () => 
         timedOut: false,
         wallClockMs: 1,
       };
-    }),
+    }, recordingSleep(delays)),
     /image cleanup failed after 3 attempts/,
   );
   assert.equal(removals, 3);
+  assert.deepEqual(delays, [...CLEANUP_BACKOFF_MS]);
 });
 
 test("createWorkspaceImage removes a committed ref when post-commit inspection fails", async () => {
@@ -140,6 +302,7 @@ test("createWorkspaceImage preserves operation and aggregate cleanup failures", 
         }
         return dockerResult();
       },
+      instantSleep,
     ),
     (error: unknown) => {
       assert.ok(error instanceof AggregateError);
@@ -221,7 +384,7 @@ for (const slug of SWIFT_BENCHMARKS) {
   });
 }
 
-test("stageRunArgv includes --rm by default and drops it for cleanup=none", () => {
+test("stageRunArgv keeps the named container inspectable until explicit cleanup", () => {
   const req = {
     benchmarkDir: "/bench",
     command: "./judge/run.sh",
@@ -230,12 +393,130 @@ test("stageRunArgv includes --rm by default and drops it for cleanup=none", () =
     workdir: "/workspace",
     runArgs: ["--network=none"],
   };
-  const removing = stageRunArgv(req, "img:latest", "metabench-abc", true);
-  assert.deepEqual(removing.slice(0, 4), ["run", "--rm", "--name", "metabench-abc"]);
-  const keeping = stageRunArgv(req, "img:latest", "metabench-abc", false);
-  assert.deepEqual(keeping.slice(0, 3), ["run", "--name", "metabench-abc"]);
-  assert.deepEqual(removing.filter((arg) => arg !== "--rm"), keeping);
-  assert.deepEqual(keeping.slice(-3), ["/bin/sh", "-c", "./judge/run.sh"]);
+  const argv = stageRunArgv(req, "img:latest", "metabench-abc");
+  assert.deepEqual(argv.slice(0, 3), ["run", "--name", "metabench-abc"]);
+  assert.equal(argv.includes("--rm"), false);
+  assert.deepEqual(argv.slice(-3), ["/bin/sh", "-c", "./judge/run.sh"]);
+});
+
+const stageRequest = {
+  benchmarkDir: "/bench",
+  command: "./judge/run.sh",
+  mounts: [{ host: "/host/out", container: "/out", readonly: false }],
+  env: { METABENCH_OUT: "/out/judge.json" },
+  workdir: "/workspace",
+};
+
+function withCleanupMode(mode: "container" | "none", fn: () => Promise<void>): Promise<void> {
+  const previous = process.env.METABENCH_CLEANUP;
+  process.env.METABENCH_CLEANUP = mode;
+  return fn().finally(() => {
+    if (previous === undefined) delete process.env.METABENCH_CLEANUP;
+    else process.env.METABENCH_CLEANUP = previous;
+  });
+}
+
+function exitedState(exitCode: number): ExecResult {
+  return {
+    ...dockerResult(),
+    stdout: JSON.stringify({
+      Status: "exited",
+      StartedAt: "2026-07-27T12:00:00Z",
+      Error: "",
+      ExitCode: exitCode,
+    }),
+  };
+}
+
+test("runInContainer treats a verified command exit 125 as a stage result", async () => {
+  await withCleanupMode("container", async () => {
+    const calls: string[][] = [];
+    const result = await runInContainer(
+      stageRequest,
+      { ref: "img:latest", id: "sha256:test" },
+      async (_command, args) => {
+        calls.push(args);
+        if (args[0] === "run") {
+          return dockerResult(125, "Cannot connect to the Docker daemon");
+        }
+        if (args[0] === "inspect" && args.includes("{{json .State}}")) {
+          return exitedState(125);
+        }
+        if (args[0] === "rm") return dockerResult();
+        return dockerResult(1, "No such container");
+      },
+      instantSleep,
+    );
+    assert.equal(result.exitCode, 125);
+    assert.match(result.stderr, /Cannot connect/);
+    assert.ok(calls.some((args) => args[0] === "rm"));
+  });
+});
+
+test("runInContainer rejects a failure that Docker cannot prove ran in the container", async () => {
+  await withCleanupMode("container", async () => {
+    await assert.rejects(
+      () =>
+        runInContainer(
+          stageRequest,
+          { ref: "img:latest", id: "sha256:test" },
+          async (_command, args) => {
+            if (args[0] === "run") return dockerResult(125, "daemon unavailable");
+            if (args[0] === "inspect" && args.includes("{{json .State}}")) {
+              return {
+                ...dockerResult(),
+                stdout: JSON.stringify({
+                  Status: "created",
+                  StartedAt: "0001-01-01T00:00:00Z",
+                  Error: "mount setup failed",
+                  ExitCode: 0,
+                }),
+              };
+            }
+            if (args[0] === "rm") return dockerResult();
+            return dockerResult(1, "No such container");
+          },
+          instantSleep,
+        ),
+      /did not complete as a verified container command/,
+    );
+  });
+});
+
+test("runInContainer explicitly removes successful containers", async () => {
+  await withCleanupMode("container", async () => {
+    const calls: string[][] = [];
+    const result = await runInContainer(
+      stageRequest,
+      { ref: "img:latest", id: "sha256:test" },
+      async (_command, args) => {
+        calls.push(args);
+        if (args[0] === "run" || args[0] === "rm") return dockerResult();
+        return dockerResult(1, "No such container");
+      },
+      instantSleep,
+    );
+    assert.equal(result.exitCode, 0);
+    assert.ok(calls.some((args) => args[0] === "rm"));
+  });
+});
+
+test("runInContainer retains successful containers in cleanup=none", async () => {
+  await withCleanupMode("none", async () => {
+    const calls: string[][] = [];
+    await runInContainer(
+      stageRequest,
+      { ref: "img:latest", id: "sha256:test" },
+      async (_command, args) => {
+        calls.push(args);
+        if (args[0] === "inspect") return { ...dockerResult(), stdout: "false\n" };
+        return dockerResult();
+      },
+      instantSleep,
+    );
+    assert.equal(calls.some((args) => args[0] === "rm"), false);
+    assert.equal(calls.some((args) => args[0] === "kill"), true);
+  });
 });
 
 test("stopDockerContainer stops a running container without removing it", async () => {
@@ -262,6 +543,7 @@ test("stopDockerContainer treats an already-removed container as stopped", async
 
 test("stopDockerContainer fails closed when the container keeps running", async () => {
   let kills = 0;
+  const delays: number[] = [];
   await assert.rejects(
     () => stopDockerContainer("metabench-harness-stuck", async (_command, args) => {
       if (args[0] === "kill") {
@@ -269,8 +551,9 @@ test("stopDockerContainer fails closed when the container keeps running", async 
         return dockerResult(1, "kill refused");
       }
       return { ...dockerResult(), stdout: "true\n" };
-    }),
+    }, recordingSleep(delays)),
     /container stop failed after 3 attempts/,
   );
   assert.equal(kills, 3);
+  assert.deepEqual(delays, [...CLEANUP_BACKOFF_MS]);
 });

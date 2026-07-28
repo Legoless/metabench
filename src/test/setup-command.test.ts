@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { access, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -10,6 +10,13 @@ import {
   type SetupCommandSpec,
 } from "../adapters/setup-command.js";
 import type { ExecOptions, ExecResult } from "../util/exec.js";
+
+const cleanupJournalDir = await mkdtemp(join(tmpdir(), "metabench-cleanup-setup-test-"));
+process.env.METABENCH_CLEANUP_JOURNAL_DIR = cleanupJournalDir;
+after(async () => {
+  delete process.env.METABENCH_CLEANUP_JOURNAL_DIR;
+  await rm(cleanupJournalDir, { recursive: true, force: true });
+});
 
 function result(overrides: Partial<ExecResult> = {}): ExecResult {
   return {

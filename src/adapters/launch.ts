@@ -7,18 +7,26 @@
 // are pure and unit-tested without docker.
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Readable, Writable } from "node:stream";
 import { exec } from "../util/exec.js";
-import { keepContainers } from "../runner/cleanup.js";
 import {
+  forgetCleanupArtifact,
+  journalCleanupArtifact,
+  journalRunContainer,
+  keepContainers,
+} from "../runner/cleanup.js";
+import {
+  CLEANUP_BACKOFF_MS,
   createWorkspaceImage,
+  defaultSleep,
   ephemeralImageTag,
   removeImage,
   stopDockerContainer,
   type DockerImageIdentity,
+  type SleepFn,
 } from "../runner/docker.js";
 import { harnessImageKey } from "./harness-images.js";
 import { OPENCODE_PROVIDER_ENV } from "./opencode-config.js";
@@ -70,6 +78,8 @@ export interface LaunchHandle {
   stdout: Readable;
   stderr: Readable;
   kill(signal: NodeJS.Signals): void;
+  // Fires as soon as the child terminates, before async copy-back/cleanup.
+  onExit(cb: () => void): void;
   onClose(cb: (cleanupError: LaunchCleanupError | undefined, code: number | null) => void): void;
   onError(cb: (err: Error) => void): void;
   containerImage?: DockerImageIdentity;
@@ -78,23 +88,47 @@ export interface LaunchHandle {
 export interface LaunchExit {
   code: number | null;
   spawnError?: Error;
+  timedOut?: boolean;
 }
 
-export function waitForLaunchExit(handle: LaunchHandle): Promise<LaunchExit> {
+// Resolves when the launched CLI exits. With timeoutMs (the agent-phase
+// deadline), an over-long run is SIGTERMed, escalated to SIGKILL after 5s, and
+// resolves with timedOut:true once the process actually closes — callers treat
+// that as an aborted measurement, not an agent result.
+export function waitForLaunchExit(handle: LaunchHandle, timeoutMs?: number): Promise<LaunchExit> {
   return new Promise((resolve, reject) => {
+    let timedOut = false;
+    let forceTimer: NodeJS.Timeout | undefined;
+    const timer =
+      timeoutMs !== undefined && timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            handle.kill("SIGTERM");
+            forceTimer = setTimeout(() => handle.kill("SIGKILL"), 5_000);
+            forceTimer.unref();
+          }, timeoutMs)
+        : undefined;
+    timer?.unref();
+    const clearDeadline = (): void => {
+      clearTimeout(timer);
+      clearTimeout(forceTimer);
+    };
+    handle.onExit(clearDeadline);
     handle.onClose((cleanupError, code) => {
+      clearDeadline();
       if (cleanupError) {
         reject(cleanupError);
         return;
       }
-      resolve({ code });
+      resolve({ code, ...(timedOut ? { timedOut: true } : {}) });
     });
     handle.onError((error) => {
+      clearDeadline();
       if (error instanceof LaunchCleanupError) {
         reject(error);
         return;
       }
-      resolve({ code: null, spawnError: error });
+      resolve({ code: null, spawnError: error, ...(timedOut ? { timedOut: true } : {}) });
     });
   });
 }
@@ -150,10 +184,12 @@ export function formatDockerEnvFile(env: Record<string, string>): string {
 export async function removeDockerContainer(
   name: string,
   run: typeof exec = exec,
+  sleep: SleepFn = defaultSleep,
 ): Promise<void> {
   let lastRemoval = "not attempted";
   let lastCheck = "not attempted";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
+    if (attempt > 1) await sleep(CLEANUP_BACKOFF_MS[attempt - 2]!);
     const removed = await run("docker", ["rm", "-f", name], { timeoutMs: 30_000 });
     lastRemoval = `exit=${removed.exitCode ?? "signal"}, timedOut=${removed.timedOut}, stderr=${removed.stderr.trim() || "<empty>"}`;
 
@@ -164,6 +200,7 @@ export async function removeDockerContainer(
       !checked.timedOut &&
       !checked.stdout.split(/\r?\n/).includes(name)
     ) {
+      forgetCleanupArtifact({ kind: "container", ref: name, action: "remove" });
       return;
     }
   }
@@ -176,16 +213,24 @@ export async function removeDockerContainer(
 function writeSecretEnvFile(env: Record<string, string>): { path: string; cleanup: () => void } | undefined {
   if (Object.keys(env).length === 0) return undefined;
   const dir = mkdtempSync(join(tmpdir(), "metabench-harness-env-"));
+  // Journaled: this directory holds forwarded auth env, so a hard kill must not
+  // strand it — the next `metabench run` reaps it.
+  const artifact = { kind: "path", ref: dir, action: "remove" } as const;
+  journalCleanupArtifact(artifact);
   try {
     const path = join(dir, "env");
     writeFileSync(path, formatDockerEnvFile(env), { encoding: "utf8", mode: 0o600 });
     chmodSync(path, 0o600);
     return {
       path,
-      cleanup: () => rmSync(dir, { recursive: true, force: true }),
+      cleanup: () => {
+        rmSync(dir, { recursive: true, force: true });
+        forgetCleanupArtifact(artifact);
+      },
     };
   } catch (error) {
     rmSync(dir, { recursive: true, force: true });
+    forgetCleanupArtifact(artifact);
     throw error;
   }
 }
@@ -306,6 +351,17 @@ function wrapChild(
   onKill?: (signal: NodeJS.Signals) => void,
   finalize?: () => Promise<void> | void,
 ): LaunchHandle {
+  let exited = false;
+  const exitCallbacks = new Set<() => void>();
+  const markExited = (): void => {
+    if (exited) return;
+    exited = true;
+    for (const callback of exitCallbacks) callback();
+    exitCallbacks.clear();
+  };
+  child.once("close", markExited);
+  child.once("error", markExited);
+
   let finalizing: Promise<void> | undefined;
   const finish = (): Promise<void> => {
     finalizing ??= Promise.resolve().then(async () => {
@@ -328,6 +384,10 @@ function wrapChild(
         /* already dead */
       }
       if (onKill) onKill(signal);
+    },
+    onExit: (cb) => {
+      if (exited) cb();
+      else exitCallbacks.add(cb);
     },
     onClose: (cb) => {
       child.on("close", (code) => {
@@ -419,6 +479,15 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
   }
   let killed = false;
   const runSpec: LaunchSpec = { ...spec, image: runtimeImage };
+  const containerArtifact = journalRunContainer(name);
+  let containerReaped: Promise<void> | undefined;
+  const reapContainer = (): Promise<void> => {
+    containerReaped ??=
+      containerArtifact.action === "stop"
+        ? stopDockerContainer(name)
+        : removeDockerContainer(name);
+    return containerReaped;
+  };
   let child: ChildProcess;
   try {
     const argv = buildDockerRunArgs(runSpec, name, secretFile?.path);
@@ -429,7 +498,8 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
   } catch (error) {
     try {
       await completeCleanup([
-        () => removeImage(runtimeImage.ref),
+        reapContainer,
+        ...(keep ? [] : [() => removeImage(runtimeImage.ref)]),
         () => secretFile?.cleanup(),
         cleanup,
       ]);
@@ -442,11 +512,6 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
     // A docker-client spawn error means no container exists to copy from.
     killed = true;
   });
-  let containerReaped: Promise<void> | undefined;
-  const reapContainer = (): Promise<void> => {
-    containerReaped ??= keep ? stopDockerContainer(name) : removeDockerContainer(name);
-    return containerReaped;
-  };
   const handle = wrapChild(child, () => {
     killed = true;
     void reapContainer().catch(() => {});
@@ -466,11 +531,20 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
   return handle;
 }
 
-async function copyWorkspaceBack(containerName: string, workspaceDir: string): Promise<void> {
-  rmSync(workspaceDir, { recursive: true, force: true });
-  mkdirSync(workspaceDir, { recursive: true });
-  const res = await exec("docker", ["cp", `${containerName}:/workspace/.`, workspaceDir], { timeoutMs: 10 * 60_000 });
+// Copy the post-run workspace out of the container. The copy lands in a fresh
+// sibling directory first and the old workspace is replaced only after the copy
+// is confirmed: a failed cp must not destroy a completed run's only output.
+export async function copyWorkspaceBack(
+  containerName: string,
+  workspaceDir: string,
+  run: typeof exec = exec,
+): Promise<void> {
+  const stagingDir = mkdtempSync(join(dirname(workspaceDir), `${basename(workspaceDir)}-copyback-`));
+  const res = await run("docker", ["cp", `${containerName}:/workspace/.`, stagingDir], { timeoutMs: 10 * 60_000 });
   if (res.exitCode !== 0 || res.timedOut) {
+    rmSync(stagingDir, { recursive: true, force: true });
     throw new Error(`docker cp ${containerName}:/workspace/. failed.\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   }
+  rmSync(workspaceDir, { recursive: true, force: true });
+  renameSync(stagingDir, workspaceDir);
 }

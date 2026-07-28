@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   buildDockerRunArgs,
   collectAuthEnv,
   collectSecretValues,
+  copyWorkspaceBack,
   formatDockerEnvFile,
   LaunchCleanupError,
   mergeHostEnv,
@@ -16,6 +19,7 @@ import {
 } from "../adapters/launch.js";
 import { harnessImageKey } from "../adapters/harness-images.js";
 import { REDACTED, SecretRegistry } from "../adapters/secrets.js";
+import { CLEANUP_BACKOFF_MS } from "../runner/docker.js";
 
 function flagValues(argv: string[], flag: string): string[] {
   const out: string[] = [];
@@ -136,13 +140,14 @@ test("removeDockerContainer retries until docker confirms the container is absen
       timedOut: false,
       wallClockMs: 1,
     };
-  });
+  }, async () => {});
   assert.equal(calls.filter((args) => args[0] === "rm").length, 2);
   assert.equal(calls.filter((args) => args[0] === "ps").length, 2);
 });
 
 test("removeDockerContainer rejects when removal cannot be verified", async () => {
   let attempts = 0;
+  const delays: number[] = [];
   await assert.rejects(
     () => removeDockerContainer("stuck", async (_command, args) => {
       if (args[0] === "rm") attempts += 1;
@@ -154,10 +159,48 @@ test("removeDockerContainer rejects when removal cannot be verified", async () =
         timedOut: false,
         wallClockMs: 1,
       };
-    }),
+    }, async (ms) => { delays.push(ms); }),
     /cleanup failed for stuck after 3 attempts/,
   );
   assert.equal(attempts, 3);
+  assert.deepEqual(delays, [...CLEANUP_BACKOFF_MS]);
+});
+
+test("copyWorkspaceBack replaces the workspace only after a confirmed copy", async () => {
+  const parent = mkdtempSync(join(tmpdir(), "metabench-copyback-"));
+  const workspaceDir = join(parent, "workspace");
+  mkdirSync(workspaceDir);
+  writeFileSync(join(workspaceDir, "stale.txt"), "old");
+  await copyWorkspaceBack("metabench-harness-fixed", workspaceDir, async (_command, args) => {
+    assert.equal(args[0], "cp");
+    assert.equal(args[1], "metabench-harness-fixed:/workspace/.");
+    // Fake the daemon: drop the container's content into the staging dir.
+    writeFileSync(join(args[2], "solution.txt"), "new");
+    return { exitCode: 0, signal: null, stdout: "", stderr: "", timedOut: false, wallClockMs: 1 };
+  });
+  assert.equal(readFileSync(join(workspaceDir, "solution.txt"), "utf8"), "new");
+  assert.equal(existsSync(join(workspaceDir, "stale.txt")), false, "stale workspace contents are replaced");
+  assert.deepEqual(readdirSync(parent), ["workspace"], "no staging directory is left behind");
+});
+
+test("copyWorkspaceBack leaves the original workspace intact when docker cp fails", async () => {
+  const parent = mkdtempSync(join(tmpdir(), "metabench-copyback-"));
+  const workspaceDir = join(parent, "workspace");
+  mkdirSync(workspaceDir);
+  writeFileSync(join(workspaceDir, "precious.txt"), "paid run output");
+  await assert.rejects(
+    () => copyWorkspaceBack("metabench-harness-fixed", workspaceDir, async () => ({
+      exitCode: 1,
+      signal: null,
+      stdout: "",
+      stderr: "daemon exploded",
+      timedOut: false,
+      wallClockMs: 1,
+    })),
+    /docker cp metabench-harness-fixed:\/workspace\/\. failed/,
+  );
+  assert.equal(readFileSync(join(workspaceDir, "precious.txt"), "utf8"), "paid run output");
+  assert.deepEqual(readdirSync(parent), ["workspace"], "the staging directory is cleaned up");
 });
 
 test("toLaunchNetwork maps the orchestrator field (or its absence) to a LaunchNetwork", () => {
@@ -364,4 +407,50 @@ test("harnessImageKey maps variants and rejects unknown harnesses", () => {
   assert.equal(harnessImageKey("grok"), "grok");
   assert.equal(harnessImageKey("opencode"), "opencode");
   assert.throws(() => harnessImageKey("echo"), /no harness image/);
+});
+
+test("waitForLaunchExit kills and flags an over-long run as timedOut", async () => {
+  const handle = await launchHarness({
+    bin: process.execPath,
+    args: ["-e", "setTimeout(() => {}, 60_000)"],
+    env: {},
+    workspaceDir: process.cwd(),
+    network: { mode: "open" },
+  });
+  handle.stdin.end();
+  const result = await waitForLaunchExit(handle, 100);
+  assert.equal(result.timedOut, true);
+  assert.equal(result.code, null);
+});
+
+test("waitForLaunchExit leaves a fast exit untouched by the deadline", async () => {
+  const handle = await launchHarness({
+    bin: process.execPath,
+    args: ["-e", "process.stdout.write('ok')"],
+    env: {},
+    workspaceDir: process.cwd(),
+    network: { mode: "open" },
+  });
+  handle.stdin.end();
+  const result = await waitForLaunchExit(handle, 60_000);
+  assert.deepEqual(result, { code: 0 });
+});
+
+test("waitForLaunchExit stops the deadline before slow cleanup finishes", async () => {
+  let cleaned = false;
+  const handle = await launchHarness({
+    bin: process.execPath,
+    args: ["-e", "process.exit(0)"],
+    env: {},
+    workspaceDir: process.cwd(),
+    network: { mode: "open" },
+    cleanup: async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+      cleaned = true;
+    },
+  });
+  handle.stdin.end();
+  const result = await waitForLaunchExit(handle, 100);
+  assert.deepEqual(result, { code: 0 });
+  assert.equal(cleaned, true);
 });

@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { chmod, cp, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
+import { forgetCleanupArtifact, journalCleanupArtifact } from "../runner/cleanup.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
 import { exec, type ExecResult } from "../util/exec.js";
 import { formatDockerEnvFile, removeDockerContainer } from "./launch.js";
@@ -219,13 +220,23 @@ export function buildSetupDockerArgs(spec: SetupCommandSpec, name: string, secre
 async function secretEnvFile(env: Record<string, string>): Promise<{ path: string; cleanup(): Promise<void> } | undefined> {
   if (Object.keys(env).length === 0) return undefined;
   const dir = await mkdtemp(join(tmpdir(), "metabench-setup-env-"));
+  // Journaled for the same reason as the harness env file: it carries auth env.
+  const artifact = { kind: "path", ref: dir, action: "remove" } as const;
+  journalCleanupArtifact(artifact);
   try {
     const path = join(dir, "env");
     await writeFile(path, formatDockerEnvFile(env), { encoding: "utf8", mode: 0o600 });
     await chmod(path, 0o600);
-    return { path, cleanup: () => rm(dir, { recursive: true, force: true }) };
+    return {
+      path,
+      cleanup: async () => {
+        await rm(dir, { recursive: true, force: true });
+        forgetCleanupArtifact(artifact);
+      },
+    };
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
+    forgetCleanupArtifact(artifact);
     throw error;
   }
 }
@@ -273,6 +284,7 @@ export async function runSetupCommand(spec: SetupCommandSpec, run: Exec = exec):
   const envFile = await secretEnvFile(spec.secretEnv ?? {});
   if (envFile) secrets.add(envFile.path);
   const name = spec.containerName ?? `metabench-setup-${randomBytes(6).toString("hex")}`;
+  journalCleanupArtifact({ kind: "container", ref: name, action: "remove" });
   try {
     const result = await run("docker", buildSetupDockerArgs(spec, name, envFile?.path), {
       env: selectedProcessEnv(DOCKER_ENV),

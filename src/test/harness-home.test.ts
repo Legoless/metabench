@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { access, chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +10,15 @@ import {
   credentialFilePath,
 } from "../adapters/harness-home.js";
 import { SecretRegistry } from "../adapters/secrets.js";
+
+// Credential homes are journaled for hard-kill recovery; keep the test's
+// journal out of the shared per-user one.
+const cleanupJournalDir = await mkdtemp(join(tmpdir(), "metabench-cleanup-home-test-"));
+process.env.METABENCH_CLEANUP_JOURNAL_DIR = cleanupJournalDir;
+after(async () => {
+  delete process.env.METABENCH_CLEANUP_JOURNAL_DIR;
+  await rm(cleanupJournalDir, { recursive: true, force: true });
+});
 
 test("operator homes are credential-only inputs and every run gets an isolated clone", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-harness-home-"));

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { copyStandardAuthFile, type BuiltInHarnessAuth } from "./auth-files.js";
 import { expandHome } from "../util/metabench-paths.js";
 import { registerCredentialFile, sanitizeDirectory, type SecretRegistry } from "./secrets.js";
+import { forgetCleanupArtifact, journalCleanupArtifact } from "../runner/cleanup.js";
 
 export interface HarnessHomeLease {
   path: string;
@@ -32,6 +33,9 @@ export async function createHarnessHomeSeed(
   const env = options.env ?? process.env;
   const path = await mkdtemp(join(tmpdir(), `metabench-${harness}-seed-`));
   await chmod(path, 0o700);
+  // Journaled: the seed holds the copied credential file, so a hard kill must
+  // not strand it — the next `metabench run` reaps it.
+  journalCleanupArtifact({ kind: "path", ref: path, action: "remove" });
   try {
     let copiedAuth = false;
     if (options.copyAuth !== false) {
@@ -75,6 +79,7 @@ async function copyCredentialFromHome(
 
 export async function cloneHarnessHome(seedPath: string, label: string): Promise<HarnessHomeLease> {
   const root = await mkdtemp(join(tmpdir(), `metabench-${label}-run-`));
+  journalCleanupArtifact({ kind: "path", ref: root, action: "remove" });
   const path = join(root, "home");
   try {
     await cp(seedPath, path, { recursive: true, force: false, errorOnExist: true });
@@ -101,7 +106,10 @@ async function removeOwnedHome(path: string): Promise<void> {
     try {
       await stat(path);
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        forgetCleanupArtifact({ kind: "path", ref: path, action: "remove" });
+        return;
+      }
       lastError = error;
     }
   }

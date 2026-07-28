@@ -1,11 +1,36 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   cleanupMode,
+  journalCleanupArtifact,
   keepContainers,
+  recoverCleanupJournals,
   removeTrackedImages,
   trackImageForCleanup,
+  type CleanupArtifact,
 } from "../runner/cleanup.js";
+
+const cleanupJournalDir = mkdtempSync(join(tmpdir(), "metabench-cleanup-test-"));
+process.env.METABENCH_CLEANUP_JOURNAL_DIR = cleanupJournalDir;
+after(() => {
+  delete process.env.METABENCH_CLEANUP_JOURNAL_DIR;
+  rmSync(cleanupJournalDir, { recursive: true, force: true });
+});
+
+// Another process's journal, written straight to disk: this process cannot
+// journal under a foreign pid, and a live neighbour is exactly what image
+// protection and recovery deferral have to notice.
+function writeForeignJournal(directory: string, pid: number, artifacts: CleanupArtifact[]): string {
+  const path = join(directory, `${pid}-${pid.toString(16)}beef.json`);
+  writeFileSync(path, `${JSON.stringify({ schema: "metabench/cleanup-journal/v1", pid, artifacts })}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  });
+  return path;
+}
 
 test("cleanupMode defaults to container and accepts the three modes", () => {
   assert.equal(cleanupMode({}), "container");
@@ -50,6 +75,108 @@ test("removeTrackedImages removes newest-first, dedupes, and drains the registry
     removed.push(ref);
   });
   assert.deepEqual(removed, []);
+});
+
+// A hard kill (SIGKILL, power loss) skips every finally block, so the journal is
+// the only record of what this process created. Recovery is what the next
+// `metabench run` uses to reap it.
+test("recoverCleanupJournals reaps a dead owner's artifacts and defers a live one's", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "metabench-cleanup-recover-"));
+  const credentialHome = join(tmpdir(), "metabench-claude-code-seed-abc123");
+  const artifacts: CleanupArtifact[] = [
+    { kind: "container", ref: "metabench-agent-dead", action: "remove" },
+    { kind: "image", ref: "metabench-scratch-dead:latest", action: "remove" },
+    { kind: "network", ref: "metabench-net-dead", action: "remove" },
+    { kind: "path", ref: credentialHome, action: "remove" },
+    // cleanup=full bookkeeping: the owner keeps this image, so recovery drops
+    // the entry without touching the image.
+    { kind: "image", ref: "metabench-benchmark-cached:latest", action: "keep" },
+  ];
+  for (const artifact of artifacts) journalCleanupArtifact(artifact, dir);
+
+  const live = await recoverCleanupJournals(async () => {}, {
+    directory: dir,
+    isProcessLive: () => true,
+  });
+  assert.deepEqual(live, { recovered: 0, deferred: 0 }, "a live owner still owns its artifacts");
+
+  const reaped: CleanupArtifact[] = [];
+  const dead = await recoverCleanupJournals(
+    async (artifact) => {
+      reaped.push(artifact);
+    },
+    { directory: dir, isProcessLive: () => false },
+  );
+  assert.deepEqual(dead, { recovered: 4, deferred: 0 });
+  assert.deepEqual(reaped, artifacts.slice(0, 4).reverse());
+
+  // Journals are cleared as they are reaped, so a second pass is a no-op.
+  const again = await recoverCleanupJournals(
+    async () => {
+      throw new Error("nothing left to recover");
+    },
+    { directory: dir, isProcessLive: () => false },
+  );
+  assert.deepEqual(again, { recovered: 0, deferred: 0 });
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("recoverCleanupJournals defers an image a live process still needs", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "metabench-cleanup-shared-"));
+  const shared = "metabench-benchmark-shared:latest";
+  writeForeignJournal(dir, 1, [{ kind: "image", ref: shared, action: "remove" }]);
+  writeForeignJournal(dir, 2, [{ kind: "image", ref: shared, action: "remove" }]);
+
+  const reaped: string[] = [];
+  // pid 1 is alive and still building on the shared image; pid 2 is gone.
+  const result = await recoverCleanupJournals(
+    async (artifact) => {
+      reaped.push(artifact.ref);
+    },
+    { directory: dir, isProcessLive: (pid) => pid === 1 },
+  );
+  assert.deepEqual(result, { recovered: 0, deferred: 1 });
+  assert.deepEqual(reaped, [], "removing a shared image would break the live run");
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("removeTrackedImages skips an image another live process journaled", async () => {
+  const shared = "metabench-benchmark-concurrent:latest";
+  const foreign = writeForeignJournal(cleanupJournalDir, process.pid, [
+    { kind: "image", ref: shared, action: "keep" },
+  ]);
+  trackImageForCleanup(shared);
+  trackImageForCleanup("metabench-agent-solo:latest");
+  const removed: string[] = [];
+  await removeTrackedImages(async (ref) => {
+    removed.push(ref);
+  });
+  assert.deepEqual(removed, ["metabench-agent-solo:latest"]);
+
+  rmSync(foreign, { force: true });
+  trackImageForCleanup(shared);
+  removed.length = 0;
+  await removeTrackedImages(async (ref) => {
+    removed.push(ref);
+  });
+  assert.deepEqual(removed, [shared], "protection lifts once the other process is done");
+});
+
+test("the journal only accepts temp paths Metabench itself creates", () => {
+  const dir = mkdtempSync(join(tmpdir(), "metabench-cleanup-paths-"));
+  for (const ref of [
+    join(tmpdir(), "unrelated-dir"),
+    join(tmpdir(), "metabench-proxy-abc", "nested"),
+    "metabench-proxy-relative",
+    "/etc",
+  ]) {
+    assert.throws(
+      () => journalCleanupArtifact({ kind: "path", ref, action: "remove" }, dir),
+      /invalid cleanup journal path/,
+      `must refuse ${ref}`,
+    );
+  }
+  rmSync(dir, { recursive: true, force: true });
 });
 
 test("removeTrackedImages attempts every ref and aggregates failures", async () => {

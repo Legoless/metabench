@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec } from "../util/exec.js";
+import { forgetCleanupArtifact, journalCleanupArtifact } from "./cleanup.js";
 import { ensureDockerAvailable, removeDockerArtifact } from "./docker.js";
 import { PROXY_SOURCE } from "./proxy-source.js";
 
@@ -36,12 +37,17 @@ export async function startEgressGateway(opts: {
   const networkName = `metabench-net-${tag}`;
   const proxyName = `metabench-proxy-${tag}`;
   const hostProxyDir = await mkdtemp(join(tmpdir(), "metabench-proxy-"));
+  const pathArtifact = { kind: "path", ref: hostProxyDir, action: "remove" } as const;
+  const networkArtifact = { kind: "network", ref: networkName, action: "remove" } as const;
+  const proxyArtifact = { kind: "container", ref: proxyName, action: "remove" } as const;
+  journalCleanupArtifact(pathArtifact);
   const auditLogPath = join(opts.auditLogDir, "proxy.log");
 
   const teardown = (): Promise<void> => cleanupEgressGateway({ proxyName, networkName, hostProxyDir });
 
   try {
     await writeFile(join(hostProxyDir, "proxy.js"), PROXY_SOURCE, "utf8");
+    journalCleanupArtifact(networkArtifact);
     const created = await exec("docker", ["network", "create", "--internal", networkName], {
       timeoutMs: 60_000,
     });
@@ -49,6 +55,7 @@ export async function startEgressGateway(opts: {
       throw new Error(`docker network create failed: ${created.stderr || created.stdout}`);
     }
 
+    journalCleanupArtifact(proxyArtifact);
     const run = await exec(
       "docker",
       [
@@ -109,6 +116,7 @@ export async function cleanupEgressGateway(
   // but still attempt every later cleanup when an earlier one fails.
   try {
     await removeDockerArtifact("container", ["rm", "-f", opts.proxyName], ["inspect", opts.proxyName], run);
+    forgetCleanupArtifact({ kind: "container", ref: opts.proxyName, action: "remove" });
   } catch (error) {
     errors.push(error);
   }
@@ -119,11 +127,13 @@ export async function cleanupEgressGateway(
       ["network", "inspect", opts.networkName],
       run,
     );
+    forgetCleanupArtifact({ kind: "network", ref: opts.networkName, action: "remove" });
   } catch (error) {
     errors.push(error);
   }
   try {
     await removeHostDir(opts.hostProxyDir);
+    forgetCleanupArtifact({ kind: "path", ref: opts.hostProxyDir, action: "remove" });
   } catch (error) {
     errors.push(error);
   }
