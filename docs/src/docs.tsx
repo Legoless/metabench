@@ -876,8 +876,10 @@ function CommandsPage() {
                 { field: "--harness <name>", need: "optional", defaultValue: "—", children: <>Harness adapter name. Repeatable; <code>--all</code> defaults to every adapter.</> },
                 { field: "--benchmark <slug>", need: "optional", defaultValue: "—", children: <>Benchmark slug as <code>suite/task</code>. Repeatable; <code>--all</code> defaults to every benchmark.</> },
                 { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
-                { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Pin it for a comparable cost identity across harnesses.</> },
-                { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory. Matrix reports are written to <code>&lt;results-dir&gt;/report</code>.</> },
+                { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Valid only when one harness is selected.</> },
+                { field: "--dry-run", need: "optional", defaultValue: "off", children: <>Print the harness × benchmark expansion and exit without building containers or spending API credits.</> },
+                { field: "--report-out <path>", need: "optional", defaultValue: "<results-dir>/report", children: <>Matrix report output directory.</> },
+                { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory.</> },
                 { field: "--cleanup <mode>", need: "optional", defaultValue: "container", children: <>Docker cleanup after the run. <code>container</code> removes per-run containers and scratch images but keeps the cached benchmark/agent images; <code>full</code> also removes those images once the whole run finishes; <code>none</code> keeps per-run containers and images for debugging.</> },
               ],
             },
@@ -919,6 +921,7 @@ function CommandsPage() {
                 { field: "[slug]", need: "optional", defaultValue: "all", children: <>Benchmark <code>suite/task</code>. Omit to validate every benchmark.</> },
                 { field: "--deep", need: "optional", defaultValue: "off", children: <>Run task-quality audit checks in addition to basic validation.</> },
                 { field: "--audit-out <path>", need: "optional", defaultValue: "—", children: <>Write a structured deep audit JSON report.</> },
+                { field: "--build", need: "optional", defaultValue: "off", children: <>Also build the benchmark Docker image. Requires Docker.</> },
               ],
             },
             {
@@ -1069,14 +1072,23 @@ function ReferencePage() {
               ],
             },
             {
+              field: "agent",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Agent-phase limits.</>,
+              fields: [
+                { field: "timeout", need: "optional", defaultValue: "1800", children: <>Agent deadline in seconds. Must be positive and at most 2,147,483.</> },
+              ],
+            },
+            {
               field: "judge",
               need: "optional",
               defaultValue: "{ command: \"judge/run.sh\", sandbox: true }",
-              children: <>Single grading step. The default runs <code>judge/run.sh</code>; custom commands are allowed.</>,
+              children: <>Single grading step. The default runs <code>judge/run.sh</code>; a custom <code>judge.command</code> is a wrapper and must invoke <code>judge/run.sh</code>.</>,
               fields: [
                 { field: "command", need: "optional", defaultValue: "judge/run.sh", children: <>Command run from the benchmark directory in Room B. <code>{"{{workspace}}"}</code> expands to <code>/workspace</code>.</> },
                 { field: "sandbox", need: "optional", defaultValue: "true", children: <>Adds <code>--network=none</code> to the judge container. Set false only if grading needs network.</> },
-                { field: "timeout", need: "optional", defaultValue: "1800", children: <>Grading-stage timeout in seconds. Must be positive.</> },
+                { field: "timeout", need: "optional", defaultValue: "1800", children: <>Grading-stage timeout in seconds. Must be positive and at most 2,147,483.</> },
               ],
             },
             {
@@ -1448,23 +1460,31 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
               children: <><code>tokens_in</code> is non-cached input; output includes provider-billed reasoning tokens.</>,
             },
             {
-              field: "cache_read_tokens / cache_creation_tokens / cost_usd",
+              field: "cache_read_tokens / cache_creation_tokens",
               need: "required",
               defaultValue: "none",
-              children: <>Authoritative flat totals for the run.</>,
+              children: <>Authoritative flat cache-token totals for the run.</>,
+            },
+            {
+              field: "cost_usd",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Authoritative raw USD total. Omit it when the harness has no machine-readable dollar figure.</>,
             },
             {
               field: "models",
               need: "optional",
               defaultValue: "omitted",
-              children: <>Per-model breakdown using the same token fields. Only per-model <code>cost_usd</code> may be omitted.</>,
+              children: <>Per-model breakdown using the same token fields. Each entry may omit <code>cost_usd</code>.</>,
             },
           ]}
         />
         <p>
           Metabench validates the custom payload and removes its reserved workspace file before
-          diffing or grading. A missing or malformed payload leaves token/USD totals at zero; wall
-          clock is always measured outside the harness.
+          diffing or grading. A missing or malformed payload leaves token totals unreported and
+          dollar cost unavailable. Omitting only <code>cost_usd</code> preserves the reported token
+          totals while marking dollar cost unavailable. Wall clock is always measured outside the
+          harness.
         </p>
         <h4>The per-repeat artifact</h4>
         <p>
@@ -1496,7 +1516,11 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           comparable cost is not persisted — reports derive it at read time from the raw tokens ×
           the versioned price table. <code>cost_usd_available</code> is omitted when the raw USD
           total is known; a value of <code>false</code> marks <code>cost_usd: 0</code> as a numeric
-          placeholder that aggregators exclude rather than treating it as a free run.
+          placeholder that aggregators exclude rather than treating it as a free run. Separately,
+          <code>usage_complete: false</code> means token capture is missing or partial. The raw
+          counters stay in the repeat for diagnostics, but token, model, and derived-cost statistics
+          exclude it. Raw-dollar statistics remain controlled independently by
+          <code>cost_usd_available</code>.
         </p>
       </section>
       )}
@@ -1546,8 +1570,8 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           <code>metabench report merge</code> writes this file. It holds only the raw per-repeat
           joined results — no summaries, derived cost, or charts. Collection joins each
           <code>run.json</code> metadata/cost record with its sibling <code>judge.json</code>
-          correctness output. The viewer aggregates those results, prices cost from raw tokens,
-          and builds charts when opened.
+          correctness output. The viewer aggregates those results, prices cost from complete raw
+          token captures, and builds charts when opened.
         </p>
         <CodeBlock>{`{
   "schema": "metabench/report/v1",

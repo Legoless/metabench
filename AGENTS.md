@@ -44,6 +44,15 @@ host provenance added. Report collection joins the sibling files into the raw
 `metabench/result/v1` repeat carried by `report.json`. An infra-errored repeat
 whose agent finished keeps its real spend in `run.json` instead of zeros.
 
+`cost_usd_available: false` means the dollar figure is unknown, not zero —
+codex never reports USD, a custom harness may omit `cost_usd` (optional in its
+usage payload), and a harness whose stream ends before its terminal cost event
+does not record a genuine zero. `usage_complete: false` separately means token
+capture is missing or partial: raw counters remain diagnostic, while token,
+model, and derived-cost statistics exclude that repeat. A per-model
+`models` breakdown that sums to meaningfully less than the flat totals is
+treated as partial attribution: comparable cost falls back to the flat totals.
+
 Score is not universal. The viewer derives cost-vs-completion points for every
 entry and cost-vs-score points only for summaries whose benchmark produced a score.
 
@@ -110,8 +119,8 @@ The agent-stage image is passed to `adapter.describe()` via
 `DescribeContext.agentImage`; composition happens there, once, outside the timed
 loop.
 
-Per-stage timeouts live in `src/runner/stage.ts` and the judge stage can be
-overridden with `judge.timeout`.
+Per-stage timeouts live in `src/runner/stage.ts`; benchmarks can override them
+with `agent.timeout` and `judge.timeout`.
 
 Post-run cleanup is `metabench run --cleanup <none|container|full>` (env
 `METABENCH_CLEANUP`, policy in `src/runner/cleanup.ts`). The default
@@ -125,6 +134,16 @@ inspect`), so `none` is local-debugging only; its leftovers can also block a
 later `full` from reclaiming cached images on graphdriver engines (commit
 children) until pruned. Deep seams read the mode via non-throwing
 `keepContainers()`; only `metabench run` validates it strictly.
+
+Normal cleanup runs in `finally` blocks, which a hard kill (SIGKILL, power loss)
+skips. So every container, image, network, and credential-bearing temp directory
+Metabench creates is also recorded in an ownership journal under a private
+per-user directory in the OS temp dir (`METABENCH_CLEANUP_JOURNAL_DIR` overrides
+it), and dropped from the journal once cleanup succeeds. `metabench run` reaps
+the journals of dead owners before it starts; entries belonging to a live process
+are left alone, including an image another run is still building on. Reapable
+paths are only direct `metabench-*` children of the temp dir — never a nested or
+outside path.
 
 ## Pipeline
 
@@ -146,10 +165,27 @@ For every configured harness and benchmark:
    private output directory.
 6. Write completion, optional score, and cost results.
 
+The agent phase (step 3) has a 30-minute deadline. A benchmark can override it
+in seconds with `agent.timeout`; `METABENCH_AGENT_TIMEOUT_MS` is the runtime
+override. Manifest timeouts are capped at 2,147,483 seconds and the runtime
+override at 2,147,483,647 milliseconds so Node cannot overflow the deadline
+timer. On expiry the harness CLI is killed and the repeat is recorded
+`infra_error`. In step 5, Metabench retains the named judge container long
+enough to inspect its trusted Docker state: failures before the container
+command completed are `infra_error`, while any verified container-command
+failure (including exit 125 or daemon-like stderr) scores completion 0. A
+restricted-mode repeat prints `proxy_denied=N` when the egress gateway denied
+requests.
+
 Matrix runs then write `report.json` with the raw per-repeat results — each
 `run.json` is joined with its sibling `judge.json` at collection time; the viewer
 aggregates them and derives the cost-vs-completion and cost-vs-score points when
-opened.
+opened. Matrix ergonomics: `run --dry-run` prints the harness × benchmark
+expansion with no spend, slugs/harnesses are resolved up front (a typo aborts
+at combo 0), progress prints `[k/N]` per combo, `--model` is rejected with
+multiple harnesses, `--report-out` redirects the report (default
+`<results>/report`), and SIGINT/SIGTERM stops after the in-flight combo (a
+second signal forces exit).
 
 ## Isolation
 
@@ -259,8 +295,10 @@ policy.
   usage is not machine-readable across arbitrary CLIs, so custom harnesses have a
   usage API instead: Metabench exports `$METABENCH_RUN` (a reserved `run.json`
   path under the agent workspace) and a script in the harness image may write
-  canonical flat `tokens_in`, `tokens_out`, cache-token, and `cost_usd` fields,
-  plus an optional `models` breakdown using the same names. Metabench validates
+  canonical flat `tokens_in`, `tokens_out`, and cache-token fields, plus an
+  optional `cost_usd` and an optional `models` breakdown using the same names.
+  Omit `cost_usd` when the CLI has no machine-readable dollar figure: the run
+  then records the dollar cost as unavailable, not zero. Metabench validates
   that payload with `RunMetricsSchema` and removes the reserved file before
   diffing or grading. Without one, cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
@@ -295,6 +333,10 @@ keyring-only logins cannot be copied; use an environment token, or an explicit
   manifest references (prompt, Dockerfile, `judge/`, `workspace/`, snapshots,
   mounts, judge.command scripts); `benchmark validate` errors on any other
   root entry.
+- `judge/run.sh` must be executable — the judge stage runs it directly, so a
+  missing exec bit is a validation error, not a warning. `benchmark validate`
+  also existence-checks judge helper files referenced from `judge.command` and
+  `judge/run.sh`.
 - Swift solutions must be Linux-portable for container grading. Guard
   platform-specific imports/APIs with `#if canImport(...)`.
 - The workspace ignore list is centralized in `src/runner/ignore.ts`.

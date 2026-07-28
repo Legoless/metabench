@@ -56,7 +56,7 @@ The full per-repeat sequence (one harness × one benchmark):
 | 4 | Copy Room A workspace into a throwaway runtime image | yes | `docker create/start/cp/commit/rm` |
 | 5 | **Run agent — Room A** | yes | `docker run -i … <agentRuntimeImage> <cli> <args>` |
 | 6 | Assemble the Room B workspace from declared outputs | **no** | host filesystem copy |
-| 7 | Copy Room B workspace into an image and **grade** | yes | `docker create/start/cp/commit/rm`, then `docker run --rm … <judgeRuntimeImage> /bin/sh -c '<judge>'` |
+| 7 | Copy Room B workspace into an image and **grade** | yes | `docker create/start/cp/commit/rm`, then `docker run --name … <judgeRuntimeImage> /bin/sh -c '<judge>'`, inspect, and explicitly remove |
 | ⤷ | Restricted network only | yes | egress-gateway `network`/proxy commands (see §6) |
 
 Steps 0–3 run **once per harness+benchmark, outside the timed loop**. Steps 4–7
@@ -65,11 +65,12 @@ Restricted network mode also runs one shared egress-proxy container (§6).
 
 The container/image removal shown above is the default cleanup policy.
 `metabench run --cleanup <none|container|full>` (env `METABENCH_CLEANUP`,
-default `container`) changes it: `none` drops `--rm` from stage runs and keeps
-the per-run containers and throwaway runtime images for debugging (timed-out
-containers are stopped, not removed; the egress gateway is always torn down),
-while `full` additionally removes the built benchmark/agent images after the
-whole run.
+default `container`) changes it: `none` keeps the per-run containers and
+throwaway runtime images for debugging. Stage containers are always named and
+retained long enough for state inspection; the default policies then remove
+them explicitly. Timed-out containers are stopped, not removed, under `none`;
+the egress gateway is always torn down, while `full` additionally removes the
+built benchmark/agent images after the whole run.
 
 ---
 
@@ -175,13 +176,14 @@ Key invariants:
 
 ### `runInContainer` (`src/runner/docker.ts`) — step 7, Room B (grading)
 ```sh
-docker run --rm --name metabench-<rand> \
+docker run --name metabench-<rand> \
   -v <mount> ... -e <k>=<v> ... -w <workdir> <runArgs...> \
   <judgeImage.ref> /bin/sh -c '<command>'
 ```
-Grading always uses `/bin/sh -c`; `--rm` is dropped when `--cleanup none` keeps
-stage containers. The concrete grading run is in §5 (it is identical for all
-harnesses because it uses the benchmark image **without** the CLI).
+Grading always uses `/bin/sh -c`. The named container is retained until its
+state is inspected, then explicitly removed unless `--cleanup none` keeps it.
+The concrete grading run is in §5 (it is identical for all harnesses because
+it uses the benchmark image **without** the CLI).
 
 ---
 
@@ -358,7 +360,7 @@ Step 7 copies that workspace into a throwaway image derived from the benchmark
 image **without the CLI**, then runs the judge command with `--network=none`:
 
 ```sh
-docker run --rm --name metabench-<rand> \
+docker run --name metabench-<rand> \
   -v <benchmarkDir>:/benchmark:ro \
   -v <privateJudgeOutputDir>:/out \
   -v <suiteDir>/_shared:/_shared:ro \
@@ -373,7 +375,8 @@ docker run --rm --name metabench-<rand> \
 Mount order and env come from `planStage` (`stage.ts:65-124`); the judge command
 comes from the loaded manifest defaults. A non-zero exit here scores completion 0
 (the agent's output failed to build/run/grade). `--network=none` is appended last
-so it wins over any manifest `run_args`; `--rm` is omitted under `--cleanup none`. The private output directory contains
+so it wins over any manifest `run_args`. The named container is inspected and
+then explicitly removed unless `--cleanup none` keeps it. The private output directory contains
 only `judge.json`, so agent-controlled code executed during grading cannot rewrite
 the repeat's `run.json` or other diagnostics.
 
