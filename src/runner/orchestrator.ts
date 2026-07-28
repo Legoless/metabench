@@ -46,6 +46,7 @@ import {
   type DockerImageIdentity,
 } from "./docker.js";
 import {
+  agentTimeoutMs,
   assertStageExit,
   parseOutput,
   planStage,
@@ -77,6 +78,9 @@ export interface OrchestratorOptions {
   resultsRoot: string;
   metabenchVersion: string;
   repeat: number;
+  // Checked between repeats: when it returns true no further repeats are
+  // started (SIGINT/SIGTERM abort). In-flight cleanup still runs.
+  shouldStop?: () => boolean;
 }
 
 export interface RepeatedResult {
@@ -85,11 +89,19 @@ export interface RepeatedResult {
   resultDir: string;
 }
 
+export class RunAbortedError extends Error {
+  constructor() {
+    super("run aborted before any repeat completed — nothing to summarize");
+    this.name = "RunAbortedError";
+  }
+}
+
 // Everything a stage needs to know about how this run executes. Built once in
 // runBenchmark and threaded as a single value instead of positional params.
 interface RunCtx {
   loaded: LoadedManifest;
   instruction: Instruction;
+  agentTimeoutMs: number;
   dockerCfg: DockerConfig;
   image: DockerImageIdentity;          // benchmark image: agent-image base (Room A) + grading container (Room B)
   // Agent-phase network policy + the live egress gateway (present only when the
@@ -105,6 +117,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const { loaded, adapter } = opts;
   const { manifest } = loaded;
   const instruction = findInstruction(manifest, opts.instructionId);
+  const resolvedAgentTimeoutMs = agentTimeoutMs(instruction);
   const runId = generateRunId();
 
   const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.id);
@@ -152,6 +165,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const ctx: RunCtx = {
     loaded,
     instruction,
+    agentTimeoutMs: resolvedAgentTimeoutMs,
     dockerCfg,
     image,
     netPolicy,
@@ -243,6 +257,10 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     }
 
     for (let i = 0; i < opts.repeat; i++) {
+      if (opts.shouldStop?.()) {
+        process.stderr.write(`[metabench] abort requested — skipping remaining repeat(s)\n`);
+        break;
+      }
       const repeatDir = join(resultDir, String(i));
       await mkdir(repeatDir, { recursive: true });
       try {
@@ -264,12 +282,17 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           preserveFiles: repeatCanonicalArtifacts(repeatDir),
         });
         runs.push(result);
+        const denied = result.execution.network?.proxy_denied ?? 0;
         process.stderr.write(
           `[metabench] repeat ${i + 1}/${opts.repeat}: ` +
             `completion=${(result.correctness.completion * 100).toFixed(1)}% ` +
             `cost=${result.run_cost.cost_usd_available === false
               ? "unavailable"
-              : `$${result.run_cost.cost_usd.toFixed(4)}`}\n`,
+              : `$${result.run_cost.cost_usd.toFixed(4)}`}` +
+            // A missing allowlist host cripples the agent mid-run; never let it
+            // masquerade as bad agent performance.
+            (denied > 0 ? ` WARNING proxy_denied=${denied}` : "") +
+            `\n`,
         );
       } catch (err) {
         if (err instanceof ArtifactCleanupError) throw err;
@@ -302,6 +325,8 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         // later host step fails. If the adapter never finished, create the same
         // deterministic zero-cost run record.
         const existingRun = await readRunArtifact(join(repeatDir, "run.json"));
+        const proxyDenied =
+          existingRun?.execution.network?.proxy_denied ?? await countProxyDenied(ctx);
         const run = existingRun
           ? {
               ...existingRun,
@@ -320,6 +345,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
               benchmarkFingerprint,
               manifestSha,
               materializedRepo,
+              proxyDenied,
               error: message,
             });
         const judge: TestResultJson = {
@@ -334,8 +360,11 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         });
         const result = joinRunAndJudge(secrets.redactValue(run), judge);
         runs.push(result);
+        const denied = result.execution.network?.proxy_denied ?? 0;
         process.stderr.write(
-          `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}\n`,
+          `[metabench] repeat ${i + 1}/${opts.repeat} failed (infra_error): ${message.split("\n")[0]}` +
+            (denied > 0 ? ` WARNING proxy_denied=${denied}` : "") +
+            `\n`,
         );
       }
     }
@@ -393,6 +422,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     throw new AggregateError(lifecycleErrors, "benchmark execution and cleanup did not complete safely");
   }
 
+  if (runs.length === 0) {
+    throw new RunAbortedError();
+  }
   const summary = secrets.redactValue(summarize(runs, ctx.pricing.rules));
   await writeJsonAtomic(join(resultDir, "summary.json"), summary);
   await sanitizeDirectory(resultDir, secrets, {
@@ -492,21 +524,21 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       env: {
         runId: `${opts.runId}-${opts.repeatIndex}`,
         logDir: repeatDir,
+        agentTimeoutMs: ctx.agentTimeoutMs,
       },
       secrets: opts.secrets,
     }));
     // Authoritative cost wall clock, measured here — the harness-reported figure
     // is kept alongside for cross-checking but is not the scored number.
     const measuredWallClockSeconds = Number(process.hrtime.bigint() - adapterStart) / 1e9;
+    warnOnUsageBreakdownMismatch(adapterResult);
 
     // Build the complete harness-run record now. It is written before grading
     // so real spend survives a judge infrastructure failure, then finalized
     // with the post-run claim and exit status below.
     const runCost = buildRunCost(adapterResult, measuredWallClockSeconds);
 
-    const proxyDenied = ctx.gateway
-      ? countDenied(await readFile(ctx.gateway.auditLogPath, "utf8").catch(() => ""))
-      : 0;
+    const proxyDenied = await countProxyDenied(ctx);
     const harnessImageRef =
       typeof adapterResult.extra?.harness_image_ref === "string"
         ? adapterResult.extra.harness_image_ref
@@ -733,6 +765,12 @@ function networkBlock(
   };
 }
 
+async function countProxyDenied(ctx: RunCtx): Promise<number> {
+  return ctx.gateway
+    ? countDenied(await readFile(ctx.gateway.auditLogPath, "utf8").catch(() => ""))
+    : 0;
+}
+
 function buildExecution(
   ctx: RunCtx,
   isolated: boolean,
@@ -763,6 +801,30 @@ function buildExecution(
   };
 }
 
+// Surface usage-capture inconsistencies at run time: a per-model breakdown
+// whose token sum diverges from the flat totals means the harness CLI's usage
+// schema drifted or attribution is partial. Aggregation already falls back to
+// the flat totals when the breakdown accounts for LESS than the flat sum (see
+// computedRepeatCost in aggregate.ts); this warns in both directions.
+function warnOnUsageBreakdownMismatch(r: AdapterRunResult): void {
+  if (!r.models?.length) return;
+  const flatTotal = r.tokensIn + r.tokensOut + r.cacheReadTokens + r.cacheCreationTokens;
+  if (flatTotal === 0) return;
+  const modelsTotal = r.models.reduce(
+    (sum, m) => sum + m.tokensIn + m.tokensOut + m.cacheReadTokens + m.cacheCreationTokens,
+    0,
+  );
+  const delta = Math.abs(modelsTotal - flatTotal) / flatTotal;
+  if (delta <= 0.05) return;
+  const detail =
+    modelsTotal < flatTotal
+      ? "partial attribution; comparable cost falls back to flat totals"
+      : "breakdown exceeds flat totals";
+  process.stderr.write(
+    `[metabench] WARNING: per-model usage sum (${modelsTotal} tokens) vs flat totals (${flatTotal}) differ by ${(delta * 100).toFixed(0)}% (${detail})\n`,
+  );
+}
+
 // The harness-run cost record. exit_reason starts as the adapter's own;
 // runOnce promotes it to agent_error once grading decisions are known.
 function buildRunCost(
@@ -778,6 +840,7 @@ function buildRunCost(
     cache_creation_tokens: r.cacheCreationTokens,
     cost_usd: r.costUsd,
     ...(r.costUsdAvailable === false ? { cost_usd_available: false } : {}),
+    ...(r.usageComplete === false ? { usage_complete: false } : {}),
     ...(r.models?.length
       ? {
           models: r.models.map((m) => ({
@@ -809,6 +872,7 @@ function infraErrorRunArtifact(params: {
   benchmarkFingerprint: string;
   manifestSha: string;
   materializedRepo: MaterializedRepo | undefined;
+  proxyDenied: number;
   error: string;
 }): RunArtifact {
   const { ctx } = params;
@@ -844,7 +908,7 @@ function infraErrorRunArtifact(params: {
       true,
       undefined,
       params.materializedRepo,
-      networkBlock(ctx, { proxyDenied: 0 }),
+      networkBlock(ctx, { proxyDenied: params.proxyDenied }),
     ),
     run_cost: {
       wall_clock_seconds: 0,
@@ -854,6 +918,8 @@ function infraErrorRunArtifact(params: {
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
       cost_usd: 0,
+      cost_usd_available: false,
+      usage_complete: false,
       exit_reason: "infra_error",
     },
     agent_claim: {

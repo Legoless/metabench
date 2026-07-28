@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 import {
+  agentTimeoutMs,
   assertStageExit,
   expandCommand,
   parseOutput,
@@ -308,12 +309,23 @@ test("parseOutput resolves valid JSON and applies zod defaults", async () => {
 
 test("stageTimeoutMs falls back to STAGE_TIMEOUTS_MS when the instruction has no override", () => {
   const instruction = {} as unknown as Instruction;
+  assert.equal(stageTimeoutMs(instruction, "agent"), STAGE_TIMEOUTS_MS.agent);
   assert.equal(stageTimeoutMs(instruction, "judge"), STAGE_TIMEOUTS_MS.judge);
+});
+
+test("stageTimeoutMs converts an agent.timeout override to milliseconds", () => {
+  const instruction = { agent: { timeout: 15 } } as unknown as Instruction;
+  assert.equal(stageTimeoutMs(instruction, "agent"), 15_000);
 });
 
 test("stageTimeoutMs converts a judge.timeout override to milliseconds", () => {
   const instruction = { judge: { timeout: 5 } } as unknown as Instruction;
   assert.equal(stageTimeoutMs(instruction, "judge"), 5000);
+});
+
+test("stageTimeoutMs rejects values above the Node timer ceiling", () => {
+  const instruction = { agent: { timeout: 2_147_484 } } as unknown as Instruction;
+  assert.throws(() => stageTimeoutMs(instruction, "agent"), /supported maximum/);
 });
 
 // ---------------------------------------------------------------------------
@@ -338,4 +350,34 @@ test("planStage expands the command template against /workspace", () => {
   const plan = planStage(makeRequest({ commandTemplate: "bash {{workspace}}/run.sh" }));
   assert.equal(plan.command, "bash /workspace/run.sh");
   assert.equal(plan.workdir, "/benchmark");
+});
+
+// ---------------------------------------------------------------------------
+// (8) agentTimeoutMs — the agent-phase deadline.
+// ---------------------------------------------------------------------------
+
+test("agentTimeoutMs uses env, manifest, then the 30-minute default", () => {
+  const defaultInstruction = {} as unknown as Instruction;
+  const manifestInstruction = { agent: { timeout: 15 } } as unknown as Instruction;
+
+  assert.equal(agentTimeoutMs(defaultInstruction, {}), 30 * 60_000);
+  assert.equal(agentTimeoutMs(manifestInstruction, {}), 15_000);
+  assert.equal(agentTimeoutMs(manifestInstruction, { METABENCH_AGENT_TIMEOUT_MS: "" }), 15_000);
+  assert.equal(agentTimeoutMs(manifestInstruction, { METABENCH_AGENT_TIMEOUT_MS: "  " }), 15_000);
+  assert.equal(
+    agentTimeoutMs(manifestInstruction, { METABENCH_AGENT_TIMEOUT_MS: "300000" }),
+    300_000,
+  );
+});
+
+test("agentTimeoutMs rejects invalid nonempty env overrides", () => {
+  const instruction = { agent: { timeout: 15 } } as unknown as Instruction;
+
+  for (const value of ["nope", "Infinity", "0", "-1", "2147483648"]) {
+    assert.throws(
+      () => agentTimeoutMs(instruction, { METABENCH_AGENT_TIMEOUT_MS: value }),
+      /METABENCH_AGENT_TIMEOUT_MS must be a finite number greater than 0 and at most 2147483647ms/,
+      value,
+    );
+  }
 });

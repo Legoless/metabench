@@ -18,6 +18,11 @@ export class EchoAdapter implements HarnessAdapter {
     return { version: "0.1.0" };
   }
 
+  async dispose(): Promise<void> {
+    const error = process.env.METABENCH_TEST_ECHO_DISPOSE_ERROR;
+    if (error) throw new Error(error);
+  }
+
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
     const start = process.hrtime.bigint();
     if (!input.benchmarkDir) {

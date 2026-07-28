@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { execFile, type ChildProcess } from "node:child_process";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -19,15 +19,19 @@ interface CliResult {
   stderr: string;
 }
 
-function runCli(args: string[]): Promise<CliResult> {
+function cliEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env = { ...process.env };
   delete env.METABENCH_KEEP_WORKSPACE;
   env.METABENCH_TEST_ECHO_ADAPTER = "1";
+  return { ...env, ...overrides };
+}
+
+function runCli(args: string[]): Promise<CliResult> {
   return new Promise((resolveRun, rejectRun) => {
     execFile(
       process.execPath,
       [cliPath, ...args],
-      { cwd: repoRoot, env, timeout: 90_000, maxBuffer: 32 * 1024 * 1024 },
+      { cwd: repoRoot, env: cliEnv(), timeout: 90_000, maxBuffer: 32 * 1024 * 1024 },
       (err, stdout, stderr) => {
         if (!err) {
           resolveRun({ exitCode: 0, stdout, stderr });
@@ -42,6 +46,58 @@ function runCli(args: string[]): Promise<CliResult> {
       },
     );
   });
+}
+
+async function runCliWithSignal(
+  args: string[],
+  signal: NodeJS.Signals,
+  markerPath: string,
+  env: NodeJS.ProcessEnv = {},
+): Promise<CliResult> {
+  let child!: ChildProcess;
+  const result = new Promise<CliResult>((resolveRun, rejectRun) => {
+    child = execFile(
+      process.execPath,
+      [cliPath, ...args],
+      { cwd: repoRoot, env: cliEnv(env), timeout: 90_000, maxBuffer: 32 * 1024 * 1024 },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolveRun({ exitCode: 0, stdout, stderr });
+          return;
+        }
+        const code = (err as NodeJS.ErrnoException).code;
+        if (typeof code === "number") {
+          resolveRun({ exitCode: code, stdout, stderr });
+          return;
+        }
+        rejectRun(new Error(`CLI did not exit normally: ${err.message}\nstderr:\n${stderr}`));
+      },
+    );
+  });
+
+  try {
+    await waitForFile(markerPath, child);
+    assert.equal(child.kill(signal), true, `failed to deliver ${signal} to CLI`);
+    return await result;
+  } catch (err) {
+    child.kill("SIGKILL");
+    await result.catch(() => undefined);
+    throw err;
+  }
+}
+
+async function waitForFile(path: string, child: ChildProcess, timeoutMs = 30_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      if ((await stat(path)).isFile()) return;
+    } catch {
+      // The in-flight judge has not created the marker yet.
+    }
+    if (child.exitCode !== null) throw new Error(`CLI exited before creating ${path}`);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+  }
+  throw new Error(`timed out waiting for ${path}`);
 }
 
 async function hasDockerFixtureImage(): Promise<boolean> {
@@ -122,6 +178,30 @@ async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Pro
     "utf8",
   );
   return benchmarksRoot;
+}
+
+async function writeSlowSignalBenchmark(benchmarksRoot: string, signalDir: string): Promise<string> {
+  const source = join(benchmarksRoot, "smoke", "isolated");
+  const dir = join(benchmarksRoot, "smoke", "slow");
+  await cp(source, dir, { recursive: true });
+  const manifestPath = join(dir, "benchmark.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+    id: string;
+    title: string;
+    docker: {
+      mounts?: Array<{ host: string; container: string; readonly: boolean }>;
+    };
+    judge: { command: string };
+  };
+  manifest.id = "slow";
+  manifest.title = "Slow isolated smoke benchmark";
+  manifest.docker.mounts = [
+    ...(manifest.docker.mounts ?? []),
+    { host: signalDir, container: "/signal", readonly: false },
+  ];
+  manifest.judge.command = `touch /signal/started; sleep 2; ${manifest.judge.command}`;
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+  return join(signalDir, "started");
 }
 
 async function writeBrokenDockerBenchmark(root: string): Promise<void> {
@@ -368,4 +448,111 @@ test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, a
   };
   assert.equal(persisted.schema, "metabench/report/v1");
   assert.equal(persisted.results.length, 1);
+});
+
+test("e2e: matrix run reports graceful SIGINT and SIGTERM received during the final combination", { timeout: 180_000 }, async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for CLI e2e");
+    return;
+  }
+
+  for (const [signal, exitCode] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
+    const benchmarksRoot = await writeBenchmarksRoot();
+    const signalDir = await mkdtemp(join(tmpdir(), `metabench-e2e-${signal.toLowerCase()}-`));
+    const markerPath = await writeSlowSignalBenchmark(benchmarksRoot, signalDir);
+    const root = await mkdtemp(join(tmpdir(), "metabench-e2e-matrix-abort-"));
+    const resultsDir = join(root, "results");
+    const reportDir = join(resultsDir, "report");
+    const res = await runCliWithSignal([
+      "--json",
+      "--root-dir", dirname(benchmarksRoot),
+      "run",
+      "--all",
+      "--harness", "echo",
+      "--benchmark", "smoke/isolated",
+      "--benchmark", "smoke/slow",
+      "--results-dir", resultsDir,
+    ], signal, markerPath);
+
+    assert.equal(res.exitCode, exitCode, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const output = JSON.parse(res.stdout) as {
+      ok: boolean;
+      error: string;
+      report: { schema: string; results: unknown[] };
+      failures: unknown[];
+    };
+    assert.equal(output.ok, false);
+    assert.match(output.error, new RegExp(`aborted by ${signal}`));
+    assert.equal(output.report.schema, "metabench/report/v1");
+    assert.equal(output.report.results.length, 2);
+    assert.deepEqual(output.failures, []);
+
+    const persisted = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
+      schema: string;
+      results: unknown[];
+    };
+    assert.equal(persisted.schema, "metabench/report/v1");
+    assert.equal(persisted.results.length, 2);
+  }
+});
+
+test("e2e: single run --json reports a graceful signal received during its only repeat", { timeout: 100_000 }, async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for CLI e2e");
+    return;
+  }
+
+  const benchmarksRoot = await writeBenchmarksRoot();
+  const signalDir = await mkdtemp(join(tmpdir(), "metabench-e2e-single-sigint-"));
+  const markerPath = await writeSlowSignalBenchmark(benchmarksRoot, signalDir);
+  const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-single-abort-"));
+  const res = await runCliWithSignal([
+    "--json",
+    "--root-dir", dirname(benchmarksRoot),
+    "run",
+    "--harness", "echo",
+    "--benchmark", "smoke/slow",
+    "--results-dir", resultsDir,
+  ], "SIGINT", markerPath);
+
+  assert.equal(res.exitCode, 130, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  const output = JSON.parse(res.stdout) as {
+    ok: boolean;
+    error: string;
+    summary: SummaryJson;
+  };
+  assert.equal(output.ok, false);
+  assert.match(output.error, /run aborted by SIGINT/);
+  assert.equal(output.summary.schema, "metabench/summary/v1");
+  assert.equal(output.summary.repeats, 1);
+});
+
+test("e2e: a signal does not mask a post-run cleanup failure", { timeout: 100_000 }, async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for CLI e2e");
+    return;
+  }
+
+  const benchmarksRoot = await writeBenchmarksRoot();
+  const signalDir = await mkdtemp(join(tmpdir(), "metabench-e2e-cleanup-sigterm-"));
+  const markerPath = await writeSlowSignalBenchmark(benchmarksRoot, signalDir);
+  const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-cleanup-abort-"));
+  const cleanupError = "synthetic echo credential cleanup failure";
+  const res = await runCliWithSignal([
+    "--json",
+    "--root-dir", dirname(benchmarksRoot),
+    "run",
+    "--harness", "echo",
+    "--benchmark", "smoke/slow",
+    "--results-dir", resultsDir,
+  ], "SIGTERM", markerPath, {
+    METABENCH_TEST_ECHO_DISPOSE_ERROR: cleanupError,
+  });
+
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  const output = JSON.parse(res.stdout) as { ok: boolean; error: string };
+  assert.equal(output.ok, false);
+  assert.match(output.error, /harness credential-home cleanup failed/);
+  assert.match(output.error, new RegExp(cleanupError));
+  assert.doesNotMatch(output.error, /aborted by SIGTERM/);
 });

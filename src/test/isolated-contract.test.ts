@@ -90,10 +90,25 @@ class LeakyAdapter implements HarnessAdapter {
   }
 }
 
+class DeniedThenThrowAdapter implements HarnessAdapter {
+  readonly name = "denied-then-throw-fixture";
+
+  async describe(): Promise<{ version: string }> {
+    return { version: "test" };
+  }
+
+  async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    assert.ok(input.network?.logPath);
+    await writeFile(input.network.logPath, "2026-01-01T00:00:00.000Z DENY synthetic\n", "utf8");
+    throw new Error("synthetic adapter timeout");
+  }
+}
+
 async function writeBenchmark(
   opts: {
     noFixtures?: boolean;
     judgeSkippedReason?: string;
+    judgeCommand?: string;
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-isolated-contract-"));
@@ -141,7 +156,7 @@ async function writeBenchmark(
     language: "text",
     output: { files: ["answer.txt"] },
     judge: {
-      command:
+      command: opts.judgeCommand ??
         'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
     },
   };
@@ -196,6 +211,44 @@ test("harness-returned runCommand is an invalid completion contract", async (t) 
   assert.ok(
     runs[0]!.agent_claim.errors.some((e) => e.includes("runCommand is no longer supported")),
   );
+});
+
+test("invalid agent timeout rejects before harness setup or result creation", async (t) => {
+  const previous = process.env.METABENCH_AGENT_TIMEOUT_MS;
+  process.env.METABENCH_AGENT_TIMEOUT_MS = "invalid";
+  t.after(() => {
+    if (previous === undefined) delete process.env.METABENCH_AGENT_TIMEOUT_MS;
+    else process.env.METABENCH_AGENT_TIMEOUT_MS = previous;
+  });
+
+  const manifestPath = await writeBenchmark();
+  const loaded = await loadManifest(manifestPath);
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-invalid-timeout-"));
+  let setupCalled = false;
+  const adapter: HarnessAdapter = {
+    name: "timeout-fixture",
+    trusted: true,
+    async describe() {
+      setupCalled = true;
+      return { version: "test" };
+    },
+    async run() {
+      throw new Error("adapter must not run");
+    },
+  };
+
+  await assert.rejects(
+    () => runBenchmark({
+      loaded,
+      adapter,
+      resultsRoot,
+      metabenchVersion: "test",
+      repeat: 1,
+    }),
+    /METABENCH_AGENT_TIMEOUT_MS must be a finite number greater than 0/,
+  );
+  assert.equal(setupCalled, false);
+  assert.deepEqual(await readdir(resultsRoot), []);
 });
 
 test("static-output benchmarks do not require fixtures", async (t) => {
@@ -325,6 +378,29 @@ test("judge strings are redacted before they enter returned runs or persisted re
   assert.match(persisted, /\[REDACTED\]/);
 });
 
+test("judge exit 125 and daemon-like stderr remain an agent failure after verified execution", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+  const manifestPath = await writeBenchmark({
+    judgeCommand:
+      'node -e "console.error(\'Cannot connect to the Docker daemon\'); process.exit(125)"',
+  });
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-infra-spoof-"));
+  const result = await runBenchmark({
+    loaded: await loadManifest(manifestPath),
+    adapter: new CompletionAdapter({ success: true, outputs: ["answer.txt"] }),
+    resultsRoot,
+    metabenchVersion: "test",
+    repeat: 1,
+  });
+
+  assert.equal(result.runs[0]!.run_cost.exit_reason, "agent_error");
+  assert.equal(result.runs[0]!.correctness.completion, 0);
+  await assert.rejects(() => readFile(join(result.resultDir, "0", "error.json")), /ENOENT/);
+});
+
 test("infra-error workspaces are sanitized before they are preserved", async (t) => {
   if (!(await hasDockerFixtureImage())) {
     t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
@@ -348,6 +424,38 @@ test("infra-error workspaces are sanitized before they are preserved", async (t)
   assert.equal(persisted.includes(secret), false);
   assert.match(persisted, /\[REDACTED\]/);
   assert.match(persisted, /workspace=\[REDACTED\]/);
+  assert.match(persisted, /"cost_usd_available": false/);
+});
+
+test("adapter failure preserves proxy denials in its infra artifact and progress", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+  const manifestPath = await writeBenchmark();
+  const loaded = await loadManifest(manifestPath);
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-proxy-denied-failure-"));
+  const stderrWrite = t.mock.method(process.stderr, "write", () => true);
+
+  await assert.rejects(
+    () => runBenchmark({
+      loaded,
+      adapter: new DeniedThenThrowAdapter(),
+      resultsRoot,
+      metabenchVersion: "test",
+      repeat: 1,
+    }),
+    /all 1 repeat/,
+  );
+
+  const [runId] = await readdir(resultsRoot);
+  assert.ok(runId);
+  const run = JSON.parse(
+    await readFile(join(resultsRoot, runId, "contract", "isolated", "0", "run.json"), "utf8"),
+  ) as { execution: { network: { proxy_denied: number } } };
+  assert.equal(run.execution.network.proxy_denied, 1);
+  const progress = stderrWrite.mock.calls.map((call) => String(call.arguments[0])).join("");
+  assert.match(progress, /failed \(infra_error\).*WARNING proxy_denied=1/);
 });
 
 test("explicitly retained workspaces are sanitized before the run returns", async (t) => {

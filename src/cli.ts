@@ -37,9 +37,9 @@ import {
 import type { RunSummary } from "./results/aggregate.js";
 import { loadPricingTable } from "./results/pricing-file.js";
 import type { RunResult } from "./results/schema.js";
-import { cleanupMode, removeTrackedImages } from "./runner/cleanup.js";
-import { removeImage } from "./runner/docker.js";
-import { runBenchmark } from "./runner/orchestrator.js";
+import { cleanupMode, releaseTrackedImages, removeTrackedImages } from "./runner/cleanup.js";
+import { recoverStaleDockerArtifacts, removeImage } from "./runner/docker.js";
+import { RunAbortedError, runBenchmark } from "./runner/orchestrator.js";
 import {
   heading,
   renderKeyValues,
@@ -362,11 +362,12 @@ async function validateBenchmarkCommand(
     return;
   }
   const deep = opts.deep === true || !!opts.auditOut;
+  const build = opts.build === true;
   const audits: BenchmarkAudit[] = [];
   const outputTargets: BenchmarkValidationTarget[] = [];
   let hadError = false;
   for (const b of targets) {
-    const result = await validateBenchmark(b.manifestPath, { deep });
+    const result = await validateBenchmark(b.manifestPath, { deep, build });
     const slugLabel = `${b.suite}/${b.task}`;
     outputTargets.push({
       slug: slugLabel,
@@ -652,7 +653,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--harness <name>", "Harness adapter name (repeatable; --all defaults to every adapter)", collectOption, [])
     .option("--benchmark <slug>", 'Benchmark slug as "suite/task" (repeatable; --all defaults to every benchmark)', collectOption, [])
     .option("--all", "Run every selected harness against every selected benchmark")
-    .option("--model <model>", "Model alias to pass to the adapter")
+    .option("--model <model>", "Model alias to pass to the adapter (single-harness runs only)")
+    .option("--dry-run", "Print the harness × benchmark expansion and exit without running")
+    .option("--report-out <path>", "Matrix report output directory (default: <results-dir>/report)")
     .option("--results-dir <path>", "Results output directory", "results")
     .option("--cleanup <mode>", "Docker cleanup after the run: none, container, or full (default: container)")
     .action(async (opts) => {
@@ -663,6 +666,37 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         failCommand(err instanceof Error ? err.message : String(err), isJson(), "run");
         return;
       }
+      if (!opts.dryRun) {
+        try {
+          const recovered = await recoverStaleDockerArtifacts();
+          if (!isJson() && (recovered.recovered > 0 || recovered.deferred > 0)) {
+            logMessage(
+              `cleanup recovery: removed=${recovered.recovered} deferred=${recovered.deferred}`,
+            );
+          }
+        } catch (err) {
+          failCommand(
+            `stale cleanup recovery failed: ${err instanceof Error ? err.message : String(err)}`,
+            isJson(),
+            "run",
+          );
+          return;
+        }
+      }
+      // First SIGINT/SIGTERM requests a graceful abort (no new repeats or
+      // matrix combos; in-flight cleanup still runs). A second signal forces
+      // immediate exit.
+      let abortSignal: NodeJS.Signals | undefined;
+      const onAbortSignal = (signal: NodeJS.Signals): void => {
+        if (abortSignal) process.exit(signal === "SIGINT" ? 130 : 143);
+        abortSignal = signal;
+        process.stderr.write(
+          `[metabench] ${signal} — finishing the current step, then stopping (signal again to force exit)\n`,
+        );
+      };
+      process.on("SIGINT", onAbortSignal);
+      process.on("SIGTERM", onAbortSignal);
+      try {
       const benchmarkRoots = await findBenchmarkRoots(process.cwd());
       const resultsRoot = resolve(opts.resultsDir);
       // Runs execute once per benchmark; the repeat count is no longer configurable.
@@ -684,20 +718,55 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             `harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.id} repeat=${repeat} docker=true`,
           );
         }
-        const { summary, resultDir } = await runBenchmark({
-          loaded,
-          adapter,
-          resultsRoot,
-          metabenchVersion: VERSION,
-          repeat,
-        });
+        if (opts.dryRun) {
+          if (isJson()) {
+            printJson({
+              ok: true,
+              dry_run: true,
+              harness: adapter.name,
+              benchmark: `${loaded.manifest.suite}/${loaded.manifest.id}`,
+              repeat,
+            });
+          } else {
+            logMessage("dry run — no containers built, no API spend", "success");
+          }
+          return;
+        }
+        let run: Awaited<ReturnType<typeof runBenchmark>>;
+        try {
+          run = await runBenchmark({
+            loaded,
+            adapter,
+            resultsRoot,
+            metabenchVersion: VERSION,
+            repeat,
+            shouldStop: () => abortSignal !== undefined,
+          });
+        } catch (err) {
+          if (!(err instanceof RunAbortedError) || !abortSignal) throw err;
+          const error = `run aborted by ${abortSignal}`;
+          if (isJson()) {
+            printJson({ ok: false, error });
+          } else {
+            logMessage(error, "error");
+          }
+          process.exitCode = abortSignal === "SIGINT" ? 130 : 143;
+          return;
+        }
+        const { summary, resultDir } = run;
 
         if (isJson()) {
-          printJson(summary);
+          if (abortSignal) {
+            printJson({ ok: false, error: `run aborted by ${abortSignal}`, summary });
+          } else {
+            printJson(summary);
+          }
         } else {
           logMessage(`summary written to ${resultDir}/summary.json`, "success");
           console.log(renderRunSummary(summary));
+          if (abortSignal) logMessage(`${abortSignal} received — run stopped gracefully`, "error");
         }
+        if (abortSignal) process.exitCode = abortSignal === "SIGINT" ? 130 : 143;
         return;
       }
 
@@ -706,19 +775,70 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         benchmarkSlugs.length > 0
           ? benchmarkSlugs
           : (await discoverBenchmarks(benchmarkRoots)).map((b) => `${b.suite}/${b.task}`);
+
+      if (opts.model && selectedHarnesses.length > 1) {
+        failCommand(
+          "--model cannot be used with multiple harnesses: model IDs are provider-specific. Pin per harness via METABENCH_*_MODEL env vars or the harness profile.",
+          isJson(),
+          "run",
+        );
+        return;
+      }
+
+      // Fail fast before any spend: resolve every benchmark and harness up
+      // front, so a typo aborts the matrix at combo 0 instead of after
+      // combo N-1 (and the completed combos still get their report).
+      const resolvedBenchmarks = new Map<string, Awaited<ReturnType<typeof resolveBenchmark>>>();
+      try {
+        for (const slug of selectedBenchmarks) {
+          resolvedBenchmarks.set(slug, await resolveBenchmark(benchmarkRoots, slug));
+        }
+        for (const harness of selectedHarnesses) {
+          getAdapter(harness, { model: opts.model });
+        }
+      } catch (err) {
+        failCommand(err instanceof Error ? err.message : String(err), isJson(), "run");
+        return;
+      }
+
+      const total = selectedHarnesses.length * selectedBenchmarks.length;
+      if (!isJson()) {
+        logMessage(`matrix: ${selectedHarnesses.length} harness(es) × ${selectedBenchmarks.length} benchmark(s) = ${total} combination(s), repeat=${repeat}`);
+      }
+      if (opts.dryRun) {
+        if (isJson()) {
+          printJson({
+            ok: true,
+            dry_run: true,
+            repeat,
+            combinations: selectedBenchmarks.flatMap((benchmark) =>
+              selectedHarnesses.map((harness) => ({ harness, benchmark })),
+            ),
+          });
+        } else {
+          for (const benchmark of selectedBenchmarks) {
+            for (const harness of selectedHarnesses) {
+              logMessage(`  ${harness} × ${benchmark}`);
+            }
+          }
+          logMessage("dry run — no containers built, no API spend", "success");
+        }
+        return;
+      }
+
       const results: RunResult[] = [];
       const failures: MatrixRunFailure[] = [];
-
-      if (!isJson()) {
-        logMessage(`matrix: ${selectedHarnesses.length} harness(es) × ${selectedBenchmarks.length} benchmark(s), repeat=${repeat}`);
-      }
+      let combo = 0;
       for (const benchmark of selectedBenchmarks) {
-        const loaded = await resolveBenchmark(benchmarkRoots, benchmark);
+        if (abortSignal) break;
+        const loaded = resolvedBenchmarks.get(benchmark)!;
         for (const harness of selectedHarnesses) {
+          if (abortSignal) break;
+          combo += 1;
           const adapter = getAdapter(harness, { model: opts.model });
           if (!isJson()) {
             logMessage(
-              `matrix run: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.id} docker=true`,
+              `matrix run [${combo}/${total}]: harness=${adapter.name} benchmark=${loaded.manifest.suite}/${loaded.manifest.id} docker=true`,
             );
           }
           try {
@@ -728,6 +848,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               resultsRoot,
               metabenchVersion: VERSION,
               repeat,
+              shouldStop: () => abortSignal !== undefined,
             });
             results.push(...runs);
             if (!isJson()) logSummary(summary);
@@ -738,16 +859,40 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           }
         }
       }
+      if (abortSignal && !isJson()) {
+        logMessage(`${abortSignal} received — matrix stopped gracefully`, "error");
+      }
+      if (results.length === 0) {
+        const message = abortSignal
+          ? "aborted before any combination completed — no report written"
+          : "no results to report";
+        if (isJson()) {
+          printJson({ ok: false, error: message, failures });
+        } else {
+          logMessage(message, "error");
+        }
+        process.exitCode = abortSignal === "SIGINT" ? 130 : abortSignal === "SIGTERM" ? 143 : 1;
+        return;
+      }
 
       const report = buildReport(results);
-      const outDir = join(resultsRoot, "report");
+      const outDir = resolve(opts.reportOut ?? join(resultsRoot, "report"));
       await writeReport(outDir, report);
-      if (failures.length > 0) {
+      if (abortSignal) {
+        process.exitCode = abortSignal === "SIGINT" ? 130 : 143;
+      } else if (failures.length > 0) {
         if (!isJson()) logMessage(`matrix completed with ${failures.length} failed combination(s)`, "error");
         process.exitCode = 1;
       }
       if (isJson()) {
-        if (failures.length > 0) {
+        if (abortSignal) {
+          printJson({
+            ok: false,
+            error: `matrix aborted by ${abortSignal}`,
+            report,
+            failures,
+          } satisfies MatrixRunFailureOutput);
+        } else if (failures.length > 0) {
           printJson({
             ok: false,
             error: `matrix completed with ${failures.length} failed combination(s)`,
@@ -760,6 +905,10 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       } else {
         logMessage(`matrix report written to ${outDir}/report.json`, "success");
         console.log(renderReportText(report));
+      }
+      } finally {
+        process.off("SIGINT", onAbortSignal);
+        process.off("SIGTERM", onAbortSignal);
       }
     });
 
@@ -1055,6 +1204,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .argument("[slug]", 'Benchmark "suite/task" (default: validate all)')
     .option("--deep", "Run task-quality audit checks in addition to basic validation")
     .option("--audit-out <path>", "Write a structured deep audit JSON report")
+    .option("--build", "Also build the benchmark Docker image (requires Docker)")
     .action(async (slug, opts) => {
       await validateBenchmarkCommand(slug, opts, isJson());
     });
@@ -1108,7 +1258,10 @@ async function removeBuiltImagesIfRequested(): Promise<void> {
   } catch {
     return; // invalid mode was already reported by the command that used it
   }
-  if (!full) return;
+  if (!full) {
+    releaseTrackedImages();
+    return;
+  }
   try {
     await removeTrackedImages((ref) => removeImage(ref));
   } catch (err) {

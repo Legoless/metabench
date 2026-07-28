@@ -1,22 +1,54 @@
 import { readFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import type { ZodType } from "zod";
-import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
+import {
+  MAX_TIMEOUT_MS,
+  type DockerMount,
+  type Instruction,
+} from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 
-// Per-stage timeouts (ms). A benchmark can override the judge stage via the
-// optional `judge.timeout` manifest field; absent keeps these defaults.
+// Per-stage timeouts (ms). A benchmark can override them via the optional
+// `agent.timeout` and `judge.timeout` manifest fields.
 export const STAGE_TIMEOUTS_MS = {
   // The single judge stage builds/runs the agent's output AND grades it, so it
   // carries the whole grading budget.
   judge: 30 * 60_000,
+  // The agent phase (the harness CLI solving the task).
+  agent: 30 * 60_000,
 } as const;
 
 export type StageName = keyof typeof STAGE_TIMEOUTS_MS;
 
 export function stageTimeoutMs(instruction: Instruction, stage: StageName): number {
-  const override = stage === "judge" ? instruction.judge?.timeout : undefined;
-  return override !== undefined ? override * 1000 : STAGE_TIMEOUTS_MS[stage];
+  const override =
+    stage === "agent" ? instruction.agent?.timeout : instruction.judge?.timeout;
+  const timeoutMs = override !== undefined ? override * 1000 : STAGE_TIMEOUTS_MS[stage];
+  if (timeoutMs > MAX_TIMEOUT_MS) {
+    throw new Error(`${stage}.timeout exceeds the supported maximum of ${MAX_TIMEOUT_MS}ms`);
+  }
+  return timeoutMs;
+}
+
+// The agent phase deadline. Without one a hung harness CLI freezes a matrix run
+// forever; on expiry the container is killed and the repeat is recorded as an
+// infra error (a stuck agent and a stuck API call are indistinguishable, so the
+// repeat is excluded from stats rather than scored against the agent).
+export function agentTimeoutMs(
+  instruction: Instruction,
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const raw = env.METABENCH_AGENT_TIMEOUT_MS?.trim();
+  if (raw) {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > MAX_TIMEOUT_MS) {
+      throw new Error(
+        `METABENCH_AGENT_TIMEOUT_MS must be a finite number greater than 0 and at most ${MAX_TIMEOUT_MS}ms`,
+      );
+    }
+    return parsed;
+  }
+  return stageTimeoutMs(instruction, "agent");
 }
 
 // In-container mount points. The shell contract documented in AGENTS.md/README
