@@ -50,6 +50,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function usageValue(record: Record<string, unknown>, ...keys: string[]): number | undefined {
+  for (const key of keys) {
+    const value = record[key];
+    if (typeof value === "number" && Number.isFinite(value) && value >= 0) return value;
+  }
+  return undefined;
+}
+
+function optionalUsageValuesValid(record: Record<string, unknown>, ...keys: string[]): boolean {
+  for (const key of keys) {
+    if (
+      Object.prototype.hasOwnProperty.call(record, key) &&
+      usageValue(record, key) === undefined
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Parse the headless result/end event's per-model map into the adapter breakdown.
 // Tolerates camelCase (CLI docs) and snake_case; skips non-record entries.
 export function parseGrokModelUsage(v: unknown): AdapterModelUsage[] {
@@ -58,14 +78,12 @@ export function parseGrokModelUsage(v: unknown): AdapterModelUsage[] {
   for (const [modelId, entry] of Object.entries(v)) {
     if (!isRecord(entry) || !modelId) continue;
     const num = (...keys: string[]): number => {
-      for (const k of keys) {
-        const n = entry[k];
-        if (typeof n === "number" && Number.isFinite(n)) return n;
-      }
-      return 0;
+      return usageValue(entry, ...keys) ?? 0;
     };
     const usage: AdapterModelUsage = {
       modelId,
+      // Same disjoint-bucket semantics as the flat usage block (see
+      // aggregateGrokStream): inputTokens already excludes cacheReadInputTokens.
       tokensIn: num("inputTokens", "input_tokens"),
       tokensOut: num("outputTokens", "output_tokens"),
       cacheReadTokens: num("cacheReadInputTokens", "cache_read_input_tokens"),
@@ -73,7 +91,7 @@ export function parseGrokModelUsage(v: unknown): AdapterModelUsage[] {
       cacheCreationTokens: num("cacheCreationInputTokens", "cache_creation_input_tokens"),
     };
     const cost = entry.costUSD ?? entry.cost_usd;
-    if (typeof cost === "number" && Number.isFinite(cost)) usage.costUsd = cost;
+    if (typeof cost === "number" && Number.isFinite(cost) && cost >= 0) usage.costUsd = cost;
     out.push(usage);
   }
   return out.sort((a, b) => a.modelId.localeCompare(b.modelId));
@@ -108,6 +126,7 @@ export interface GrokUsageSummary {
   cacheCreationTokens: number;
   costUsd: number;
   costUsdAvailable: boolean;
+  usageComplete: boolean;
   models: AdapterModelUsage[];
   finalMessage?: string;
   modelId?: string;
@@ -123,6 +142,7 @@ export function aggregateGrokStream(text: string, fallbackModel?: string): GrokU
   let cacheCreationTokens = 0;
   let costUsd = 0;
   let costUsdAvailable = false;
+  let usageComplete = false;
   let models: AdapterModelUsage[] = [];
   let isError = false;
   let errorMessage: string | undefined;
@@ -142,24 +162,48 @@ export function aggregateGrokStream(text: string, fallbackModel?: string): GrokU
     if (typeof event.text === "string" && event.text.length > 0) finalMessage = event.text;
     if (isRecord(event.usage)) {
       const u = event.usage;
-      if (typeof u.input_tokens === "number") tokensIn = u.input_tokens;
-      if (typeof u.output_tokens === "number") tokensOut = u.output_tokens;
-      if (typeof u.cache_read_input_tokens === "number") cacheReadTokens = u.cache_read_input_tokens;
-      if (typeof u.cache_creation_input_tokens === "number") {
-        cacheCreationTokens = u.cache_creation_input_tokens;
+      const input = usageValue(u, "input_tokens", "inputTokens");
+      const output = usageValue(u, "output_tokens", "outputTokens");
+      const cacheRead = usageValue(u, "cache_read_input_tokens", "cacheReadInputTokens");
+      const cacheCreation = usageValue(u, "cache_creation_input_tokens", "cacheCreationInputTokens");
+      if (isEnd) {
+        usageComplete =
+          input !== undefined &&
+          output !== undefined &&
+          optionalUsageValuesValid(u, "cache_read_input_tokens", "cacheReadInputTokens") &&
+          optionalUsageValuesValid(u, "cache_creation_input_tokens", "cacheCreationInputTokens") &&
+          event.usage_is_incomplete !== true;
       }
+      // The CLI's projected usage buckets are DISJOINT: input_tokens already
+      // excludes cache_read_input_tokens — recorded streams show total_tokens =
+      // input + cache_read + output exactly, and the CLI's own total_cost_usd
+      // prices input/cache/output as separate buckets ($2/$0.30/$6 per 1M on
+      // grok-4.5). The raw xAI API is the opposite (its input_tokens INCLUDES
+      // cached tokens: docs.x.ai/developers/advanced-api-usage/prompt-caching/
+      // usage-and-pricing), but the CLI re-buckets, so — unlike codex — do NOT
+      // subtract cache_read here; Metabench tokens_in is already non-cached.
+      if (input !== undefined) tokensIn = input;
+      if (output !== undefined) tokensOut = output;
+      if (cacheRead !== undefined) cacheReadTokens = cacheRead;
+      if (cacheCreation !== undefined) cacheCreationTokens = cacheCreation;
+    } else if (isEnd) {
+      usageComplete = false;
     }
     const mu = parseGrokModelUsage(event.modelUsage);
     if (mu.length > 0) {
       models = mu;
       if (!modelId) modelId = mu[0]!.modelId;
     }
-    // Complete cost only — partial/incomplete omits floats so we never record a
-    // fake total (see Grok headless docs: cost_is_partial / usage_is_incomplete).
-    if (event.cost_is_partial === true || event.usage_is_incomplete === true) {
+    // Raw-dollar completeness is independent of token completeness: only the
+    // dedicated cost flag can invalidate an otherwise finite terminal total.
+    if (event.cost_is_partial === true) {
       costUsdAvailable = false;
       costUsd = 0;
-    } else if (typeof event.total_cost_usd === "number" && Number.isFinite(event.total_cost_usd)) {
+    } else if (
+      typeof event.total_cost_usd === "number" &&
+      Number.isFinite(event.total_cost_usd) &&
+      event.total_cost_usd >= 0
+    ) {
       costUsd = event.total_cost_usd;
       costUsdAvailable = true;
     }
@@ -177,6 +221,7 @@ export function aggregateGrokStream(text: string, fallbackModel?: string): GrokU
     cacheCreationTokens,
     costUsd,
     costUsdAvailable,
+    usageComplete,
     models,
     ...(finalMessage ? { finalMessage } : {}),
     ...(modelId ? { modelId } : {}),
@@ -357,7 +402,7 @@ export class GrokAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const launchExit = await waitForLaunchExit(handle);
+    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
     }
@@ -366,6 +411,11 @@ export class GrokAdapter implements HarnessAdapter {
 
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+    }
+    if (launchExit.timedOut) {
+      throw new Error(
+        `[grok] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      );
     }
 
     const usage = aggregateGrokStream(stdoutCaptured, modelId);
@@ -396,6 +446,7 @@ export class GrokAdapter implements HarnessAdapter {
       modelId: usage.modelId ?? modelId,
       rawTranscriptPath: transcriptPath,
     };
+    if (!usage.usageComplete) result.usageComplete = false;
     if (usage.models.length > 0) result.models = usage.models;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;

@@ -351,9 +351,27 @@ test("custom adapter reports canonical metrics from $METABENCH_RUN", async () =>
   assert.equal(result.tokensIn, 120);
   assert.equal(result.tokensOut, 30);
   assert.equal(result.costUsd, 0.25);
+  assert.equal(result.costUsdAvailable, undefined, "a reported cost_usd stays available");
+  assert.equal(result.usageComplete, undefined, "valid metrics are complete");
   assert.deepEqual(result.models, [
     { modelId: "my-model-1", tokensIn: 120, tokensOut: 30, cacheReadTokens: 0, cacheCreationTokens: 0, costUsd: 0.25 },
   ]);
+  assert.ok(runJsonGone, "run.json must be removed from the workspace");
+});
+
+test("custom adapter flags cost unavailable when run.json omits cost_usd", async () => {
+  const { result, runJsonGone } = await runCustomWithScript(
+    `mkdir -p "$(dirname "$METABENCH_RUN")"; printf '%s' '{"tokens_in":120,"tokens_out":30,"cache_read_tokens":5,"cache_creation_tokens":2}' > "$METABENCH_RUN"`,
+  );
+  assert.equal(result.exitReason, "success");
+  assert.equal(result.tokensIn, 120);
+  assert.equal(result.tokensOut, 30);
+  assert.equal(result.cacheReadTokens, 5);
+  assert.equal(result.cacheCreationTokens, 2);
+  // Tokens are real; the dollar zero is a placeholder, not a free run.
+  assert.equal(result.costUsd, 0);
+  assert.equal(result.costUsdAvailable, false);
+  assert.equal(result.usageComplete, undefined, "valid token metrics remain priceable");
   assert.ok(runJsonGone, "run.json must be removed from the workspace");
 });
 
@@ -364,6 +382,8 @@ test("custom adapter ignores malformed run.json without failing the run", async 
   assert.equal(result.exitReason, "success");
   assert.equal(result.tokensIn, 0);
   assert.equal(result.costUsd, 0);
+  assert.equal(result.costUsdAvailable, false);
+  assert.equal(result.usageComplete, false);
   assert.equal(result.models, undefined);
   assert.ok(runJsonGone, "a malformed run.json must still be removed");
 });
@@ -372,7 +392,43 @@ test("custom adapter reports zero usage when no run.json is written", async () =
   const { result } = await runCustomWithScript("true");
   assert.equal(result.tokensIn, 0);
   assert.equal(result.costUsd, 0);
+  assert.equal(result.costUsdAvailable, false);
+  assert.equal(result.usageComplete, false);
   assert.equal(result.models, undefined);
+});
+
+test("custom adapter preserves stdout and stderr when the agent times out", async () => {
+  const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-ws-"));
+  const logDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-log-"));
+  const adapter = new CustomAdapter({
+    name: "mycli",
+    command: [
+      process.execPath,
+      "-e",
+      "process.stdout.write('before timeout\\n'); process.stderr.write('timeout diagnostics\\n'); setInterval(() => {}, 1000)",
+    ],
+  });
+  try {
+    await assert.rejects(
+      () => adapter.run({
+        prompt: "solve it",
+        workspaceDir,
+        manifest: {} as never,
+        instruction: {} as never,
+        env: { runId: "timeout-run", logDir, agentTimeoutMs: 250 },
+        secrets: new SecretRegistry(),
+      }),
+      /agent timed out/,
+    );
+    assert.equal(await readFile(join(logDir, "transcript.log"), "utf8"), "before timeout\n");
+    assert.equal(
+      await readFile(join(logDir, "custom.stderr.log"), "utf8"),
+      "timeout diagnostics\n",
+    );
+  } finally {
+    await rm(workspaceDir, { recursive: true, force: true });
+    await rm(logDir, { recursive: true, force: true });
+  }
 });
 
 test("custom adapter removes a directory left at the run.json path without reading it", async () => {

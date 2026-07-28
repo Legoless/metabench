@@ -52,6 +52,7 @@ export interface KimiUsageSummary {
   cacheReadTokens: number;
   cacheCreationTokens: number;
   models: AdapterModelUsage[];
+  usageComplete: boolean;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -82,9 +83,17 @@ export function extractKimiFinalMessage(text: string): string | undefined {
   return finalMessage;
 }
 
+function isUsageCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 function usageValue(usage: Record<string, unknown>, key: string): number {
   const value = usage[key];
-  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
+  return isUsageCount(value) ? value : 0;
+}
+
+function optionalUsageCountValid(usage: Record<string, unknown>, key: string): boolean {
+  return !Object.prototype.hasOwnProperty.call(usage, key) || isUsageCount(usage[key]);
 }
 
 export function aggregateKimiUsage(
@@ -92,9 +101,26 @@ export function aggregateKimiUsage(
   fallbackModel = DEFAULT_MODEL,
 ): KimiUsageSummary {
   const byModel = new Map<string, Omit<AdapterModelUsage, "modelId">>();
+  let validTurnUsageSeen = false;
+  let invalidTurnUsageSeen = false;
 
   for (const event of events) {
-    if (event.type !== "usage.record" || event.usageScope !== "turn" || !isRecord(event.usage)) continue;
+    if (event.type !== "usage.record" || event.usageScope !== "turn") continue;
+    if (!isRecord(event.usage)) {
+      invalidTurnUsageSeen = true;
+      continue;
+    }
+    if (!isUsageCount(event.usage.inputOther) || !isUsageCount(event.usage.output)) {
+      invalidTurnUsageSeen = true;
+      continue;
+    }
+    validTurnUsageSeen = true;
+    if (
+      !optionalUsageCountValid(event.usage, "inputCacheRead") ||
+      !optionalUsageCountValid(event.usage, "inputCacheCreation")
+    ) {
+      invalidTurnUsageSeen = true;
+    }
     const reportedModel = typeof event.model === "string" && event.model.length > 0
       ? event.model
       : fallbackModel;
@@ -122,8 +148,16 @@ export function aggregateKimiUsage(
       cacheReadTokens: total.cacheReadTokens + usage.cacheReadTokens,
       cacheCreationTokens: total.cacheCreationTokens + usage.cacheCreationTokens,
       models,
+      usageComplete: validTurnUsageSeen && !invalidTurnUsageSeen,
     }),
-    { tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, cacheCreationTokens: 0, models },
+    {
+      tokensIn: 0,
+      tokensOut: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      models,
+      usageComplete: validTurnUsageSeen && !invalidTurnUsageSeen,
+    },
   );
 }
 
@@ -272,6 +306,7 @@ export class KimicodeAdapter implements HarnessAdapter {
       cacheReadTokens: 0,
       cacheCreationTokens: 0,
       models: [],
+      usageComplete: false,
     };
     const configMounts: ConfigMount[] = [];
     const env: Record<string, string> = {
@@ -321,7 +356,7 @@ export class KimicodeAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const launchExit = await waitForLaunchExit(handle);
+    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
     }
@@ -330,6 +365,11 @@ export class KimicodeAdapter implements HarnessAdapter {
     await writeFile(transcriptPath, input.secrets.redact(stdoutCaptured), "utf8");
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+    }
+    if (launchExit.timedOut) {
+      throw new Error(
+        `[kimicode] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      );
     }
 
     const finalMessage = extractKimiFinalMessage(stdoutCaptured);
@@ -354,6 +394,7 @@ export class KimicodeAdapter implements HarnessAdapter {
       modelId,
       rawTranscriptPath: transcriptPath,
     };
+    if (!usage.usageComplete || exitReason !== "success") result.usageComplete = false;
     if (usage.models.length > 0) result.models = usage.models;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;

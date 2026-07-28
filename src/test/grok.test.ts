@@ -68,6 +68,17 @@ test("parseGrokModelUsage: returns [] for absent/garbage input", () => {
   assert.deepEqual(parseGrokModelUsage(null), []);
   assert.deepEqual(parseGrokModelUsage("x"), []);
   assert.deepEqual(parseGrokModelUsage({ m: 42 }), []);
+  assert.deepEqual(
+    parseGrokModelUsage({
+      m: {
+        inputTokens: -1,
+        outputTokens: Number.POSITIVE_INFINITY,
+        cacheReadInputTokens: -2,
+        costUSD: -0.1,
+      },
+    }),
+    [{ modelId: "m", tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }],
+  );
 });
 
 test("Grok stream parser concatenates text chunks and reads end spend", () => {
@@ -105,6 +116,7 @@ test("Grok stream parser concatenates text chunks and reads end spend", () => {
   assert.equal(usage.cacheReadTokens, 50);
   assert.equal(usage.costUsd, 0.01);
   assert.equal(usage.costUsdAvailable, true);
+  assert.equal(usage.usageComplete, true);
   assert.equal(usage.isError, false);
   assert.equal(usage.models.length, 1);
   assert.equal(usage.models[0]!.modelId, "grok-4.5");
@@ -121,6 +133,62 @@ test("Grok stream marks incomplete cost as unavailable", () => {
   assert.equal(usage.costUsdAvailable, false);
   assert.equal(usage.costUsd, 0);
   assert.equal(usage.tokensIn, 1);
+  assert.equal(usage.usageComplete, true, "partial dollars do not invalidate complete token usage");
+});
+
+test("Grok stream keeps authoritative raw cost independent of incomplete usage", () => {
+  const usage = aggregateGrokStream(JSON.stringify({
+    type: "end",
+    usage: { input_tokens: 1, output_tokens: 1 },
+    total_cost_usd: 0.5,
+    usage_is_incomplete: true,
+  }));
+  assert.equal(usage.usageComplete, false);
+  assert.equal(usage.costUsdAvailable, true);
+  assert.equal(usage.costUsd, 0.5);
+});
+
+test("Grok stream rejects malformed required usage without persisting negative counters", () => {
+  const missing = aggregateGrokStream(JSON.stringify({
+    type: "end",
+    usage: { input_tokens: 7 },
+  }));
+  assert.equal(missing.tokensIn, 7);
+  assert.equal(missing.tokensOut, 0);
+  assert.equal(missing.usageComplete, false);
+
+  const malformedCache = aggregateGrokStream(JSON.stringify({
+    type: "end",
+    usage: {
+      input_tokens: 7,
+      output_tokens: 1,
+      cacheReadInputTokens: {},
+      cache_creation_input_tokens: -1,
+    },
+  }));
+  assert.equal(malformedCache.tokensIn, 7);
+  assert.equal(malformedCache.tokensOut, 1);
+  assert.equal(malformedCache.cacheReadTokens, 0);
+  assert.equal(malformedCache.cacheCreationTokens, 0);
+  assert.equal(malformedCache.usageComplete, false);
+
+  const usage = aggregateGrokStream(JSON.stringify({
+    type: "end",
+    usage: {
+      inputTokens: 7,
+      outputTokens: -1,
+      cacheReadInputTokens: -2,
+      cacheCreationInputTokens: Number.POSITIVE_INFINITY,
+    },
+    total_cost_usd: 0.25,
+  }));
+  assert.equal(usage.tokensIn, 7);
+  assert.equal(usage.tokensOut, 0);
+  assert.equal(usage.cacheReadTokens, 0);
+  assert.equal(usage.cacheCreationTokens, 0);
+  assert.equal(usage.usageComplete, false);
+  assert.equal(usage.costUsdAvailable, true);
+  assert.equal(usage.costUsd, 0.25);
 });
 
 function fakeGrokBinScript(): string {
@@ -209,6 +277,7 @@ test("GrokAdapter falls back to XAI_API_KEY when no file-backed login exists", a
     assert.equal(result.cacheReadTokens, 9);
     assert.equal(result.costUsd, 0.002);
     assert.equal(result.costUsdAvailable, true);
+    assert.equal(result.usageComplete, undefined);
     assert.equal(result.modelId, "grok-4.5");
     assert.ok(result.finalMessage?.includes("success"));
     assert.ok(result.completion);

@@ -74,6 +74,10 @@ interface CodexUsage {
   reasoning_output_tokens?: number;
 }
 
+function usageCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
 export function normalizeCodexUsage(u: CodexUsage): {
   tokensIn?: number;
   tokensOut?: number;
@@ -81,15 +85,15 @@ export function normalizeCodexUsage(u: CodexUsage): {
   reasoningTokens?: number;
   totalInputTokens?: number;
 } {
-  const totalInputTokens = typeof u.input_tokens === "number" ? u.input_tokens : undefined;
-  const cacheReadTokens = typeof u.cached_input_tokens === "number" ? u.cached_input_tokens : undefined;
+  const totalInputTokens = usageCount(u.input_tokens) ? u.input_tokens : undefined;
+  const cacheReadTokens = usageCount(u.cached_input_tokens) ? u.cached_input_tokens : undefined;
   return {
     ...(totalInputTokens === undefined
       ? {}
       : { tokensIn: Math.max(0, totalInputTokens - (cacheReadTokens ?? 0)), totalInputTokens }),
-    ...(typeof u.output_tokens === "number" ? { tokensOut: u.output_tokens } : {}),
+    ...(usageCount(u.output_tokens) ? { tokensOut: u.output_tokens } : {}),
     ...(cacheReadTokens === undefined ? {} : { cacheReadTokens }),
-    ...(typeof u.reasoning_output_tokens === "number" ? { reasoningTokens: u.reasoning_output_tokens } : {}),
+    ...(usageCount(u.reasoning_output_tokens) ? { reasoningTokens: u.reasoning_output_tokens } : {}),
   };
 }
 
@@ -368,6 +372,7 @@ export class CodexAdapter implements HarnessAdapter {
     let cacheReadTokens = 0;
     let reasoningTokens = 0;
     let totalInputTokens = 0;
+    let turnCompletedSeen = false;
     let modelId: string | undefined = model;
     let isError = false;
     let modelUnrecognized = false;
@@ -453,7 +458,21 @@ export class CodexAdapter implements HarnessAdapter {
       }
 
       if (event.type === "turn.completed" && isRecord(event.usage)) {
-        const usage = normalizeCodexUsage(event.usage as CodexUsage);
+        const rawUsage = event.usage as CodexUsage;
+        const totalInput = usageCount(rawUsage.input_tokens) ? rawUsage.input_tokens : undefined;
+        const cachedInput = rawUsage.cached_input_tokens;
+        const cacheInputValid =
+          cachedInput === undefined ||
+          (
+            usageCount(cachedInput) &&
+            totalInput !== undefined &&
+            cachedInput <= totalInput
+          );
+        turnCompletedSeen =
+          totalInput !== undefined &&
+          usageCount(rawUsage.output_tokens) &&
+          cacheInputValid;
+        const usage = normalizeCodexUsage(rawUsage);
         // codex aggregates a whole `exec` (incl. internal tool/model steps) into
         // one turn.completed carrying cumulative totals. Its input_tokens is the
         // total input including cached reads, while Metabench reports/bills
@@ -495,7 +514,7 @@ export class CodexAdapter implements HarnessAdapter {
       if (isCodexMetadataFallback(text)) warnModelUnrecognized();
     });
 
-    const launchExit = await waitForLaunchExit(handle);
+    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
     const exitCode = launchExit.code;
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
@@ -508,6 +527,11 @@ export class CodexAdapter implements HarnessAdapter {
 
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+    }
+    if (launchExit.timedOut) {
+      throw new Error(
+        `[codex] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      );
     }
 
     let finalMessageText: string | undefined;
@@ -539,11 +563,14 @@ export class CodexAdapter implements HarnessAdapter {
       cacheReadTokens,
       cacheCreationTokens: 0,
       // Codex does not report a dollar cost; consumers use the token counts.
+      // The zero is a canonical placeholder, not a reported price.
       costUsd: 0,
+      costUsdAvailable: false,
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
       extra,
     };
+    if (!turnCompletedSeen) result.usageComplete = false;
     if (modelUnrecognized) result.extra = { ...result.extra, model_unrecognized: true };
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;

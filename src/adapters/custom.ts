@@ -88,8 +88,9 @@ export function planCustomInvocation(command: string[], prompt: string): CustomI
 // inside it. Correctness is graded the same as any harness — the CLI must print
 // the Metabench completion JSON block to stdout. Token/dollar usage is not
 // machine-readable across arbitrary CLIs; a bundle that wants it reported writes
-// the canonical token/cost payload to $METABENCH_RUN. Without one, cost is
-// wall-clock only.
+// the canonical token/cost payload to $METABENCH_RUN (cost_usd optional — omit
+// it when the CLI has no dollar figure; the run then records cost unavailable,
+// not zero). Without one, cost is wall-clock only.
 export class CustomAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
@@ -170,7 +171,7 @@ export class CustomAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const launchExit = await waitForLaunchExit(handle);
+    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
     const exitCode = launchExit.code;
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
@@ -180,6 +181,11 @@ export class CustomAdapter implements HarnessAdapter {
 
     await writeFile(transcriptPath, input.secrets.redact(stdout), "utf8");
     if (stderrCaptured.length > 0) await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+    if (launchExit.timedOut) {
+      throw new Error(
+        `[custom] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      );
+    }
 
     const exitReason: ExitReason = (() => {
       if (exitCode === null) return "crashed";
@@ -227,13 +233,16 @@ export class CustomAdapter implements HarnessAdapter {
       tokensOut: usage?.tokens_out ?? 0,
       cacheReadTokens: usage?.cache_read_tokens ?? 0,
       cacheCreationTokens: usage?.cache_creation_tokens ?? 0,
-      // Without a usage report a generic custom CLI has no machine-readable
-      // usage; cost is wall-clock only. modelId (from the profile) still labels
+      // Without a usage report — or one that omits cost_usd — a generic custom
+      // CLI has no machine-readable dollar cost; the zero is a canonical
+      // placeholder, not a free run. modelId (from the profile) still labels
       // the report row.
       costUsd: usage?.cost_usd ?? 0,
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
     };
+    if (usage?.cost_usd === undefined) result.costUsdAvailable = false;
+    if (!usage) result.usageComplete = false;
     if (usage?.models?.length) {
       result.models = usage.models.map((model) => ({
         modelId: model.model,

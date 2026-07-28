@@ -1,10 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
+  ClaudeCodeAdapter,
   claudeRunEnvironment,
   isClaudeRefusalFallbackEvent,
   parseClaudeModelUsage,
 } from "../adapters/claude-code.js";
+import { SecretRegistry } from "../adapters/secrets.js";
 
 test("Claude runs disable refusal fallback to preserve the pinned primary model", () => {
   assert.deepEqual(claudeRunEnvironment(), {
@@ -64,4 +69,170 @@ test("parseClaudeModelUsage: returns [] for absent/garbage input and skips non-r
   assert.deepEqual(parseClaudeModelUsage(null), []);
   assert.deepEqual(parseClaudeModelUsage("x"), []);
   assert.deepEqual(parseClaudeModelUsage({ m: 42 }), []);
+  assert.deepEqual(
+    parseClaudeModelUsage({
+      m: {
+        inputTokens: -1,
+        outputTokens: Number.POSITIVE_INFINITY,
+        cacheReadInputTokens: -2,
+        cacheCreationInputTokens: Number.NaN,
+        costUSD: -0.1,
+      },
+    }),
+    [{ modelId: "m", tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, cacheCreationTokens: 0 }],
+  );
+});
+
+// Fake `claude` CLI emitting a stream-json transcript. The full stream ends in
+// the terminal result event (authoritative usage + total_cost_usd); the
+// crashStream variant dies after an assistant event with no result event.
+function fakeClaudeBinScript(
+  opts: {
+    crashStream?: boolean;
+    resultWithoutUsage?: boolean;
+    malformedUsage?: boolean;
+    malformedCacheUsage?: boolean;
+    errorResult?: boolean;
+  } = {},
+): string {
+  const terminalResult = {
+    type: "result",
+    result: "{\"success\":true,\"outputs\":[\"answer.txt\"]}",
+    total_cost_usd: 0.01,
+    ...(opts.resultWithoutUsage
+      ? {}
+      : {
+          usage: {
+            input_tokens: 10,
+            output_tokens: opts.malformedUsage ? -3 : 3,
+            cache_read_input_tokens: opts.malformedCacheUsage ? -4 : 4,
+            cache_creation_input_tokens: opts.malformedCacheUsage ? null : 1,
+          },
+        }),
+    modelUsage: {
+      "claude-fable-5": {
+        inputTokens: 10,
+        outputTokens: 3,
+        cacheReadInputTokens: 4,
+        cacheCreationInputTokens: 1,
+        costUSD: 0.01,
+      },
+    },
+    ...(opts.errorResult ? { is_error: true } : {}),
+  };
+  return [
+    "#!/bin/sh",
+    "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"claude-fable-5\"}'",
+    "printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":8,\"output_tokens\":2,\"cache_read_input_tokens\":4,\"cache_creation_input_tokens\":1}}}'",
+    ...(opts.crashStream
+      ? ["exit 1"]
+      : [
+          `printf '%s\\n' '${JSON.stringify(terminalResult)}'`,
+        ]),
+    "",
+  ].join("\n");
+}
+
+async function runFakeClaude(
+  opts: {
+    crashStream?: boolean;
+    resultWithoutUsage?: boolean;
+    malformedUsage?: boolean;
+    malformedCacheUsage?: boolean;
+    errorResult?: boolean;
+  } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "metabench-claude-usage-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const emptyHome = join(root, "empty-claude-config");
+  const bin = join(root, "fake-claude");
+  const priorHome = process.env.METABENCH_CLAUDE_CONFIG_DIR;
+  process.env.METABENCH_CLAUDE_CONFIG_DIR = emptyHome;
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await mkdir(emptyHome);
+  await writeFile(bin, fakeClaudeBinScript(opts), "utf8");
+  await chmod(bin, 0o755);
+
+  const adapter = new ClaudeCodeAdapter({ binPath: bin, model: "claude-fable-5" });
+  try {
+    await adapter.describe();
+    return await adapter.run({
+      prompt: "solve the task",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test", logDir },
+      secrets: new SecretRegistry(),
+    });
+  } finally {
+    await adapter.dispose();
+    if (priorHome === undefined) delete process.env.METABENCH_CLAUDE_CONFIG_DIR;
+    else process.env.METABENCH_CLAUDE_CONFIG_DIR = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("ClaudeCodeAdapter reports usage + cost from the terminal result event", async () => {
+  const result = await runFakeClaude();
+  assert.equal(result.exitReason, "success");
+  assert.equal(result.tokensIn, 10);
+  assert.equal(result.tokensOut, 3);
+  assert.equal(result.cacheReadTokens, 4);
+  assert.equal(result.cacheCreationTokens, 1);
+  assert.equal(result.costUsd, 0.01);
+  assert.equal(result.costUsdAvailable, undefined, "a complete stream keeps cost available");
+  assert.equal(result.usageComplete, undefined);
+  assert.equal(result.modelId, "claude-fable-5");
+  assert.deepEqual(result.models, [
+    {
+      modelId: "claude-fable-5",
+      tokensIn: 10,
+      tokensOut: 3,
+      cacheReadTokens: 4,
+      cacheCreationTokens: 1,
+      costUsd: 0.01,
+    },
+  ]);
+});
+
+test("ClaudeCodeAdapter keeps partial tokens but flags cost when the result event never arrives", async () => {
+  const result = await runFakeClaude({ crashStream: true });
+  assert.equal(result.exitReason, "agent_error");
+  // Partial assistant-event usage is kept as captured…
+  assert.equal(result.tokensIn, 8);
+  assert.equal(result.tokensOut, 2);
+  assert.equal(result.cacheReadTokens, 4);
+  assert.equal(result.cacheCreationTokens, 1);
+  // …but the dollar total is an unknown, not a free run.
+  assert.equal(result.costUsd, 0);
+  assert.equal(result.costUsdAvailable, false);
+  assert.equal(result.usageComplete, false);
+});
+
+test("ClaudeCodeAdapter requires terminal usage but not agent success for complete capture", async () => {
+  const missing = await runFakeClaude({ resultWithoutUsage: true });
+  assert.equal(missing.usageComplete, false);
+  assert.equal(missing.costUsdAvailable, undefined, "the terminal raw dollar total is still known");
+
+  const malformed = await runFakeClaude({ malformedUsage: true });
+  assert.equal(malformed.usageComplete, false);
+  assert.equal(malformed.tokensIn, 10);
+  assert.equal(malformed.tokensOut, 2, "invalid terminal output does not replace captured diagnostics");
+  assert.equal(malformed.cacheReadTokens, 4);
+  assert.equal(malformed.cacheCreationTokens, 1);
+  assert.equal(malformed.costUsdAvailable, undefined, "raw dollars remain independently authoritative");
+
+  const malformedCache = await runFakeClaude({ malformedCacheUsage: true });
+  assert.equal(malformedCache.usageComplete, false);
+  assert.equal(malformedCache.tokensIn, 10);
+  assert.equal(malformedCache.tokensOut, 3);
+  assert.equal(malformedCache.cacheReadTokens, 4, "invalid terminal cache does not replace safe diagnostics");
+  assert.equal(malformedCache.cacheCreationTokens, 1);
+  assert.equal(malformedCache.costUsdAvailable, undefined);
+
+  const failed = await runFakeClaude({ errorResult: true });
+  assert.equal(failed.exitReason, "agent_error");
+  assert.equal(failed.usageComplete, undefined, "authoritative terminal usage survives agent failure");
 });

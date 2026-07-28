@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 import type { ReportEntry } from "../results/report.js";
-import { renderReportSummary, renderTable, statusLabel } from "../util/cli-renderer.js";
+import { renderReportSummary, renderRunSummary, renderTable, statusLabel } from "../util/cli-renderer.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
   return {
@@ -97,6 +97,15 @@ test("renderReportSummary renders unavailable cost as a dash, not $0", () => {
   const output = renderReportSummary([entryFor(summary)], "2026-01-01T00:00:00.000Z", { color: false });
   assert.match(output, /mining\/randomx\s+echo\s+m1\s+3\s+100\.0%\s+-\s+-\s+12\.3s/);
   assert.doesNotMatch(output, /\$0\.0000/);
+});
+
+test("renderRunSummary renders unavailable tokens as dashes, not zeros", () => {
+  const summary = makeSummary();
+  summary.run_cost.tokens_in = stat(0, 0, 0);
+  summary.run_cost.tokens_out = stat(0, 0, 0);
+  const output = renderRunSummary(summary, { color: false });
+  assert.match(output, /Tokens\s+- in \/ - out/);
+  assert.doesNotMatch(output, /Tokens\s+0 in \/ 0 out/);
 });
 
 test("renderReportSummary surfaces comparability warnings", () => {

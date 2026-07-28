@@ -60,6 +60,7 @@ test("Kimi usage sums turn records by model and excludes session compaction usag
     tokensOut: 28,
     cacheReadTokens: 336,
     cacheCreationTokens: 7,
+    usageComplete: true,
     models: [
       {
         modelId: "kimi-code/k3",
@@ -77,6 +78,48 @@ test("Kimi usage sums turn records by model and excludes session compaction usag
       },
     ],
   });
+});
+
+test("Kimi usage rejects malformed required counters and keeps valid records diagnostic", () => {
+  const malformedOnly = aggregateKimiUsage([
+    { type: "usage.record", usageScope: "turn", model: "kimi-code/k3", usage: {} },
+  ]);
+  assert.equal(malformedOnly.usageComplete, false);
+  assert.deepEqual(malformedOnly.models, []);
+
+  const malformedCache = aggregateKimiUsage([
+    {
+      type: "usage.record",
+      usageScope: "turn",
+      model: "kimi-code/k3",
+      usage: { inputOther: 5, output: 2, inputCacheRead: {}, inputCacheCreation: -1 },
+    },
+  ]);
+  assert.equal(malformedCache.usageComplete, false);
+  assert.equal(malformedCache.tokensIn, 5);
+  assert.equal(malformedCache.tokensOut, 2);
+  assert.equal(malformedCache.cacheReadTokens, 0);
+  assert.equal(malformedCache.cacheCreationTokens, 0);
+  assert.equal(malformedCache.models.length, 1);
+
+  const mixed = aggregateKimiUsage([
+    {
+      type: "usage.record",
+      usageScope: "turn",
+      model: "kimi-code/k3",
+      usage: { inputOther: 5, output: 2, inputCacheRead: -3 },
+    },
+    {
+      type: "usage.record",
+      usageScope: "turn",
+      model: "kimi-code/k3",
+      usage: { inputOther: 4, output: -1 },
+    },
+  ]);
+  assert.equal(mixed.usageComplete, false);
+  assert.equal(mixed.tokensIn, 5);
+  assert.equal(mixed.tokensOut, 2);
+  assert.equal(mixed.cacheReadTokens, 0);
 });
 
 test("KimicodeAdapter uses the isolated env-model channel and reports unknown USD cost", async () => {
@@ -102,9 +145,15 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
       "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
       "printf '%s\\n' \"$KIMI_MODEL_NAME\" \"$KIMI_MODEL_THINKING_EFFORT\" \"$KIMI_MODEL_MAX_CONTEXT_SIZE\" \"$KIMI_MODEL_BASE_URL\" \"$KIMI_MODEL_PROVIDER_TYPE\" > \"$PWD/model-env.txt\"",
       "cp \"$KIMI_CODE_HOME/config.toml\" \"$PWD/kimi-config.toml\"",
-      "mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
-      "printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"__kimi_env_model__\",\"usage\":{\"inputOther\":12,\"output\":4,\"inputCacheRead\":9,\"inputCacheCreation\":1}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
+      "if [ -f \"$PWD/malformed-usage\" ]; then",
+      "  mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
+      "  printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"__kimi_env_model__\",\"usage\":{\"inputOther\":12,\"output\":4,\"inputCacheRead\":-9}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
+      "elif [ ! -f \"$PWD/no-usage\" ]; then",
+      "  mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
+      "  printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"__kimi_env_model__\",\"usage\":{\"inputOther\":12,\"output\":4,\"inputCacheRead\":9,\"inputCacheCreation\":1}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
+      "fi",
       "printf '%s\\n' '{\"role\":\"assistant\",\"content\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+      "if [ -f \"$PWD/fail\" ]; then exit 1; fi",
       "",
     ].join("\n"),
     "utf8",
@@ -162,9 +211,11 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     }]);
     assert.equal(result.costUsd, 0);
     assert.equal(result.costUsdAvailable, false);
+    assert.equal(result.usageComplete, undefined, "journal usage remains priceable");
 
     process.env.KIMI_MODEL_PROVIDER_TYPE = "anthropic";
-    await adapter.run({
+    await writeFile(join(workspace, "no-usage"), "", "utf8");
+    const noUsage = await adapter.run({
       prompt: "solve it again",
       workspaceDir: workspace,
       manifest: {} as never,
@@ -172,10 +223,42 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
       env: { runId: "test-override", logDir: join(root, "logs-override") },
       secrets: new SecretRegistry(),
     });
+    assert.equal(noUsage.usageComplete, false, "a missing usage journal is not a zero-token run");
     assert.equal(
       await readFile(join(workspace, "model-env.txt"), "utf8"),
       "kimi-k3\nmax\n1000000\n\nanthropic\n",
     );
+
+    await rm(join(workspace, "no-usage"));
+    await writeFile(join(workspace, "malformed-usage"), "", "utf8");
+    const malformed = await adapter.run({
+      prompt: "run with malformed usage",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test-malformed", logDir: join(root, "logs-malformed") },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(malformed.exitReason, "success");
+    assert.equal(malformed.tokensIn, 12);
+    assert.equal(malformed.tokensOut, 4);
+    assert.equal(malformed.cacheReadTokens, 0);
+    assert.equal(malformed.usageComplete, false);
+    assert.equal(malformed.models?.length, 1);
+
+    await rm(join(workspace, "malformed-usage"));
+    await writeFile(join(workspace, "fail"), "", "utf8");
+    const failed = await adapter.run({
+      prompt: "fail after usage",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test-failure", logDir: join(root, "logs-failure") },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(failed.exitReason, "agent_error");
+    assert.equal(failed.tokensIn, 12, "completed-turn journal counters remain diagnostic");
+    assert.equal(failed.usageComplete, false, "a nonzero run has no terminal journal proof");
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.KIMI_MODEL_API_KEY;

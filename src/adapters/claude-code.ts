@@ -72,6 +72,14 @@ interface UsageBlock {
   cache_creation_input_tokens?: number;
 }
 
+function usageCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+function optionalUsageCountValid(usage: Record<string, unknown>, key: string): boolean {
+  return !Object.prototype.hasOwnProperty.call(usage, key) || usageCount(usage[key]);
+}
+
 // Parse the result event's per-model usage map ({"claude-…": {inputTokens, …,
 // costUSD}}) into the adapter breakdown. Tolerates snake_case field names; any
 // non-record entry is skipped. Returns [] when the CLI predates modelUsage.
@@ -83,7 +91,7 @@ export function parseClaudeModelUsage(v: unknown): AdapterModelUsage[] {
     const num = (...keys: string[]): number => {
       for (const k of keys) {
         const n = entry[k];
-        if (typeof n === "number" && Number.isFinite(n)) return n;
+        if (usageCount(n)) return n;
       }
       return 0;
     };
@@ -95,7 +103,7 @@ export function parseClaudeModelUsage(v: unknown): AdapterModelUsage[] {
       cacheCreationTokens: num("cacheCreationInputTokens", "cache_creation_input_tokens"),
     };
     const cost = entry.costUSD ?? entry.cost_usd;
-    if (typeof cost === "number" && Number.isFinite(cost)) usage.costUsd = cost;
+    if (usageCount(cost)) usage.costUsd = cost;
     out.push(usage);
   }
   return out;
@@ -377,6 +385,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let isError = false;
     let refusalFallbackDetected = false;
     let finalMessageText: string | undefined;
+    // True once the terminal `result` event (authoritative usage + dollar total)
+    // is observed; a stream that dies before it leaves only partial capture.
+    let resultEventSeen = false;
+    let resultUsageSeen = false;
+    let resultCostSeen = false;
 
     // Point claude at the isolated config dir holding the installed plugins
     // (user-scope installs load automatically); absent for bare unaugmented runs.
@@ -444,26 +457,37 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         const usage = event.message.usage;
         if (isRecord(usage)) {
           const u = usage as UsageBlock;
-          if (typeof u.input_tokens === "number") tokensIn = Math.max(tokensIn, u.input_tokens);
-          if (typeof u.output_tokens === "number") tokensOut += u.output_tokens;
-          if (typeof u.cache_read_input_tokens === "number") {
+          if (usageCount(u.input_tokens)) tokensIn = Math.max(tokensIn, u.input_tokens);
+          if (usageCount(u.output_tokens)) tokensOut += u.output_tokens;
+          if (usageCount(u.cache_read_input_tokens)) {
             cacheReadTokens = Math.max(cacheReadTokens, u.cache_read_input_tokens);
           }
-          if (typeof u.cache_creation_input_tokens === "number") {
+          if (usageCount(u.cache_creation_input_tokens)) {
             cacheCreationTokens = Math.max(cacheCreationTokens, u.cache_creation_input_tokens);
           }
         }
       }
 
       if (event.type === "result") {
-        if (typeof event.total_cost_usd === "number") costUsd = event.total_cost_usd;
+        resultEventSeen = true;
+        if (usageCount(event.total_cost_usd)) {
+          costUsd = event.total_cost_usd;
+          resultCostSeen = true;
+        }
         if (typeof event.result === "string") finalMessageText = event.result;
         const usage = event.usage;
         if (isRecord(usage)) {
-          if (typeof usage.input_tokens === "number") tokensIn = usage.input_tokens;
-          if (typeof usage.output_tokens === "number") tokensOut = usage.output_tokens;
-          if (typeof usage.cache_read_input_tokens === "number") cacheReadTokens = usage.cache_read_input_tokens;
-          if (typeof usage.cache_creation_input_tokens === "number") cacheCreationTokens = usage.cache_creation_input_tokens;
+          resultUsageSeen =
+            usageCount(usage.input_tokens) &&
+            usageCount(usage.output_tokens) &&
+            optionalUsageCountValid(usage, "cache_read_input_tokens") &&
+            optionalUsageCountValid(usage, "cache_creation_input_tokens");
+          if (usageCount(usage.input_tokens)) tokensIn = usage.input_tokens;
+          if (usageCount(usage.output_tokens)) tokensOut = usage.output_tokens;
+          if (usageCount(usage.cache_read_input_tokens)) cacheReadTokens = usage.cache_read_input_tokens;
+          if (usageCount(usage.cache_creation_input_tokens)) {
+            cacheCreationTokens = usage.cache_creation_input_tokens;
+          }
         }
         const mu = parseClaudeModelUsage(event.modelUsage);
         if (mu.length > 0) resultModelUsage = mu;
@@ -489,7 +513,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const launchExit = await waitForLaunchExit(handle);
+    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
     const exitCode = launchExit.code;
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
@@ -502,6 +526,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+    }
+    if (launchExit.timedOut) {
+      throw new Error(
+        `[claude-code] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      );
     }
 
     const exitReason: ExitReason = (() => {
@@ -530,6 +559,12 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
     };
+    // The result event carries the authoritative usage + dollar total. When the
+    // process exits before it arrives (crash, truncated stream, CLI error), any
+    // partial token counts stay as captured but the zero dollar total is an
+    // unknown, not a free run (mirrors grok's usage_is_incomplete handling).
+    if (!resultCostSeen) result.costUsdAvailable = false;
+    if (!resultEventSeen || !resultUsageSeen) result.usageComplete = false;
     if (resultModelUsage && resultModelUsage.length > 0) result.models = resultModelUsage;
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;

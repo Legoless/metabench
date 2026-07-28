@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   accumulateOpencodeUsage,
   buildOpencodeProvenance,
@@ -12,6 +15,8 @@ import {
   parseOpencodeEvents,
   planOpencodePlugins,
 } from "../adapters/opencode-config.js";
+import { OpencodeAdapter } from "../adapters/opencode.js";
+import { SecretRegistry } from "../adapters/secrets.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
 
 test("hasOpencodeWork: false for empty, true when any surface is set", () => {
@@ -92,6 +97,8 @@ test("accumulateOpencodeUsage: sums per-step cost + tokens from the nested `part
   assert.equal(u.cacheReadTokens, 7000);
   assert.equal(u.cacheCreationTokens, 100);
   assert.ok(Math.abs(u.costUsd - 0.002) < 1e-9);
+  assert.equal(u.usageComplete, true);
+  assert.equal(u.costUsdAvailable, true);
 });
 
 test("accumulateOpencodeUsage: tolerates a flattened top-level shape too", () => {
@@ -102,6 +109,8 @@ test("accumulateOpencodeUsage: tolerates a flattened top-level shape too", () =>
   assert.equal(u.tokensIn, 100);
   assert.equal(u.tokensOut, 5);
   assert.ok(Math.abs(u.costUsd - 0.01) < 1e-9);
+  assert.equal(u.usageComplete, true);
+  assert.equal(u.costUsdAvailable, true);
   // No modelID on the step: totals only, no per-model bucket.
   assert.deepEqual(u.models, []);
 });
@@ -153,6 +162,71 @@ test("accumulateOpencodeUsage: buckets steps per modelID (part-level or top-leve
       costUsd: 0.125,
     },
   ]);
+});
+
+test("accumulateOpencodeUsage separates valid tokens from missing raw cost", () => {
+  const u = accumulateOpencodeUsage(parseOpencodeEvents(JSON.stringify([{
+    type: "step_finish",
+    part: {
+      modelID: "gpt-5.5",
+      tokens: { input: 100, output: 5 },
+    },
+  }])));
+  assert.equal(u.tokensIn, 100);
+  assert.equal(u.tokensOut, 5);
+  assert.equal(u.cacheReadTokens, 0);
+  assert.equal(u.usageComplete, true);
+  assert.equal(u.costUsd, 0);
+  assert.equal(u.costUsdAvailable, false);
+  assert.equal(u.models[0]!.costUsd, undefined);
+});
+
+test("accumulateOpencodeUsage flags malformed required counters while preserving safe diagnostics", () => {
+  const missing = accumulateOpencodeUsage(parseOpencodeEvents(JSON.stringify([{
+    type: "step_finish",
+    tokens: { input: 50 },
+    cost: 0.005,
+  }])));
+  assert.equal(missing.tokensIn, 50);
+  assert.equal(missing.tokensOut, 0);
+  assert.equal(missing.usageComplete, false);
+
+  const malformedCache = accumulateOpencodeUsage(parseOpencodeEvents(JSON.stringify([{
+    type: "step_finish",
+    tokens: { input: 50, output: 5, cache: { read: {}, write: -1 } },
+    cost: 0.005,
+  }])));
+  assert.equal(malformedCache.tokensIn, 50);
+  assert.equal(malformedCache.tokensOut, 5);
+  assert.equal(malformedCache.cacheReadTokens, 0);
+  assert.equal(malformedCache.cacheCreationTokens, 0);
+  assert.equal(malformedCache.usageComplete, false);
+
+  const nonRecordCache = accumulateOpencodeUsage(parseOpencodeEvents(JSON.stringify([{
+    type: "step_finish",
+    tokens: { input: 50, output: 5, cache: [] },
+    cost: 0.005,
+  }])));
+  assert.equal(nonRecordCache.tokensIn, 50);
+  assert.equal(nonRecordCache.tokensOut, 5);
+  assert.equal(nonRecordCache.usageComplete, false);
+
+  const u = accumulateOpencodeUsage(parseOpencodeEvents(JSON.stringify([{
+    type: "step_finish",
+    part: {
+      modelID: "gpt-5.5",
+      tokens: { input: 100, output: -5, reasoning: -2, cache: { read: -1, write: -1 } },
+      cost: 0.01,
+    },
+  }])));
+  assert.equal(u.tokensIn, 100);
+  assert.equal(u.tokensOut, 0);
+  assert.equal(u.reasoningTokens, 0);
+  assert.equal(u.cacheReadTokens, 0);
+  assert.equal(u.cacheCreationTokens, 0);
+  assert.equal(u.usageComplete, false);
+  assert.equal(u.costUsdAvailable, true);
+  assert.equal(u.costUsd, 0.01);
 });
 
 test("extractOpencodeText: concatenates text events across field shapes", () => {
@@ -244,4 +318,142 @@ test("buildOpencodeProvenance: records config keys and a canonical digest withou
 test("registry: opencode is registered as a harness named 'opencode'", () => {
   assert.ok(listAdapters().includes("opencode"));
   assert.equal(getAdapter("opencode").name, "opencode");
+});
+
+// Fake `opencode` CLI emitting `--format json` events. Usage/cost live on
+// step_finish; failure can happen before or after that usage arrives.
+function fakeOpencodeBinScript(
+  opts: {
+    crashStream?: boolean;
+    failAfterStep?: boolean;
+    malformedStep?: boolean;
+    missingCost?: boolean;
+  } = {},
+): string {
+  const step = {
+    type: "step_finish",
+    part: {
+      modelID: "openai/gpt-5.5",
+      tokens: {
+        input: 100,
+        output: opts.malformedStep ? -10 : 10,
+        reasoning: opts.malformedStep ? -2 : 2,
+        cache: { read: opts.malformedStep ? -40 : 40, write: opts.malformedStep ? -5 : 5 },
+      },
+      ...(opts.missingCost ? {} : { cost: 0.01 }),
+    },
+  };
+  return [
+    "#!/bin/sh",
+    "printf '%s\\n' '{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+    ...(opts.crashStream
+      ? ["exit 1"]
+      : [
+          `printf '%s\\n' '${JSON.stringify(step)}'`,
+        ]),
+    ...(opts.failAfterStep ? ["exit 1"] : []),
+    "",
+  ].join("\n");
+}
+
+async function runFakeOpencode(
+  opts: {
+    crashStream?: boolean;
+    failAfterStep?: boolean;
+    malformedStep?: boolean;
+    missingCost?: boolean;
+  } = {},
+) {
+  const root = await mkdtemp(join(tmpdir(), "metabench-opencode-usage-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const bin = join(root, "fake-opencode");
+  const priorKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "fake-openai-api-key";
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await writeFile(bin, fakeOpencodeBinScript(opts), "utf8");
+  await chmod(bin, 0o755);
+
+  const adapter = new OpencodeAdapter({ binPath: bin, model: "openai/gpt-5.5" });
+  try {
+    await adapter.describe();
+    return await adapter.run({
+      prompt: "solve the task",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test", logDir },
+      secrets: new SecretRegistry(),
+    });
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("OpencodeAdapter reports usage + cost when a step_finish event arrives", async () => {
+  const result = await runFakeOpencode();
+  assert.equal(result.exitReason, "success");
+  assert.equal(result.tokensIn, 100);
+  assert.equal(result.tokensOut, 10);
+  assert.equal(result.cacheReadTokens, 40);
+  assert.equal(result.cacheCreationTokens, 5);
+  assert.equal(result.costUsd, 0.01);
+  assert.equal(result.costUsdAvailable, undefined, "an observed step_finish keeps cost available");
+  assert.equal(result.usageComplete, undefined);
+  assert.deepEqual(result.models, [
+    {
+      modelId: "openai/gpt-5.5",
+      tokensIn: 100,
+      tokensOut: 10,
+      cacheReadTokens: 40,
+      cacheCreationTokens: 5,
+      costUsd: 0.01,
+    },
+  ]);
+});
+
+test("OpencodeAdapter flags zero totals as unavailable when no step_finish arrives", async () => {
+  const result = await runFakeOpencode({ crashStream: true });
+  assert.equal(result.exitReason, "agent_error");
+  assert.equal(result.tokensIn, 0);
+  assert.equal(result.tokensOut, 0);
+  assert.equal(result.costUsd, 0);
+  assert.equal(result.costUsdAvailable, false);
+  assert.equal(result.usageComplete, false);
+  assert.equal(result.models, undefined);
+});
+
+test("OpencodeAdapter preserves partial usage but marks cost unavailable after CLI failure", async () => {
+  const result = await runFakeOpencode({ failAfterStep: true });
+  assert.equal(result.exitReason, "agent_error");
+  assert.equal(result.tokensIn, 100);
+  assert.equal(result.tokensOut, 10);
+  assert.equal(result.costUsd, 0.01);
+  assert.equal(result.costUsdAvailable, false);
+  assert.equal(result.usageComplete, false);
+});
+
+test("OpencodeAdapter keeps token and raw-cost completeness independent", async () => {
+  const missingCost = await runFakeOpencode({ missingCost: true });
+  assert.equal(missingCost.exitReason, "success");
+  assert.equal(missingCost.tokensIn, 100);
+  assert.equal(missingCost.tokensOut, 10);
+  assert.equal(missingCost.usageComplete, undefined);
+  assert.equal(missingCost.costUsd, 0);
+  assert.equal(missingCost.costUsdAvailable, false);
+  assert.equal(missingCost.models?.[0]?.costUsd, undefined);
+
+  const malformedUsage = await runFakeOpencode({ malformedStep: true });
+  assert.equal(malformedUsage.exitReason, "success");
+  assert.equal(malformedUsage.tokensIn, 100);
+  assert.equal(malformedUsage.tokensOut, 0);
+  assert.equal(malformedUsage.cacheReadTokens, 0);
+  assert.equal(malformedUsage.cacheCreationTokens, 0);
+  assert.equal(malformedUsage.usageComplete, false);
+  assert.equal(malformedUsage.costUsd, 0.01);
+  assert.equal(malformedUsage.costUsdAvailable, undefined);
 });

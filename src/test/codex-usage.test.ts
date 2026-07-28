@@ -31,6 +31,15 @@ test("normalizeCodexUsage clamps malformed cached totals instead of going negati
   });
 });
 
+test("normalizeCodexUsage ignores negative and non-finite counters", () => {
+  assert.deepEqual(normalizeCodexUsage({
+    input_tokens: -1,
+    cached_input_tokens: -2,
+    output_tokens: Number.POSITIVE_INFINITY,
+    reasoning_output_tokens: Number.NaN,
+  }), {});
+});
+
 test("CodexAdapter rejects secret-bearing config before any launch can expose argv", () => {
   assert.throws(
     () => new CodexAdapter({
@@ -40,7 +49,9 @@ test("CodexAdapter rejects secret-bearing config before any launch can expose ar
   );
 });
 
-function fakeCodexBinScript(opts: { failOnLogin?: boolean } = {}): string {
+function fakeCodexBinScript(
+  opts: { failOnLogin?: boolean; crashStream?: boolean; malformedUsage?: boolean } = {},
+): string {
   const loginBranch = opts.failOnLogin
     ? [
         'if [ "$1" = "login" ]; then',
@@ -56,6 +67,16 @@ function fakeCodexBinScript(opts: { failOnLogin?: boolean } = {}): string {
         "  exit 0",
         "fi",
       ];
+  // A crashStream run dies before the terminal turn.completed usage event.
+  const streamBranch = opts.crashStream
+    ? ["exit 1"]
+    : opts.malformedUsage
+      ? [
+          "printf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"cached_input_tokens\":150,\"output_tokens\":1,\"reasoning_output_tokens\":1}}'",
+        ]
+    : [
+        "printf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":2,\"output_tokens\":3,\"reasoning_output_tokens\":1}}'",
+      ];
   return [
     "#!/bin/sh",
     ...loginBranch,
@@ -70,7 +91,7 @@ function fakeCodexBinScript(opts: { failOnLogin?: boolean } = {}): string {
     '  prev="$a"',
     "done",
     'if [ -n "$out" ]; then printf \'done\\n\' > "$out"; fi',
-    "printf '%s\\n' '{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":10,\"cached_input_tokens\":2,\"output_tokens\":3,\"reasoning_output_tokens\":1}}'",
+    ...streamBranch,
     "",
   ].join("\n");
 }
@@ -134,6 +155,10 @@ test("CodexAdapter falls back to OPENAI_API_KEY when no file-backed login exists
     assert.equal(result.tokensIn, 8);
     assert.equal(result.tokensOut, 3);
     assert.equal(result.cacheReadTokens, 2);
+    // Codex never reports a dollar cost: the zero is a placeholder, flagged.
+    assert.equal(result.costUsd, 0);
+    assert.equal(result.costUsdAvailable, false);
+    assert.equal(result.usageComplete, undefined, "terminal usage remains priceable");
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
@@ -187,6 +212,55 @@ test("CodexAdapter prefers file-backed login over OPENAI_API_KEY", async () => {
     assert.equal(envLines[3], "END");
     assert.equal((await readFile(join(workspace, "auth-state.txt"), "utf8")).trim(), "has-auth");
     assert.equal(result.exitReason, "success");
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    if (priorHome === undefined) delete process.env.METABENCH_CODEX_HOME;
+    else process.env.METABENCH_CODEX_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CodexAdapter flags missing or relationally invalid terminal usage", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-codex-crash-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const emptyHome = join(root, "empty-codex-home");
+  const bin = join(root, "fake-codex");
+  const priorKey = process.env.OPENAI_API_KEY;
+  const priorHome = process.env.METABENCH_CODEX_HOME;
+  process.env.OPENAI_API_KEY = "fake-openai-api-key";
+  process.env.METABENCH_CODEX_HOME = emptyHome;
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await mkdir(emptyHome);
+  await writeFile(bin, fakeCodexBinScript({ crashStream: true }), "utf8");
+  await chmod(bin, 0o755);
+
+  const adapter = new CodexAdapter({ binPath: bin, model: "gpt-5.6-sol" });
+
+  try {
+    await adapter.describe();
+    const result = await adapter.run(adapterRunInput(workspace, logDir));
+
+    assert.equal(result.exitReason, "agent_error");
+    assert.equal(result.tokensIn, 0);
+    assert.equal(result.tokensOut, 0);
+    assert.equal(result.costUsd, 0);
+    assert.equal(result.costUsdAvailable, false);
+    assert.equal(result.usageComplete, false);
+
+    const malformedLogDir = join(root, "logs-malformed");
+    await mkdir(malformedLogDir);
+    await writeFile(bin, fakeCodexBinScript({ malformedUsage: true }), "utf8");
+    const malformed = await adapter.run(adapterRunInput(workspace, malformedLogDir));
+    assert.equal(malformed.exitReason, "success");
+    assert.equal(malformed.tokensIn, 0);
+    assert.equal(malformed.tokensOut, 1);
+    assert.equal(malformed.cacheReadTokens, 150);
+    assert.equal(malformed.extra?.reasoning_output_tokens, 1);
+    assert.equal(malformed.usageComplete, false);
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.OPENAI_API_KEY;

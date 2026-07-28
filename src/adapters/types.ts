@@ -58,6 +58,11 @@ export interface AdapterRunInput {
   env: {
     runId: string;
     logDir: string;
+    // Agent-phase deadline (30m by default, benchmark `agent.timeout`, or the
+    // runtime env override). Adapters pass it to waitForLaunchExit; on expiry
+    // the CLI is killed and the repeat is recorded as an infra error. Absent
+    // means no deadline (tests, echo).
+    agentTimeoutMs?: number;
   };
   // Shared per-repeat registry. Adapters add every credential value they
   // actually forward so both streaming logs and result persistence can redact
@@ -87,6 +92,9 @@ export interface AdapterRunResult {
   // total. costUsd remains zero for the canonical numeric payload; consumers
   // must omit it from cost statistics instead of treating that zero as free.
   costUsdAvailable?: boolean;
+  // False when token capture is missing or partial. Counters remain available
+  // for diagnostics but must not be aggregated or priced as complete usage.
+  usageComplete?: boolean;
   wallClockSeconds: number;
   // Per-model breakdown when the harness can attribute usage to the models it
   // invoked (subagents, multi-model steps, custom usage files). The flat totals

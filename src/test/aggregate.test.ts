@@ -11,6 +11,8 @@ interface RunOverrides {
   tokens_out?: number;
   cost_usd?: number;
   cost_usd_available?: boolean;
+  usage_complete?: boolean;
+  harness_name?: string;
   models?: ModelUsageBreakdown[];
   exit_reason?: string;
   // Completion as a 0.0–1.0 fraction.
@@ -34,7 +36,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       manifest_sha: "manifest-sha-1",
       content_sha: "content-sha-1",
     },
-    harness: { name: "echo", version: "1.0.0", model: "test-model" },
+    harness: { name: overrides.harness_name ?? "echo", version: "1.0.0", model: "test-model" },
     execution: {
       isolated: overrides.isolated ?? true,
       benchmark_fingerprint_ok: true,
@@ -52,6 +54,7 @@ function makeRun(overrides: RunOverrides = {}): RunResult {
       cache_creation_tokens: 0,
       cost_usd: overrides.cost_usd ?? 1,
       ...(overrides.cost_usd_available === false ? { cost_usd_available: false } : {}),
+      ...(overrides.usage_complete === false ? { usage_complete: false } : {}),
       ...(overrides.models ? { models: overrides.models } : {}),
       exit_reason: overrides.exit_reason ?? "success",
     },
@@ -165,14 +168,60 @@ const TEST_PRICES: PriceRule[] = [
   { match: "test-model", price: { input: 4, output: 8 } },
 ];
 
+test("priced custom runs without metrics keep raw zeros diagnostic but exclude usage and cost stats", () => {
+  const summary = summarize([
+    makeRun({
+      harness_name: "custom",
+      tokens_in: 0,
+      tokens_out: 0,
+      cost_usd: 0,
+      cost_usd_available: false,
+      usage_complete: false,
+    }),
+  ], TEST_PRICES);
+  assert.equal(summary.correctness.completion.n, 1);
+  assert.equal(summary.run_cost.wall_clock_seconds.n, 1);
+  assert.equal(summary.run_cost.tokens_in.n, 0);
+  assert.equal(summary.run_cost.tokens_out.n, 0);
+  assert.equal(summary.run_cost.cost_usd.n, 0);
+  assert.equal(summary.run_cost.computed_cost_usd.n, 0);
+  assert.equal(summary.run_cost.models, undefined);
+});
+
+test("complete tokens remain priceable when raw dollars are unavailable", () => {
+  const summary = summarize([
+    // A clean adapter run may later be promoted to agent_error by grading;
+    // terminal usage remains complete unless usage_complete is explicitly false.
+    makeRun({ cost_usd: 0, cost_usd_available: false, exit_reason: "agent_error" }),
+  ], TEST_PRICES);
+  assert.equal(summary.run_cost.cost_usd.n, 0);
+  assert.equal(summary.run_cost.tokens_in.n, 1);
+  assert.equal(summary.run_cost.computed_cost_usd.n, 1);
+  assert.ok(Math.abs(summary.run_cost.computed_cost_usd.mean - 0.008) < 1e-12);
+  assert.equal(summary.run_cost.models?.[0]?.cost_usd, undefined);
+  assert.ok(Math.abs(summary.run_cost.models?.[0]?.computed_cost_usd! - 0.008) < 1e-12);
+});
+
+test("available raw dollars remain reportable when token capture is incomplete", () => {
+  const summary = summarize([
+    makeRun({ cost_usd: 0.25, usage_complete: false }),
+  ], TEST_PRICES);
+  assert.equal(summary.run_cost.tokens_in.n, 0);
+  assert.equal(summary.run_cost.cost_usd.n, 1);
+  assert.equal(summary.run_cost.cost_usd.mean, 0.25);
+  assert.equal(summary.run_cost.computed_cost_usd.n, 0);
+  assert.equal(summary.run_cost.models, undefined);
+});
+
 test("per-model summary averages the breakdown over scored repeats", () => {
-  const breakdown = (tokens: number): ModelUsageBreakdown[] => [
+  const breakdown = (tokens: number, bigModelCost?: number): ModelUsageBreakdown[] => [
     {
       model: "big-model",
       tokens_in: tokens,
       tokens_out: tokens / 2,
       cache_read_tokens: 0,
       cache_creation_tokens: 0,
+      ...(bigModelCost === undefined ? {} : { cost_usd: bigModelCost }),
     },
     {
       model: "small-model",
@@ -184,7 +233,7 @@ test("per-model summary averages the breakdown over scored repeats", () => {
     },
   ];
   const runs = [
-    makeRun({ repeat_index: 0, models: breakdown(1000) }),
+    makeRun({ repeat_index: 0, models: breakdown(1000, 0.25) }),
     makeRun({ repeat_index: 1, models: breakdown(3000) }),
   ];
   const summary = summarize(runs, TEST_PRICES);
@@ -192,7 +241,7 @@ test("per-model summary averages the breakdown over scored repeats", () => {
   assert.deepEqual(
     models.map((m) => [m.model, m.tokens_in, m.tokens_out, m.cost_usd]),
     [
-      ["big-model", 2000, 1000, 0],
+      ["big-model", 2000, 1000, undefined],
       ["small-model", 100, 10, 0.5],
     ],
   );
@@ -307,4 +356,47 @@ test("summary.execution is copied from the head run", () => {
 
 test("summarize([]) throws", () => {
   assert.throws(() => summarize([]), /Cannot summarize empty runs/);
+});
+
+test("computed cost falls back to flat totals when the breakdown is partially attributed", () => {
+  const runs = [
+    makeRun({
+      repeat_index: 0,
+      // models cover only ~10% of the flat 1500 tokens (unattributed steps).
+      models: [
+        {
+          model: "big-model",
+          tokens_in: 100,
+          tokens_out: 50,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      ],
+    }),
+  ];
+  const summary = summarize(runs, TEST_PRICES);
+  // Pricing only the attributed bucket would understate; flat totals are priced
+  // via harness.model (test-model): (1000×4 + 500×8)/1M = 0.008.
+  assert.ok(Math.abs(summary.run_cost.computed_cost_usd.mean - 0.008) < 1e-12);
+});
+
+test("computed cost stays per-model when the breakdown covers the flat totals", () => {
+  const runs = [
+    makeRun({
+      repeat_index: 0,
+      // 950+500 = 1450 of the flat 1500 tokens (>= 95%): complete attribution.
+      models: [
+        {
+          model: "big-model",
+          tokens_in: 950,
+          tokens_out: 500,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      ],
+    }),
+  ];
+  const summary = summarize(runs, TEST_PRICES);
+  // Priced per model: (950×10 + 500×20)/1M = 0.0195.
+  assert.ok(Math.abs(summary.run_cost.computed_cost_usd.mean - 0.0195) < 1e-12);
 });

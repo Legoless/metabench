@@ -59,8 +59,8 @@ name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `grok`, `kimicode`, `
 
 - `type` — must be `"custom"`.
 - `model` — optional; recorded as the report's model label. A generic CLI has no
-  standard machine-readable token stream, so tokens/USD are 0 unless the bundle
-  reports them via the usage file (see "Reporting token usage" below).
+  standard machine-readable token stream, so token and USD usage are unavailable
+  unless the bundle reports them via the usage file (see "Reporting token usage" below).
 - `version` — optional; recorded as the harness version in provenance (`"custom"` if
   omitted). There is no npm CLI pin for a custom harness.
 - `dockerfile` — path relative to the bundle dir (default `"Dockerfile"`). Must
@@ -118,9 +118,10 @@ your CLI can be told to end with a specific final message, have it print this bl
 
 ## 5. Write run.json metrics (optional)
 
-Without this, tokens/USD are 0 and cost is wall-clock only. To report usage, have a
-script in your image (run by `command`, e.g. a wrapper that invokes your CLI and then
-parses its logs) write this canonical payload to **`$METABENCH_RUN`** before it exits:
+Without this, token and USD usage are unavailable and cost is wall-clock only. To report
+usage, have a script in your image (run by `command`, e.g. a wrapper that invokes your
+CLI and then parses its logs) write this canonical payload to **`$METABENCH_RUN`** before
+it exits:
 
 ```json
 {
@@ -136,17 +137,20 @@ parses its logs) write this canonical payload to **`$METABENCH_RUN`** before it 
 }
 ```
 
-- The five flat fields are required and authoritative. `tokens_in` is
-  **non-cached** input; cached reads belong in `cache_read_tokens`.
+- The four flat token/cache fields are required and authoritative. `tokens_in` is
+  **non-cached** input; cached reads belong in `cache_read_tokens`. `cost_usd` is
+  optional; omit it when no machine-readable dollar figure exists. Omission means
+  unavailable, never a genuine zero.
 - `models` is optional. When present, use the same field names for one entry per
-  model the CLI invoked; only per-model `cost_usd` may be omitted.
+  model the CLI invoked; each entry requires the four token/cache fields and may omit
+  `cost_usd`.
 - There is **no timing field**: wall-clock time is measured by Metabench itself, outside
   the harness, around the whole agent run.
 
 Metabench validates the file after the run and removes it before workspace
 diffing or grading. A malformed file does not fail correctness: it is logged and
-cost falls back to wall-clock only. Priced models still get read-time comparable
-cost from the token counts, like every built-in harness.
+token and USD usage remain unavailable. Omitting only `cost_usd` preserves the token
+counts for read-time comparable cost while raw USD remains unavailable.
 
 ## 6. Validate
 

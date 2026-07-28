@@ -119,19 +119,27 @@ const ModelUsageSchema = z.object({
 // Canonical token/cost payload. Custom harnesses write this shape to
 // $METABENCH_RUN; built-in adapters produce the same fields from their CLI
 // streams. The final run.json adds timing, status, and run metadata around it.
+// cost_usd is optional here: a harness that knows tokens but has no
+// machine-readable dollar figure omits it, and the run records the dollar cost
+// as unavailable — not as a real zero.
 export const RunMetricsSchema = z.object({
   tokens_in: z.number().finite().nonnegative(),
   tokens_out: z.number().finite().nonnegative(),
   cache_read_tokens: z.number().finite().nonnegative(),
   cache_creation_tokens: z.number().finite().nonnegative(),
-  cost_usd: z.number().finite().nonnegative(),
+  cost_usd: z.number().finite().nonnegative().optional(),
   models: z.array(ModelUsageSchema).optional(),
 });
 
+// The persisted run_cost always carries the canonical numeric cost_usd (zero
+// placeholder + cost_usd_available:false when the harness had no figure), so
+// the run.json contract keeps it required.
 export const RunCostSchema = RunMetricsSchema.extend({
+  cost_usd: z.number().finite().nonnegative(),
   wall_clock_seconds: z.number().finite().nonnegative(),
   adapter_reported_wall_clock_seconds: z.number().finite().nonnegative(),
   cost_usd_available: z.boolean().optional(),
+  usage_complete: z.boolean().optional(),
   exit_reason: z.string(),
 });
 
@@ -221,6 +229,9 @@ export interface RunResult {
     // Absent means true for backward compatibility. False means the numeric
     // zero is only a canonical placeholder, not a reported or computed price.
     cost_usd_available?: boolean;
+    // Absent means true for backward compatibility. False keeps partial/raw
+    // counters for diagnostics but excludes them from token and pricing stats.
+    usage_complete?: boolean;
     // Per-model breakdown when the harness attributed usage to the models it
     // invoked (claude-code subagents, opencode multi-model steps, custom usage
     // files). The flat totals above stay authoritative; consumers fall back to

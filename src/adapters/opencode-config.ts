@@ -127,7 +127,7 @@ export interface OpencodeModelUsage {
   tokensOut: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
-  costUsd: number;
+  costUsd?: number;
 }
 
 export interface OpencodeUsageTotals {
@@ -137,14 +137,16 @@ export interface OpencodeUsageTotals {
   cacheCreationTokens: number;
   reasoningTokens: number;
   costUsd: number;
+  usageComplete: boolean;
+  costUsdAvailable: boolean;
   // Per-model buckets for steps that carry a modelID; steps without one only
   // count toward the flat totals above.
   models: OpencodeModelUsage[];
 }
 
 // Sum per-step usage across step_finish events. Each step_finish is one model
-// API call carrying that call's tokens + dollar cost, so the session totals are
-// the sum (verified: opencode emits one step_finish per step, cost is per-step).
+// API call carrying that call's tokens and, when available, dollar cost, so the
+// session totals are the sum (verified: opencode emits one per step).
 export function accumulateOpencodeUsage(events: Record<string, unknown>[]): OpencodeUsageTotals {
   const totals: OpencodeUsageTotals = {
     tokensIn: 0,
@@ -153,11 +155,18 @@ export function accumulateOpencodeUsage(events: Record<string, unknown>[]): Open
     cacheCreationTokens: 0,
     reasoningTokens: 0,
     costUsd: 0,
+    usageComplete: false,
+    costUsdAvailable: false,
     models: [],
   };
   const perModel = new Map<string, OpencodeModelUsage>();
+  const unknownModelCosts = new Set<string>();
+  let stepFinishSeen = false;
+  let usageComplete = true;
+  let costUsdAvailable = true;
   for (const e of events) {
     if (e.type !== "step_finish") continue;
+    stepFinishSeen = true;
     // opencode nests cost/tokens under the event's `part` (verified 1.17.7);
     // tolerate a top-level shape too in case a future version flattens it.
     const src = isRecord(e.part) ? e.part : e;
@@ -170,39 +179,73 @@ export function accumulateOpencodeUsage(events: Record<string, unknown>[]): Open
         tokensOut: 0,
         cacheReadTokens: 0,
         cacheCreationTokens: 0,
-        costUsd: 0,
       };
       perModel.set(stepModel, bucket);
     }
-    if (typeof src.cost === "number") {
-      totals.costUsd += src.cost;
-      if (bucket) bucket.costUsd += src.cost;
+    const stepCost = usageCount(src.cost);
+    if (stepCost === undefined) {
+      costUsdAvailable = false;
+      if (stepModel) unknownModelCosts.add(stepModel);
+      if (bucket) delete bucket.costUsd;
+    } else {
+      totals.costUsd += stepCost;
+      if (bucket && !unknownModelCosts.has(bucket.modelId)) {
+        bucket.costUsd = (bucket.costUsd ?? 0) + stepCost;
+      }
     }
     const tk = src.tokens;
-    if (!isRecord(tk)) continue;
-    if (typeof tk.input === "number") {
-      totals.tokensIn += tk.input;
-      if (bucket) bucket.tokensIn += tk.input;
+    if (!isRecord(tk)) {
+      usageComplete = false;
+      continue;
     }
-    if (typeof tk.output === "number") {
-      totals.tokensOut += tk.output;
-      if (bucket) bucket.tokensOut += tk.output;
+    const input = usageCount(tk.input);
+    const output = usageCount(tk.output);
+    if (input === undefined || output === undefined) usageComplete = false;
+    if (input !== undefined) {
+      totals.tokensIn += input;
+      if (bucket) bucket.tokensIn += input;
     }
-    if (typeof tk.reasoning === "number") totals.reasoningTokens += tk.reasoning;
+    if (output !== undefined) {
+      totals.tokensOut += output;
+      if (bucket) bucket.tokensOut += output;
+    }
+    const reasoning = usageCount(tk.reasoning);
+    if (reasoning !== undefined) totals.reasoningTokens += reasoning;
     const cache = tk.cache;
-    if (isRecord(cache)) {
-      if (typeof cache.read === "number") {
-        totals.cacheReadTokens += cache.read;
-        if (bucket) bucket.cacheReadTokens += cache.read;
+    const cacheRecord = isRecord(cache) && !Array.isArray(cache) ? cache : undefined;
+    if (Object.prototype.hasOwnProperty.call(tk, "cache") && !cacheRecord) {
+      usageComplete = false;
+    } else if (cacheRecord) {
+      if (
+        !optionalUsageCountValid(cacheRecord, "read") ||
+        !optionalUsageCountValid(cacheRecord, "write")
+      ) {
+        usageComplete = false;
       }
-      if (typeof cache.write === "number") {
-        totals.cacheCreationTokens += cache.write;
-        if (bucket) bucket.cacheCreationTokens += cache.write;
+      const cacheRead = usageCount(cacheRecord.read);
+      if (cacheRead !== undefined) {
+        totals.cacheReadTokens += cacheRead;
+        if (bucket) bucket.cacheReadTokens += cacheRead;
+      }
+      const cacheCreation = usageCount(cacheRecord.write);
+      if (cacheCreation !== undefined) {
+        totals.cacheCreationTokens += cacheCreation;
+        if (bucket) bucket.cacheCreationTokens += cacheCreation;
       }
     }
   }
+  totals.usageComplete = stepFinishSeen && usageComplete;
+  totals.costUsdAvailable = stepFinishSeen && costUsdAvailable;
   totals.models = [...perModel.values()];
   return totals;
+}
+
+function usageCount(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function optionalUsageCountValid(record: Record<string, unknown>, key: string): boolean {
+  return !Object.prototype.hasOwnProperty.call(record, key) || usageCount(record[key]) !== undefined;
 }
 
 function firstString(...values: unknown[]): string | undefined {

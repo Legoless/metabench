@@ -310,13 +310,27 @@ const VIEWER_SCRIPT = `'use strict';
   function modelBreakdownFor(r){
     if(r.run_cost.models&&r.run_cost.models.length)return r.run_cost.models;
     if(!r.harness.model)return [];
-    return [{model:r.harness.model,tokens_in:r.run_cost.tokens_in,tokens_out:r.run_cost.tokens_out,
-      cache_read_tokens:r.run_cost.cache_read_tokens,cache_creation_tokens:r.run_cost.cache_creation_tokens,
-      cost_usd:r.run_cost.cost_usd}];
+    var breakdown={model:r.harness.model,tokens_in:r.run_cost.tokens_in,tokens_out:r.run_cost.tokens_out,
+      cache_read_tokens:r.run_cost.cache_read_tokens,cache_creation_tokens:r.run_cost.cache_creation_tokens};
+    if(r.run_cost.cost_usd_available!==false)breakdown.cost_usd=r.run_cost.cost_usd;
+    return [breakdown];
+  }
+  function usageBreakdownIsPartial(cost){
+    var models=cost.models;
+    if(!models||!models.length)return false;
+    var flatTotal=cost.tokens_in+cost.tokens_out+cost.cache_read_tokens+cost.cache_creation_tokens;
+    if(flatTotal===0)return false;
+    var modelsTotal=0;
+    for(var i=0;i<models.length;i++){
+      var m=models[i];
+      modelsTotal+=m.tokens_in+m.tokens_out+m.cache_read_tokens+m.cache_creation_tokens;
+    }
+    return modelsTotal<flatTotal*.95;
   }
   function computedRepeatCost(r){
+    if(r.run_cost.usage_complete===false)return null;
     var models=r.run_cost.models;
-    if(!models||!models.length){
+    if(!models||!models.length||usageBreakdownIsPartial(r.run_cost)){
       return computedCostFor(r.harness.model,{tokens_in:r.run_cost.tokens_in,tokens_out:r.run_cost.tokens_out,
         cache_read_tokens:r.run_cost.cache_read_tokens,cache_creation_tokens:r.run_cost.cache_creation_tokens});
     }
@@ -329,6 +343,7 @@ const VIEWER_SCRIPT = `'use strict';
     return total;
   }
   function modelSummaryFor(scored){
+    if(scored.length===0)return [];
     // Object.create(null): model ids are external data — a plain {} would make
     // ids like "toString" hit inherited prototype keys and vanish.
     var acc=Object.create(null),order=[],i,j;
@@ -337,13 +352,19 @@ const VIEWER_SCRIPT = `'use strict';
       for(j=0;j<breakdown.length;j++){
         var m=breakdown[j];
         if(!acc[m.model]){
-          acc[m.model]={model:m.model,tokens_in:0,tokens_out:0,cache_read_tokens:0,cache_creation_tokens:0,cost_usd:0};
+          acc[m.model]={model:m.model,tokens_in:0,tokens_out:0,cache_read_tokens:0,cache_creation_tokens:0,
+            raw_cost_known:true,cost_usd:0};
           order.push(m.model);
         }
         var a=acc[m.model];
         a.tokens_in+=m.tokens_in||0;a.tokens_out+=m.tokens_out||0;
         a.cache_read_tokens+=m.cache_read_tokens||0;a.cache_creation_tokens+=m.cache_creation_tokens||0;
-        a.cost_usd+=m.cost_usd||0;
+        if(typeof m.cost_usd==='number'&&isFinite(m.cost_usd)){
+          if(a.raw_cost_known)a.cost_usd+=m.cost_usd;
+        }else{
+          a.raw_cost_known=false;
+          delete a.cost_usd;
+        }
       }
     }
     order.sort();
@@ -352,7 +373,8 @@ const VIEWER_SCRIPT = `'use strict';
       var s=acc[order[i]];
       s.tokens_in/=scored.length;s.tokens_out/=scored.length;
       s.cache_read_tokens/=scored.length;s.cache_creation_tokens/=scored.length;
-      s.cost_usd/=scored.length;
+      if(s.raw_cost_known)s.cost_usd/=scored.length;else delete s.cost_usd;
+      delete s.raw_cost_known;
       var computed=computedCostFor(s.model,s);
       if(typeof computed==='number')s.computed_cost_usd=computed;
       out.push(s);
@@ -407,6 +429,7 @@ const VIEWER_SCRIPT = `'use strict';
   function summarizeGroup(runs){
     var scored=[],i,j;
     for(i=0;i<runs.length;i++){if(runs[i].run_cost.exit_reason!=='infra_error')scored.push(runs[i]);}
+    var completeUsage=[];for(i=0;i<scored.length;i++){if(scored[i].run_cost.usage_complete!==false)completeUsage.push(scored[i]);}
     var head=scored[0]||runs[0];
     var exitReasons={};
     for(i=0;i<runs.length;i++){var reason=runs[i].run_cost.exit_reason;exitReasons[reason]=(exitReasons[reason]||0)+1;}
@@ -430,15 +453,15 @@ const VIEWER_SCRIPT = `'use strict';
     if(failureReasons.length)correctness.failure_reasons=failureReasons;
     var runCost={
       wall_clock_seconds:statBlock(pick(scored,function(r){return r.run_cost.wall_clock_seconds;})),
-      tokens_in:statBlock(pick(scored,function(r){return r.run_cost.tokens_in;})),
-      tokens_out:statBlock(pick(scored,function(r){return r.run_cost.tokens_out;})),
+      tokens_in:statBlock(pick(completeUsage,function(r){return r.run_cost.tokens_in;})),
+      tokens_out:statBlock(pick(completeUsage,function(r){return r.run_cost.tokens_out;})),
       cost_usd:statBlock(pick(scored,function(r){
         return r.run_cost.cost_usd_available===false?undefined:r.run_cost.cost_usd;
       })),
       computed_cost_usd:statBlock(pick(scored,computedRepeatCost)),
       exit_reasons:exitReasons
     };
-    var models=modelSummaryFor(scored);
+    var models=modelSummaryFor(completeUsage);
     if(models.length)runCost.models=models;
     return {
       schema:'metabench/summary/v1',run_id:head.run_id,benchmark:head.benchmark,harness:head.harness,host:head.host,

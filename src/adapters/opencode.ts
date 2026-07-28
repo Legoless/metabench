@@ -317,7 +317,7 @@ export class OpencodeAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const launchExit = await waitForLaunchExit(handle);
+    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
     const exitCode = launchExit.code;
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
@@ -329,6 +329,11 @@ export class OpencodeAdapter implements HarnessAdapter {
     // for debugging, then parse with the pure helpers (array-or-JSONL tolerant).
     await writeFile(transcriptPath, input.secrets.redact(stdoutCaptured), "utf8");
     if (stderrCaptured.length > 0) await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+    if (launchExit.timedOut) {
+      throw new Error(
+        `[opencode] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      );
+    }
 
     const events = parseOpencodeEvents(stdoutCaptured);
     const usage = accumulateOpencodeUsage(events);
@@ -363,6 +368,10 @@ export class OpencodeAdapter implements HarnessAdapter {
       rawTranscriptPath: transcriptPath,
       extra: { reasoning_output_tokens: usage.reasoningTokens },
     };
+    // A failed/truncated run may still emit partial step usage. Preserve those
+    // counters, but completeness and raw-dollar availability are independent.
+    if (!usage.costUsdAvailable || exitReason !== "success") result.costUsdAvailable = false;
+    if (!usage.usageComplete || exitReason !== "success") result.usageComplete = false;
     if (usage.models.length > 0) {
       result.models = usage.models.map((m) => ({
         modelId: m.modelId,
@@ -370,7 +379,7 @@ export class OpencodeAdapter implements HarnessAdapter {
         tokensOut: m.tokensOut,
         cacheReadTokens: m.cacheReadTokens,
         cacheCreationTokens: m.cacheCreationTokens,
-        costUsd: m.costUsd,
+        ...(m.costUsd === undefined ? {} : { costUsd: m.costUsd }),
       }));
     }
     if (modelId) result.modelId = modelId;

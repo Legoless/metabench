@@ -25,6 +25,142 @@ test("viewer formats report timestamps for display", () => {
   assert.ok(html.includes("fmtDate(loadedReports[i].generated_at)"), "standalone report chips use the formatter");
 });
 
+test("viewer prices flat totals when a model breakdown is partial", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  const start = html.indexOf("function normalizeModelId(");
+  const end = html.indexOf("\n  function modelSummaryFor(", start);
+  assert.ok(start >= 0 && end > start);
+  const run = {
+    harness: { model: "test-model" },
+    run_cost: {
+      tokens_in: 1_000,
+      tokens_out: 500,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      models: [
+        {
+          model: "big-model",
+          tokens_in: 100,
+          tokens_out: 50,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+        },
+      ],
+    },
+  };
+  const cost = runInNewContext(`${html.slice(start, end)}\ncomputedRepeatCost(run);`, {
+    run,
+    PRICES: {
+      rules: [
+        { match: "big-model", price: { input: 10, output: 20 } },
+        { match: "test-model", price: { input: 4, output: 8 } },
+      ],
+    },
+  });
+  assert.ok(Math.abs(cost - 0.008) < 1e-12);
+});
+
+test("viewer excludes incomplete tokens while preserving independently available raw cost", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  const start = html.indexOf("function normalizeModelId(");
+  const end = html.indexOf("\n  function deriveEntries(", start);
+  assert.ok(start >= 0 && end > start);
+  const runs = [{
+    run_id: "run-1",
+    benchmark: { suite: "test", task: "task", instruction: "default", content_sha: "sha" },
+    harness: { name: "custom", model: "test-model" },
+    host: {},
+    execution: { isolated: true },
+    run_cost: {
+      wall_clock_seconds: 1,
+      tokens_in: 0,
+      tokens_out: 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: 0.25,
+      usage_complete: false,
+      exit_reason: "success",
+    },
+    correctness: { completion: 1 },
+    agent_claim: { errors: [] },
+  }];
+  const summary = runInNewContext(`${html.slice(start, end)}\nsummarizeGroup(runs);`, {
+    runs,
+    PRICES: { rules: [{ match: "test-model", price: { input: 4, output: 8 } }] },
+  }) as {
+    correctness: { completion: { n: number } };
+    run_cost: {
+      wall_clock_seconds: { n: number };
+      tokens_in: { n: number };
+      cost_usd: { n: number; mean: number };
+      computed_cost_usd: { n: number };
+      models?: unknown[];
+    };
+  };
+  assert.equal(summary.correctness.completion.n, 1);
+  assert.equal(summary.run_cost.wall_clock_seconds.n, 1);
+  assert.equal(summary.run_cost.tokens_in.n, 0);
+  assert.equal(summary.run_cost.cost_usd.n, 1);
+  assert.equal(summary.run_cost.cost_usd.mean, 0.25);
+  assert.equal(summary.run_cost.computed_cost_usd.n, 0);
+  assert.equal(summary.run_cost.models, undefined);
+});
+
+test("viewer omits unknown per-model raw dollars without losing computed cost", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  const start = html.indexOf("function normalizeModelId(");
+  const end = html.indexOf("\n  function deriveEntries(", start);
+  assert.ok(start >= 0 && end > start);
+  const baseRun = {
+    run_id: "run-1",
+    benchmark: { suite: "test", task: "task", instruction: "default", content_sha: "sha" },
+    harness: { name: "codex", model: "test-model" },
+    host: {},
+    execution: { isolated: true },
+    run_cost: {
+      wall_clock_seconds: 1,
+      tokens_in: 1_000,
+      tokens_out: 500,
+      cache_read_tokens: 100,
+      cache_creation_tokens: 10,
+      cost_usd: 0.1,
+      exit_reason: "success",
+    },
+    correctness: { completion: 1 },
+    agent_claim: { errors: [] },
+  };
+  const runs = [
+    baseRun,
+    {
+      ...baseRun,
+      run_cost: {
+        ...baseRun.run_cost,
+        cache_read_tokens: 300,
+        cache_creation_tokens: 30,
+        cost_usd: 0,
+        cost_usd_available: false,
+      },
+    },
+  ];
+  const summary = runInNewContext(`${html.slice(start, end)}\nsummarizeGroup(runs);`, {
+    runs,
+    PRICES: { rules: [{ match: "test-model", price: { input: 4, output: 8 } }] },
+  }) as {
+    run_cost: {
+      models: Array<{
+        cache_read_tokens: number;
+        cache_creation_tokens: number;
+        cost_usd?: number;
+        computed_cost_usd?: number;
+      }>;
+    };
+  };
+  assert.equal(summary.run_cost.models[0]!.cost_usd, undefined);
+  assert.equal(summary.run_cost.models[0]!.cache_read_tokens, 200);
+  assert.equal(summary.run_cost.models[0]!.cache_creation_tokens, 20);
+  assert.ok(Math.abs(summary.run_cost.models[0]!.computed_cost_usd! - 0.00888) < 1e-12);
+});
+
 test("embedded mode hides the reports-loaded bar", () => {
   const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] }, { embedded: true });
   assert.ok(html.includes("if(EMBEDDED||loadedReports.length===0)"), "embedded viewer hides the loader bar");

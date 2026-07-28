@@ -164,7 +164,7 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
         { metric: "Completion", value: formatPercent(correctness.completion) },
         { metric: "Score", value: score },
         { metric: "Cost", value: formatCost(preferredCost(summary)) },
-        { metric: "Tokens", value: `${Math.round(cost.tokens_in.mean)} in / ${Math.round(cost.tokens_out.mean)} out` },
+        { metric: "Tokens", value: `${formatStat(cost.tokens_in, 0)} in / ${formatStat(cost.tokens_out, 0)} out` },
         ...(cost.models ?? []).map((m) => ({
           metric: `  ${m.model}`,
           value: `${Math.round(m.tokens_in)} in / ${Math.round(m.tokens_out)} out`,
