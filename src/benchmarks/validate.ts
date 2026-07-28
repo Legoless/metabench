@@ -3,6 +3,7 @@ import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import {
   findInstruction,
   loadManifest,
+  normalizeBenchmarkRelativePath,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type LoadedManifest,
@@ -11,6 +12,12 @@ import {
 } from "./manifest.js";
 import type { GitHubIssueFetcher } from "./prompt.js";
 import { isRemoteUrl } from "../runner/repo.js";
+import {
+  benchmarkImageTag,
+  buildImage,
+  ensureDockerAvailable,
+  prepareBenchmarkImage,
+} from "../runner/docker.js";
 
 export interface ValidationIssue {
   level: "error" | "warning";
@@ -19,6 +26,7 @@ export interface ValidationIssue {
 
 export interface ValidationOptions {
   deep?: boolean;
+  build?: boolean;
   fetchIssue?: GitHubIssueFetcher;
   env?: NodeJS.ProcessEnv;
 }
@@ -59,6 +67,7 @@ interface ScriptCheck {
   rel: string;
   exists: boolean;
   executable: boolean;
+  error?: string;
 }
 
 export async function validateBenchmark(
@@ -89,7 +98,7 @@ export async function validateBenchmark(
   if (!(await isFile(judgeRunPath))) {
     issues.push({ level: "error", message: `${judgeRunRel} is required` });
   } else if (!(await isExecutable(judgeRunPath))) {
-    issues.push({ level: "warning", message: `${judgeRunRel} is not executable` });
+    issues.push({ level: "error", message: `${judgeRunRel} is not executable` });
   }
 
   if (loaded.manifest.test_prompt_file) {
@@ -101,7 +110,7 @@ export async function validateBenchmark(
 
   const instruction = findInstruction(loaded.manifest);
 
-  if (!instruction.judge.command.includes(judgeRunRel)) {
+  if (!invokesScript(instruction.judge.command, judgeRunRel)) {
     issues.push({ level: "error", message: `judge.command must invoke ${judgeRunRel}` });
   }
 
@@ -141,18 +150,25 @@ export async function validateBenchmark(
   const scriptChecks = await checkInstructionScripts(loaded.dir, instruction);
   scriptChecksByInstruction.set(instruction.id, scriptChecks);
   for (const check of scriptChecks) {
-    if (!check.exists) {
-      issues.push({ level: "error", message: `script not found: ${check.rel}` });
+    if (check.error) {
+      issues.push({ level: "error", message: `invalid referenced file: ${check.error}` });
       continue;
     }
-    if (!check.executable) {
+    if (!check.exists) {
+      issues.push({ level: "error", message: `referenced file not found: ${check.rel}` });
+      continue;
+    }
+    // judge/run.sh has its own (error-level) exec-bit check above; only other
+    // shell scripts get the warning here — non-script helpers need no exec bit.
+    if (check.rel !== judgeRunRel && check.rel.endsWith(".sh") && !check.executable) {
       issues.push({ level: "warning", message: `script not executable: ${check.rel}` });
     }
   }
 
   const dcfg = resolveDockerConfig(loaded.manifest, instruction);
   const dockerfileAbs = join(loaded.dir, dcfg.dockerfile);
-  if (!(await isFile(dockerfileAbs))) {
+  const dockerfileExists = await isFile(dockerfileAbs);
+  if (!dockerfileExists) {
     issues.push({ level: "error", message: `docker.dockerfile not found: ${dcfg.dockerfile}` });
   }
   issues.push(...(await checkRootEntries(loaded, instruction, dcfg)));
@@ -165,6 +181,10 @@ export async function validateBenchmark(
     if (!(await isFile(hostAbs)) && !(await isDir(hostAbs))) {
       issues.push({ level: "warning", message: `docker mount host path missing (may be external): ${m.host}` });
     }
+  }
+
+  if (options.build && dockerfileExists) {
+    issues.push(...(await checkDockerBuild(loaded, dcfg)));
   }
 
   const ok = !issues.some((i) => i.level === "error");
@@ -312,7 +332,7 @@ async function checkRootEntries(
   for (const mount of dcfg.mounts) {
     if (!mount.host.startsWith("/")) allow(mount.host);
   }
-  for (const rel of collectInstructionScripts(instruction)) allow(rel);
+  for (const rel of await collectInstructionScripts(loaded.dir, instruction)) allow(rel);
 
   const unexpected = (await readdir(loaded.dir)).filter((entry) => !allowed.has(entry)).sort();
   return unexpected.map((entry) => ({
@@ -448,7 +468,19 @@ function explicitGuidanceFiles(root: string): string[] {
 
 async function checkInstructionScripts(root: string, instruction: Instruction): Promise<ScriptCheck[]> {
   const checks: ScriptCheck[] = [];
-  for (const rel of collectInstructionScripts(instruction)) {
+  for (const reference of await collectInstructionScripts(root, instruction)) {
+    let rel;
+    try {
+      rel = normalizeBenchmarkRelativePath(reference);
+    } catch (err) {
+      checks.push({
+        rel: reference,
+        exists: false,
+        executable: false,
+        error: (err as Error).message,
+      });
+      continue;
+    }
     const abs = await resolveReferencedScript(root, instruction, rel);
     const exists = await isFile(abs);
     checks.push({
@@ -463,27 +495,331 @@ async function checkInstructionScripts(root: string, instruction: Instruction): 
 async function resolveReferencedScript(root: string, instruction: Instruction, rel: string): Promise<string> {
   const benchmarkPath = join(root, rel);
   if (await isFile(benchmarkPath)) return benchmarkPath;
-  if (instruction.workspace.type === "filesystem") {
+  if (
+    instruction.workspace.type === "filesystem" &&
+    !rel.startsWith(`${instruction.workspace.path}/`)
+  ) {
     const workspacePath = join(root, instruction.workspace.path, rel);
     if (await isFile(workspacePath)) return workspacePath;
   }
   return benchmarkPath;
 }
 
-function collectInstructionScripts(instruction: Instruction): string[] {
-  const expanded = (cmd: string): string => cmd.replace(/\{\{\w+\}\}/g, "<placeholder>");
-  return collectScripts(expanded(instruction.judge.command));
+async function collectInstructionScripts(root: string, instruction: Instruction): Promise<string[]> {
+  const workspace =
+    instruction.workspace.type === "filesystem" ? `${instruction.workspace.path}/` : "$WORKSPACE/";
+  const expanded = (cmd: string): string =>
+    cmd.replace(/\{\{workspace\}\}\//g, workspace).replace(/\{\{\w+\}\}/g, "<placeholder>");
+  const sources = [expanded(instruction.judge.command)];
+  // judge/run.sh invokes helpers of its own (judge/respond.cjs, fixtures, ...)
+  // that a judge.command token scan alone never sees.
+  const judgeRunPath = join(root, "judge", "run.sh");
+  if (await isFile(judgeRunPath)) {
+    sources.push(await readFile(judgeRunPath, "utf8"));
+  }
+  return collectScripts(...sources);
+}
+
+// File extensions treated as referenced files when they appear as bare tokens
+// in judge.command or judge/run.sh.
+const REFERENCED_FILE_EXTENSIONS = [
+  ".sh", ".py", ".rb", ".js", ".cjs", ".mjs", ".ts", ".swift", ".go", ".json", ".mpd", ".ldr", ".md", ".txt", ".csv",
+];
+
+const ASSIGNMENT_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const SHELL_SCRIPT_RUNNERS = new Set(["sh", "bash", "dash", "zsh", "source", "."]);
+
+interface ShellWord {
+  value: string;
+  command?: string;
+  argument?: number;
+}
+
+interface Heredoc {
+  delimiter: string;
+  stripTabs: boolean;
 }
 
 function collectScripts(...cmds: string[]): string[] {
   const out = new Set<string>();
   for (const cmd of cmds) {
-    const tokens = cmd.split(/\s+/);
-    for (const tok of tokens) {
-      if (tok.endsWith(".sh")) out.add(tok);
+    for (const word of scanShellWords(cmd)) {
+      const path = referencedFile(word.value);
+      if (path && REFERENCED_FILE_EXTENSIONS.some((ext) => path.endsWith(ext))) {
+        out.add(path);
+      }
     }
   }
   return [...out];
+}
+
+function invokesScript(command: string, rel: string): boolean {
+  const commands: string[][] = [];
+  for (const word of scanShellWords(command)) {
+    if (word.argument === 0) commands.push([]);
+    if (word.argument !== undefined) commands.at(-1)?.push(word.value);
+  }
+  return commands.some((argv) => invokesScriptArgv(argv, rel));
+}
+
+function invokesScriptArgv(argv: string[], rel: string): boolean {
+  let command = argv;
+  while (command.length > 0) {
+    const name = basename(command[0]!);
+    if (name === "env" || name === "exec") {
+      command = unwrapCommand(command, name);
+      continue;
+    }
+    const candidate = SHELL_SCRIPT_RUNNERS.has(name) ? shellScriptArgument(command, name) : command[0];
+    return candidate?.replace(/^\/benchmark\//, "").replace(/^\.\//, "") === rel;
+  }
+  return false;
+}
+
+function unwrapCommand(argv: string[], wrapper: "env" | "exec"): string[] {
+  let index = 1;
+  while (index < argv.length) {
+    const arg = argv[index]!;
+    if (arg === "--") {
+      index += 1;
+      break;
+    }
+    if (wrapper === "env" && arg === "-") {
+      index += 1;
+      break;
+    }
+    if (arg.startsWith("-")) {
+      const takesArgument =
+        wrapper === "exec"
+          ? arg === "-a"
+          : ["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "--argv0"].includes(arg);
+      index += takesArgument ? 2 : 1;
+      continue;
+    }
+    if (wrapper === "env" && ASSIGNMENT_RE.test(arg)) {
+      index += 1;
+      continue;
+    }
+    break;
+  }
+  return argv.slice(index);
+}
+
+function shellScriptArgument(argv: string[], runner: string): string | undefined {
+  if (runner === "source" || runner === ".") return argv[1] === "--" ? argv[2] : argv[1];
+
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index]!;
+    if (arg === "--") return argv[index + 1];
+    if (arg === "-" || !arg.startsWith("-")) return arg === "-" ? undefined : arg;
+    if (arg === "--rcfile" || arg === "--init-file") {
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--")) continue;
+    if (arg.slice(1).includes("c") || arg.slice(1).includes("s")) return undefined;
+    if (arg === "-o" || arg === "-O") index += 1;
+  }
+  return undefined;
+}
+
+// ponytail: this recognizes only validation-relevant shell syntax; use a real
+// parser if benchmark commands grow shell expansions or multiline quoting.
+function scanShellWords(command: string): ShellWord[] {
+  const words: ShellWord[] = [];
+  const heredocs: Heredoc[] = [];
+  let outputTarget = false;
+  let inputTarget = false;
+  let pendingHeredoc: Pick<Heredoc, "stripTabs"> | undefined;
+
+  for (const line of command.split(/\r?\n/)) {
+    const heredoc = heredocs[0];
+    if (heredoc) {
+      const candidate = heredoc.stripTabs ? line.replace(/^\t+/, "") : line;
+      if (candidate === heredoc.delimiter) heredocs.shift();
+      continue;
+    }
+
+    let commandName: string | undefined;
+    let commandArgument = 0;
+    let commandPosition = true;
+    for (const raw of tokenizeShellLine(line)) {
+      if (/^(?:&&|\|\||[;&|(){}])$/.test(raw)) {
+        commandName = undefined;
+        commandArgument = 0;
+        commandPosition = true;
+        continue;
+      }
+
+      if (pendingHeredoc) {
+        const delimiter = cleanShellWord(raw);
+        if (delimiter !== undefined) heredocs.push({ ...pendingHeredoc, delimiter });
+        pendingHeredoc = undefined;
+        continue;
+      }
+
+      const heredocOperator = raw.match(/^\d*<<(-?)([^<].*)?$/);
+      if (heredocOperator) {
+        const stripTabs = heredocOperator[1] === "-";
+        const delimiter = heredocOperator[2];
+        if (delimiter) {
+          const cleaned = cleanShellWord(delimiter);
+          if (cleaned !== undefined) heredocs.push({ stripTabs, delimiter: cleaned });
+        } else {
+          pendingHeredoc = { stripTabs };
+        }
+        continue;
+      }
+
+      if (outputTarget) {
+        outputTarget = false;
+        continue;
+      }
+      if (/^(?:\d+|&)?>>?$/.test(raw)) {
+        outputTarget = true;
+        continue;
+      }
+      if (/^(?:\d+|&)?>>?.+$/.test(raw)) continue;
+
+      if (/^\d*<$/u.test(raw)) {
+        inputTarget = true;
+        continue;
+      }
+      const attachedInput = raw.match(/^\d*<(?![<>&])(.+)$/);
+      if (attachedInput) {
+        const value = cleanShellWord(attachedInput[1]!);
+        if (value !== undefined) words.push({ value });
+        continue;
+      }
+      if (/^\d*<>/.test(raw) || /^\d*<&/.test(raw) || /^\d*<<</.test(raw)) continue;
+
+      const value = cleanShellWord(raw);
+      if (value === undefined) {
+        if (commandPosition) commandPosition = false;
+        continue;
+      }
+      if (inputTarget) {
+        words.push({ value });
+        inputTarget = false;
+        continue;
+      }
+      if (ASSIGNMENT_RE.test(value)) {
+        const assigned = cleanShellWord(value.slice(value.indexOf("=") + 1));
+        if (assigned !== undefined) words.push({ value: assigned, command: commandName });
+        continue;
+      }
+
+      if (commandPosition) {
+        commandName = value;
+        commandArgument = 0;
+        commandPosition = false;
+      }
+      words.push({ value, command: commandName, argument: commandArgument });
+      commandArgument += 1;
+    }
+  }
+  return words;
+}
+
+function tokenizeShellLine(line: string): string[] {
+  const tokens: string[] = [];
+  let token = "";
+  let quote: "'" | '"' | undefined;
+  let escaped = false;
+  const flush = (): void => {
+    if (token) tokens.push(token);
+    token = "";
+  };
+
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i]!;
+    if (quote) {
+      token += char;
+      if (char === quote && !escaped) quote = undefined;
+      escaped = char === "\\" && !escaped;
+      if (char !== "\\") escaped = false;
+      continue;
+    }
+    if (char === "#" && token === "") break;
+    if (char === "'" || char === '"') {
+      quote = char;
+      token += char;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      flush();
+      continue;
+    }
+    if ((char === "<" || char === ">") && token && !/^\d*[<>]*$/.test(token)) flush();
+    if (char === "&" && (token.endsWith(">") || token.endsWith("<") || line[i + 1] === ">")) {
+      token += char;
+      continue;
+    }
+    if (";&|(){}".includes(char)) {
+      flush();
+      if ((char === "&" || char === "|") && line[i + 1] === char) {
+        tokens.push(char + char);
+        i += 1;
+      } else {
+        tokens.push(char);
+      }
+      continue;
+    }
+    token += char;
+  }
+  flush();
+  return tokens;
+}
+
+function cleanShellWord(word: string): string | undefined {
+  if (word.startsWith('"') || word.startsWith("'") || word.endsWith('"') || word.endsWith("'")) {
+    if (word.length < 2 || word.at(-1) !== word[0]) return undefined;
+    word = word.slice(1, -1);
+  }
+  return word && !/\s/.test(word) ? word : undefined;
+}
+
+function referencedFile(word: string): string | undefined {
+  const path = word
+    .replace(/^-{1,2}[^=]+=/, "")
+    .replace(/^\/benchmark\//, "")
+    .replace(/^\$\{?SCRIPT_DIR\}?\//, "judge/");
+  if (!path || path.includes("$") || path.includes("://") || path.startsWith("-") || path.startsWith("/")) {
+    return undefined;
+  }
+  return path;
+}
+
+// Opt-in (`benchmark validate --build`): prove the benchmark image builds, using
+// the same tag the runner derives so a later run reuses the cached image.
+async function checkDockerBuild(loaded: LoadedManifest, dcfg: DockerConfig): Promise<ValidationIssue[]> {
+  try {
+    await ensureDockerAvailable();
+    const instruction = findInstruction(loaded.manifest);
+    const slug = `${loaded.manifest.suite}-${loaded.manifest.id}`;
+    const finalImageRef = benchmarkImageTag(dcfg.image, slug);
+    const baseImage = await buildImage(
+      loaded.dir,
+      dcfg.dockerfile,
+      dcfg.prepare ? benchmarkImageTag(undefined, `${slug}-base`) : finalImageRef,
+      dcfg.build_args,
+      dcfg.target,
+    );
+    if (dcfg.prepare) {
+      if (instruction.workspace.type !== "filesystem") {
+        throw new Error("docker.prepare requires a filesystem workspace");
+      }
+      await prepareBenchmarkImage(
+        baseImage,
+        join(loaded.dir, instruction.workspace.path),
+        finalImageRef,
+        dcfg.prepare,
+      );
+    }
+    return [];
+  } catch (err) {
+    return [{ level: "error", message: `docker build failed: ${(err as Error).message}` }];
+  }
 }
 
 async function isFile(p: string): Promise<boolean> {

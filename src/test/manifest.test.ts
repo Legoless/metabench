@@ -432,6 +432,23 @@ test("manifest accepts an empty output.files when includeWorkspace is true", asy
   assert.deepEqual(instruction.output, { files: [], includeWorkspace: true });
 });
 
+test("agent.timeout override loads", async () => {
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ agent: { timeout: 900 } })),
+  );
+  const loaded = await loadManifest(manifestPath);
+  assert.equal(findInstruction(loaded.manifest).agent?.timeout, 900);
+});
+
+test("agent.timeout rejects negative and zero values", async () => {
+  for (const timeout of [-5, 0]) {
+    const manifestPath = await writeBenchmark(
+      JSON.stringify(makeManifest({ agent: { timeout } })),
+    );
+    await assert.rejects(() => loadManifest(manifestPath), /agent\.timeout/);
+  }
+});
+
 test("judge.timeout override loads", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(makeManifest({ judge: { timeout: 60 } })),
@@ -459,6 +476,19 @@ test("judge.timeout rejects negative and zero values", async () => {
     /judge\.timeout/,
     "zero timeout must reject with the offending path",
   );
+});
+
+test("manifest rejects timeout values above the Node timer ceiling", async () => {
+  for (const [field, override] of [
+    ["agent", { agent: { timeout: 2_147_484 } }],
+    ["judge", { judge: { timeout: 2_147_484 } }],
+  ] as const) {
+    const manifestPath = await writeBenchmark(JSON.stringify(makeManifest(override)));
+    await assert.rejects(
+      () => loadManifest(manifestPath),
+      new RegExp(`${field}\\.timeout: Number must be less than or equal to 2147483`),
+    );
+  }
 });
 
 test("git workspace loads and defaults history to strip", async () => {
@@ -607,6 +637,44 @@ test("docker.prepare rejects git workspaces that do not exist at image-build tim
     () => loadManifest(manifestPath),
     /docker\.prepare requires a filesystem workspace/,
   );
+});
+
+test("docker.run_args rejects container lifecycle and identity overrides", async () => {
+  for (const runArg of [
+    "--rm",
+    "--rm=true",
+    "--name",
+    "--name=shadow",
+    "-d",
+    "-d=false",
+    "-itd",
+    "-dit",
+    "-Pd",
+    "--detach",
+    "--detach=true",
+    "--cidfile",
+    "--cidfile=/tmp/container.id",
+    "--restart",
+    "--restart=on-failure",
+  ]) {
+    const manifestPath = await writeBenchmark(
+      JSON.stringify(makeManifest({ docker: { run_args: [runArg] } })),
+    );
+    await assert.rejects(
+      () => loadManifest(manifestPath),
+      /docker\.run_args\.0: docker\.run_args must not override Metabench container lifecycle or identity/,
+    );
+  }
+});
+
+test("docker.run_args accepts d in value-taking short option payloads", async () => {
+  const runArgs = ["-w=/data", "-e=MODE=prod", "-v=/host/data:/data"];
+  const manifestPath = await writeBenchmark(
+    JSON.stringify(makeManifest({ docker: { run_args: runArgs } })),
+  );
+  const { manifest } = await loadManifest(manifestPath);
+
+  assert.deepEqual(resolveDockerConfig(manifest, findInstruction(manifest)).run_args, runArgs);
 });
 
 test("resolveDockerConfig defaults docker on when neither level defines docker", async () => {

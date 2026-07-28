@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -133,12 +133,17 @@ function makeIssueSnapshot(url: string, issue: GithubIssuePayload): Record<strin
   };
 }
 
-function runCli(args: string[]): Promise<CliResult> {
+function runCli(args: string[], env?: NodeJS.ProcessEnv): Promise<CliResult> {
   return new Promise((resolveRun, rejectRun) => {
     execFile(
       process.execPath,
       [cliPath, ...args],
-      { cwd: repoRoot, timeout: 30_000, maxBuffer: 8 * 1024 * 1024 },
+      {
+        cwd: repoRoot,
+        timeout: 30_000,
+        maxBuffer: 8 * 1024 * 1024,
+        ...(env ? { env: { ...process.env, ...env } } : {}),
+      },
       (err, stdout, stderr) => {
         if (!err) {
           resolveRun({ exitCode: 0, stdout, stderr });
@@ -186,7 +191,46 @@ test("validation resolves referenced scripts from the workspace template", async
 
   assert.equal(result.ok, true);
   assert.equal(
-    result.issues.some((issue) => issue.message.includes("script not found: build.sh")),
+    result.issues.some((issue) => issue.message.includes("referenced file not found: build.sh")),
+    false,
+  );
+});
+
+test("validation resolves {{workspace}} helpers using the configured workspace path", async () => {
+  const manifestPath = await writeBenchmark({
+    workspace: { type: "filesystem", path: "starter" },
+    judge: { command: "node {{workspace}}/grade.cjs && /benchmark/judge/run.sh" },
+  });
+  const dir = dirname(manifestPath);
+  await rename(join(dir, "workspace"), join(dir, "starter"));
+
+  const missing = await validateBenchmark(manifestPath);
+  assert.ok(
+    missing.issues.some(
+      (issue) => issue.message === "referenced file not found: starter/grade.cjs",
+    ),
+  );
+
+  await writeFile(join(dir, "starter", "grade.cjs"), "process.exit(0);\n", "utf8");
+  assert.equal((await validateBenchmark(manifestPath)).ok, true);
+});
+
+test("validation defers {{workspace}} helper checks for git workspaces", async () => {
+  const manifestPath = await writeBenchmark({
+    workspace: {
+      type: "git",
+      source: "https://example.com/acme/repo.git",
+      ref: "0123456789abcdef",
+    },
+    judge: { command: "node {{workspace}}/grade.cjs && /benchmark/judge/run.sh" },
+  });
+  await rm(join(dirname(manifestPath), "workspace"), { recursive: true });
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("grade.cjs")),
     false,
   );
 });
@@ -205,6 +249,213 @@ test("validation requires judge/run.sh in every benchmark", async () => {
 
   assert.equal(result.ok, false);
   assert.ok(result.issues.some((issue) => issue.message === "judge/run.sh is required"));
+});
+
+test("validation errors when judge/run.sh is not executable", async () => {
+  const manifestPath = await writeBenchmark();
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await chmod(runPath, 0o644);
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some(
+      (issue) => issue.level === "error" && issue.message === "judge/run.sh is not executable",
+    ),
+  );
+});
+
+test("validation errors when judge/run.sh references a missing helper", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(runPath, "#!/bin/sh\npython3 judge/helper.py\n", "utf8");
+  await chmod(runPath, 0o755);
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some(
+      (issue) => issue.level === "error" && issue.message === "referenced file not found: judge/helper.py",
+    ),
+  );
+});
+
+test("validation finds helper references in option assignments", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(
+    runPath,
+    "#!/bin/sh\nnode --config=judge/missing.json --require=judge/missing.js\n",
+    "utf8",
+  );
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  for (const rel of ["judge/missing.json", "judge/missing.js"]) {
+    assert.ok(
+      result.issues.some((issue) => issue.message === `referenced file not found: ${rel}`),
+      `expected missing reference for ${rel}`,
+    );
+  }
+});
+
+test("validation resolves helper references from the /benchmark runtime mount", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(runPath, "#!/bin/sh\npython3 /benchmark/judge/missing.py\n", "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some(
+      (issue) => issue.message === "referenced file not found: judge/missing.py",
+    ),
+  );
+});
+
+test("validation errors when judge/run.sh references missing Swift and Go helpers", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(
+    runPath,
+    '#!/bin/sh\nswift "$SCRIPT_DIR/missing.swift"\ngo run "$SCRIPT_DIR/missing.go"\n',
+    "utf8",
+  );
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  for (const rel of ["judge/missing.swift", "judge/missing.go"]) {
+    assert.ok(
+      result.issues.some((issue) => issue.message === `referenced file not found: ${rel}`),
+      `expected missing reference for ${rel}`,
+    );
+  }
+});
+
+test("validation accepts judge/run.sh references that exist", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const dir = dirname(manifestPath);
+  const runPath = join(dir, "judge", "run.sh");
+  await writeFile(runPath, "#!/bin/sh\npython3 judge/helper.py\n", "utf8");
+  await chmod(runPath, 0o755);
+  await writeFile(join(dir, "judge", "helper.py"), "print('ok')\n", "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("referenced file not found")),
+    false,
+  );
+});
+
+test("validation rejects referenced files outside the benchmark", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "metabench-validate-traversal-"));
+  const manifestPath = await writeBenchmarkAt(join(parent, "task"), { language: undefined });
+  await writeFile(join(parent, "outside.py"), "print('outside')\n", "utf8");
+  await writeFile(
+    join(dirname(manifestPath), "judge", "run.sh"),
+    "#!/bin/sh\npython3 ../outside.py\n",
+    "utf8",
+  );
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some(
+      (issue) =>
+        issue.level === "error" &&
+        issue.message === "invalid referenced file: path must not contain '..' segments: ../outside.py",
+    ),
+  );
+});
+
+test("validation resolves $SCRIPT_DIR references into the judge folder", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const dir = dirname(manifestPath);
+  const runPath = join(dir, "judge", "run.sh");
+  await writeFile(runPath, '#!/bin/sh\npython3 "$SCRIPT_DIR/helper.py"\n', "utf8");
+  await chmod(runPath, 0o755);
+  await writeFile(join(dir, "judge", "helper.py"), "print('ok')\n", "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("referenced file not found")),
+    false,
+  );
+});
+
+test("validation finds input redirects and references before shell separators", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(
+    runPath,
+    "#!/bin/sh\ncat < judge/missing.json\npython3 judge/missing.py;\n",
+    "utf8",
+  );
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  for (const rel of ["judge/missing.json", "judge/missing.py"]) {
+    assert.ok(
+      result.issues.some((issue) => issue.message === `referenced file not found: ${rel}`),
+      `expected missing reference for ${rel}`,
+    );
+  }
+});
+
+test("validation scans attached input redirects as separate file references", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const dir = dirname(manifestPath);
+  await writeFile(
+    join(dir, "judge", "run.sh"),
+    "#!/bin/sh\nnode judge/foo.js<judge/input.json\nnode judge/foo.js>judge/output.json\n",
+    "utf8",
+  );
+
+  const missing = await validateBenchmark(manifestPath);
+  for (const rel of ["judge/foo.js", "judge/input.json"]) {
+    assert.ok(
+      missing.issues.some((issue) => issue.message === `referenced file not found: ${rel}`),
+      `expected missing reference for ${rel}`,
+    );
+  }
+  assert.equal(
+    missing.issues.some((issue) => issue.message.includes("judge/output.json")),
+    false,
+    "output redirect targets are produced, not required inputs",
+  );
+
+  await writeFile(join(dir, "judge", "foo.js"), "process.stdin.resume();\n", "utf8");
+  await writeFile(join(dir, "judge", "input.json"), "{}\n", "utf8");
+  assert.equal((await validateBenchmark(manifestPath)).ok, true);
+});
+
+test("validation ignores file-looking text inside heredocs", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(
+    runPath,
+    "#!/bin/sh\ncat <<'JSON'\njudge/not-a-reference.json\nJSON\n",
+    "utf8",
+  );
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("judge/not-a-reference.json")),
+    false,
+  );
 });
 
 test("validation flags unexpected entries in the benchmark root", async () => {
@@ -268,6 +519,44 @@ test("validation requires judge.command to invoke judge/run.sh", async () => {
   );
 });
 
+test("validation requires an actual judge/run.sh command token", async () => {
+  for (const command of [
+    "echo judge/run.sh",
+    "echo 2>&1 judge/run.sh",
+    "true # judge/run.sh",
+    "judge/run.sh.bak",
+    "bash -c 'exit 1' judge/run.sh",
+    "bash /dev/null judge/run.sh",
+    "bash --rcfile judge/run.sh -c 'exit 0'",
+    "/workspace/judge/run.sh",
+  ]) {
+    const manifestPath = await writeBenchmark({ judge: { command } });
+    const result = await validateBenchmark(manifestPath);
+
+    assert.equal(result.ok, false, command);
+    assert.ok(
+      result.issues.some((issue) => issue.message === "judge.command must invoke judge/run.sh"),
+      command,
+    );
+  }
+
+  for (const command of [
+    "true && judge/run.sh;",
+    "sh judge/run.sh",
+    "bash -eu judge/run.sh",
+    "exec judge/run.sh",
+    "exec -- judge/run.sh",
+    "env FOO=bar judge/run.sh",
+    "env -i judge/run.sh",
+    "env -- judge/run.sh",
+    "env -i exec -- bash -eu judge/run.sh",
+    "/benchmark/judge/run.sh",
+  ]) {
+    const manifestPath = await writeBenchmark({ judge: { command } });
+    assert.equal((await validateBenchmark(manifestPath)).ok, true, command);
+  }
+});
+
 test("validation rejects Python judge helpers for declared non-Python code languages", async () => {
   const manifestPath = await writeBenchmark({ language: "swift" });
   const runPath = join(dirname(manifestPath), "judge", "run.sh");
@@ -284,9 +573,11 @@ test("validation rejects Python judge helpers for declared non-Python code langu
 
 test("validation allows any judge stack when instruction language is omitted", async () => {
   const manifestPath = await writeBenchmark({ language: undefined });
-  const runPath = join(dirname(manifestPath), "judge", "run.sh");
+  const dir = dirname(manifestPath);
+  const runPath = join(dir, "judge", "run.sh");
   await writeFile(runPath, "#!/bin/sh\npython3 judge.py\n", "utf8");
   await chmod(runPath, 0o755);
+  await writeFile(join(dir, "judge.py"), "print('ok')\n", "utf8");
 
   const result = await validateBenchmark(manifestPath);
 
@@ -302,6 +593,49 @@ test("deep validation records split correctness evidence", async () => {
   assert.equal(result.audit?.ok, true);
   assert.ok(result.audit?.findings.some((f) => f.code === "isolation.judge"));
   assert.ok(result.audit?.findings.some((f) => f.code === "noop.required_outputs_declared"));
+});
+
+test("CLI benchmark validate --build runs docker.prepare and surfaces its failure", async () => {
+  const rootDir = await mkdtemp(join(tmpdir(), "metabench-validate-build-"));
+  await writeBenchmarkAt(
+    join(rootDir, "benchmarks", "examples", "demo"),
+    { docker: { prepare: "test -f package.json" } },
+  );
+  const fakeBin = await mkdtemp(join(tmpdir(), "metabench-fake-docker-"));
+  const dockerPath = join(fakeBin, "docker");
+  await writeFile(
+    dockerPath,
+    [
+      "#!/bin/sh",
+      'if [ "$1" = "image" ] && [ "$2" = "inspect" ]; then',
+      "  echo sha256:fake",
+      "  exit 0",
+      "fi",
+      'for arg in "$@"; do',
+      '  case "$arg" in',
+      '    workspace=*) echo "prepare step failed" >&2; exit 42 ;;',
+      "  esac",
+      "done",
+      "exit 0",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(dockerPath, 0o755);
+
+  const res = await runCli(
+    [
+      "--root-dir", rootDir,
+      "benchmark",
+      "validate",
+      "examples/demo",
+      "--build",
+    ],
+    { PATH: `${fakeBin}:${process.env.PATH ?? ""}` },
+  );
+
+  assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+  assert.match(`${res.stdout}\n${res.stderr}`, /prepare step failed/);
 });
 
 test("CLI benchmark validate --deep --audit-out exits non-zero on a missing default judge script", async () => {

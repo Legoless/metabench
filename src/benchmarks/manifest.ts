@@ -107,6 +107,13 @@ const DockerMountSchema = z.object({
   readonly: z.boolean().default(false),
 });
 
+const DockerRunArgSchema = z.string().refine(
+  (arg) =>
+    !/^--(?:rm|name|detach|cidfile|restart)(?:=.*)?$/.test(arg) &&
+    !/^-[ditP]*d[ditP]*(?:=.*)?$/.test(arg),
+  "docker.run_args must not override Metabench container lifecycle or identity (--rm, --name, --detach/-d, --cidfile, --restart)",
+);
+
 const DockerConfigSchema = z.object({
   dockerfile: BenchmarkRelativePathSchema.default("Dockerfile"), // relative to the benchmark dir
   image: z.string().min(1).optional(),                 // explicit tag; else derived
@@ -120,7 +127,7 @@ const DockerConfigSchema = z.object({
     .min(1)
     .refine((command) => !/[\r\n]/.test(command), "docker.prepare must be a single-line command")
     .optional(),
-  run_args: z.array(z.string()).default([]),           // extra `docker run` flags (e.g. --cpus=1)
+  run_args: z.array(DockerRunArgSchema).default([]),   // extra `docker run` flags (e.g. --cpus=1)
   mounts: z.array(DockerMountSchema).default([]),       // EXTRA mounts beyond the implicit ones
   // Optional multi-stage target: which Dockerfile stage the benchmark (and the
   // composed agent) image is built from. A single image serves both the agent
@@ -144,6 +151,18 @@ const OutputSchema = z.object({
 
 const DEFAULT_JUDGE_COMMAND = "judge/run.sh";
 
+// Node timers overflow above 2^31-1ms and fire almost immediately. Manifest
+// timeouts are seconds, so reject values that cannot be represented safely.
+export const MAX_TIMEOUT_MS = 2_147_483_647;
+export const MAX_TIMEOUT_SECONDS = Math.floor(MAX_TIMEOUT_MS / 1000);
+const TimeoutSecondsSchema = z.number().positive().max(MAX_TIMEOUT_SECONDS);
+
+const AgentSchema = z.object({
+  // Agent-phase timeout in seconds. Absent keeps the framework default in
+  // src/runner/stage.ts (STAGE_TIMEOUTS_MS.agent).
+  timeout: TimeoutSecondsSchema.optional(),
+});
+
 // The single grading step. It runs in the isolated judge container over the
 // assembled workspace and builds/runs the agent's (untrusted) output AND grades it.
 const JudgeSchema = z.object({
@@ -152,14 +171,16 @@ const JudgeSchema = z.object({
   // is mounted at /benchmark (RO, and the working dir), the suite _shared/ at
   // /_shared, fixtures at $METABENCH_INPUTS, and test-result JSON at
   // $METABENCH_OUT. `{{workspace}}` is still substituted to /workspace for custom
-  // commands that need it.
+  // commands that need it. A custom command may wrap the grading steps (extra
+  // setup, env, staging) but MUST still invoke judge/run.sh — validation rejects
+  // any judge.command that does not.
   command: z.string().min(1).default(DEFAULT_JUDGE_COMMAND),
   // Sandbox the judge container: default true adds --network=none (no egress).
   // Set false only when grading legitimately needs network.
   sandbox: z.boolean().default(true),
   // Grading-stage timeout in seconds. Absent keeps the framework default in
   // src/runner/stage.ts (STAGE_TIMEOUTS_MS.judge).
-  timeout: z.number().positive().optional(),
+  timeout: TimeoutSecondsSchema.optional(),
 });
 
 export const BenchmarkManifestSchema = z
@@ -178,6 +199,7 @@ export const BenchmarkManifestSchema = z
     workspace_template: z.never().optional(),
     workspace_repo: z.never().optional(),
     output: OutputSchema,
+    agent: AgentSchema.optional(),
     judge: JudgeSchema.default({ command: DEFAULT_JUDGE_COMMAND, sandbox: true }),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
@@ -213,6 +235,7 @@ export interface Instruction {
   enabled: true;
   workspace: Workspace;
   output: BenchmarkManifest["output"];
+  agent?: BenchmarkManifest["agent"];
   judge: BenchmarkManifest["judge"];
 }
 
@@ -295,6 +318,7 @@ export function findInstruction(manifest: BenchmarkManifest, instructionId?: str
     enabled: true,
     workspace: manifest.workspace,
     output: manifest.output,
+    agent: manifest.agent,
     judge: manifest.judge,
   };
   if (instructionId && instructionId !== instruction.id && instructionId !== manifest.id) {

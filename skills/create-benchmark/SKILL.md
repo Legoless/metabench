@@ -87,8 +87,10 @@ keep them out of the task dir.
 - Omit `judge` when the judge command is the default `judge/run.sh`; it receives
   the assembled grading workspace as `$METABENCH_WORKSPACE`.
 - Declare `network.mode: "model-apis"` for public benchmarks (§8); it is also
-  the safe default when omitted. Optional: `judge.timeout` (grading-stage timeout),
-  `workspace.type="git"` (§7), `output.includeWorkspace`, custom `judge.command`
+  the safe default when omitted. Optional: `agent.timeout` (agent-phase timeout
+  in seconds; default 1800, maximum 2147483), `judge.timeout` (grading-stage
+  timeout, same maximum), `workspace.type="git"` (§7),
+  `output.includeWorkspace`, custom `judge.command`
   wrappers that still invoke `judge/run.sh`, and `judge.sandbox: false` when
   grading legitimately needs egress. All optional fields and defaults are in
   `src/benchmarks/manifest.ts` — read it rather than guessing.
@@ -167,6 +169,8 @@ restricted container gateway. Real harnesses are containerized regardless. See A
 npm run build
 test -x benchmarks/<suite>/<task>/judge/run.sh
 node bin/metabench.js benchmark validate <suite>/<task>
+# optional: also prove the benchmark Docker image builds (requires Docker)
+node bin/metabench.js benchmark validate <suite>/<task> --build
 ```
 Run the smallest direct judge check that proves both a correct output and a
 representative failure are scored as expected.
