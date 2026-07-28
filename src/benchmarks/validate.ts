@@ -332,7 +332,7 @@ async function checkRootEntries(
   for (const mount of dcfg.mounts) {
     if (!mount.host.startsWith("/")) allow(mount.host);
   }
-  for (const rel of await collectInstructionScripts(loaded.dir, instruction)) allow(rel);
+  for (const reference of await collectInstructionScripts(loaded.dir, instruction)) allow(reference.path);
 
   const unexpected = (await readdir(loaded.dir)).filter((entry) => !allowed.has(entry)).sort();
   return unexpected.map((entry) => ({
@@ -471,18 +471,31 @@ async function checkInstructionScripts(root: string, instruction: Instruction): 
   for (const reference of await collectInstructionScripts(root, instruction)) {
     let rel;
     try {
-      rel = normalizeBenchmarkRelativePath(reference);
+      rel = normalizeBenchmarkRelativePath(reference.path);
     } catch (err) {
       checks.push({
-        rel: reference,
+        rel: reference.path,
         exists: false,
         executable: false,
         error: (err as Error).message,
       });
       continue;
     }
+    if (rel.includes("*") || rel.includes("?") || rel.includes("[")) continue;
+    const workspacePrefix =
+      instruction.workspace.type === "filesystem" ? `${instruction.workspace.path}/` : undefined;
+    const outputRel = workspacePrefix && rel.startsWith(workspacePrefix)
+      ? rel.slice(workspacePrefix.length)
+      : rel;
+    if (
+      instruction.output.files.includes(outputRel) ||
+      (instruction.output.includeWorkspace && workspacePrefix && rel.startsWith(workspacePrefix))
+    ) {
+      continue;
+    }
     const abs = await resolveReferencedScript(root, instruction, rel);
     const exists = await isFile(abs);
+    if (!exists && !reference.required) continue;
     checks.push({
       rel,
       exists,
@@ -505,7 +518,7 @@ async function resolveReferencedScript(root: string, instruction: Instruction, r
   return benchmarkPath;
 }
 
-async function collectInstructionScripts(root: string, instruction: Instruction): Promise<string[]> {
+async function collectInstructionScripts(root: string, instruction: Instruction): Promise<ScriptReference[]> {
   const workspace =
     instruction.workspace.type === "filesystem" ? `${instruction.workspace.path}/` : "$WORKSPACE/";
   const expanded = (cmd: string): string =>
@@ -533,6 +546,12 @@ interface ShellWord {
   value: string;
   command?: string;
   argument?: number;
+  produced?: boolean;
+}
+
+interface ScriptReference {
+  path: string;
+  required: boolean;
 }
 
 interface Heredoc {
@@ -540,17 +559,29 @@ interface Heredoc {
   stripTabs: boolean;
 }
 
-function collectScripts(...cmds: string[]): string[] {
-  const out = new Set<string>();
+function collectScripts(...cmds: string[]): ScriptReference[] {
+  const out = new Map<string, boolean>();
   for (const cmd of cmds) {
+    const produced = new Set<string>();
     for (const word of scanShellWords(cmd)) {
-      const path = referencedFile(word.value);
-      if (path && REFERENCED_FILE_EXTENSIONS.some((ext) => path.endsWith(ext))) {
-        out.add(path);
+      const rawPath = referencedFile(word.value);
+      if (rawPath && REFERENCED_FILE_EXTENSIONS.some((ext) => rawPath.endsWith(ext))) {
+        let path = rawPath;
+        try {
+          path = normalizeBenchmarkRelativePath(rawPath);
+        } catch {
+          // Keep invalid paths verbatim so the validation error names the authored value.
+        }
+        if (word.produced) {
+          produced.add(path);
+          if (!out.has(path)) out.set(path, false);
+        } else {
+          out.set(path, !produced.has(path) || out.get(path) === true);
+        }
       }
     }
   }
-  return [...out];
+  return [...out].map(([path, required]) => ({ path, required }));
 }
 
 function invokesScript(command: string, rel: string): boolean {
@@ -618,7 +649,7 @@ function shellScriptArgument(argv: string[], runner: string): string | undefined
     }
     if (arg.startsWith("--")) continue;
     if (arg.slice(1).includes("c") || arg.slice(1).includes("s")) return undefined;
-    if (arg === "-o" || arg === "-O") index += 1;
+    if (arg.endsWith("o") || arg.endsWith("O")) index += 1;
   }
   return undefined;
 }
@@ -672,6 +703,8 @@ function scanShellWords(command: string): ShellWord[] {
       }
 
       if (outputTarget) {
+        const value = cleanShellWord(raw);
+        if (value !== undefined) words.push({ value, produced: true });
         outputTarget = false;
         continue;
       }
@@ -679,7 +712,12 @@ function scanShellWords(command: string): ShellWord[] {
         outputTarget = true;
         continue;
       }
-      if (/^(?:\d+|&)?>>?.+$/.test(raw)) continue;
+      const attachedOutput = raw.match(/^(?:\d+|&)?>>?(.+)$/);
+      if (attachedOutput) {
+        const value = cleanShellWord(attachedOutput[1]!);
+        if (value !== undefined) words.push({ value, produced: true });
+        continue;
+      }
 
       if (/^\d*<$/u.test(raw)) {
         inputTarget = true;
@@ -704,8 +742,15 @@ function scanShellWords(command: string): ShellWord[] {
         continue;
       }
       if (ASSIGNMENT_RE.test(value)) {
-        const assigned = cleanShellWord(value.slice(value.indexOf("=") + 1));
-        if (assigned !== undefined) words.push({ value: assigned, command: commandName });
+        const separator = value.indexOf("=");
+        const assigned = cleanShellWord(value.slice(separator + 1));
+        if (assigned !== undefined) {
+          words.push({
+            value: assigned,
+            command: commandName,
+            produced: value.slice(0, separator) === "METABENCH_OUT",
+          });
+        }
         continue;
       }
 
@@ -784,7 +829,13 @@ function referencedFile(word: string): string | undefined {
     .replace(/^-{1,2}[^=]+=/, "")
     .replace(/^\/benchmark\//, "")
     .replace(/^\$\{?SCRIPT_DIR\}?\//, "judge/");
-  if (!path || path.includes("$") || path.includes("://") || path.startsWith("-") || path.startsWith("/")) {
+  if (
+    !path ||
+    path.includes("$") ||
+    path.includes("://") ||
+    path.startsWith("-") ||
+    path.startsWith("/")
+  ) {
     return undefined;
   }
   return path;

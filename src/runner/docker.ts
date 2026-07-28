@@ -356,6 +356,9 @@ export function stageRunArgv(
   imageRef: string,
   name: string,
 ): string[] {
+  const runArgs = [...(req.runArgs ?? [])];
+  const separator = runArgs.indexOf("--");
+  runArgs.splice(separator < 0 ? runArgs.length : separator, 0, "--sig-proxy=false");
   return [
     "run",
     "--name",
@@ -363,7 +366,7 @@ export function stageRunArgv(
     ...req.mounts.flatMap((m) => ["-v", `${m.host}:${m.container}${m.readonly ? ":ro" : ""}`]),
     ...Object.entries(req.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
     ...(req.workdir ? ["-w", req.workdir] : []),
-    ...(req.runArgs ?? []),
+    ...runArgs,
     imageRef,
     "/bin/sh",
     "-c",

@@ -246,7 +246,7 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile
     throw new Error("containerized launch with secretEnv requires a docker env-file path");
   }
   const net = spec.network;
-  const args = ["run", "-i", "--name", name];
+  const args = ["run", "-i", "--sig-proxy=false", "--name", name];
   if (secretEnvFile) args.push("--env-file", secretEnvFile);
   const user = currentDockerUser();
   if (user) args.push("--user", user);

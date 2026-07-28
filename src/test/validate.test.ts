@@ -354,13 +354,105 @@ test("validation accepts judge/run.sh references that exist", async () => {
   );
 });
 
+test("validation ignores agent outputs and files produced earlier by the judge", async () => {
+  const manifestPath = await writeBenchmark({
+    language: undefined,
+    output: { files: ["solution.py"] },
+  });
+  const dir = dirname(manifestPath);
+  await writeFile(
+    join(dir, "judge", "run.sh"),
+    [
+      "#!/bin/sh",
+      "python3 solution.py < judge/cases.json > actual.json",
+      "python3 judge/grade.py actual.json",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await writeFile(join(dir, "judge", "cases.json"), "{}\n", "utf8");
+  await writeFile(join(dir, "judge", "grade.py"), "print('ok')\n", "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  for (const rel of ["solution.py", "actual.json"]) {
+    assert.equal(
+      result.issues.some((issue) => issue.message === `referenced file not found: ${rel}`),
+      false,
+      rel,
+    );
+  }
+});
+
+test("validation requires missing input operands but not earlier output redirects", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const dir = dirname(manifestPath);
+  await writeFile(
+    join(dir, "judge", "run.sh"),
+    [
+      "#!/bin/sh",
+      "node judge/grade.js missing-fixture.json",
+      "printf '{}' > ./actual.txt",
+      "diff actual.txt expected.txt",
+      "diff late.txt expected.txt",
+      "printf '{}' > late.txt",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await writeFile(join(dir, "judge", "grade.js"), "process.exit(0);\n", "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  for (const rel of ["missing-fixture.json", "expected.txt", "late.txt"]) {
+    assert.ok(
+      result.issues.some((issue) => issue.message === `referenced file not found: ${rel}`),
+      rel,
+    );
+  }
+  assert.equal(
+    result.issues.some((issue) => issue.message === "referenced file not found: actual.txt"),
+    false,
+  );
+});
+
+test("validation treats a literal METABENCH_OUT assignment as produced", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const dir = dirname(manifestPath);
+  await writeFile(
+    join(dir, "judge", "run.sh"),
+    "#!/bin/sh\nMETABENCH_OUT=./result.json node judge/grade.js\ncat result.json\n",
+    "utf8",
+  );
+  await writeFile(join(dir, "judge", "grade.js"), "process.exit(0);\n", "utf8");
+
+  assert.equal((await validateBenchmark(manifestPath)).ok, true);
+});
+
+test("validation does not carry produced paths across separate shell sources", async () => {
+  const manifestPath = await writeBenchmark({
+    language: undefined,
+    judge: { command: "judge/run.sh; printf x > actual.json" },
+  });
+  await writeFile(join(dirname(manifestPath), "judge", "run.sh"), "#!/bin/sh\ncat actual.json\n", "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some((issue) => issue.message === "referenced file not found: actual.json"),
+  );
+});
+
 test("validation rejects referenced files outside the benchmark", async () => {
   const parent = await mkdtemp(join(tmpdir(), "metabench-validate-traversal-"));
   const manifestPath = await writeBenchmarkAt(join(parent, "task"), { language: undefined });
   await writeFile(join(parent, "outside.py"), "print('outside')\n", "utf8");
   await writeFile(
     join(dirname(manifestPath), "judge", "run.sh"),
-    "#!/bin/sh\npython3 ../outside.py\n",
+    "#!/bin/sh\npython3 ../outside.py\npython3 '../*.py'\nprintf x > ../outside-output.json\n",
     "utf8",
   );
 
@@ -372,6 +464,21 @@ test("validation rejects referenced files outside the benchmark", async () => {
       (issue) =>
         issue.level === "error" &&
         issue.message === "invalid referenced file: path must not contain '..' segments: ../outside.py",
+    ),
+  );
+  assert.ok(
+    result.issues.some(
+      (issue) =>
+        issue.level === "error" &&
+      issue.message === "invalid referenced file: path must not contain '..' segments: ../*.py",
+    ),
+  );
+  assert.ok(
+    result.issues.some(
+      (issue) =>
+        issue.level === "error" &&
+        issue.message ===
+          "invalid referenced file: path must not contain '..' segments: ../outside-output.json",
     ),
   );
 });
@@ -454,6 +561,36 @@ test("validation ignores file-looking text inside heredocs", async () => {
   assert.equal(result.ok, true);
   assert.equal(
     result.issues.some((issue) => issue.message.includes("judge/not-a-reference.json")),
+    false,
+  );
+});
+
+test("validation does not treat quoted globs as literal file references", async () => {
+  const manifestPath = await writeBenchmark({ language: undefined });
+  const dir = dirname(manifestPath);
+  await mkdir(join(dir, "fixtures"));
+  await writeFile(join(dir, "fixtures", "case.json"), "{}\n", "utf8");
+  await writeFile(
+    join(dir, "judge", "run.sh"),
+    [
+      "#!/bin/sh",
+      "for path in fixtures/*.json; do node judge/check.js \"$path\"; done",
+      "find . -name '*.json' -exec node judge/check.js {} \\;",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await writeFile(join(dir, "judge", "check.js"), "process.exit(0);\n", "utf8");
+
+  const result = await validateBenchmark(manifestPath);
+
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.issues.some((issue) => issue.message === "referenced file not found: *.json"),
+    false,
+  );
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("unexpected entry in benchmark root: fixtures")),
     false,
   );
 });
@@ -550,6 +687,7 @@ test("validation requires an actual judge/run.sh command token", async () => {
     "env -i judge/run.sh",
     "env -- judge/run.sh",
     "env -i exec -- bash -eu judge/run.sh",
+    "bash -eo pipefail judge/run.sh",
     "/benchmark/judge/run.sh",
   ]) {
     const manifestPath = await writeBenchmark({ judge: { command } });

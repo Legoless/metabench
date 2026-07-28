@@ -44,7 +44,13 @@ function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
 test("buildDockerRunArgs emits the airtight docker run flags", () => {
   const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed", "/tmp/metabench-secrets.env");
 
-  assert.deepEqual(argv.slice(0, 4), ["run", "-i", "--name", "metabench-harness-fixed"]);
+  assert.deepEqual(argv.slice(0, 5), [
+    "run",
+    "-i",
+    "--sig-proxy=false",
+    "--name",
+    "metabench-harness-fixed",
+  ]);
   assert.equal(flagValues(argv, "--network")[0], "metabench-net-abc");
   if (typeof process.getuid === "function" && typeof process.getgid === "function" && process.getuid() !== 0) {
     assert.equal(flagValues(argv, "--user")[0], `${process.getuid()}:${process.getgid()}`);

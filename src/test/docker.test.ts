@@ -396,7 +396,14 @@ test("stageRunArgv keeps the named container inspectable until explicit cleanup"
   const argv = stageRunArgv(req, "img:latest", "metabench-abc");
   assert.deepEqual(argv.slice(0, 3), ["run", "--name", "metabench-abc"]);
   assert.equal(argv.includes("--rm"), false);
-  assert.deepEqual(argv.slice(-3), ["/bin/sh", "-c", "./judge/run.sh"]);
+  assert.deepEqual(argv.slice(-4), ["img:latest", "/bin/sh", "-c", "./judge/run.sh"]);
+  assert.equal(argv.at(argv.indexOf("img:latest") - 1), "--sig-proxy=false");
+
+  const separated = stageRunArgv({ ...req, runArgs: ["--"] }, "img:latest", "metabench-abc");
+  assert.deepEqual(
+    separated.slice(separated.indexOf("--sig-proxy=false"), separated.indexOf("img:latest") + 1),
+    ["--sig-proxy=false", "--", "img:latest"],
+  );
 });
 
 const stageRequest = {

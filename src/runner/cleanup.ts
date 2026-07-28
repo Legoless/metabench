@@ -158,7 +158,8 @@ export async function recoverCleanupJournals(
   const errors: unknown[] = [];
   for (const path of files) {
     try {
-      journals.push({ path, journal: readJournal(path) });
+      const journal = readJournal(path);
+      if (journal) journals.push({ path, journal });
     } catch (error) {
       errors.push(error);
     }
@@ -233,8 +234,14 @@ function persistJournal(path: string, journal: CleanupJournal): void {
   }
 }
 
-function readJournal(path: string): CleanupJournal {
-  const stat = lstatSync(path);
+function readJournal(path: string): CleanupJournal | undefined {
+  let stat: ReturnType<typeof lstatSync>;
+  try {
+    stat = lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
   if (
     !stat.isFile() ||
     (stat.mode & 0o077) !== 0 ||
@@ -246,6 +253,7 @@ function readJournal(path: string): CleanupJournal {
   try {
     parsed = JSON.parse(readFileSync(path, "utf8"));
   } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw new Error(`invalid cleanup journal: ${path}`, { cause: error });
   }
   if (!parsed || typeof parsed !== "object") throw new Error(`invalid cleanup journal: ${path}`);
@@ -376,6 +384,7 @@ function imageIsProtectedByAnotherProcess(ref: string): boolean {
     const path = join(directory, name);
     if (path === ownPath) continue;
     const journal = readJournal(path);
+    if (!journal) continue;
     if (
       processIsLive(journal.pid) &&
       journal.artifacts.some((artifact) => artifact.kind === "image" && artifact.ref === ref)

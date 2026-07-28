@@ -1,6 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -30,6 +31,31 @@ function writeForeignJournal(directory: string, pid: number, artifacts: CleanupA
     mode: 0o600,
   });
   return path;
+}
+
+async function removeJournalAfterNextListing<T>(
+  directory: string,
+  journalPath: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  const original = fs.readdirSync;
+  let removed = false;
+  fs.readdirSync = ((...args: unknown[]) => {
+    const entries = Reflect.apply(original, fs, args);
+    if (!removed && args[0] === directory) {
+      removed = true;
+      rmSync(journalPath);
+    }
+    return entries;
+  }) as typeof fs.readdirSync;
+  syncBuiltinESMExports();
+  try {
+    return await run();
+  } finally {
+    fs.readdirSync = original;
+    syncBuiltinESMExports();
+    assert.equal(removed, true, "the test must remove the journal after listing it");
+  }
 }
 
 test("cleanupMode defaults to container and accepts the three modes", () => {
@@ -140,6 +166,47 @@ test("recoverCleanupJournals defers an image a live process still needs", async 
   rmSync(dir, { recursive: true, force: true });
 });
 
+test("recoverCleanupJournals ignores a journal removed after directory listing", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "metabench-cleanup-race-"));
+  const journal = writeForeignJournal(dir, 1, [
+    { kind: "container", ref: "metabench-agent-gone", action: "remove" },
+  ]);
+  try {
+    const result = await removeJournalAfterNextListing(dir, journal, () =>
+      recoverCleanupJournals(async () => {
+        throw new Error("a vanished journal has nothing to recover");
+      }, { directory: dir, isProcessLive: () => false }),
+    );
+    assert.deepEqual(result, { recovered: 0, deferred: 0 });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("recoverCleanupJournals still rejects corrupt and unsafe journals", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "metabench-cleanup-invalid-"));
+  const journal = join(dir, "1-deadbeef.json");
+  try {
+    writeFileSync(journal, "not json\n", { mode: 0o600 });
+    await assert.rejects(
+      recoverCleanupJournals(async () => {}, { directory: dir }),
+      /invalid cleanup journal/,
+    );
+
+    writeFileSync(
+      journal,
+      `${JSON.stringify({ schema: "metabench/cleanup-journal/v1", pid: 1, artifacts: [] })}\n`,
+    );
+    chmodSync(journal, 0o644);
+    await assert.rejects(
+      recoverCleanupJournals(async () => {}, { directory: dir }),
+      /unsafe cleanup journal/,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("removeTrackedImages skips an image another live process journaled", async () => {
   const shared = "metabench-benchmark-concurrent:latest";
   const foreign = writeForeignJournal(cleanupJournalDir, process.pid, [
@@ -160,6 +227,21 @@ test("removeTrackedImages skips an image another live process journaled", async 
     removed.push(ref);
   });
   assert.deepEqual(removed, [shared], "protection lifts once the other process is done");
+});
+
+test("removeTrackedImages ignores a foreign journal removed after directory listing", async () => {
+  const shared = "metabench-benchmark-vanished:latest";
+  const foreign = writeForeignJournal(cleanupJournalDir, process.pid, [
+    { kind: "image", ref: shared, action: "keep" },
+  ]);
+  trackImageForCleanup(shared);
+  const removed: string[] = [];
+  await removeJournalAfterNextListing(cleanupJournalDir, foreign, () =>
+    removeTrackedImages(async (ref) => {
+      removed.push(ref);
+    }),
+  );
+  assert.deepEqual(removed, [shared]);
 });
 
 test("the journal only accepts temp paths Metabench itself creates", () => {

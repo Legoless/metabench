@@ -1,10 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFile, type ChildProcess } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { recoverStaleDockerArtifacts } from "../runner/docker.js";
 import { exec } from "../util/exec.js";
 
 // End-to-end pipeline tests: spawn the real CLI (bin/metabench.js) with the echo
@@ -17,6 +18,7 @@ interface CliResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+  signal?: NodeJS.Signals;
 }
 
 function cliEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
@@ -26,37 +28,9 @@ function cliEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   return { ...env, ...overrides };
 }
 
-function runCli(args: string[]): Promise<CliResult> {
+function runCli(args: string[], env: NodeJS.ProcessEnv = {}): Promise<CliResult> {
   return new Promise((resolveRun, rejectRun) => {
     execFile(
-      process.execPath,
-      [cliPath, ...args],
-      { cwd: repoRoot, env: cliEnv(), timeout: 90_000, maxBuffer: 32 * 1024 * 1024 },
-      (err, stdout, stderr) => {
-        if (!err) {
-          resolveRun({ exitCode: 0, stdout, stderr });
-          return;
-        }
-        const code = (err as NodeJS.ErrnoException).code;
-        if (typeof code === "number") {
-          resolveRun({ exitCode: code, stdout, stderr });
-          return;
-        }
-        rejectRun(new Error(`CLI did not exit normally: ${err.message}\nstderr:\n${stderr}`));
-      },
-    );
-  });
-}
-
-async function runCliWithSignal(
-  args: string[],
-  signal: NodeJS.Signals,
-  markerPath: string,
-  env: NodeJS.ProcessEnv = {},
-): Promise<CliResult> {
-  let child!: ChildProcess;
-  const result = new Promise<CliResult>((resolveRun, rejectRun) => {
-    child = execFile(
       process.execPath,
       [cliPath, ...args],
       { cwd: repoRoot, env: cliEnv(env), timeout: 90_000, maxBuffer: 32 * 1024 * 1024 },
@@ -74,19 +48,78 @@ async function runCliWithSignal(
       },
     );
   });
+}
+
+function startCli(
+  args: string[],
+  env: NodeJS.ProcessEnv = {},
+  detached = false,
+): { child: ChildProcess; result: Promise<CliResult> } {
+  const child = spawn(
+    process.execPath,
+    [cliPath, ...args],
+    {
+      cwd: repoRoot,
+      env: cliEnv(env),
+      detached,
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let stdout = "";
+  let stderr = "";
+  child.stdout!.setEncoding("utf8");
+  child.stderr!.setEncoding("utf8");
+  child.stdout!.on("data", (chunk: string) => { stdout += chunk; });
+  child.stderr!.on("data", (chunk: string) => { stderr += chunk; });
+  const result = new Promise<CliResult>((resolveRun, rejectRun) => {
+    const timeout = setTimeout(() => {
+      if (detached && process.platform !== "win32") signalCli(child, "SIGKILL");
+      else child.kill("SIGKILL");
+      rejectRun(new Error(`CLI timed out\nstderr:\n${stderr}`));
+    }, 90_000);
+    child.once("error", (err) => {
+      clearTimeout(timeout);
+      rejectRun(new Error(`CLI did not launch: ${err.message}`));
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(timeout);
+      resolveRun({ exitCode: code ?? 1, stdout, stderr, ...(signal ? { signal } : {}) });
+    });
+  });
+  return { child, result };
+}
+
+async function runCliWithSignal(
+  args: string[],
+  signal: NodeJS.Signals,
+  markerPath: string,
+  env: NodeJS.ProcessEnv = {},
+): Promise<CliResult> {
+  const { child, result } = startCli(args, env, process.platform !== "win32");
 
   try {
     await waitForFile(markerPath, child);
-    assert.equal(child.kill(signal), true, `failed to deliver ${signal} to CLI`);
+    assert.equal(signalCli(child, signal), true, `failed to deliver ${signal} to CLI process group`);
     return await result;
   } catch (err) {
-    child.kill("SIGKILL");
+    signalCli(child, "SIGKILL");
     await result.catch(() => undefined);
     throw err;
   }
 }
 
-async function waitForFile(path: string, child: ChildProcess, timeoutMs = 30_000): Promise<void> {
+function signalCli(child: ChildProcess, signal: NodeJS.Signals): boolean {
+  if (process.platform === "win32") return child.kill(signal);
+  if (!child.pid) return false;
+  try {
+    process.kill(-child.pid, signal);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForFile(path: string, child: ChildProcess, timeoutMs = 60_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
@@ -94,10 +127,85 @@ async function waitForFile(path: string, child: ChildProcess, timeoutMs = 30_000
     } catch {
       // The in-flight judge has not created the marker yet.
     }
-    if (child.exitCode !== null) throw new Error(`CLI exited before creating ${path}`);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`CLI exited before creating ${path}`);
+    }
     await new Promise((resolveWait) => setTimeout(resolveWait, 25));
   }
   throw new Error(`timed out waiting for ${path}`);
+}
+
+interface RecoveryArtifact {
+  kind: "container" | "image" | "network" | "path";
+  ref: string;
+  action: "keep" | "remove" | "stop";
+}
+
+async function waitForCrashArtifacts(
+  directory: string,
+  child: ChildProcess,
+): Promise<{
+  journalPath: string;
+  secretDir: string;
+  container: string;
+  imageRefs: string[];
+}> {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
+    for (const name of await readdir(directory).catch(() => [])) {
+      if (!/^\d+-[a-f0-9]+\.json$/.test(name)) continue;
+      const journalPath = join(directory, name);
+      try {
+        const journal = JSON.parse(await readFile(journalPath, "utf8")) as {
+          pid: number;
+          artifacts: RecoveryArtifact[];
+        };
+        if (journal.pid !== child.pid) continue;
+        const secretDir = journal.artifacts.find(
+          (artifact) => artifact.kind === "path" && basename(artifact.ref).startsWith("metabench-harness-env-"),
+        )?.ref;
+        const container = journal.artifacts.find(
+          (artifact) => artifact.kind === "container" && artifact.ref.startsWith("metabench-harness-"),
+        )?.ref;
+        const imageRefs = journal.artifacts
+          .filter((artifact) => artifact.kind === "image" && artifact.action === "remove")
+          .map((artifact) => artifact.ref);
+        if (
+          !secretDir ||
+          !container ||
+          !imageRefs.some((ref) => ref.startsWith("metabench-agent-workspace-"))
+        ) {
+          continue;
+        }
+        const running = await exec(
+          "docker",
+          ["inspect", "--format", "{{.State.Running}}", container],
+          { timeoutMs: 10_000 },
+        );
+        if (running.exitCode === 0 && running.stdout.trim() === "true") {
+          return { journalPath, secretDir, container, imageRefs };
+        }
+      } catch {
+        // Journals are replaced atomically while the run creates artifacts.
+      }
+    }
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error("CLI exited before its crash-recovery artifacts were live");
+    }
+    await new Promise((resolveWait) => setTimeout(resolveWait, 25));
+  }
+  throw new Error("timed out waiting for live crash-recovery artifacts");
+}
+
+async function recoverJournalDirectory(directory: string): Promise<void> {
+  const previous = process.env.METABENCH_CLEANUP_JOURNAL_DIR;
+  process.env.METABENCH_CLEANUP_JOURNAL_DIR = directory;
+  try {
+    await recoverStaleDockerArtifacts();
+  } finally {
+    if (previous === undefined) delete process.env.METABENCH_CLEANUP_JOURNAL_DIR;
+    else process.env.METABENCH_CLEANUP_JOURNAL_DIR = previous;
+  }
 }
 
 async function hasDockerFixtureImage(): Promise<boolean> {
@@ -478,21 +586,30 @@ test("e2e: matrix run reports graceful SIGINT and SIGTERM received during the fi
     const output = JSON.parse(res.stdout) as {
       ok: boolean;
       error: string;
-      report: { schema: string; results: unknown[] };
+      report: { schema: string; results: Array<{ correctness: { completion: number } }> };
       failures: unknown[];
     };
     assert.equal(output.ok, false);
     assert.match(output.error, new RegExp(`aborted by ${signal}`));
     assert.equal(output.report.schema, "metabench/report/v1");
     assert.equal(output.report.results.length, 2);
+    assert.deepEqual(
+      output.report.results.map((result) => result.correctness.completion),
+      [1, 1],
+      "the foreground signal must not turn the in-flight judge into a scored failure",
+    );
     assert.deepEqual(output.failures, []);
 
     const persisted = JSON.parse(await readFile(join(reportDir, "report.json"), "utf8")) as {
       schema: string;
-      results: unknown[];
+      results: Array<{ correctness: { completion: number } }>;
     };
     assert.equal(persisted.schema, "metabench/report/v1");
     assert.equal(persisted.results.length, 2);
+    assert.deepEqual(
+      persisted.results.map((result) => result.correctness.completion),
+      [1, 1],
+    );
   }
 });
 
@@ -525,6 +642,11 @@ test("e2e: single run --json reports a graceful signal received during its only 
   assert.match(output.error, /run aborted by SIGINT/);
   assert.equal(output.summary.schema, "metabench/summary/v1");
   assert.equal(output.summary.repeats, 1);
+  assert.equal(
+    output.summary.correctness.completion.mean,
+    1,
+    "the foreground signal must not turn the in-flight judge into a scored failure",
+  );
 });
 
 test("e2e: a signal does not mask a post-run cleanup failure", { timeout: 100_000 }, async (t) => {
@@ -555,4 +677,121 @@ test("e2e: a signal does not mask a post-run cleanup failure", { timeout: 100_00
   assert.match(output.error, /harness credential-home cleanup failed/);
   assert.match(output.error, new RegExp(cleanupError));
   assert.doesNotMatch(output.error, /aborted by SIGTERM/);
+});
+
+test("e2e: the next run reaps artifacts left by a real SIGKILL", { timeout: 180_000 }, async (t) => {
+  if (process.platform === "win32" || !(await hasDockerFixtureImage())) {
+    t.skip("POSIX and Docker with the local node:22-slim image are required for crash recovery");
+    return;
+  }
+
+  const benchmarksRoot = await writeBenchmarksRoot();
+  const home = dirname(benchmarksRoot);
+  const suffix = `${process.pid}-${Date.now().toString(36)}`;
+  const suite = `recovery-${suffix}`;
+  const task = "sigkill";
+  const benchmarkDir = join(benchmarksRoot, suite, task);
+  await mkdir(dirname(benchmarkDir), { recursive: true });
+  await cp(join(benchmarksRoot, "smoke", "isolated"), benchmarkDir, { recursive: true });
+  const harnessName = `recovery-${suffix}`;
+  const harnessDir = join(home, "harnesses", harnessName);
+  await mkdir(harnessDir, { recursive: true });
+  await writeFile(
+    join(harnessDir, "harness.json"),
+    JSON.stringify({
+      name: harnessName,
+      type: "custom",
+      model: "recovery-probe",
+      version: "test",
+      dockerfile: "Dockerfile",
+      command: ["sh", "-c", "sleep 600"],
+      authEnv: ["METABENCH_E2E_API_KEY"],
+    }, null, 2) + "\n",
+    "utf8",
+  );
+  await writeFile(
+    join(harnessDir, "Dockerfile"),
+    "ARG BASE_IMAGE\nFROM ${BASE_IMAGE}\n",
+    "utf8",
+  );
+
+  const manifestPath = join(benchmarkDir, "benchmark.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Record<string, unknown>;
+  manifest.suite = suite;
+  manifest.id = task;
+  manifest.network = { mode: "open" };
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
+
+  const journalDir = await mkdtemp(join(tmpdir(), "metabench-cleanup-e2e-"));
+  const resultRoot = await mkdtemp(join(tmpdir(), "metabench-crash-results-"));
+  const secret = `metabench-e2e-secret-${suffix}`;
+  const env = {
+    METABENCH_CLEANUP_JOURNAL_DIR: journalDir,
+    METABENCH_E2E_API_KEY: secret,
+  };
+  let active: ReturnType<typeof startCli> | undefined;
+  let artifacts: Awaited<ReturnType<typeof waitForCrashArtifacts>> | undefined;
+  try {
+    active = startCli([
+      "--root-dir", home,
+      "run",
+      "--cleanup", "full",
+      "--harness", harnessName,
+      "--benchmark", `${suite}/${task}`,
+      "--results-dir", join(resultRoot, "crashed"),
+    ], env);
+    artifacts = await waitForCrashArtifacts(journalDir, active.child);
+    assert.match(await readFile(join(artifacts.secretDir, "env"), "utf8"), new RegExp(secret));
+
+    assert.equal(active.child.kill("SIGKILL"), true, "failed to SIGKILL the Metabench CLI");
+    const killed = await active.result;
+    assert.equal(killed.signal, "SIGKILL", `stdout:\n${killed.stdout}\nstderr:\n${killed.stderr}`);
+
+    const recovered = await runCli([
+      "--root-dir", home,
+      "run",
+      "--cleanup", "full",
+      "--harness", "echo",
+      "--benchmark", `${suite}/${task}`,
+      "--results-dir", join(resultRoot, "recovered"),
+    ], { METABENCH_CLEANUP_JOURNAL_DIR: journalDir });
+    assert.equal(recovered.exitCode, 0, `stdout:\n${recovered.stdout}\nstderr:\n${recovered.stderr}`);
+    assert.match(recovered.stderr, /cleanup recovery: removed=[1-9]\d* deferred=0/);
+
+    await assert.rejects(stat(artifacts.journalPath), /ENOENT/);
+    await assert.rejects(stat(artifacts.secretDir), /ENOENT/);
+    assert.notEqual(
+      (await exec("docker", ["container", "inspect", artifacts.container], { timeoutMs: 10_000 })).exitCode,
+      0,
+    );
+    for (const ref of artifacts.imageRefs) {
+      assert.notEqual(
+        (await exec("docker", ["image", "inspect", ref], { timeoutMs: 10_000 })).exitCode,
+        0,
+        ref,
+      );
+    }
+  } finally {
+    if (active?.child.exitCode === null && active.child.signalCode === null) {
+      active.child.kill("SIGKILL");
+      await active.result.catch(() => undefined);
+    }
+    let recoveryError: unknown;
+    try {
+      await recoverJournalDirectory(journalDir);
+    } catch (error) {
+      recoveryError = error;
+    }
+    if (artifacts) {
+      await exec("docker", ["rm", "-f", artifacts.container], { timeoutMs: 30_000 });
+      for (const ref of [...artifacts.imageRefs].reverse()) {
+        await exec("docker", ["rmi", "-f", ref], { timeoutMs: 30_000 });
+      }
+      await rm(artifacts.secretDir, { recursive: true, force: true });
+    }
+    await rm(home, { recursive: true, force: true });
+    await rm(resultRoot, { recursive: true, force: true });
+    await rm(journalDir, { recursive: true, force: true });
+    if (recoveryError) throw recoveryError;
+  }
 });
