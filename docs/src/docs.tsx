@@ -1360,8 +1360,8 @@ function ReferencePage() {
               <code>CLAUDE_CODE_USE_VERTEX</code> satisfy preflight, but do not forward AWS or Google credentials;
               declare the required variables in a named profile's <code>authEnv</code> or bake them into the image.
               Without explicit auth, Metabench
-              copies <code>{"${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"}</code> when present. macOS
-              Keychain-only login needs an environment token because the private Keychain schema is not portable.
+              copies <code>{"${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"}</code> when present. On macOS a
+              Keychain-only login is read into the isolated home; if that fails, set an environment token.
             </p>
           </div>
           <div>

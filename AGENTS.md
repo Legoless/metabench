@@ -320,9 +320,11 @@ Built-in auth for `codex` and `grok` prefers the standard credential file
 (ChatGPT plan / SuperGrok login) over exported environment or caller-CWD `.env`
 API keys; other harnesses still prefer explicit env, then the credential file.
 Only the auth artifact is copied into the isolated home; host settings, plugins,
-history, and other config are never copied. Claude macOS Keychain-only and Codex
-keyring-only logins cannot be copied; use an environment token, or an explicit
-`METABENCH_*_HOME` containing file-backed auth. Kimi Code uses only the explicit
+history, and other config are never copied. On macOS a Claude Keychain-only login
+is read into the isolated home; if that fails, use an environment token or an
+explicit `METABENCH_CLAUDE_CONFIG_DIR`. Codex keyring-only logins still cannot be
+copied; use an environment token, or an explicit `METABENCH_*_HOME` containing
+file-backed auth. Kimi Code uses only the explicit
 `KIMI_MODEL_*` API channel for automation.
 
 ## Constraints

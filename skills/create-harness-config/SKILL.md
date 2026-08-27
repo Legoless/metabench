@@ -44,8 +44,10 @@ harness's own setup. See AGENTS.md (**Harness plugins & skills**, **Codex harnes
 
 The isolated config dir is built from the spec at `describe()` time (outside the timed
 run), so install time is never charged to a repeat. Copied credentials are mode `0600`.
-Claude macOS Keychain-only and Codex keyring-only logins cannot be copied; use an
-environment token, or an explicit `METABENCH_*_HOME` containing file-backed auth.
+On macOS a Claude Keychain-only login is read into the isolated home; if that
+fails, use an environment token or an explicit `METABENCH_CLAUDE_CONFIG_DIR`.
+Codex keyring-only logins cannot be copied; use an environment token, or an
+explicit `METABENCH_*_HOME` containing file-backed auth.
 Kimi Code requires `KIMI_MODEL_API_KEY` plus an automation-permitted API or local
 deployment; subscription/OAuth credentials are not copied.
 Login and extension setup commands run inside the composed harness image with only the
