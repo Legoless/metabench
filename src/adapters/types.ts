@@ -60,8 +60,8 @@ export interface AdapterRunInput {
     logDir: string;
     // Agent-phase deadline (30m by default, benchmark `agent.timeout`, or the
     // runtime env override). Adapters pass it to waitForLaunchExit; on expiry
-    // the CLI is killed and the repeat is recorded as an infra error. Absent
-    // means no deadline (tests, echo).
+    // the CLI is killed; adapters decide whether a surviving workspace is
+    // gradable. Absent means no deadline (tests, echo).
     agentTimeoutMs?: number;
   };
   // Shared per-repeat registry. Adapters add every credential value they

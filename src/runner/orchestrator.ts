@@ -635,16 +635,17 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     // Only a "no outputs at all" guard when specific files are required; with
     // includeWorkspace the whole workspace is graded so an empty files list is fine.
     const allMissing = instruction.output.files.length > 0 && missingOnDisk.length === instruction.output.files.length;
-    const missingNote =
-      missingOnDisk.length > 0 ? `; missing required files: ${missingOnDisk.join(", ")}` : "";
+    const changedFiles = new Set([...diff.added, ...diff.modified]);
+    const hasChangedGradableOutput = instruction.output.includeWorkspace
+      ? changedFiles.size > 0
+      : instruction.output.files.some((file) => changedFiles.has(file));
+    const needsArtifactSalvage = !agentClaim.contract_valid || !agentClaim.success;
     const skipReason = !fingerprintOk
       ? "benchmark directory modified during the agent run (tamper check failed)"
-      : !agentClaim.contract_valid
-        ? `completion contract invalid: ${agentClaim.errors.join("; ")}${missingNote}`
-        : !agentClaim.success
-          ? `harness reported failure: ${agentClaim.error ?? "success=false"}`
-        : allMissing
-          ? "no output.files exist after run"
+      : allMissing
+        ? "no output.files exist after run"
+        : needsArtifactSalvage && !hasChangedGradableOutput
+          ? "no gradable output was added or modified by the agent"
           : undefined;
 
     let judge: TestResultJson;
@@ -663,10 +664,12 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
 
     const measurementSkip = skipReason ?? judge.skipped_reason;
 
-    // Promote a successful adapter run to agent_error when measurement could
-    // not proceed: invalid contract, tamper-check failure, missing required
-    // files, or an agent-stage contract violation.
-    if (runCost.exit_reason === "success" && (!agentClaim.contract_valid || measurementSkip)) {
+    // Grade surviving artifacts, but keep invalid/failed agent claims distinct
+    // from cleanly completed runs in cost and exit-status reporting.
+    if (
+      runCost.exit_reason === "success" &&
+      (!agentClaim.contract_valid || !agentClaim.success || measurementSkip)
+    ) {
       runCost.exit_reason = "agent_error";
     }
 

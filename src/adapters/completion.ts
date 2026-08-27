@@ -116,7 +116,7 @@ export function completionPromptSection(example: CompletionContract, _benchmarkR
   ];
   lines.push(
     "",
-    "Missing or invalid contracts cause the run to be marked `agent_error` and skip testing.",
+    "Missing or invalid contracts mark the run `agent_error`; any surviving declared outputs are still tested.",
     "",
   );
   return lines.join("\n");

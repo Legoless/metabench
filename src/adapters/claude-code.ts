@@ -220,7 +220,8 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
         throw new Error(
           "[claude-code] no Claude auth found. Use a standard file-backed Claude login, set " +
             "ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or CLAUDE_CODE_OAUTH_TOKEN, or provide " +
-            "METABENCH_CLAUDE_CONFIG_DIR. macOS Keychain-only logins need an environment token.",
+            "METABENCH_CLAUDE_CONFIG_DIR. On macOS a Keychain-only login is read directly; if that " +
+            "failed, the Keychain item is missing or its approval prompt was declined.",
         );
       }
       this.configSeed = seed;

@@ -528,11 +528,9 @@ export class CodexAdapter implements HarnessAdapter {
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }
-    if (launchExit.timedOut) {
-      throw new Error(
-        `[codex] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
-      );
-    }
+    const timeoutError = launchExit.timedOut
+      ? `[codex] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`
+      : undefined;
 
     let finalMessageText: string | undefined;
     try {
@@ -543,6 +541,7 @@ export class CodexAdapter implements HarnessAdapter {
     }
 
     const exitReason: ExitReason = (() => {
+      if (launchExit.timedOut) return "agent_error";
       if (isError) return "agent_error";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0) return "agent_error";
@@ -552,6 +551,7 @@ export class CodexAdapter implements HarnessAdapter {
     const completionParse = finalMessageText
       ? parseCompletionFromText(finalMessageText)
       : { errors: ["agent produced no final message"] };
+    if (timeoutError) completionParse.errors.unshift(timeoutError);
 
     const extra: Record<string, unknown> = { reasoning_output_tokens: reasoningTokens };
     if (totalInputTokens > 0) extra.codex_total_input_tokens = totalInputTokens;
@@ -570,7 +570,7 @@ export class CodexAdapter implements HarnessAdapter {
       rawTranscriptPath: transcriptPath,
       extra,
     };
-    if (!turnCompletedSeen) result.usageComplete = false;
+    if (!turnCompletedSeen || launchExit.timedOut) result.usageComplete = false;
     if (modelUnrecognized) result.extra = { ...result.extra, model_unrecognized: true };
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;

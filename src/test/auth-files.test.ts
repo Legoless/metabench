@@ -58,3 +58,62 @@ test("copyStandardAuthFile copies only the credential artifact with mode 0600", 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("copyStandardAuthFile falls back to the macOS Keychain for a file-less claude-code login", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-auth-keychain-"));
+  const env = { HOME: join(root, "no-such-home") };
+  const blob = '{"claudeAiOauth":{"accessToken":"kc-fixture"}}';
+  try {
+    const isolated = join(root, "isolated");
+    assert.equal(
+      await copyStandardAuthFile("claude-code", isolated, env, {
+        platform: "darwin",
+        readKeychain: async () => blob,
+      }),
+      true,
+    );
+    const written = join(isolated, ".credentials.json");
+    assert.equal(await readFile(written, "utf8"), `${blob}\n`);
+    assert.equal((await stat(written)).mode & 0o777, 0o600);
+
+    // A real credential file still wins: the Keychain is only consulted when the
+    // file-copy path finds nothing.
+    const fileHome = join(root, "file-home");
+    await mkdir(join(fileHome, ".claude"), { recursive: true });
+    await writeFile(join(fileHome, ".claude", ".credentials.json"), '{"from":"file"}\n', "utf8");
+    const preferFile = join(root, "isolated-file");
+    assert.equal(
+      await copyStandardAuthFile("claude-code", preferFile, { HOME: fileHome }, {
+        platform: "darwin",
+        readKeychain: async () => assert.fail("Keychain must not be read when a credential file exists"),
+      }),
+      true,
+    );
+    assert.equal(await readFile(join(preferFile, ".credentials.json"), "utf8"), '{"from":"file"}\n');
+
+    // Absent Keychain item, non-darwin platform, and other harnesses all decline.
+    assert.equal(
+      await copyStandardAuthFile("claude-code", join(root, "empty"), env, {
+        platform: "darwin",
+        readKeychain: async () => undefined,
+      }),
+      false,
+    );
+    assert.equal(
+      await copyStandardAuthFile("claude-code", join(root, "linux"), env, {
+        platform: "linux",
+        readKeychain: async () => assert.fail("Keychain must not be read off darwin"),
+      }),
+      false,
+    );
+    assert.equal(
+      await copyStandardAuthFile("codex", join(root, "codex"), env, {
+        platform: "darwin",
+        readKeychain: async () => assert.fail("Keychain is claude-code only"),
+      }),
+      false,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

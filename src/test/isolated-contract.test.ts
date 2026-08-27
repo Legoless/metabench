@@ -14,8 +14,9 @@ class CompletionAdapter implements HarnessAdapter {
   readonly trusted = true;
 
   constructor(
-    private readonly completion: CompletionContract,
+    private readonly completion?: CompletionContract,
     private readonly secret?: string,
+    private readonly writeOutput = true,
   ) {}
 
   async describe(): Promise<{ version: string }> {
@@ -24,7 +25,9 @@ class CompletionAdapter implements HarnessAdapter {
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
     if (this.secret) input.secrets.add(this.secret);
-    await writeFile(join(input.workspaceDir, "answer.txt"), "ok\n", "utf8");
+    if (this.writeOutput) {
+      await writeFile(join(input.workspaceDir, "answer.txt"), "ok\n", "utf8");
+    }
     return {
       exitReason: "success",
       tokensIn: 0,
@@ -34,7 +37,7 @@ class CompletionAdapter implements HarnessAdapter {
       costUsd: 0,
       wallClockSeconds: 0,
       modelId: "completion-fixture",
-      completion: this.completion,
+      ...(this.completion ? { completion: this.completion } : {}),
     };
   }
 }
@@ -109,6 +112,7 @@ async function writeBenchmark(
     noFixtures?: boolean;
     judgeSkippedReason?: string;
     judgeCommand?: string;
+    initialOutput?: boolean;
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-isolated-contract-"));
@@ -116,6 +120,9 @@ async function writeBenchmark(
   await mkdir(join(dir, "judge"), { recursive: true });
   await writeFile(join(dir, "prompt.md"), "Write answer.txt.\n", "utf8");
   await writeFile(join(dir, "Dockerfile"), "FROM node:22-slim\n", "utf8");
+  if (opts.initialOutput) {
+    await writeFile(join(dir, "workspace", "answer.txt"), "ok\n", "utf8");
+  }
   if (!opts.noFixtures) {
     await writeFile(
       join(dir, "judge", "fixtures.json"),
@@ -180,12 +187,13 @@ async function writeBenchmark(
 
 async function runFixture(
   manifestPath: string,
-  completion: CompletionContract,
+  completion: CompletionContract | undefined,
   resultsRoot: string,
+  writeOutput = true,
 ) {
   return runBenchmark({
     loaded: await loadManifest(manifestPath),
-    adapter: new CompletionAdapter(completion),
+    adapter: new CompletionAdapter(completion, undefined, writeOutput),
     resultsRoot,
     metabenchVersion: "test",
     repeat: 1,
@@ -284,6 +292,40 @@ test("static-output benchmarks do not require fixtures", async (t) => {
   assert.equal((await readdir(repeatDir)).includes("test-result.json"), false);
 });
 
+test("written required artifacts are graded without a completion contract", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+
+  const manifestPath = await writeBenchmark({ noFixtures: true });
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
+  const { runs } = await runFixture(manifestPath, undefined, resultsRoot);
+
+  assert.equal(runs[0]!.correctness.completion, 1);
+  assert.equal(runs[0]!.correctness.skipped_reason, undefined);
+  assert.equal(runs[0]!.agent_claim.contract_present, false);
+  assert.equal(runs[0]!.run_cost.exit_reason, "agent_error");
+});
+
+test("unchanged starter outputs are not salvaged without a valid completion contract", async (t) => {
+  if (!(await hasDockerFixtureImage())) {
+    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
+    return;
+  }
+
+  const manifestPath = await writeBenchmark({ noFixtures: true, initialOutput: true });
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
+  const { runs } = await runFixture(manifestPath, undefined, resultsRoot, false);
+
+  assert.equal(runs[0]!.correctness.completion, 0);
+  assert.equal(
+    runs[0]!.correctness.skipped_reason,
+    "no gradable output was added or modified by the agent",
+  );
+  assert.equal(runs[0]!.run_cost.exit_reason, "agent_error");
+});
+
 test("failure completion contract is valid and scored as agent failure", async (t) => {
   if (!(await hasDockerFixtureImage())) {
     t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
@@ -299,6 +341,7 @@ test("failure completion contract is valid and scored as agent failure", async (
   );
 
   assert.equal(runs[0]!.run_cost.exit_reason, "agent_error");
+  assert.equal(runs[0]!.correctness.completion, 1);
   assert.equal(runs[0]!.agent_claim.contract_valid, true);
   assert.equal(runs[0]!.agent_claim.success, false);
   assert.equal(runs[0]!.agent_claim.error, "solver crashed");

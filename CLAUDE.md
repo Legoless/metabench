@@ -169,7 +169,8 @@ The agent phase (step 3) has a 30-minute deadline. A benchmark can override it
 in seconds with `agent.timeout`; `METABENCH_AGENT_TIMEOUT_MS` is the runtime
 override. Manifest timeouts are capped at 2,147,483 seconds and the runtime
 override at 2,147,483,647 milliseconds so Node cannot overflow the deadline
-timer. On expiry the harness CLI is killed and the repeat is recorded
+timer. On expiry the harness CLI is killed. An adapter may return the timed-out
+workspace for grading as `agent_error`; adapters that abort record
 `infra_error`. In step 5, Metabench retains the named judge container long
 enough to inspect its trusted Docker state: failures before the container
 command completed are `infra_error`, while any verified container-command

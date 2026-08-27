@@ -11,9 +11,8 @@ export const TestResultSchema = z.object({
   completion: z.number().finite().min(0).max(1),
   score: z.number().finite().optional(),
   duration: z.number().nonnegative().default(0),
-  // Set by the orchestrator (not benchmark scripts) when grading was skipped:
-  // invalid completion contract, missing required files, tamper-check failure,
-  // or an agent-stage (respond/test) contract violation.
+  // Set by the orchestrator (not benchmark scripts) when grading was skipped
+  // or failed before producing valid judge output.
   skipped_reason: z.string().optional(),
 }).strict();
 

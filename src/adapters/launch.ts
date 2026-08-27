@@ -93,8 +93,7 @@ export interface LaunchExit {
 
 // Resolves when the launched CLI exits. With timeoutMs (the agent-phase
 // deadline), an over-long run is SIGTERMed, escalated to SIGKILL after 5s, and
-// resolves with timedOut:true once the process actually closes — callers treat
-// that as an aborted measurement, not an agent result.
+// resolves with timedOut:true once the process actually closes.
 export function waitForLaunchExit(handle: LaunchHandle, timeoutMs?: number): Promise<LaunchExit> {
   return new Promise((resolve, reject) => {
     let timedOut = false;
@@ -477,7 +476,7 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
     await cleanup();
     throw error;
   }
-  let killed = false;
+  let copyBackUnavailable = false;
   const runSpec: LaunchSpec = { ...spec, image: runtimeImage };
   const containerArtifact = journalRunContainer(name);
   let containerReaped: Promise<void> | undefined;
@@ -487,6 +486,11 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
         ? stopDockerContainer(name)
         : removeDockerContainer(name);
     return containerReaped;
+  };
+  let containerStopped: Promise<void> | undefined;
+  const stopContainerForCopyBack = (): Promise<void> => {
+    containerStopped ??= stopDockerContainer(name);
+    return containerStopped;
   };
   let child: ChildProcess;
   try {
@@ -508,16 +512,25 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
     }
     throw error;
   }
+  let spawned = false;
+  child.once("spawn", () => {
+    spawned = true;
+  });
   child.once("error", () => {
-    // A docker-client spawn error means no container exists to copy from.
-    killed = true;
+    // A pre-spawn docker-client error means no container exists to copy from.
+    // Later signal-delivery errors can still leave a copyable named container.
+    if (!spawned) copyBackUnavailable = true;
   });
   const handle = wrapChild(child, () => {
-    killed = true;
-    void reapContainer().catch(() => {});
+    // Preserve the stopped container long enough to copy out any checkpoint
+    // the agent wrote before the deadline.
+    void stopContainerForCopyBack().catch(() => {});
   }, async () => {
     try {
-      if (!killed) await copyWorkspaceBack(name, spec.workspaceDir);
+      if (!copyBackUnavailable) {
+        if (containerStopped) await containerStopped;
+        await copyWorkspaceBack(name, spec.workspaceDir);
+      }
     } finally {
       await completeCleanup([
         reapContainer,

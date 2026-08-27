@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -20,6 +20,7 @@ import {
 import { harnessImageKey } from "../adapters/harness-images.js";
 import { REDACTED, SecretRegistry } from "../adapters/secrets.js";
 import { CLEANUP_BACKOFF_MS } from "../runner/docker.js";
+import { exec } from "../util/exec.js";
 
 function flagValues(argv: string[], flag: string): string[] {
   const out: string[] = [];
@@ -427,6 +428,43 @@ test("waitForLaunchExit kills and flags an over-long run as timedOut", async () 
   const result = await waitForLaunchExit(handle, 100);
   assert.equal(result.timedOut, true);
   assert.equal(result.code, null);
+});
+
+test("a timed-out container copies its workspace checkpoint back before cleanup", { timeout: 30_000 }, async (t) => {
+  const inspected = await exec(
+    "docker",
+    ["image", "inspect", "--format", "{{.Id}}", "node:22-slim"],
+    { timeoutMs: 30_000 },
+  );
+  if (inspected.exitCode !== 0 || inspected.timedOut) {
+    t.skip("Docker with local node:22-slim image is required for this copy-back regression");
+    return;
+  }
+
+  const parent = mkdtempSync(join(tmpdir(), "metabench-timeout-copyback-"));
+  const workspaceDir = join(parent, "workspace");
+  mkdirSync(workspaceDir);
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+
+  const handle = await launchHarness({
+    bin: "node",
+    args: [
+      "-e",
+      "require('node:fs').writeFileSync('/workspace/checkpoint.txt', 'saved'); process.stdout.write('ready\\n'); setInterval(() => {}, 1000)",
+    ],
+    env: {},
+    workspaceDir,
+    network: { mode: "container" },
+    image: { ref: "node:22-slim", id: inspected.stdout.trim() },
+    containerName: `metabench-timeout-copyback-${process.pid}-${Date.now()}`,
+  });
+  handle.stdin.end();
+  t.after(() => handle.kill("SIGKILL"));
+  await new Promise<void>((resolve) => handle.stdout.once("data", () => resolve()));
+
+  const result = await waitForLaunchExit(handle, 250);
+  assert.equal(result.timedOut, true);
+  assert.equal(readFileSync(join(workspaceDir, "checkpoint.txt"), "utf8"), "saved");
 });
 
 test("waitForLaunchExit leaves a fast exit untouched by the deadline", async () => {
