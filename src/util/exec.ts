@@ -36,6 +36,14 @@ export async function exec(
     });
     // stdin is opened but immediately closed (EOF) when no input is supplied —
     // equivalent to /dev/null for the non-stdin-reading commands exec runs.
+    // A command that ignores stdin (or exits early, e.g. a login that rejects
+    // the key immediately) closes the pipe before the write lands. Without a
+    // listener Node escalates that EPIPE to an unhandled 'error' and the whole
+    // run dies, instead of exec returning the child's real exit code + stderr.
+    child.stdin.on("error", (err: NodeJS.ErrnoException) => {
+      if (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED") return;
+      throw err;
+    });
     if (opts.input !== undefined) child.stdin.write(opts.input);
     child.stdin.end();
     const stdoutLimit = opts.stdoutLimit ?? 4 * 1024 * 1024;

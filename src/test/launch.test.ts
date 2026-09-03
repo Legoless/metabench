@@ -546,3 +546,16 @@ test("a child that exits before reading the prompt does not blow up on EPIPE", a
     rmSync(workspaceDir, { recursive: true, force: true });
   }
 });
+
+// Same bug class as the stdin guard above, in the generic exec helper: a command
+// that ignores stdin or exits immediately closes the pipe before `input` lands.
+// Without a listener the EPIPE became an unhandled error that killed the run
+// rather than returning the child's real exit code. Seen in CI as codex-usage's
+// `codex login --with-api-key` test.
+test("exec input to a command that never reads stdin returns normally", async () => {
+  const result = await exec(process.execPath, ["-e", "process.exit(3)"], {
+    input: "x".repeat(1024 * 1024),
+  });
+  assert.equal(result.exitCode, 3);
+  assert.equal(result.timedOut, false);
+});
