@@ -4,18 +4,18 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  LaunchCleanupError,
   buildDockerRunArgs,
   collectAuthEnv,
   collectSecretValues,
   copyWorkspaceBack,
   formatDockerEnvFile,
-  LaunchCleanupError,
-  mergeHostEnv,
   launchHarness,
+  mergeHostEnv,
   removeDockerContainer,
   toLaunchNetwork,
-  waitForLaunchExit,
   type LaunchSpec,
+  waitForLaunchExit,
 } from "../adapters/launch.js";
 import { harnessImageKey } from "../adapters/harness-images.js";
 import { REDACTED, SecretRegistry } from "../adapters/secrets.js";
@@ -517,5 +517,32 @@ test("no adapter throws on an agent timeout; every one records agent_error", () 
       /launchExit\.timedOut\s*(\?|\)\s*return)\s*\n?\s*"?agent_error/,
       `${name} does not map a timeout to agent_error`,
     );
+  }
+});
+
+// A CLI may exit before draining the prompt: it crashes, the provider refuses,
+// or metabench kills it on a deadline. Every adapter does
+// `handle.stdin.write(prompt); handle.stdin.end()`, so without a listener the
+// resulting EPIPE became an unhandled stream error that aborted the run. This
+// surfaced as a flaky "write EPIPE" on the Linux CI runner.
+test("a child that exits before reading the prompt does not blow up on EPIPE", async () => {
+  const workspaceDir = mkdtempSync(join(tmpdir(), "metabench-epipe-"));
+  try {
+    const handle = await launchHarness({
+      bin: process.execPath,
+      args: ["-e", "process.exit(0)"],
+      env: {},
+      workspaceDir,
+      network: { mode: "open" },
+    });
+    // Large enough that the pipe buffer cannot absorb it once the child is gone.
+    handle.stdin.write("x".repeat(1024 * 1024));
+    handle.stdin.end();
+    const exit = await waitForLaunchExit(handle, 10_000);
+    assert.ok(!exit.timedOut);
+    assert.equal(exit.code, 0);
+    assert.equal(exit.spawnError, undefined);
+  } finally {
+    rmSync(workspaceDir, { recursive: true, force: true });
   }
 });

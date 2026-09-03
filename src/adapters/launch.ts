@@ -372,6 +372,16 @@ function wrapChild(
     child.once("close", () => { void finish().catch(() => {}); });
     child.once("error", () => { void finish().catch(() => {}); });
   }
+  // A CLI is free to exit before it has drained the prompt — it crashes, the
+  // provider refuses the request, or metabench kills it on a deadline. The
+  // pending write then raises EPIPE on stdin, and with no listener Node turns
+  // that into an unhandled 'error' that aborts an otherwise-recoverable run.
+  // Every adapter writes the prompt this way, so swallow it once, here.
+  child.stdin?.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EPIPE" || err.code === "ERR_STREAM_DESTROYED") return;
+    throw err;
+  });
+
   return {
     stdin: child.stdin!,
     stdout: child.stdout!,

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readlink, readdir, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import {
@@ -261,5 +261,29 @@ test("sanitizeDirectory breaks separator-spanning secrets and remaps symlinks", 
     assert.equal(await readlink(join(root, "latest")), join(parentName, `${REDACTED}-1`));
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+// Judge output is written inside the container, so on Linux it lands owned by
+// root and an in-place rewrite fails with EACCES. Sanitization then reported
+// "could not sanitize" and deleted the artifact, failing the repeat. The
+// containing directory is ours, so redaction must replace the file instead of
+// writing through it. A read-only file reproduces the same errno locally.
+test("redaction replaces a file it cannot write through", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-redact-ro-"));
+  try {
+    const secrets = new SecretRegistry();
+    secrets.add("fake-judge-secret-token");
+    const file = join(dir, "judge.json");
+    await writeFile(file, JSON.stringify({ skipped_reason: "fake-judge-secret-token" }), "utf8");
+    await chmod(file, 0o444);
+
+    await sanitizeDirectory(dir, secrets);
+
+    const after = await readFile(file, "utf8");
+    assert.equal(after.includes("fake-judge-secret-token"), false);
+    assert.match(after, /\[REDACTED\]/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

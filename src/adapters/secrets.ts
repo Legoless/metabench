@@ -7,6 +7,7 @@ import {
   readlink,
   readdir,
   rename,
+  rm,
   symlink,
   unlink,
   writeFile,
@@ -433,14 +434,40 @@ async function sanitizeDirectoryEntries(
     if (preservedFiles.has(resolve(path))) continue;
     const input = await readFile(path);
     const output = secrets.redactBuffer(input);
-    if (output !== input) await writeFile(path, output);
+    if (output !== input) await writeRedacted(path, output);
   }
+}
+
+// Judge output is written INSIDE the container, so on Linux it lands owned by
+// root and an in-place rewrite fails with EACCES/EPERM — the redaction would
+// then be reported as "sanitization failed" and the artifact deleted instead.
+// The containing directory is ours (mkdtemp), so replace the file rather than
+// writing through it: unlink drops the root-owned inode and the new one is ours.
+async function writeRedacted(path: string, output: Buffer): Promise<void> {
+  try {
+    await writeFile(path, output);
+    return;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "EACCES" && code !== "EPERM") throw err;
+  }
+  await rm(path, { force: true });
+  await writeFile(path, output);
 }
 
 async function ensureOwnerPermissions(path: string, mode: number, required: number): Promise<void> {
   const current = mode & 0o7777;
   if ((current & required) === required) return;
-  await chmod(path, current | required);
+  try {
+    await chmod(path, current | required);
+  } catch (err) {
+    // Judge output is written INSIDE the container, so on Linux it lands owned
+    // by root and we cannot chmod a file we do not own. That is recoverable:
+    // the file is still readable, and writeRedacted() replaces it rather than
+    // writing through it. Failing here instead deleted the whole artifact.
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "EACCES" && code !== "EPERM") throw err;
+  }
 }
 
 function remapPath(path: string, renamedPaths: Map<string, string>): string | undefined {
