@@ -123,6 +123,17 @@ export function isClaudeRefusalFallbackEvent(v: unknown): boolean {
   return isRecord(v) && v.type === "system" && v.subtype === "model_refusal_fallback";
 }
 
+// A provider policy block. Because runs set CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK,
+// the variant that actually fires is `model_refusal_no_fallback` — matching only
+// the fallback subtype above let every real refusal through as a coding failure.
+export function isClaudeRefusalEvent(v: unknown): boolean {
+  return (
+    isRecord(v) &&
+    v.type === "system" &&
+    (v.subtype === "model_refusal_fallback" || v.subtype === "model_refusal_no_fallback")
+  );
+}
+
 export class ClaudeCodeAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
@@ -385,6 +396,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let terminalReason: string | undefined;
     let isError = false;
     let refusalFallbackDetected = false;
+    let refusalDetected = false;
     let finalMessageText: string | undefined;
     // True once the terminal `result` event (authoritative usage + dollar total)
     // is observed; a stream that dies before it leaves only partial capture.
@@ -441,10 +453,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       }
       if (!isRecord(event)) return;
 
-      if (isClaudeRefusalFallbackEvent(event)) {
-        refusalFallbackDetected = true;
+      if (isClaudeRefusalEvent(event)) {
+        refusalDetected = true;
+        if (isClaudeRefusalFallbackEvent(event)) refusalFallbackDetected = true;
         isError = true;
-        terminalReason = "model_refusal_fallback";
+        terminalReason = String(event.subtype);
         handle.kill("SIGTERM");
         return;
       }
@@ -529,12 +542,18 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }
     if (launchExit.timedOut) {
-      throw new Error(
-        `[claude-code] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      await appendFile(
+        stderrPath,
+        `[claude-code] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s\n`,
+        "utf8",
       );
     }
 
     const exitReason: ExitReason = (() => {
+      // A provider policy block is not a coding outcome; it gets its own reason
+      // so aggregation can exclude it instead of averaging in a zero.
+      if (refusalDetected) return "model_refusal";
+      if (launchExit.timedOut) return "agent_error";
       if (isError) return "agent_error";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0 && terminalReason !== "completed") return "agent_error";
@@ -547,6 +566,10 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     if (refusalFallbackDetected) {
       completionParse.errors.unshift(
         "Claude Code attempted a primary-model fallback; mixed-model benchmark runs are rejected",
+      );
+    } else if (refusalDetected) {
+      completionParse.errors.unshift(
+        "the provider refused the request on policy grounds; the agent never ran",
       );
     }
 

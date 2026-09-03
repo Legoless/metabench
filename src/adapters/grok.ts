@@ -413,8 +413,10 @@ export class GrokAdapter implements HarnessAdapter {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }
     if (launchExit.timedOut) {
-      throw new Error(
-        `[grok] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      await appendFile(
+        stderrPath,
+        `[grok] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s\n`,
+        "utf8",
       );
     }
 
@@ -428,6 +430,9 @@ export class GrokAdapter implements HarnessAdapter {
     }
 
     const exitReason: ExitReason = (() => {
+      // Ran out of clock. Salvage the workspace as agent_error (never an infra
+      // fault) so every harness is penalised identically for a timeout.
+      if (launchExit.timedOut) return "agent_error";
       if (usage.isError) return "agent_error";
       if (launchExit.code === null) return "crashed";
       if (launchExit.code !== 0) return "agent_error";

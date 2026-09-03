@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   ClaudeCodeAdapter,
   claudeRunEnvironment,
+  isClaudeRefusalEvent,
   isClaudeRefusalFallbackEvent,
   parseClaudeModelUsage,
 } from "../adapters/claude-code.js";
@@ -235,4 +236,16 @@ test("ClaudeCodeAdapter requires terminal usage but not agent success for comple
   const failed = await runFakeClaude({ errorResult: true });
   assert.equal(failed.exitReason, "agent_error");
   assert.equal(failed.usageComplete, undefined, "authoritative terminal usage survives agent failure");
+});
+
+// Runs set CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK, so the refusal that actually
+// fires is `model_refusal_no_fallback`. Matching only the fallback subtype let
+// every real policy block through as an ordinary coding failure.
+test("both refusal subtypes are detected, including the no-fallback one runs actually hit", () => {
+  assert.equal(isClaudeRefusalEvent({ type: "system", subtype: "model_refusal_no_fallback" }), true);
+  assert.equal(isClaudeRefusalEvent({ type: "system", subtype: "model_refusal_fallback" }), true);
+  assert.equal(isClaudeRefusalEvent({ type: "system", subtype: "init" }), false);
+  assert.equal(isClaudeRefusalEvent({ type: "assistant", subtype: "model_refusal_no_fallback" }), false);
+  // The fallback-specific detector stays narrow: it drives a different message.
+  assert.equal(isClaudeRefusalFallbackEvent({ type: "system", subtype: "model_refusal_no_fallback" }), false);
 });

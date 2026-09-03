@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { summarize } from "../results/aggregate.js";
+import { summarize, UNSCORED_EXIT_REASONS } from "../results/aggregate.js";
 import type { ModelUsageBreakdown, RunResult } from "../results/schema.js";
 import type { PriceRule } from "../results/pricing.js";
 
@@ -399,4 +399,105 @@ test("computed cost stays per-model when the breakdown covers the flat totals", 
   const summary = summarize(runs, TEST_PRICES);
   // Priced per model: (950×10 + 500×20)/1M = 0.0195.
   assert.ok(Math.abs(summary.run_cost.computed_cost_usd.mean - 0.0195) < 1e-12);
+});
+
+// A provider policy block is not an attempt at the task. Averaging its zero in
+// reads as "the model cannot do this", which is a different claim entirely.
+test("model_refusal repeats are excluded from the stat blocks but stay visible", () => {
+  const summary = summarize([
+    makeRun({ repeat_index: 0, completion: 1, exit_reason: "success" }),
+    makeRun({ repeat_index: 1, completion: 0, exit_reason: "model_refusal" }),
+  ]);
+  assert.equal(summary.repeats, 2);
+  assert.equal(summary.scored_repeats, 1);
+  assert.equal(summary.correctness.completion.mean, 1);
+  assert.equal(summary.correctness.completion.n, 1);
+  // The refusal is still reported — excluded from the average, not hidden.
+  assert.equal(summary.run_cost.exit_reasons.model_refusal, 1);
+});
+
+test("a run that was refused every time reports no measurement rather than zero", () => {
+  const summary = summarize([
+    makeRun({ repeat_index: 0, completion: 0, exit_reason: "model_refusal" }),
+    makeRun({ repeat_index: 1, completion: 0, exit_reason: "model_refusal" }),
+  ]);
+  assert.equal(summary.scored_repeats, 0);
+  // n === 0 is what the renderers turn into "-", not "0.0%".
+  assert.equal(summary.correctness.completion.n, 0);
+  assert.equal(summary.run_cost.exit_reasons.model_refusal, 2);
+});
+
+test("agent_error repeats stay scored — a timeout is a real attempt that ran out of clock", () => {
+  const summary = summarize([
+    makeRun({ repeat_index: 0, completion: 1, exit_reason: "success" }),
+    makeRun({ repeat_index: 1, completion: 0, exit_reason: "agent_error" }),
+  ]);
+  assert.equal(summary.scored_repeats, 2);
+  assert.equal(summary.correctness.completion.mean, 0.5);
+});
+
+// Both signals were captured per repeat and thrown away at summary time, so a
+// run crippled by the egress allowlist read exactly like a weak model.
+test("a degraded run surfaces proxy_denied and model_unrecognized in the summary", () => {
+  const denied = makeRun({ repeat_index: 0, completion: 0 });
+  denied.execution.network = { mode: "model-apis", enforced: true, proxy_denied: 7, allow: [] } as never;
+  denied.harness = { ...denied.harness, model_unrecognized: true } as never;
+  const summary = summarize([denied]);
+  assert.equal(summary.execution.proxy_denied, 7);
+  assert.equal(summary.execution.model_unrecognized, true);
+});
+
+test("a clean run carries neither degradation flag", () => {
+  const summary = summarize([makeRun({ completion: 1 })]);
+  assert.equal(summary.execution.proxy_denied, undefined);
+  assert.equal(summary.execution.model_unrecognized, undefined);
+});
+
+// An expired key or a CLI that exits immediately used to publish a clean 0%
+// row at $0 spend across a whole suite, indistinguishable from measurement.
+test("a harness that never ran is flagged rather than reported as 0%", () => {
+  const summary = summarize([
+    makeRun({ repeat_index: 0, completion: 0, tokens_in: 0, tokens_out: 0, exit_reason: "agent_error" }),
+    makeRun({ repeat_index: 1, completion: 0, tokens_in: 0, tokens_out: 0, exit_reason: "crashed" }),
+  ]);
+  assert.equal(summary.execution.no_model_activity, true);
+});
+
+test("a trusted zero-token stub that succeeds is not mistaken for a dead harness", () => {
+  const summary = summarize([
+    makeRun({ completion: 1, tokens_in: 0, tokens_out: 0, exit_reason: "success" }),
+  ]);
+  assert.equal(summary.execution.no_model_activity, undefined);
+});
+
+test("a harness that spent tokens and failed is a real measurement, not a dead CLI", () => {
+  const summary = summarize([
+    makeRun({ completion: 0, tokens_in: 5000, tokens_out: 900, exit_reason: "agent_error" }),
+  ]);
+  assert.equal(summary.execution.no_model_activity, undefined);
+});
+
+// A harness with no machine-readable usage (custom without a usage file, grok
+// with a truncated stream) reports zero tokens on a real attempt. Flagging on
+// zero tokens alone would slander it as a dead CLI.
+test("a zero-token harness that actually scored is not called a dead CLI", () => {
+  const summary = summarize([
+    makeRun({ completion: 0.6, tokens_in: 0, tokens_out: 0, exit_reason: "agent_error" }),
+  ]);
+  assert.equal(summary.execution.no_model_activity, undefined);
+});
+
+// The viewer ships as a generated JS string and cannot import the constant, so
+// the list is duplicated. Pin them together or a future exit reason gets
+// excluded from the CLI report and averaged into the HTML one.
+test("the viewer's mirrored UNSCORED_EXIT_REASONS matches the aggregator's", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { dirname, join, resolve } = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const viewer = await readFile(join(repoRoot, "src", "results", "viewer.ts"), "utf8");
+  const match = viewer.match(/var UNSCORED_EXIT_REASONS=\[([^\]]*)\];/);
+  assert.ok(match, "viewer.ts no longer declares UNSCORED_EXIT_REASONS");
+  const mirrored = match[1]!.split(",").map((part) => part.trim().replace(/^'|'$/g, ""));
+  assert.deepEqual(mirrored, [...UNSCORED_EXIT_REASONS]);
 });

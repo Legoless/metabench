@@ -2,6 +2,17 @@
 const { readFileSync, writeFileSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 
+// The child is agent-authored code. Strip metabench's own variables from its
+// environment so it cannot read the answer key ($METABENCH_INPUTS) or the
+// grader's output path ($METABENCH_OUT) instead of computing the answer.
+function agentEnv() {
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith("METABENCH_")) env[key] = value;
+  }
+  return env;
+}
+
 const GROUP_TIMEOUT_MS = 300_000;
 
 function main() {
@@ -19,6 +30,7 @@ function main() {
     const vectors = group.vectors ?? [];
     const stdin = vectors.map((v) => `${String(v.input_hex ?? "").trim()}\n`).join("");
     const child = spawnSync(solve, ["hash", group.key_hex], {
+      env: agentEnv(),
       input: stdin,
       encoding: "utf8",
       timeout: GROUP_TIMEOUT_MS,

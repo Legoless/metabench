@@ -426,9 +426,12 @@ const VIEWER_SCRIPT = `'use strict';
     }
     return out;
   }
+  // Mirrors UNSCORED_EXIT_REASONS in src/results/aggregate.ts — repeats that are
+  // not a measurement of coding ability and stay out of every stat block.
+  var UNSCORED_EXIT_REASONS=['infra_error','model_refusal'];
   function summarizeGroup(runs){
     var scored=[],i,j;
-    for(i=0;i<runs.length;i++){if(runs[i].run_cost.exit_reason!=='infra_error')scored.push(runs[i]);}
+    for(i=0;i<runs.length;i++){if(UNSCORED_EXIT_REASONS.indexOf(runs[i].run_cost.exit_reason)<0)scored.push(runs[i]);}
     var completeUsage=[];for(i=0;i<scored.length;i++){if(scored[i].run_cost.usage_complete!==false)completeUsage.push(scored[i]);}
     var head=scored[0]||runs[0];
     var exitReasons={};
@@ -512,7 +515,8 @@ const VIEWER_SCRIPT = `'use strict';
   function fmt(stat,digits){
     digits=digits||3;
     if(stat.n===0)return '\\u2014';
-    if(stat.n===1||stat.stddev===0)return stat.mean.toFixed(digits);
+    if(stat.n===1)return stat.mean.toFixed(digits)+' (n=1)';
+    if(stat.stddev===0)return stat.mean.toFixed(digits);
     return stat.mean.toFixed(digits)+' \\u00b1 '+stat.stddev.toFixed(digits);
   }
   function fmtStat(stat,digits){return statVal(stat)===null?'-':fmt(stat,digits);}

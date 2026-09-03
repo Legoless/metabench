@@ -409,21 +409,28 @@ test("custom adapter preserves stdout and stderr when the agent times out", asyn
     ],
   });
   try {
-    await assert.rejects(
-      () => adapter.run({
-        prompt: "solve it",
-        workspaceDir,
-        manifest: {} as never,
-        instruction: {} as never,
-        env: { runId: "timeout-run", logDir, agentTimeoutMs: 250 },
-        secrets: new SecretRegistry(),
-      }),
-      /agent timed out/,
+    // A timeout is the agent running out of clock, not an infra fault: the
+    // adapter returns the salvaged run as agent_error instead of throwing, so
+    // the repeat is graded and stays in the same denominator as every other
+    // harness. Throwing here made the orchestrator record infra_error, which
+    // aggregate.ts drops from every stat block.
+    const result = await adapter.run({
+      prompt: "solve it",
+      workspaceDir,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "timeout-run", logDir, agentTimeoutMs: 250 },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(result.exitReason, "agent_error");
+    assert.match(
+      await readFile(join(logDir, "custom.stderr.log"), "utf8"),
+      /agent timed out after 0s/,
     );
     assert.equal(await readFile(join(logDir, "transcript.log"), "utf8"), "before timeout\n");
-    assert.equal(
+    assert.match(
       await readFile(join(logDir, "custom.stderr.log"), "utf8"),
-      "timeout diagnostics\n",
+      /timeout diagnostics/,
     );
   } finally {
     await rm(workspaceDir, { recursive: true, force: true });
@@ -478,5 +485,43 @@ test("custom adapter rejects an unsafe-short declared credential before launch",
   } finally {
     if (prior === undefined) delete process.env.SHORT_AUTH_TOKEN;
     else process.env.SHORT_AUTH_TOKEN = prior;
+  }
+});
+
+// A timeout no longer throws, so a usage file the CLI flushed before the kill
+// now reaches the result. It is partial by construction and must not be
+// reported as a genuine total, or a killed run looks cheap and fully measured.
+test("a timed-out custom run reports its usage as incomplete and its cost as unknown", async () => {
+  const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-usage-ws-"));
+  const logDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-usage-log-"));
+  const adapter = new CustomAdapter({
+    name: "mycli",
+    command: [
+      // Flush a complete-looking usage report, then hang past the deadline.
+      // Hanging in-process (not via a child `sleep`) lets the kill close the
+      // pipe immediately, so the test costs milliseconds rather than seconds.
+      process.execPath,
+      "-e",
+      "const fs=require('node:fs'),p=require('node:path');" +
+        "fs.mkdirSync(p.dirname(process.env.METABENCH_RUN),{recursive:true});" +
+        "fs.writeFileSync(process.env.METABENCH_RUN,JSON.stringify({tokens_in:1000,tokens_out:200,cost_usd:1.25}));" +
+        "setInterval(()=>{},1000)",
+    ],
+  });
+  try {
+    const result = await adapter.run({
+      prompt: "solve it",
+      workspaceDir,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "timeout-usage-run", logDir, agentTimeoutMs: 250 },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(result.exitReason, "agent_error");
+    assert.equal(result.usageComplete, false);
+    assert.equal(result.costUsdAvailable, false);
+  } finally {
+    await rm(workspaceDir, { recursive: true, force: true });
+    await rm(logDir, { recursive: true, force: true });
   }
 });

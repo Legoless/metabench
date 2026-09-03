@@ -108,9 +108,45 @@ The `judge.command` writes the test JSON to `$METABENCH_OUT`:
 
 Env handed to the judge (see the copied scripts): `METABENCH_OUT` (write the test JSON
 here), `METABENCH_WORKSPACE` (the assembled grading workspace at `/workspace`), and
-`METABENCH_INPUTS` (the committed fixtures). The judge folder is at `/benchmark` (the
-working dir); the suite `_shared/` at `/_shared`. There is **no separate respond
-stage** — the single `judge.command` builds/runs the agent's output AND grades it.
+`METABENCH_INPUTS` (an **answers-stripped** copy of the fixtures — every `expected*`
+key removed). The judge folder is at `/benchmark` (the working dir); the suite
+`_shared/` at `/_shared`. There is **no separate respond stage** — the single
+`judge.command` builds/runs the agent's output AND grades it.
+
+**Never assign `METABENCH_INPUTS` yourself.** The judge container executes the
+agent's code, so metabench masks the answers out of that variable for you;
+re-pointing it at `judge/fixtures.json` hands the answer key to the agent's own
+program, which then scores 1.0 without computing anything. Read the full fixtures
+from `/benchmark` in the grading step only. `metabench benchmark validate` errors
+on any `METABENCH_INPUTS=` assignment in `judge/*.sh`.
+
+### Judges must be deterministic
+
+`completion` (and `score`, if you emit one) must be a pure function of the agent's
+output files plus the committed fixtures. Do not let the verdict depend on:
+
+- wall-clock time, or a timeout tight enough that a slow host could trip it
+- host CPU speed, core count, or load
+- the network (grading runs `--network=none` by default — keep it that way)
+- locale, timezone, or encoding defaults
+- filesystem or hash-map iteration order (sort before you compare)
+- randomness, thread scheduling, or interleaving
+
+`duration` is reported for information only — never feed it into `completion` or
+`score`. A stage timeout is a crash guard, so give it orders of magnitude of
+headroom (the bundled judges use 300s for work that takes milliseconds). If your
+benchmark really does measure speed, normalise against a reference workload timed
+in the same container in the same run, never against an absolute number.
+
+A wobbling judge reports its own noise as the agent's variance across `--repeats`,
+which is nearly impossible to spot from the outside. Prove yours does not:
+
+```bash
+node bin/metabench.js run --harness <h> --benchmark <suite>/<task> --verify-judge
+```
+
+It grades every repeat twice over the same agent output and aborts if the two
+verdicts differ.
 
 ## 5. Isolation (the local trust-boundary invariants — do not break)
 
@@ -131,7 +167,9 @@ them only during grading.
 ## 6. Correctness — fixtures-compare
 
 The `judge.command` builds/runs the agent's `output.files` over the
-`$METABENCH_INPUTS` fixtures and compares the results to the expected values,
+`$METABENCH_INPUTS` fixtures (inputs only — the `expected*` values are stripped
+out, because that container executes the agent's code), then compares the
+results against the FULL fixtures read from `/benchmark` in the grading step,
 emitting the test JSON.
 
 ## 7. Prompt and workspace sources (optional)
@@ -172,8 +210,23 @@ node bin/metabench.js benchmark validate <suite>/<task>
 # optional: also prove the benchmark Docker image builds (requires Docker)
 node bin/metabench.js benchmark validate <suite>/<task> --build
 ```
+
 Run the smallest direct judge check that proves both a correct output and a
 representative failure are scored as expected.
+
+Add `judge/reference/` — the declared `output.files` of a known-good solution,
+trusted and Room B only, never visible to the agent. It lets the `echo` harness
+prove the 1.0 ceiling is actually reachable at zero cost, and it gives the
+determinism check something to grade. A judge that has never scored a known-good
+solution is a silent floor on every harness's result:
+
+```bash
+METABENCH_TEST_ECHO_ADAPTER=1 node bin/metabench.js run \
+  --harness echo --benchmark <suite>/<task> --verify-judge
+```
+
+`--verify-judge` grades every repeat twice over the same output and aborts if the
+two verdicts differ. Run it whenever you author or change a judge.
 
 ## Constraints
 

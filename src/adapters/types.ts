@@ -7,6 +7,9 @@ import type { SecretRegistry } from "./secrets.js";
 export type ExitReason =
   | "success"
   | "agent_error"
+  // The provider blocked the request on policy grounds. Not a coding outcome:
+  // excluded from correctness statistics rather than scored zero.
+  | "model_refusal"
   | "crashed";
 
 // How the agent CLI's network is governed for this run. Real harnesses receive

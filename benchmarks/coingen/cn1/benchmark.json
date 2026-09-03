@@ -1,18 +1,21 @@
 {
-  "suite": "coingen",
-  "id": "cn1",
-  "title": "Implement CryptoNight v1 hashing in Swift",
+  "agent": {
+    "timeout": 5400
+  },
   "description": "Implements CryptoNight v1 hashing in Swift and checks outputs byte-for-byte against Monero fixtures.",
-  "language": "swift",
   "docker": {
     "prepare": "swift package resolve --scratch-path /tmp/swiftpm-build && rm -rf /tmp/swiftpm-build"
+  },
+  "id": "cn1",
+  "language": "swift",
+  "network": {
+    "mode": "model-apis"
   },
   "output": {
     "files": [
       "Sources/Solution/CryptoNightV1.swift"
     ]
   },
-  "network": {
-    "mode": "model-apis"
-  }
+  "suite": "coingen",
+  "title": "Implement CryptoNight v1 hashing in Swift"
 }

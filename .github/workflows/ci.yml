@@ -23,17 +23,37 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The Docker isolation and e2e tests t.skip() without this image, and the
+      # suite still exits 0 — so without the pull CI passes having run none of
+      # the anti-cheat boundary tests.
+      - name: Pull the fixture image the Docker tests require
+        run: docker pull node:22-slim
+
       - name: Typecheck
         run: npm run typecheck
 
+      # `shell: bash` is what enables pipefail (the implicit default is plain
+      # `bash -e`, where `npm test | tee` would exit 0 and hide a red suite).
       - name: Unit tests (pretest builds)
-        run: npm test
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee test-output.txt
+
+      - name: Assert no test was skipped
+        run: |
+          skipped=$(sed -n 's/^[^0-9]*skipped \([0-9][0-9]*\).*/\1/p' test-output.txt | tail -1)
+          if [ "${skipped:-0}" -ne 0 ]; then
+            echo "FAIL: ${skipped} test(s) skipped; a skipped isolation test is not a passing one" >&2
+            exit 1
+          fi
+          echo "OK: 0 tests skipped"
 
       - name: Package smoke
         run: npm run test:package
 
       - name: Validate benchmarks
-        run: node bin/metabench.js validate
+        run: node bin/metabench.js benchmark validate
 
   docker-e2e:
     runs-on: ubuntu-latest
@@ -52,10 +72,15 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The echo harness is a trusted no-cost stub registered only behind this
+      # env var (it lives in src/test/, not src/adapters/). Without it the step
+      # failed with "Unknown harness echo".
       - name: Run echo harness against examples/sha256-node in Docker
-        run: node bin/metabench.js run --harness echo --benchmark examples/sha256-node --repeat 1 --results-dir ci-results
+        env:
+          METABENCH_TEST_ECHO_ADAPTER: "1"
+        run: node bin/metabench.js run --harness echo --benchmark examples/sha256-node --repeats 1 --results-dir ci-results
 
-      - name: Assert summary (pass_rate 1, isolated true)
+      - name: Assert summary (completion 1, isolated true)
         run: |
           node - <<'EOF'
           const fs = require("fs");
@@ -87,11 +112,11 @@ jobs:
           const file = summaries[0];
           const summary = JSON.parse(fs.readFileSync(file, "utf8"));
 
-          const passRate = summary?.correctness?.pass_rate?.mean;
+          const completion = summary?.correctness?.completion?.mean;
           const isolated = summary?.execution?.isolated;
 
-          if (passRate !== 1) {
-            console.error(`FAIL: ${file}: correctness.pass_rate.mean === ${JSON.stringify(passRate)}, expected 1`);
+          if (completion !== 1) {
+            console.error(`FAIL: ${file}: correctness.completion.mean === ${JSON.stringify(completion)}, expected 1`);
             console.error(JSON.stringify(summary, null, 2));
             process.exit(1);
           }
@@ -101,5 +126,5 @@ jobs:
             process.exit(1);
           }
 
-          console.log(`OK: ${file} — pass_rate.mean=1, isolated=true`);
+          console.log(`OK: ${file} — completion.mean=1, isolated=true`);
           EOF

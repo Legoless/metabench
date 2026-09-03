@@ -912,3 +912,62 @@ test("deep validation audits issue-backed prompt text with source label", async 
     ),
   );
 });
+
+// $METABENCH_INPUTS is supplied by the framework as an answers-stripped copy of
+// judge/fixtures.json, because judge.command executes the agent's own code. A
+// judge that re-points it at the committed fixtures hands the answer key back,
+// and the framework cannot prevent that — so validation must reject it.
+test("validation rejects a judge that re-points METABENCH_INPUTS at the fixtures", async () => {
+  const manifestPath = await writeBenchmark();
+  const runSh = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(
+    runSh,
+    '#!/bin/sh\nMETABENCH_INPUTS="$(dirname "$0")/fixtures.json" node judge/respond.cjs ./solve\n',
+    "utf8",
+  );
+  await chmod(runSh, 0o755);
+
+  const result = await validateBenchmark(manifestPath);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some(
+      (issue) => issue.level === "error" && issue.message.includes("assigns METABENCH_INPUTS"),
+    ),
+    `expected an answer-masking error, got: ${JSON.stringify(result.issues)}`,
+  );
+});
+
+test("validation accepts a judge that uses the framework's METABENCH_INPUTS", async () => {
+  const manifestPath = await writeBenchmark();
+  const runSh = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(
+    runSh,
+    '#!/bin/sh\n# $METABENCH_INPUTS is provided by metabench, already answers-stripped.\n'
+      + 'node judge/respond.cjs ./solve\n',
+    "utf8",
+  );
+  await chmod(runSh, 0o755);
+
+  const result = await validateBenchmark(manifestPath);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("assigns METABENCH_INPUTS")),
+    false,
+  );
+});
+
+test("reading METABENCH_INPUTS is fine — only assigning it is the leak", async () => {
+  const manifestPath = await writeBenchmark();
+  const runSh = join(dirname(manifestPath), "judge", "run.sh");
+  await writeFile(
+    runSh,
+    '#!/bin/sh\ntest -f "$METABENCH_INPUTS" || exit 2\ncat "${METABENCH_INPUTS}" >/dev/null\n',
+    "utf8",
+  );
+  await chmod(runSh, 0o755);
+
+  const result = await validateBenchmark(manifestPath);
+  assert.equal(
+    result.issues.some((issue) => issue.message.includes("assigns METABENCH_INPUTS")),
+    false,
+  );
+});

@@ -16,6 +16,13 @@ import sys
 GROUP_TIMEOUT = 300  # seconds per key group
 
 
+
+# The child is agent-authored code. Strip metabench's own variables from its
+# environment so it cannot read the answer key ($METABENCH_INPUTS) or the
+# grader's output path ($METABENCH_OUT) instead of computing the answer.
+def agent_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith("METABENCH_")}
+
 def main() -> int:
     inputs_path = os.environ["METABENCH_INPUTS"]
     out_path = os.environ["METABENCH_OUT"]
@@ -33,6 +40,7 @@ def main() -> int:
             p = subprocess.run(
                 [solve, "hash", key_hex],
                 input=stdin, capture_output=True, text=True, timeout=GROUP_TIMEOUT,
+                env=agent_env(),
             )
             outlines = [ln.strip() for ln in p.stdout.splitlines() if ln.strip()]
             if p.returncode != 0:

@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import type { DockerMount, Instruction } from "../benchmarks/manifest.js";
 import type { ExecResult } from "../util/exec.js";
 import {
+  verifyJudgeDeterminism,
   agentTimeoutMs,
   assertStageExit,
   expandCommand,
@@ -380,4 +381,14 @@ test("agentTimeoutMs rejects invalid nonempty env overrides", () => {
       value,
     );
   }
+});
+
+// Opt-in because it doubles grading cost; a judge whose verdict wobbles would
+// otherwise report its own noise as the agent's variance across repeats.
+test("judge determinism verification is off unless explicitly enabled", () => {
+  assert.equal(verifyJudgeDeterminism({}), false);
+  assert.equal(verifyJudgeDeterminism({ METABENCH_VERIFY_JUDGE: "1" }), true);
+  assert.equal(verifyJudgeDeterminism({ METABENCH_VERIFY_JUDGE: "0" }), false);
+  assert.equal(verifyJudgeDeterminism({ METABENCH_VERIFY_JUDGE: "" }), false);
+  assert.equal(verifyJudgeDeterminism({ METABENCH_VERIFY_JUDGE: "true" }), false);
 });

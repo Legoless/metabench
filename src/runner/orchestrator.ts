@@ -46,6 +46,7 @@ import {
   type DockerImageIdentity,
 } from "./docker.js";
 import {
+  verifyJudgeDeterminism,
   agentTimeoutMs,
   assertStageExit,
   parseOutput,
@@ -66,6 +67,7 @@ import {
 import { keepContainers } from "./cleanup.js";
 import { materializeRepo, type MaterializedRepo } from "./repo.js";
 import { shouldIgnore } from "./ignore.js";
+import { writeInputsOnlyFixtures } from "./answers.js";
 import { buildAllowlist } from "./network-allowlist.js";
 import { countDenied, startEgressGateway, type EgressGateway } from "./docker-network.js";
 import { type PricingTable } from "../results/pricing.js";
@@ -1106,6 +1108,9 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
   // artifacts in repeatDir.
   const judgeOutputDir = await mkdtemp(join(tmpdir(), "metabench-judge-out-"));
   const containerJudgePath = join(judgeOutputDir, "judge.json");
+  // Holds the answers-stripped fixtures mounted as $METABENCH_INPUTS. Separate
+  // from judgeOutputDir so it is mounted read-only at /inputs, never under /out.
+  const judgeInputsDir = await mkdtemp(join(tmpdir(), "metabench-judge-inputs-"));
   try {
     if (instruction.output.includeWorkspace) {
       // Grade the agent's FULL post-run workspace (for multi-file solutions): copy
@@ -1136,37 +1141,96 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     // The stage provides $METABENCH_WORKSPACE (/workspace), $METABENCH_OUT
     // (judge.json), and $METABENCH_INPUTS (fixtures). sandbox (default true) adds
     // --network=none.
+    // $METABENCH_INPUTS is exposed to a container that EXECUTES agent-authored
+    // code, so the framework mounts an answers-stripped copy rather than the
+    // committed fixtures. The full fixtures stay readable at /benchmark for the
+    // trusted grader. Masking here means a benchmark author cannot forget it.
     const fixturesPath = await resolveFixturesPath(loaded);
-    const judgeImage = await createWorkspaceImage(ctx.image, grade.workDir, ephemeralImageTag("judge-workspace"));
-    let res: ExecResult;
-    try {
-      res = await execStage(ctx, {
-        label: "judge",
-        image: judgeImage,
-        hostWorkspaceDir: grade.workDir,
-        command: instruction.judge.command,
-        outPath: containerJudgePath,
-        timeoutMs: stageTimeoutMs(instruction, "judge"),
-        isolation: {
-          mountWorkspace: false,
-          workspaceInImage: true,
-          mountShared: true,
-          networkNone: instruction.judge.sandbox,
-        },
-        ...(fixturesPath ? { inputsFile: fixturesPath } : {}),
-      });
-    } catch (err) {
-      if (!(err instanceof StageError)) throw err;
-      // Non-zero exit: the agent's output failed to build/run/grade. Score 0.
-      return writeSkippedJudge(judgeOutPath, `grading failed: ${err.message}`, opts.secrets);
-    } finally {
-      // cleanup=none keeps the per-repeat judge image (its kept containers
-      // reference it); container/full remove this scratch image immediately.
-      if (!keepContainers()) await removeImage(judgeImage.ref);
+    const maskedInputsPath = fixturesPath
+      ? await writeInputsOnlyFixtures(fixturesPath, judgeInputsDir)
+      : undefined;
+
+    // One grading pass over the assembled Room B workspace. Factored out so the
+    // determinism check below can run it twice against the SAME agent output.
+    // `undefined` means the stage violated the contract (non-zero exit/timeout),
+    // which scores completion 0.
+    const gradeOnce = async (outPath: string): Promise<TestResultJson | undefined> => {
+      const judgeImage = await createWorkspaceImage(
+        ctx.image,
+        grade.workDir,
+        ephemeralImageTag("judge-workspace"),
+      );
+      let res: ExecResult;
+      try {
+        res = await execStage(ctx, {
+          label: "judge",
+          image: judgeImage,
+          hostWorkspaceDir: grade.workDir,
+          command: instruction.judge.command,
+          outPath,
+          timeoutMs: stageTimeoutMs(instruction, "judge"),
+          isolation: {
+            mountWorkspace: false,
+            workspaceInImage: true,
+            mountShared: true,
+            networkNone: instruction.judge.sandbox,
+          },
+          ...(maskedInputsPath ? { inputsFile: maskedInputsPath } : {}),
+        });
+      } catch (err) {
+        if (!(err instanceof StageError)) throw err;
+        stageFailure = err;
+        return undefined;
+      } finally {
+        // cleanup=none keeps the per-repeat judge image (its kept containers
+        // reference it); container/full remove this scratch image immediately.
+        if (!keepContainers()) await removeImage(judgeImage.ref);
+      }
+      return opts.secrets.redactValue(
+        await parseOutput(outPath, res, TestResultSchema, "judge"),
+      );
+    };
+
+    let stageFailure: StageError | undefined;
+    const first = await gradeOnce(containerJudgePath);
+
+    // Opt-in determinism check: grade the same agent output a second time and
+    // require an identical verdict. A judge must be a pure function of the
+    // agent's output plus the committed fixtures — if it is not, its noise is
+    // reported as the AGENT's variance across repeats, which is the hardest
+    // kind of wrong number to notice from the outside. Off by default because
+    // it doubles grading cost.
+    if (verifyJudgeDeterminism()) {
+      const secondPath = join(judgeOutputDir, "judge-verify.json");
+      const secondFailure = stageFailure;
+      stageFailure = undefined;
+      const second = await gradeOnce(secondPath);
+      const describe = (r: TestResultJson | undefined): string =>
+        r === undefined ? "contract violation (scored 0)" : JSON.stringify({ completion: r.completion, score: r.score });
+      const same =
+        (first === undefined) === (second === undefined) &&
+        first?.completion === second?.completion &&
+        first?.score === second?.score;
+      if (!same) {
+        throw new Error(
+          `judge is not deterministic: grading the same agent output twice produced ` +
+            `${describe(first)} then ${describe(second)}. A judge must depend only on the ` +
+            `agent's output and the committed fixtures — not on wall clock, host speed, ` +
+            `network, locale, filesystem order, or randomness.`,
+        );
+      }
+      stageFailure = secondFailure;
     }
-    const judge = opts.secrets.redactValue(
-      await parseOutput(containerJudgePath, res, TestResultSchema, "judge"),
-    );
+
+    if (first === undefined) {
+      // Non-zero exit: the agent's output failed to build/run/grade. Score 0.
+      return writeSkippedJudge(
+        judgeOutPath,
+        `grading failed: ${stageFailure?.message ?? "judge stage violated the shell contract"}`,
+        opts.secrets,
+      );
+    }
+    const judge = first;
     await writeJudgeArtifact(judgeOutPath, judge);
     return judge;
   } finally {
@@ -1180,6 +1244,15 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
       await sanitizeAndRemovePath(
         judgeOutputDir,
         () => rm(judgeOutputDir, { recursive: true, force: true }),
+        opts.secrets,
+      );
+    } catch (error) {
+      cleanupErrors.push(error);
+    }
+    try {
+      await sanitizeAndRemovePath(
+        judgeInputsDir,
+        () => rm(judgeInputsDir, { recursive: true, force: true }),
         opts.secrets,
       );
     } catch (error) {

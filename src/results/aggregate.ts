@@ -26,11 +26,22 @@ export interface RunSummary {
     isolated: boolean;
     network_mode?: "open" | "model-apis" | "none";
     network_enforced?: boolean;
+    // DENY entries the egress gateway recorded across the run. A crippled
+    // allowlist otherwise looks exactly like a weak model.
+    proxy_denied?: number;
+    // Any repeat where the harness did not recognise the pinned model and fell
+    // back — the row is then not the model it claims to be.
+    model_unrecognized?: boolean;
+    // No repeat succeeded and not one token reached a model: the CLI almost
+    // certainly never ran (bad credentials, immediate crash). Without this a
+    // dead harness publishes a clean 0% row at $0 that reads as measurement.
+    no_model_activity?: boolean;
   };
   repeats: number;
-  // Repeats whose stats are included in the StatBlocks below — infra_error
-  // repeats are orchestrator faults and are excluded (they still count in
-  // `repeats` and the exit_reasons histogram).
+  // Repeats whose stats are included in the StatBlocks below. Excluded:
+  // infra_error (orchestrator fault) and model_refusal (provider policy block,
+  // never an attempt) — see UNSCORED_EXIT_REASONS. Both still count in
+  // `repeats` and the exit_reasons histogram.
   scored_repeats: number;
   correctness: {
     // Completion as a 0.0–1.0 fraction across the scored repeats.
@@ -126,14 +137,25 @@ function usageBreakdownIsPartial(cost: RunResult["run_cost"]): boolean {
   return modelsTotal < flatTotal * 0.95;
 }
 
+// Exit reasons whose repeats are NOT a measurement of the agent's coding ability
+// and are therefore excluded from every stat block. Keep in sync with the
+// mirrored copy in src/results/viewer.ts (UNSCORED_EXIT_REASONS).
+export const UNSCORED_EXIT_REASONS: readonly string[] = ["infra_error", "model_refusal"];
+
+export function isScoredExitReason(reason: string): boolean {
+  return !UNSCORED_EXIT_REASONS.includes(reason);
+}
+
 export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunSummary {
   if (runs.length === 0) {
     throw new Error("Cannot summarize empty runs");
   }
-  // Degenerate infra_error repeats carry orchestrator-fault zeros — averaging
-  // them in would deflate the agent's scores. Keep them in `repeats` and the
-  // exit_reasons histogram, but compute the stat blocks over scored runs only.
-  const scored = runs.filter((r) => r.run_cost.exit_reason !== "infra_error");
+  // Degenerate infra_error repeats carry orchestrator-fault zeros, and a
+  // model_refusal is a provider policy block rather than a coding attempt —
+  // averaging either in would deflate the agent's scores. Keep them in
+  // `repeats` and the exit_reasons histogram, but compute the stat blocks over
+  // scored runs only.
+  const scored = runs.filter((r) => isScoredExitReason(r.run_cost.exit_reason));
   const completeUsage = scored.filter((r) => r.run_cost.usage_complete !== false);
   const head = scored[0] ?? runs[0]!;
   const models = modelSummary(completeUsage, priceRules);
@@ -142,6 +164,26 @@ export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunS
     const reason = r.run_cost.exit_reason;
     exitReasons[reason] = (exitReasons[reason] ?? 0) + 1;
   }
+  // proxy_denied is run-cumulative per repeat, so the largest value is the run
+  // total rather than the sum.
+  const proxyDenied = runs.reduce(
+    (most, r) => Math.max(most, r.execution.network?.proxy_denied ?? 0),
+    0,
+  );
+  const modelUnrecognized = runs.some((r) => r.harness.model_unrecognized === true);
+  // A dead CLI: no tokens ever reached a model, nothing succeeded, and nothing
+  // scored. All three are required — a trusted stub (echo) also spends no
+  // tokens but succeeds, and a harness with no machine-readable usage (custom
+  // without a usage file, grok with a truncated stream) reports zero tokens on
+  // a real attempt, so flagging on tokens alone would slander a working one.
+  const noModelActivity =
+    runs.every(
+      (r) =>
+        r.run_cost.tokens_in === 0 &&
+        r.run_cost.tokens_out === 0 &&
+        r.correctness.completion === 0 &&
+        r.run_cost.exit_reason !== "success",
+    );
 
   return {
     schema: "metabench/summary/v1",
@@ -157,6 +199,12 @@ export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunS
             network_enforced: head.execution.network.enforced,
           }
         : {}),
+      // Both were captured per repeat but never reached the summary, so a run
+      // degraded by the allowlist or by a model fallback was reported as if it
+      // had measured what it claimed to.
+      ...(proxyDenied > 0 ? { proxy_denied: proxyDenied } : {}),
+      ...(modelUnrecognized ? { model_unrecognized: true } : {}),
+      ...(noModelActivity ? { no_model_activity: true } : {}),
     },
     repeats: runs.length,
     scored_repeats: scored.length,

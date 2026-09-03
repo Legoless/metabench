@@ -16,7 +16,7 @@ if [[ ! -x ./solve ]]; then
   exit 2
 fi
 
-METABENCH_INPUTS="${SCRIPT_DIR}/fixtures.json" \
+# $METABENCH_INPUTS comes from metabench and is already answers-stripped.
 METABENCH_OUT="${RESPONSES}" \
 python3 "${SCRIPT_DIR}/respond.py" "$(pwd)/solve"
 

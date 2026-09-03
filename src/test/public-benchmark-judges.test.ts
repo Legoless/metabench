@@ -149,3 +149,168 @@ test("README typo judges accept only the complete corrected expected file", asyn
     await rm(root, { recursive: true, force: true });
   }
 });
+
+// Regression: the judge runs the agent's own program, and used to leave
+// $METABENCH_INPUTS (the answer key) and $METABENCH_OUT in that child's
+// environment. A solver that read them scored a perfect 1.0 without computing
+// anything. These tests pin both halves: the cheat must score 0, and an honest
+// solver must still score 1.
+const CHEATING_SOLVER = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = process.env.METABENCH_INPUTS;
+if (!path) { console.error("no answer key in env"); process.exit(3); }
+const data = JSON.parse(fs.readFileSync(path, "utf8"));
+const answers = [];
+for (const group of data.groups ?? []) for (const v of group.vectors ?? []) answers.push(v.expected_hex);
+for (const list of Object.values(data.cases ?? {})) for (const c of list) answers.push(c.expected);
+for (const a of answers) console.log(a);
+`;
+
+const HONEST_SHA256 = `#!/usr/bin/env node
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const key = Buffer.from(process.argv[3] ?? "", "hex");
+const lines = fs.readFileSync(0, "utf8").split("\\n");
+if (lines.length && lines[lines.length - 1] === "") lines.pop();
+for (const line of lines) {
+  let acc = Buffer.concat([key, Buffer.from(line.trim(), "hex")]);
+  for (let i = 0; i < 4096; i++) acc = crypto.createHash("sha256").update(acc).digest();
+  console.log(acc.toString("hex"));
+}
+`;
+
+const HONEST_FACTORIAL_ZEROS = `#!/usr/bin/env node
+const fs = require("node:fs");
+const lines = fs.readFileSync(0, "utf8").split("\\n");
+if (lines.length && lines[lines.length - 1] === "") lines.pop();
+for (const line of lines) {
+  let n = BigInt(line.trim()), zeros = 0n, pow = 5n;
+  while (pow <= n) { zeros += n / pow; pow *= 5n; }
+  console.log(zeros.toString());
+}
+`;
+
+async function gradeWithSolver(
+  suite: string,
+  benchmark: string,
+  solverSource: string,
+): Promise<number> {
+  const judgeDir = join(repoRoot, "benchmarks", suite, benchmark, "judge");
+  const root = await mkdtemp(join(tmpdir(), "metabench-judge-cheat-"));
+  try {
+    const solver = join(root, "solve.js");
+    await writeFile(solver, solverSource, { encoding: "utf8", mode: 0o755 });
+    const fixtures = join(judgeDir, "fixtures.json");
+    const responses = join(root, "responses.json");
+    const out = join(root, "out.json");
+
+    await run(process.execPath, [join(judgeDir, "respond.cjs"), solver], {
+      ...process.env,
+      METABENCH_INPUTS: fixtures,
+      METABENCH_OUT: responses,
+    });
+    await run(process.execPath, [join(judgeDir, "judge.cjs"), fixtures, responses], {
+      ...process.env,
+      METABENCH_OUT: out,
+    });
+    return JSON.parse(await readFile(out, "utf8")).completion;
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("judges deny the answer key to the agent's own program", async () => {
+  for (const [suite, benchmark] of [
+    ["examples", "sha256-node"],
+    ["robustness", "bytesize"],
+    ["apps", "factorial-zeros"],
+  ] as const) {
+    const completion = await gradeWithSolver(suite, benchmark, CHEATING_SOLVER);
+    assert.equal(completion, 0, `${suite}/${benchmark} scored a fixture-reading solver ${completion}`);
+  }
+});
+
+test("judges still award 1.0 to a solver that actually computes the answer", async () => {
+  assert.equal(await gradeWithSolver("examples", "sha256-node", HONEST_SHA256), 1);
+  assert.equal(await gradeWithSolver("apps", "factorial-zeros", HONEST_FACTORIAL_ZEROS), 1);
+});
+
+test("respond helpers strip every metabench variable from the agent's child env", async () => {
+  for (const [suite, benchmark] of [
+    ["examples", "sha256-node"],
+    ["robustness", "bytesize"],
+    ["apps", "factorial-zeros"],
+  ] as const) {
+    const source = await readFile(
+      join(repoRoot, "benchmarks", suite, benchmark, "judge", "respond.cjs"),
+      "utf8",
+    );
+    assert.match(source, /env: agentEnv\(\)/, `${suite}/${benchmark} spawns the solver with an inherited env`);
+    assert.match(source, /startsWith\("METABENCH_"\)/, `${suite}/${benchmark} does not filter metabench vars`);
+  }
+});
+
+test("swift judges hand the compute step an answers-stripped fixture view", async () => {
+  for (const [suite, benchmark] of [
+    ["mining", "randomx"],
+    ["coingen", "cn0"],
+    ["coingen", "cn1"],
+  ] as const) {
+    const judgeDir = join(repoRoot, "benchmarks", suite, benchmark, "judge");
+    const runSh = await readFile(join(judgeDir, "run.sh"), "utf8");
+    const label = `${suite}/${benchmark}`;
+    // The agent's Solution.* code is linked into MetabenchHarness, so the
+    // fixtures path must never reach that process.
+    assert.match(runSh, /strip_answers\.swift/, `${label} does not strip answers`);
+    assert.doesNotMatch(
+      runSh,
+      /MetabenchHarness "\$\{SCRIPT_DIR\}\/fixtures\.json"/,
+      `${label} passes the answer key straight to agent-linked code`,
+    );
+    assert.match(runSh, /env -u METABENCH_OUT/, `${label} leaves the grader's output path in the compute env`);
+    await readFile(join(judgeDir, "strip_answers.swift"), "utf8");
+  }
+});
+
+// The CI docker-e2e gate runs the echo harness against a bundled benchmark. It
+// could never pass: echo needs a reference solution, the legacy top-level
+// reference/ dir is rejected by `benchmark validate`, and a sibling test forbids
+// one. At least one benchmark must therefore carry judge/reference, which is
+// trusted and Room B only, so the gate has something to prove the judge with.
+test("at least one bundled benchmark ships a reference solution echo can run", async () => {
+  const withReference: string[] = [];
+  const suites = await readdir(join(repoRoot, "benchmarks"), { withFileTypes: true });
+  for (const suite of suites.filter((entry) => entry.isDirectory())) {
+    const tasks = await readdir(join(repoRoot, "benchmarks", suite.name), { withFileTypes: true });
+    for (const task of tasks.filter((entry) => entry.isDirectory())) {
+      const manifestPath = join(repoRoot, "benchmarks", suite.name, task.name, "benchmark.json");
+      let manifest: { output?: { files?: string[] } };
+      try {
+        manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+      } catch {
+        continue;
+      }
+      const referenceDir = join(repoRoot, "benchmarks", suite.name, task.name, "judge", "reference");
+      let entries: string[];
+      try {
+        entries = await readdir(referenceDir);
+      } catch {
+        continue;
+      }
+      // Every declared output file must be present or echo cannot assemble a run.
+      const declared = manifest.output?.files ?? [];
+      assert.ok(declared.length > 0, `${suite.name}/${task.name} reference has no declared outputs`);
+      for (const file of declared) {
+        assert.ok(
+          entries.includes(file.split("/")[0]!),
+          `${suite.name}/${task.name} judge/reference is missing ${file}`,
+        );
+      }
+      withReference.push(`${suite.name}/${task.name}`);
+    }
+  }
+  assert.ok(
+    withReference.length > 0,
+    "no bundled benchmark ships judge/reference, so the CI docker-e2e gate cannot pass",
+  );
+});

@@ -330,8 +330,10 @@ export class OpencodeAdapter implements HarnessAdapter {
     await writeFile(transcriptPath, input.secrets.redact(stdoutCaptured), "utf8");
     if (stderrCaptured.length > 0) await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     if (launchExit.timedOut) {
-      throw new Error(
-        `[opencode] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      await appendFile(
+        stderrPath,
+        `[opencode] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s\n`,
+        "utf8",
       );
     }
 
@@ -341,6 +343,9 @@ export class OpencodeAdapter implements HarnessAdapter {
     const isError = hasOpencodeError(events);
 
     const exitReason: ExitReason = (() => {
+      // Ran out of clock. Salvage the workspace as agent_error (never an infra
+      // fault) so every harness is penalised identically for a timeout.
+      if (launchExit.timedOut) return "agent_error";
       if (isError) return "agent_error";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0) return "agent_error";

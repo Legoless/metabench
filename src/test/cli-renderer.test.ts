@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 import type { ReportEntry } from "../results/report.js";
-import { renderReportSummary, renderRunSummary, renderTable, statusLabel } from "../util/cli-renderer.js";
+import { formatStat, renderReportSummary, renderRunSummary, renderTable, statusLabel } from "../util/cli-renderer.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
   return {
@@ -116,4 +116,16 @@ test("renderReportSummary surfaces comparability warnings", () => {
   assert.match(output, /Comparability warnings/);
   assert.match(output, /Task\s+Warning/);
   assert.match(output, /mining\/randomx\s+model unknown for echo/);
+});
+
+// Repeats are configurable again but default to 1, and a single draw of a
+// pass/fail judge is not a point estimate. Say n=1 rather than printing a bare
+// mean that reads as precise.
+test("a single repeat is labelled n=1 instead of printing as a precise mean", () => {
+  assert.equal(formatStat({ mean: 0.775, median: 0.775, stddev: 0, mad: 0, cv: 0, min: 0.775, max: 0.775, n: 1 }), "0.775 (n=1)");
+  // No data at all stays a dash, never 0.
+  assert.equal(formatStat({ mean: 0, median: 0, stddev: 0, mad: 0, cv: 0, min: 0, max: 0, n: 0 }), "-");
+  // Genuine zero variance across several repeats is still reported plainly.
+  assert.equal(formatStat({ mean: 1, median: 1, stddev: 0, mad: 0, cv: 0, min: 1, max: 1, n: 4 }), "1.000");
+  assert.equal(formatStat({ mean: 0.5, median: 0.5, stddev: 0.25, mad: 0.25, cv: 0.5, min: 0, max: 1, n: 4 }), "0.500 +/- 0.250");
 });

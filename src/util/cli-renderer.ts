@@ -103,9 +103,14 @@ export function renderMessage(
   return `${prefix} ${message}`;
 }
 
-export function formatStat(stat: StatBlock, digits = 3): string {
+export function formatStat(stat: StatBlock, digits = 3, options: { marker?: boolean } = {}): string {
   if (stat.n === 0) return "-";
-  if (stat.n === 1 || stat.stddev === 0) return stat.mean.toFixed(digits);
+  // A single repeat is one draw, not a point estimate. Say so rather than
+  // printing a bare mean that reads as precise. `marker: false` is for callers
+  // that wrap the number (a percent sign, a compound row) and add the marker
+  // once themselves.
+  if (stat.n === 1) return options.marker === false ? stat.mean.toFixed(digits) : `${stat.mean.toFixed(digits)} (n=1)`;
+  if (stat.stddev === 0) return stat.mean.toFixed(digits);
   return `${stat.mean.toFixed(digits)} +/- ${stat.stddev.toFixed(digits)}`;
 }
 
@@ -116,7 +121,9 @@ function formatCost(stat: StatBlock): string {
 // Completion is stored as a 0.0–1.0 fraction; present it as a percentage.
 function formatPercent(stat: StatBlock, digits = 1): string {
   if (stat.n === 0) return "-";
-  return `${formatStat({ ...stat, mean: stat.mean * 100, stddev: stat.stddev * 100 }, digits)}%`;
+  const scaled = { ...stat, mean: stat.mean * 100, stddev: stat.stddev * 100 };
+  const value = `${formatStat(scaled, digits, { marker: false })}%`;
+  return stat.n === 1 ? `${value} (n=1)` : value;
 }
 
 function reportWarningRows(reportEntries: ReportEntry[]): Array<{ task: string; warning: string }> {
@@ -155,6 +162,23 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
         { label: "Model", value: summary.harness.model ?? "<unknown>" },
         { label: "Repeats", value: `${summary.scored_repeats}/${summary.repeats} scored` },
         { label: "Exit reasons", value: exitReasons },
+        // A degraded run must say so: denied egress and a silent model fallback
+        // both read as a weak model otherwise.
+        ...(summary.execution.proxy_denied
+          ? [{
+              label: "WARNING",
+              value: `egress denied ${summary.execution.proxy_denied} request(s) — the harness may have been crippled, not weak`,
+            }]
+          : []),
+        ...(summary.execution.model_unrecognized
+          ? [{ label: "WARNING", value: "the harness did not recognise the pinned model and fell back" }]
+          : []),
+        ...(summary.execution.no_model_activity
+          ? [{
+              label: "WARNING",
+              value: "no repeat succeeded and no tokens reached a model — the CLI likely never ran (check credentials); this is not a measurement",
+            }]
+          : []),
       ],
       options,
     ),
@@ -164,7 +188,13 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
         { metric: "Completion", value: formatPercent(correctness.completion) },
         { metric: "Score", value: score },
         { metric: "Cost", value: formatCost(preferredCost(summary)) },
-        { metric: "Tokens", value: `${formatStat(cost.tokens_in, 0)} in / ${formatStat(cost.tokens_out, 0)} out` },
+        {
+          metric: "Tokens",
+          value:
+            `${formatStat(cost.tokens_in, 0, { marker: false })} in / ` +
+            `${formatStat(cost.tokens_out, 0, { marker: false })} out` +
+            (cost.tokens_in.n === 1 ? " (n=1)" : ""),
+        },
         ...(cost.models ?? []).map((m) => ({
           metric: `  ${m.model}`,
           value: `${Math.round(m.tokens_in)} in / ${Math.round(m.tokens_out)} out`,

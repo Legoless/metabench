@@ -56,6 +56,29 @@ treated as partial attribution: comparable cost falls back to the flat totals.
 Score is not universal. The viewer derives cost-vs-completion points for every
 entry and cost-vs-score points only for summaries whose benchmark produced a score.
 
+`exit_reason: "model_refusal"` records a provider policy block — the request was
+never attempted, so it is not a coding outcome. Alongside `infra_error` it is
+listed in `UNSCORED_EXIT_REASONS` (`src/results/aggregate.ts`, mirrored in the
+viewer) and excluded from every stat block, while still appearing in `repeats`
+and the `exit_reasons` histogram. Scoring a refusal zero reads as "the model
+cannot do this", which is a different and false claim. Because runs set
+`CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK`, the subtype that actually fires is
+`model_refusal_no_fallback` — detect both.
+
+`summary.execution` also carries the degradation flags that used to be captured
+per repeat and dropped: `proxy_denied` (the egress allowlist denied requests, so
+the harness may have been crippled rather than weak), `model_unrecognized` (the
+harness fell back off the pinned model, so the row is not the model it claims),
+and `no_model_activity` (no repeat succeeded and no tokens reached a model — the
+CLI likely never ran, so the 0% is not a measurement). Each renders as a
+`WARNING` row.
+
+A stat block with `n: 0` means no repeat was measured; renderers show `-`, never
+`0`. `--repeats <n>` (default 1, max 100) sets repeats per cell. Agents are
+stochastic and most bundled judges are pass/fail, so a single repeat cannot
+separate two harnesses; a lone draw renders as `mean (n=1)` rather than a bare
+mean that reads as a point estimate.
+
 ## Shell Contracts
 
 Benchmark scripts write JSON to `$METABENCH_OUT`. Exit code 0 means the stage ran
@@ -76,6 +99,29 @@ Test JSON:
 `0.0` = total failure), the sole correctness signal. `score` and `duration` are
 optional; score is included only when the benchmark has a
 meaningful deterministic scalar.
+
+**Judges must be deterministic.** `completion` (and `score`, when emitted) must be
+a pure function of the agent's output files plus the committed fixtures. A judge
+must not let its verdict depend on wall-clock time, host CPU speed, core count or
+load, the network, locale or timezone, filesystem or hash iteration order, or
+randomness. `duration` is reported for information only and must never feed
+`completion` or `score` — a stage timeout is a crash guard, not a scoring
+threshold, so give it orders of magnitude of headroom. A benchmark that genuinely
+measures speed must normalise against a reference workload timed in the same
+container in the same run, never against an absolute figure.
+
+This matters more than it looks: a judge whose verdict wobbles reports its own
+noise as the AGENT's variance across `--repeats`, which is the hardest kind of
+wrong number to spot from outside. `metabench run --verify-judge` grades every
+repeat twice over the same agent output and aborts when the two verdicts differ;
+run it when authoring or changing a judge. It doubles grading cost, so it is off
+by default.
+
+One deliberate exception: `mining/randomx`'s frozen driver runs the agent's code
+on concurrent tasks and hashes each group's first vector twice, emitting
+`<nondeterministic>` when they disagree. That detects nondeterminism in the
+AGENT's implementation, which is the task; a correct solution still grades
+identically every time.
 
 The agent phase (Room A) runs the agent's CLI and is scored separately. Grading
 runs in Room B (the benchmark image, no CLI): the agent's declared `output.files`
@@ -169,10 +215,14 @@ The agent phase (step 3) has a 30-minute deadline. A benchmark can override it
 in seconds with `agent.timeout`; `METABENCH_AGENT_TIMEOUT_MS` is the runtime
 override. Manifest timeouts are capped at 2,147,483 seconds and the runtime
 override at 2,147,483,647 milliseconds so Node cannot overflow the deadline
-timer. On expiry the harness CLI is killed. An adapter may return the timed-out
-workspace for grading as `agent_error`; adapters that abort record
-`infra_error`. In step 5, Metabench retains the named judge container long
-enough to inspect its trusted Docker state: failures before the container
+timer. On expiry the harness CLI is killed and EVERY adapter records
+`agent_error`, returning the timed-out workspace for grading. A timeout is the
+agent running out of clock, not an infrastructure fault: routing it to
+`infra_error` would drop the repeat from the statistics for some harnesses while
+grading it for others, so the same event must never be classified two ways.
+
+In step 5, Metabench retains the named judge container long enough to inspect
+its trusted Docker state: failures before the container
 command completed are `infra_error`, while any verified container-command
 failure (including exit 125 or daemon-like stderr) scores completion 0. A
 restricted-mode repeat prints `proxy_denied=N` when the egress gateway denied
@@ -212,6 +262,32 @@ agent's FULL post-run workspace (for multi-file solutions), letting the agent
 control the whole build tree — a weaker anti-cheat boundary, so it is opt-in per
 benchmark. Either way the judge folder and fixtures come from `/benchmark`, never
 from agent-authored files.
+
+Room B executes agent-authored code — `judge.command` builds and runs the
+agent's output — so masking the answers is the FRAMEWORK's job, not each
+benchmark's. `src/runner/answers.ts` writes an answers-stripped copy of the
+resolved fixtures (every key whose name starts with `expected`, recursively) and
+`runJudge` mounts THAT as `$METABENCH_INPUTS`. The variable is inputs-only by
+construction, so a new benchmark inherits the guarantee without writing any
+code; the full fixtures stay readable at `/benchmark` for the trusted grader.
+Non-JSON fixtures are refused rather than mounted unmasked.
+
+A judge must therefore never assign `METABENCH_INPUTS` itself — re-pointing it
+at `judge/fixtures.json` hands the answer key back to the agent's own program,
+which then scores 1.0 without computing anything. The framework cannot prevent
+that from inside a judge script, so `benchmark validate` errors on any
+`METABENCH_INPUTS=` assignment in `judge/*.sh` (reading it is fine).
+
+Two defences sit on top for the paths the masked variable does not cover:
+Node/Python/Ruby `respond.*` helpers strip every `METABENCH_*` variable from the
+solver's environment (so it cannot reach `$METABENCH_OUT` either), and the Swift
+judges, whose agent code is linked into `MetabenchHarness` and reads `argv`, pass
+it `judge/strip_answers.swift` output under `env -u`. Full enforcement of the
+remaining channel needs privilege separation in Room B: agent code and the
+grader still run as the same user, so agent code can still overwrite the
+grader's files. `src/test/answers.test.ts` and
+`src/test/public-benchmark-judges.test.ts` pin both halves — a fixture-reading
+solver scores 0, an honest one still scores 1.
 
 Non-mounting does not make committed public fixtures secret. Bundled benchmarks
 explicitly use `model-apis`, also the default, to block direct non-model egress
@@ -262,7 +338,13 @@ policy.
 
 ## Harnesses
 
-- `echo` copies a reference solution into the workspace and is trusted.
+- `echo` copies a reference solution into the workspace and is trusted. The
+  reference lives in `judge/reference/` (mirroring the declared `output.files`),
+  which is trusted and mounted only in Room B, so the agent never sees it. It
+  exists to prove the judge can actually award 1.0 at zero cost — a judge never
+  scored against a known-good solution is a silent floor on every harness's
+  score. `examples/sha256-{node,python,ruby}`, `apps/factorial-zeros` and
+  `robustness/bytesize` ship one; the rest still need one.
 - `claude-code` builds an isolated `CLAUDE_CONFIG_DIR`, using explicit auth env
   first and otherwise copying only a standard file-backed Claude credential.
 - `codex` builds an isolated `CODEX_HOME`, prefers standard

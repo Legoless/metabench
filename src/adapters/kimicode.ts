@@ -367,8 +367,10 @@ export class KimicodeAdapter implements HarnessAdapter {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }
     if (launchExit.timedOut) {
-      throw new Error(
-        `[kimicode] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      await appendFile(
+        stderrPath,
+        `[kimicode] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s\n`,
+        "utf8",
       );
     }
 
@@ -376,11 +378,15 @@ export class KimicodeAdapter implements HarnessAdapter {
     const completionParse = finalMessage
       ? parseCompletionFromText(finalMessage)
       : { errors: ["agent produced no final message"] };
-    const exitReason: ExitReason = launchExit.code === null
-      ? "crashed"
-      : launchExit.code === 0
-        ? "success"
-        : "agent_error";
+    // A timeout is the agent running out of clock, not an infra fault: grade the
+    // salvaged workspace so every harness is penalised identically.
+    const exitReason: ExitReason = launchExit.timedOut
+      ? "agent_error"
+      : launchExit.code === null
+        ? "crashed"
+        : launchExit.code === 0
+          ? "success"
+          : "agent_error";
 
     const result: AdapterRunResult = {
       exitReason,

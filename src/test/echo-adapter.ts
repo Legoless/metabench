@@ -5,7 +5,8 @@ import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "../adapt
 
 /**
  * Stub adapter used to validate the benchmark shell contract without paying for
- * a real agent run. Legacy benchmarks can still provide reference/<instruction>/solution.
+ * a real agent run. Reference solutions live in judge/reference/ (trusted, Room B
+ * only); the legacy reference/<instruction>/solution layout is still accepted.
  * New single-file diagnostics can synthesize output from judge/fixtures.json.
  */
 export class EchoAdapter implements HarnessAdapter {
@@ -65,7 +66,7 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
   }
   if (input.instruction.language !== "text" || input.instruction.output.files.length !== 1) {
     throw new Error(
-      "echo adapter requires legacy reference/<instruction>/solution or a single text output with judge/fixtures.json.expected_hex",
+      "echo adapter requires judge/reference/<output files> (or a single text output with judge/fixtures.json.expected_hex)",
     );
   }
   const fixturesPath = join(input.benchmarkDir, "judge", "fixtures.json");
@@ -78,7 +79,7 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
   const expectedHex = (parsed as { expected_hex?: unknown }).expected_hex;
   if (typeof expectedHex !== "string" || !/^(?:[0-9a-fA-F]{2})*$/.test(expectedHex)) {
     throw new Error(
-      "echo adapter requires legacy reference/<instruction>/solution or judge/fixtures.json.expected_hex",
+      "echo adapter requires judge/reference/<output files> or judge/fixtures.json.expected_hex",
     );
   }
   const rel = input.instruction.output.files[0]!;
@@ -88,6 +89,15 @@ async function synthesizeFromJudgeFixtures(input: AdapterRunInput): Promise<void
 }
 
 async function findReferenceSolutionDir(benchmarkDir: string, id: string): Promise<string> {
+  // Preferred location: judge/reference. The judge folder is trusted and only
+  // ever mounted in Room B, so a reference solution there proves the judge can
+  // award 1.0 without ever being visible to the agent in Room A. The legacy
+  // top-level reference/ dir is also rejected by `benchmark validate` (it is not
+  // a manifest-referenced root entry), which is why nothing could run under echo.
+  const modern = join(benchmarkDir, "judge", "reference", id);
+  if (await isDir(modern)) return modern;
+  const modernFlat = join(benchmarkDir, "judge", "reference");
+  if (await isDir(modernFlat)) return modernFlat;
   const direct = join(benchmarkDir, "reference", id, "solution");
   if (await isDir(direct)) return direct;
   const referenceDir = join(benchmarkDir, "reference");

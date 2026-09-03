@@ -31,9 +31,12 @@ export function stageTimeoutMs(instruction: Instruction, stage: StageName): numb
 }
 
 // The agent phase deadline. Without one a hung harness CLI freezes a matrix run
-// forever; on expiry the container is killed and the repeat is recorded as an
-// infra error (a stuck agent and a stuck API call are indistinguishable, so the
-// repeat is excluded from stats rather than scored against the agent).
+// forever. On expiry the container is killed and every adapter records
+// `agent_error`, so the timed-out workspace is still graded and the repeat stays
+// in the same denominator for every harness. (Routing it to `infra_error`
+// instead would be defensible — a stuck agent and a stuck API call are
+// indistinguishable — but it must not be done for some adapters and not others,
+// which is what used to happen: 5 of 6 threw and only codex returned.)
 export function agentTimeoutMs(
   instruction: Instruction,
   env: NodeJS.ProcessEnv = process.env,
@@ -51,6 +54,13 @@ export function agentTimeoutMs(
   return stageTimeoutMs(instruction, "agent");
 }
 
+// Opt-in: grade every repeat twice and require an identical verdict, proving the
+// judge is a pure function of the agent's output plus the committed fixtures.
+// Off by default because it doubles grading cost. Set by `run --verify-judge`.
+export function verifyJudgeDeterminism(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.METABENCH_VERIFY_JUDGE === "1";
+}
+
 // In-container mount points. The shell contract documented in AGENTS.md/README
 // is expressed in these paths; change them only with a contract version bump.
 export const CONTAINER_PATHS = {
@@ -62,9 +72,11 @@ export const CONTAINER_PATHS = {
 } as const;
 
 // Isolation profile. The grading stage runs in Room B (benchmark image, no CLI)
-// over the assembled grading workspace and the judge folder; the agent never
-// runs here, so no reference/answer masking is needed. networkNone keeps grading
-// offline.
+// over the assembled grading workspace and the judge folder. The agent CLI never
+// runs here, but the agent's CODE does — judge.command builds and executes the
+// agent's output — so answer masking IS needed: `inputsFile` must already be an
+// answers-stripped copy (see src/runner/answers.ts), never the committed
+// fixtures. networkNone keeps grading offline.
 export interface StageIsolation {
   mountWorkspace?: boolean; // mount the workspace at /workspace (default false)
   workspaceInImage?: boolean; // /workspace already exists in the image; expose env without a host mount
@@ -79,7 +91,9 @@ export interface StagePlanRequest {
   outPath: string;            // host out file; its dirname is mounted RW at /out
   extraEnv: Record<string, string>;
   isolation: StageIsolation;
-  inputsFile?: string;        // host path; mounted RO and exposed as METABENCH_INPUTS
+  // Host path, mounted RO and exposed as METABENCH_INPUTS. MUST be answers-free:
+  // agent-authored code runs in this container and can read it.
+  inputsFile?: string;
   extraMounts: DockerMount[]; // manifest-declared docker.mounts
   extraRunArgs: string[];     // manifest-declared docker.run_args
 }

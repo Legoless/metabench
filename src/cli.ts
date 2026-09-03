@@ -151,6 +151,15 @@ interface MatrixRunFailureOutput {
   failures: MatrixRunFailure[];
 }
 
+// Repeats per cell. Bounded so a typo cannot silently commit to hundreds of
+// paid agent runs.
+export function parseRepeats(raw: unknown): number | undefined {
+  if (raw === undefined) return 1;
+  const value = Number(String(raw).trim());
+  if (!Number.isInteger(value) || value < 1 || value > 100) return undefined;
+  return value;
+}
+
 function collectOption(value: string, previous: string[]): string[] {
   previous.push(value);
   return previous;
@@ -653,6 +662,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--harness <name>", "Harness adapter name (repeatable; --all defaults to every adapter)", collectOption, [])
     .option("--benchmark <slug>", 'Benchmark slug as "suite/task" (repeatable; --all defaults to every benchmark)', collectOption, [])
     .option("--all", "Run every selected harness against every selected benchmark")
+    .option("--repeats <n>", "Repeats per harness x benchmark cell (default: 1). Agents are stochastic and most judges are pass/fail, so a single repeat cannot separate two harnesses.", "1")
+    .option("--verify-judge", "Grade every repeat twice and fail if the two verdicts differ. Proves the judge is a pure function of the agent's output plus the committed fixtures. Doubles grading cost; run it when authoring or changing a judge.")
     .option("--model <model>", "Model alias to pass to the adapter (single-harness runs only)")
     .option("--dry-run", "Print the harness × benchmark expansion and exit without running")
     .option("--report-out <path>", "Matrix report output directory (default: <results-dir>/report)")
@@ -660,6 +671,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--cleanup <mode>", "Docker cleanup after the run: none, container, or full (default: container)")
     .action(async (opts) => {
       if (typeof opts.cleanup === "string") process.env.METABENCH_CLEANUP = opts.cleanup.trim();
+      if (opts.verifyJudge === true) process.env.METABENCH_VERIFY_JUDGE = "1";
       try {
         cleanupMode(); // fail fast on an invalid --cleanup / METABENCH_CLEANUP
       } catch (err) {
@@ -699,8 +711,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       try {
       const benchmarkRoots = await findBenchmarkRoots(process.cwd());
       const resultsRoot = resolve(opts.resultsDir);
-      // Runs execute once per benchmark; the repeat count is no longer configurable.
-      const repeat = 1;
+      const repeat = parseRepeats(opts.repeats);
+      if (repeat === undefined) {
+        failCommand("--repeats must be a whole number between 1 and 100", isJson(), "run");
+        return;
+      }
       const harnesses = optionValues(opts.harness);
       const benchmarkSlugs = optionValues(opts.benchmark);
       const matrixMode = opts.all === true || harnesses.length > 1 || benchmarkSlugs.length > 1;

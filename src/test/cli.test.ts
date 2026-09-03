@@ -1,3 +1,4 @@
+import { parseRepeats } from "../cli.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -433,4 +434,21 @@ test("--json wraps executable import failures", async () => {
   const output = JSON.parse(res.stdout) as { ok: boolean; error?: string };
   assert.equal(output.ok, false);
   assert.match(output.error ?? "", /dist\/cli\.js/);
+});
+
+// Repeats were hardcoded to 1, which made every published number a single draw
+// of a stochastic agent and left stddev/cv structurally zero.
+test("parseRepeats accepts a bounded whole number and rejects the rest", () => {
+  assert.equal(parseRepeats(undefined), 1);
+  assert.equal(parseRepeats("1"), 1);
+  assert.equal(parseRepeats("5"), 5);
+  assert.equal(parseRepeats(" 10 "), 10);
+  assert.equal(parseRepeats("100"), 100);
+  // A typo must not silently commit to hundreds of paid agent runs.
+  assert.equal(parseRepeats("0"), undefined);
+  assert.equal(parseRepeats("-3"), undefined);
+  assert.equal(parseRepeats("101"), undefined);
+  assert.equal(parseRepeats("2.5"), undefined);
+  assert.equal(parseRepeats("many"), undefined);
+  assert.equal(parseRepeats(""), undefined);
 });

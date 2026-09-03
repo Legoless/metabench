@@ -182,12 +182,17 @@ export class CustomAdapter implements HarnessAdapter {
     await writeFile(transcriptPath, input.secrets.redact(stdout), "utf8");
     if (stderrCaptured.length > 0) await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     if (launchExit.timedOut) {
-      throw new Error(
-        `[custom] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`,
+      await appendFile(
+        stderrPath,
+        `[custom] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s\n`,
+        "utf8",
       );
     }
 
     const exitReason: ExitReason = (() => {
+      // Ran out of clock. Salvage the workspace as agent_error (never an infra
+      // fault) so every harness is penalised identically for a timeout.
+      if (launchExit.timedOut) return "agent_error";
       if (exitCode === null) return "crashed";
       if (exitCode !== 0) return "agent_error";
       return "success";
@@ -243,6 +248,13 @@ export class CustomAdapter implements HarnessAdapter {
     };
     if (usage?.cost_usd === undefined) result.costUsdAvailable = false;
     if (!usage) result.usageComplete = false;
+    // A killed run's usage file is whatever the CLI had flushed before the
+    // deadline, so it is partial by construction — never a genuine total. (This
+    // only became reachable once a timeout stopped throwing.)
+    if (launchExit.timedOut) {
+      result.usageComplete = false;
+      result.costUsdAvailable = false;
+    }
     if (usage?.models?.length) {
       result.models = usage.models.map((model) => ({
         modelId: model.model,

@@ -498,3 +498,24 @@ test("waitForLaunchExit stops the deadline before slow cleanup finishes", async 
   assert.deepEqual(result, { code: 0 });
   assert.equal(cleaned, true);
 });
+
+// A timeout is the agent running out of clock, not an infrastructure fault.
+// claude-code, grok, kimicode, opencode and custom used to throw, which the
+// orchestrator records as infra_error and aggregate.ts drops from every stat —
+// so the same event vanished for some harnesses and was graded for others.
+test("no adapter throws on an agent timeout; every one records agent_error", () => {
+  const adapters = ["claude-code", "codex", "grok", "kimicode", "opencode", "custom"];
+  for (const name of adapters) {
+    const source = readFileSync(join(process.cwd(), "src", "adapters", `${name}.ts`), "utf8");
+    assert.doesNotMatch(
+      source,
+      /if \(launchExit\.timedOut\) \{\s*\n\s*throw new Error\(/,
+      `${name} throws on timeout, which turns a graded repeat into an excluded infra_error`,
+    );
+    assert.match(
+      source,
+      /launchExit\.timedOut\s*(\?|\)\s*return)\s*\n?\s*"?agent_error/,
+      `${name} does not map a timeout to agent_error`,
+    );
+  }
+});
