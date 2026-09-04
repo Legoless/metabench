@@ -1,8 +1,15 @@
 {
   "name": "claude-code",
   "type": "claude-code",
-  "model": "claude-fable-5",
-  "allowHosts": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
+  "model": "claude-opus-5",
+  "allowHosts": [
+    "api.anthropic.com",
+    "platform.claude.com",
+    "claude.ai"
+  ],
   "version": "2.1.207",
-  "extraArgs": ["--effort", "max"]
+  "extraArgs": [
+    "--effort",
+    "max"
+  ]
 }

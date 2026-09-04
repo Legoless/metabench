@@ -89,7 +89,7 @@ test("stock built-in harness profiles provide defaults while env still overrides
     assert.deepEqual(codex.opts.extensions?.config, { model_reasoning_effort: "ultra" });
 
     const claude = getAdapter("claude-code") as unknown as { opts: { model?: string; extraArgs?: string[] } };
-    assert.equal(claude.opts.model, "claude-fable-5");
+    assert.equal(claude.opts.model, "claude-opus-5");
     assert.deepEqual(claude.opts.extraArgs, ["--effort", "max"]);
 
     const grok = getAdapter("grok") as unknown as { opts: { model?: string; extraArgs?: string[] } };

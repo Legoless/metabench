@@ -109,3 +109,23 @@ test("loadPricingTable uses built-ins by default and a file override first", asy
   // built-ins still serve as fallback for models the file omits.
   assert.equal(priceFor("gpt-5.4", overridden.rules)?.output, 15);
 });
+
+// claude-opus-5 prefix-matches nothing in the Opus 4.x family
+// ("claude-opus-5".startsWith("claude-opus-4") is false), so without its own
+// rule it priced as unknown and dropped silently off the comparable-cost axis
+// while the harness-reported dollar figure still showed a number.
+test("claude-opus-5 has its own price rule and does not collide with the 4.x family", () => {
+  const opus5 = priceFor("claude-opus-5", BUILTIN_PRICES);
+  assert.equal(opus5?.input, 5);
+  assert.equal(opus5?.output, 25);
+  assert.equal(opus5?.cacheRead, 0.5);
+  assert.equal(opus5?.cacheWrite, 6.25);
+  // It must not be served by, or shadow, the neighbouring Opus rules.
+  assert.equal(priceFor("claude-opus-4-8", BUILTIN_PRICES)?.input, 5);
+  assert.equal(priceFor("claude-opus-4", BUILTIN_PRICES)?.input, 15);
+  // Every shipped built-in profile's model must be priceable, or its cost
+  // column silently empties out.
+  for (const model of ["claude-opus-5", "grok-4.5", "gpt-5.6-sol", "kimi-k3"]) {
+    assert.ok(priceFor(model, BUILTIN_PRICES), `${model} is unpriced`);
+  }
+});

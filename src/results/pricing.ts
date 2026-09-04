@@ -34,6 +34,7 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // --- Anthropic (base input / output; cache 5m-write / read) ---
   { match: "claude-fable-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
   { match: "claude-mythos-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
+  { match: "claude-opus-5", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-8", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-7", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-6", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
