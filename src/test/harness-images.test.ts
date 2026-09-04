@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  composedAgentDockerfile,
   HARNESS_CLI_VERSION,
   HARNESS_DOCKERFILES,
   harnessImageKeyMaybe,
@@ -140,4 +141,43 @@ test("resolveHarnessCliVersion: env override > profile version > locked pin", ()
     resolveHarnessCliVersion("opencode", { METABENCH_OPENCODE_HARNESS_VERSION: "   " }),
     HARNESS_CLI_VERSION.opencode,
   );
+});
+
+// A profile with marketplaces makes the CLI run `git clone` during plugin setup,
+// but debian:bookworm-slim and node:*-slim ship no git. Without it the clone
+// failed with an opaque stream error, the plugin never installed, and
+// claude-code-omc scored 0 on every benchmark — indistinguishable from a weak
+// model. Plain profiles must NOT gain git: the two exist to isolate the plugin's
+// effect, so their environments have to stay otherwise identical.
+test("git is added to the composed image only when the profile declares a marketplace", () => {
+  const plain = composedAgentDockerfile("claude-code", { });
+  const withMarketplace = composedAgentDockerfile("claude-code", {
+    marketplaces: ["https://github.com/example/mp.git#v1.0.0"],
+  });
+
+  assert.equal(plain, HARNESS_DOCKERFILES["claude-code"]);
+  assert.doesNotMatch(plain, /install -y --no-install-recommends git/);
+  assert.match(withMarketplace, /command -v git/);
+  assert.match(withMarketplace, /install -y --no-install-recommends git/);
+  // The CLI install layer is untouched — git is layered on top of it.
+  assert.ok(withMarketplace.startsWith(HARNESS_DOCKERFILES["claude-code"]));
+});
+
+test("an empty marketplace list does not pull git in", () => {
+  assert.equal(
+    composedAgentDockerfile("claude-code", { marketplaces: [] }),
+    HARNESS_DOCKERFILES["claude-code"],
+  );
+  assert.equal(composedAgentDockerfile("claude-code"), HARNESS_DOCKERFILES["claude-code"]);
+});
+
+// The bundled profile is what actually broke; pin its shape so a future edit
+// that drops the marketplace (or adds one to plain claude-code) is caught.
+test("the bundled claude-code-omc profile requires git and plain claude-code does not", () => {
+  const omc = loadHarnessProfileSync("claude-code-omc", process.env);
+  const plain = loadHarnessProfileSync("claude-code", process.env);
+  assert.ok((omc?.manifest.marketplaces?.length ?? 0) > 0, "omc profile lost its marketplace");
+  assert.equal(plain?.manifest.marketplaces?.length ?? 0, 0);
+  assert.match(composedAgentDockerfile("claude-code", omc?.manifest), /command -v git/);
+  assert.doesNotMatch(composedAgentDockerfile("claude-code", plain?.manifest), /command -v git/);
 });

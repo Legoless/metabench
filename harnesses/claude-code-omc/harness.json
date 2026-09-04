@@ -2,11 +2,20 @@
   "name": "claude-code-omc",
   "type": "claude-code",
   "model": "claude-opus-4-8",
-  "allowHosts": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
-  "version": "2.1.197",
-  "extraArgs": ["--effort", "max"],
-  "marketplaces": [
-    "https://github.com/Yeachan-Heo/oh-my-claudecode.git#v4.15.1"
+  "allowHosts": [
+    "api.anthropic.com",
+    "platform.claude.com",
+    "claude.ai"
   ],
-  "plugins": ["oh-my-claudecode@omc"]
+  "version": "2.1.207",
+  "extraArgs": [
+    "--effort",
+    "max"
+  ],
+  "marketplaces": [
+    "https://github.com/Yeachan-Heo/oh-my-claudecode.git#v5.2.0"
+  ],
+  "plugins": [
+    "oh-my-claudecode@omc"
+  ]
 }

@@ -220,6 +220,28 @@ export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefin
 // Build the composed agent image — the benchmark's answer-free agent-stage image
 // (`baseImage`) with the harness CLI layered on top (Docker layer cache makes
 // repeats cheap). Returns the resolved identity for provenance.
+// Pure: the composed agent Dockerfile for a CLI + profile. Kept side-effect free
+// so the package decisions are unit-testable without Docker.
+//
+// Plugin setup shells out to `git clone` for every declared marketplace, and most
+// benchmark base images (debian:bookworm-slim, node:*-slim) ship no git. Without
+// it the CLI fails with an opaque stream error, the plugin never installs, and
+// the harness silently scores zero on every benchmark — it looks like a bad
+// model rather than a missing package. Added only for profiles that declare a
+// marketplace, so a plain claude-code run keeps the exact environment it had.
+export function composedAgentDockerfile(
+  key: HarnessImageKey,
+  manifest?: { marketplaces?: string[] },
+): string {
+  const base = HARNESS_DOCKERFILES[key];
+  return (manifest?.marketplaces?.length ?? 0) > 0 ? requireAptCommand(base, "git", "git") : base;
+}
+
+// Filesystem-safe slug for the per-harness build-context directory.
+function harnessImageDirSlug(harness: string): string {
+  return harness.replace(/[^a-zA-Z0-9_.-]/g, "-");
+}
+
 export async function ensureComposedAgentImage(
   harness: string,
   baseImage: DockerImageIdentity,
@@ -241,9 +263,12 @@ export async function ensureComposedAgentImage(
     });
   }
   const key = harnessImageKey(harness);
-  const dir = join(tmpdir(), `metabench-agent-img-${key}`);
+  const dockerfileText = composedAgentDockerfile(key, profile?.manifest);
+  // Keyed by harness (not CLI type) so two profiles of the same CLI with
+  // different package needs cannot overwrite each other's build context.
+  const dir = join(tmpdir(), `metabench-agent-img-${harnessImageDirSlug(harness)}`);
   await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "Dockerfile"), HARNESS_DOCKERFILES[key], "utf8");
+  await writeFile(join(dir, "Dockerfile"), dockerfileText, "utf8");
   // BASE_IMAGE is the answer-free benchmark image; CLI_VERSION is the locked pin
   // (or its env override) so the composed agent image is reproducible.
   const buildArgs: Record<string, string> = {
