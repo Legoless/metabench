@@ -241,6 +241,7 @@ const SAMPLE_MODEL_EFFORT: Record<string, string> = {
   "claude-fable-5": "max",
   "gpt-5.5": "xhigh",
   "gpt-5.6-sol": "ultra",
+  "grok-4.6": "high",
   "grok-4.5": "high",
   "kimi-k3": "max",
   "kimi-code/k3": "max",

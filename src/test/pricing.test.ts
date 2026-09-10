@@ -46,6 +46,12 @@ test("priceFor matches most-specific prefix and tolerates date suffixes", () => 
     cacheRead: 0.3,
   });
   assert.equal(priceFor("xai/grok-4.5", BUILTIN_PRICES)?.output, 6);
+  assert.deepEqual(priceFor("grok-4.6", BUILTIN_PRICES), {
+    input: 2,
+    output: 6,
+    cacheRead: 0.5,
+  });
+  assert.equal(priceFor("xai/grok-4.6", BUILTIN_PRICES)?.output, 6);
 });
 
 test("priceFor returns undefined for an unknown or missing model", () => {

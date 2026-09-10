@@ -28,7 +28,7 @@ import type {
 
 // Where the host-built GROK_HOME is mounted inside the agent container.
 const CONTAINER_GROK_HOME = "/harness-grok-home";
-const DEFAULT_MODEL = "grok-4.5";
+const DEFAULT_MODEL = "grok-4.6";
 
 export interface GrokAdapterOptions {
   model?: string;

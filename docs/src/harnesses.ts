@@ -136,19 +136,19 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       "Default xAI Grok CLI harness with Grok 4.5 at high effort.",
     tags: [
       { label: "grok", kind: "lang" },
-      { label: "GROK 4.5 - HIGH" },
+      { label: "GROK 4.6 - HIGH" },
       { label: `v${bundleCliVersion("grok") ?? "0.2.106"}` },
     ],
     slug: "built-in harness / grok",
     title: "Grok harness",
-    chips: [["lang", "grok"], ["", "grok-4.5"], ["", "high effort"], ["", "GROK_HOME"]],
+    chips: [["lang", "grok"], ["", "grok-4.6"], ["", "high effort"], ["", "GROK_HOME"]],
     summary:
-      "Use this built-in harness for the xAI Grok coding CLI. Metabench downloads the pinned native Linux binary into the composed agent image, creates an isolated GROK_HOME, prefers standard ~/.grok/auth.json (subscription/OIDC login) and only falls back to XAI_API_KEY when no file-backed login is present, and runs headless with streaming-json output and always-approve tool permissions. The built-in profile pins grok-4.5 at high reasoning effort; token and USD usage come from the stream end event.",
+      "Use this built-in harness for the xAI Grok coding CLI. Metabench downloads the pinned native Linux binary into the composed agent image, creates an isolated GROK_HOME, prefers standard ~/.grok/auth.json (subscription/OIDC login) and only falls back to XAI_API_KEY when no file-backed login is present, and runs headless with streaming-json output and always-approve tool permissions. The built-in profile pins grok-4.6 at high reasoning effort; token and USD usage come from the stream end event.",
     commands: "metabench run --harness grok --benchmark examples/sha256-node",
     bundleRoot: "harnesses/grok",
     files: bundleWithDockerfile("grok"),
     facts: [
-      ["model", "grok-4.5"],
+      ["model", "grok-4.6"],
       ["effort", "high"],
       ["cli version", bundleCliVersion("grok") ?? "0.2.106"],
       ["authentication", "~/.grok/auth.json, else XAI_API_KEY"],

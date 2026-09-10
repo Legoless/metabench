@@ -356,7 +356,7 @@ policy.
   (subscription/OIDC login) and only falls back to `XAI_API_KEY` when no
   file-backed login is present, then runs headless
   `grok -p … --output-format streaming-json --always-approve`. The built-in
-  profile selects `grok-4.5` at high reasoning effort. Token and USD usage come
+  profile selects `grok-4.6` at high reasoning effort. Token and USD usage come
   from the stream `end` event; incomplete/partial cost is reported unavailable.
 - `kimicode` installs `@moonshot-ai/kimi-code` 0.27.0 plus `ripgrep`, requires
   Node 22.19+, creates an isolated `KIMI_CODE_HOME`, and runs the configured

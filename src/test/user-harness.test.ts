@@ -38,7 +38,7 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.ok(grok);
   assert.equal(grok.profileDir, join(process.cwd(), "harnesses", "grok"));
   assert.equal(harnessImageKey("grok"), "grok");
-  assert.equal(grok.manifest.model, "grok-4.5");
+  assert.equal(grok.manifest.model, "grok-4.6");
   assert.ok(defaultAllowFor("grok", {}).includes("api.x.ai"));
   assert.ok(defaultAllowFor("grok", {}).includes("auth.x.ai"));
 
@@ -93,7 +93,7 @@ test("stock built-in harness profiles provide defaults while env still overrides
     assert.deepEqual(claude.opts.extraArgs, ["--effort", "max"]);
 
     const grok = getAdapter("grok") as unknown as { opts: { model?: string; extraArgs?: string[] } };
-    assert.equal(grok.opts.model, "grok-4.5");
+    assert.equal(grok.opts.model, "grok-4.6");
     assert.deepEqual(grok.opts.extraArgs, ["--effort", "high"]);
 
     const kimi = getAdapter("kimicode") as unknown as {

@@ -57,6 +57,7 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "gpt-5-mini", price: { input: 0.25, output: 2, cacheRead: 0.025 } },
   { match: "gpt-5", price: { input: 1.25, output: 10, cacheRead: 0.125 } },
   // --- xAI Grok (short-context input / cached input / output; docs.x.ai) ---
+  { match: "grok-4.6", price: { input: 2, output: 6, cacheRead: 0.5 } },
   { match: "grok-4.5", price: { input: 2, output: 6, cacheRead: 0.3 } },
   { match: "grok-4.3", price: { input: 1.25, output: 2.5, cacheRead: 0.2 } },
   { match: "grok-4.20", price: { input: 1.25, output: 2.5, cacheRead: 0.2 } },
