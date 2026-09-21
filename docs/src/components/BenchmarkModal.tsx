@@ -238,9 +238,11 @@ function ReportViewerPopup({ title, html, open, onClose }: { title: string; html
 
 const SAMPLE_MODEL_EFFORT: Record<string, string> = {
   "claude-opus-4-8": "max",
+  "claude-fable-5-1": "max",
   "claude-fable-5": "max",
   "gpt-5.5": "xhigh",
   "gpt-5.6-sol": "ultra",
+  "gpt-6-astra": "ultra",
   "grok-4.6": "high",
   "grok-4.5": "high",
   "kimi-k3": "max",

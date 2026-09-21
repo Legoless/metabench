@@ -1,4 +1,5 @@
 import type { RunSummary } from "./aggregate.js";
+import type { ConsumptionPlan } from "./plan.js";
 import type { RunResult } from "./schema.js";
 import { BUILTIN_AS_OF, BUILTIN_PRICES, type PriceRule } from "./pricing.js";
 
@@ -39,6 +40,7 @@ export function renderViewerHtml(
     // (correctness.skipped_reason / agent_claim.errors). Kept optional so older
     // callers still type-check; the client ignores this field.
     taskFailures?: Record<string, string[]>;
+    plan?: ConsumptionPlan;
   },
 ): string {
   const embeddedJson = report
@@ -52,6 +54,9 @@ export function renderViewerHtml(
   // report-loading status and controls.
   const embeddedConfig = options?.embedded
     ? `\n<script type="application/json" id="embedded-config">${JSON.stringify(options).replace(/</g, "\\u003c")}</script>`
+    : "";
+  const embeddedPlan = options?.plan
+    ? `\n<script type="application/json" id="embedded-plan">${JSON.stringify(options.plan).replace(/</g, "\\u003c")}</script>`
     : "";
   return `<!doctype html>
 <html lang="en">
@@ -93,7 +98,7 @@ ${reportViewerCss()}
   </div>
   <div id="chart-dialog-body" class="chart-dialog__body"></div>
 </dialog>
-<input type="file" id="file-input" accept=".json,application/json" multiple hidden>${embeddedPrices}${embeddedJson}${embeddedConfig}
+<input type="file" id="file-input" accept=".json,application/json" multiple hidden>${embeddedPrices}${embeddedJson}${embeddedConfig}${embeddedPlan}
 <script>
 ${VIEWER_SCRIPT}
 </script>
@@ -253,7 +258,21 @@ section{position:relative;padding:72px 0;border-top:1px solid var(--line)}
 .drop-zone .hint{color:var(--mute);font-size:.72rem;font-family:var(--mono)}
 .drop-zone button{background:var(--signal);color:var(--ink);border:none;padding:12px 28px;border-radius:5px;font-family:var(--mono);font-size:.74rem;letter-spacing:.12em;text-transform:uppercase;font-weight:600;cursor:pointer;transition:opacity .15s}
 .drop-zone button:hover{opacity:.85}
-@media(max-width:920px){.summary-grid,.chart-grid{grid-template-columns:1fr}.readout{grid-template-columns:1fr 1fr}.meta{grid-column:1/-1;border-right:0;border-bottom:1px solid var(--line)}}
+.cons-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cons-toggle{border:1px solid var(--line-2);background:transparent;color:var(--bone-dim);padding:6px 12px;border-radius:4px;font-family:var(--mono);font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+.cons-toggle[aria-pressed="true"]{border-color:var(--cost);color:var(--cost)}
+.cons-legend{display:flex;gap:16px;font-family:var(--mono);font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;color:var(--mute)}
+.cons-swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.cons-swatch--planned{background:rgba(233,238,245,.28)}
+.cons-swatch--actual{background:var(--cost)}
+.cons-row{display:grid;grid-template-columns:minmax(140px,180px) 1fr minmax(160px,220px);gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.cons-key{font-family:var(--mono);font-size:.74rem;color:var(--bone-dim)}
+.cons-bars{display:flex;flex-direction:column;gap:4px;min-width:0}
+.cons-bar{height:8px;border-radius:99px;max-width:100%}
+.cons-bar--planned{background:rgba(233,238,245,.28)}
+.cons-bar--actual{background:var(--cost)}
+.cons-vals{font-family:var(--mono);font-size:.7rem;color:var(--mute);text-align:right}
+@media(max-width:920px){.summary-grid,.chart-grid{grid-template-columns:1fr}.readout{grid-template-columns:1fr 1fr}.meta{grid-column:1/-1;border-right:0;border-bottom:1px solid var(--line)}.cons-row{grid-template-columns:1fr}}
 @media(max-width:620px){.wrap{padding:0 18px}.readout{grid-template-columns:1fr}.gauge{border-right:0;border-bottom:1px solid var(--line)}.src-stats{grid-template-columns:1fr}}
 `;
 }
@@ -485,6 +504,168 @@ const VIEWER_SCRIPT = `'use strict';
       entries.push({suite:summary.benchmark.suite,task:summary.benchmark.task,harness:summary.harness.name,model:summary.harness.model||'<unknown>',summary:summary,source:order[o]});
     }
     return entries;
+  }
+
+  // Mirrors src/results/consumption.ts — weekly/hourly planned vs actual at read time.
+  var consumptionWindow='week';
+  var loadedPlan=null;
+  function utcHourKey(iso){
+    var d=new Date(iso);
+    if(Number.isNaN(d.getTime()))return null;
+    return d.toISOString().slice(0,13)+':00:00.000Z';
+  }
+  function utcWeekKey(iso){
+    var d=new Date(iso);
+    if(Number.isNaN(d.getTime()))return null;
+    var day=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()));
+    var dow=day.getUTCDay()||7;
+    day.setUTCDate(day.getUTCDate()+4-dow);
+    var isoYear=day.getUTCFullYear();
+    var yearStart=new Date(Date.UTC(isoYear,0,1));
+    var week=Math.ceil(((day.getTime()-yearStart.getTime())/86400000+1)/7);
+    return isoYear+'-W'+String(week).padStart(2,'0');
+  }
+  function consumptionBucketKey(iso,window){
+    return window==='hour'?utcHourKey(iso):utcWeekKey(iso);
+  }
+  function emptyConsumption(){
+    return {repeats:0,tokens_in:0,tokens_out:0,cache_read_tokens:0,cache_creation_tokens:0,
+      wall_clock_seconds:0,tokens_n:0,cost_usd:0,cost_usd_n:0,computed_cost_usd:0,computed_cost_usd_n:0};
+  }
+  function hasTokenRate(rate){
+    return rate&&typeof rate.tokens_in==='number'&&typeof rate.tokens_out==='number'
+      &&typeof rate.cache_read_tokens==='number'&&typeof rate.cache_creation_tokens==='number';
+  }
+  function addPlannedCell(totals,cell){
+    totals.repeats+=cell.repeats||0;
+    var rate=cell.rate;
+    if(!rate)return;
+    if(typeof rate.wall_clock_seconds==='number')totals.wall_clock_seconds+=rate.wall_clock_seconds*cell.repeats;
+    if(hasTokenRate(rate)){
+      totals.tokens_n+=cell.repeats;
+      totals.tokens_in+=rate.tokens_in*cell.repeats;
+      totals.tokens_out+=rate.tokens_out*cell.repeats;
+      totals.cache_read_tokens+=rate.cache_read_tokens*cell.repeats;
+      totals.cache_creation_tokens+=rate.cache_creation_tokens*cell.repeats;
+      var computed=computedCostFor(cell.model,{tokens_in:rate.tokens_in,tokens_out:rate.tokens_out,
+        cache_read_tokens:rate.cache_read_tokens,cache_creation_tokens:rate.cache_creation_tokens});
+      if(typeof computed==='number'){
+        totals.computed_cost_usd_n+=cell.repeats;
+        totals.computed_cost_usd+=computed*cell.repeats;
+      }
+    }
+    if(typeof rate.cost_usd==='number'){
+      totals.cost_usd_n+=cell.repeats;
+      totals.cost_usd+=rate.cost_usd*cell.repeats;
+    }
+  }
+  function addActualRepeat(totals,result){
+    totals.repeats+=1;
+    totals.wall_clock_seconds+=result.run_cost.wall_clock_seconds||0;
+    if(result.run_cost.usage_complete!==false){
+      totals.tokens_n+=1;
+      totals.tokens_in+=result.run_cost.tokens_in||0;
+      totals.tokens_out+=result.run_cost.tokens_out||0;
+      totals.cache_read_tokens+=result.run_cost.cache_read_tokens||0;
+      totals.cache_creation_tokens+=result.run_cost.cache_creation_tokens||0;
+      var computed=computedRepeatCost(result);
+      if(typeof computed==='number'){
+        totals.computed_cost_usd_n+=1;
+        totals.computed_cost_usd+=computed;
+      }
+    }
+    if(result.run_cost.cost_usd_available!==false){
+      totals.cost_usd_n+=1;
+      totals.cost_usd+=result.run_cost.cost_usd||0;
+    }
+  }
+  function compareConsumption(results,plan,window){
+    var planned=emptyConsumption();
+    var actual=emptyConsumption();
+    var buckets={};
+    var keys=[];
+    function ensure(key){
+      if(!buckets[key]){buckets[key]={key:key,planned:emptyConsumption(),actual:emptyConsumption()};keys.push(key);}
+      return buckets[key];
+    }
+    if(plan&&plan.cells){
+      var cursor=Date.parse(plan.planned_start);
+      if(Number.isNaN(cursor))cursor=0;
+      for(var i=0;i<plan.cells.length;i++){
+        var cell=plan.cells[i];
+        addPlannedCell(planned,cell);
+        var pkey=consumptionBucketKey(new Date(cursor).toISOString(),window);
+        if(pkey)addPlannedCell(ensure(pkey).planned,cell);
+        cursor+=Math.round(((cell.rate&&cell.rate.wall_clock_seconds)||0)*cell.repeats*1000);
+      }
+    }
+    for(var r=0;r<results.length;r++){
+      var result=results[r];
+      if(!result||!result.run_cost||UNSCORED_EXIT_REASONS.indexOf(result.run_cost.exit_reason)>=0)continue;
+      addActualRepeat(actual,result);
+      var akey=consumptionBucketKey(result.timestamp,window);
+      if(akey)addActualRepeat(ensure(akey).actual,result);
+    }
+    keys.sort();
+    var ordered=[];
+    for(var k=0;k<keys.length;k++){
+      var bucket=buckets[keys[k]];
+      if(bucket.planned.repeats>0||bucket.actual.repeats>0){
+        bucket.usage=consumptionUsage(bucket.planned,bucket.actual);
+        ordered.push(bucket);
+      }
+    }
+    return {window:window,timezone:'UTC',planned_start:plan&&plan.planned_start,buckets:ordered,
+      total:{planned:planned,actual:actual,usage:consumptionUsage(planned,actual)}};
+  }
+  function tokenTotal(t){
+    return (t.tokens_in||0)+(t.tokens_out||0)+(t.cache_read_tokens||0)+(t.cache_creation_tokens||0);
+  }
+  function usageRatio(actual,planned,available){
+    if(!available||planned===0)return undefined;
+    return actual/planned;
+  }
+  function consumptionUsage(planned,actual){
+    var usage={};
+    var tokens=usageRatio(tokenTotal(actual),tokenTotal(planned),planned.tokens_n>0);
+    var cost=planned.computed_cost_usd_n>0
+      ?usageRatio(actual.computed_cost_usd,planned.computed_cost_usd,true)
+      :usageRatio(actual.cost_usd,planned.cost_usd,planned.cost_usd_n>0);
+    var wall=usageRatio(actual.wall_clock_seconds,planned.wall_clock_seconds,planned.repeats>0&&planned.wall_clock_seconds>0);
+    var repeats=usageRatio(actual.repeats,planned.repeats,planned.repeats>0);
+    if(typeof tokens==='number')usage.tokens=tokens;
+    if(typeof cost==='number')usage.cost=cost;
+    if(typeof wall==='number')usage.wall=wall;
+    if(typeof repeats==='number')usage.repeats=repeats;
+    return usage;
+  }
+  function preferredUsage(usage){
+    if(!usage)return undefined;
+    if(typeof usage.cost==='number')return usage.cost;
+    if(typeof usage.tokens==='number')return usage.tokens;
+    if(typeof usage.wall==='number')return usage.wall;
+    if(typeof usage.repeats==='number')return usage.repeats;
+    return undefined;
+  }
+  function formatUsageFraction(value){
+    return typeof value==='number'?(value*100).toFixed(1)+'%':'-';
+  }
+  function consumptionMetric(t){
+    if(t.computed_cost_usd_n>0)return {kind:'usd',value:t.computed_cost_usd};
+    if(t.cost_usd_n>0)return {kind:'usd',value:t.cost_usd};
+    if(t.tokens_n>0)return {kind:'tokens',value:t.tokens_in+t.tokens_out};
+    if(t.repeats>0)return {kind:'wall',value:t.wall_clock_seconds};
+    return {kind:'none',value:0};
+  }
+  function formatConsumptionMetric(t,kind){
+    if(kind==='usd'){
+      if(t.computed_cost_usd_n>0)return '$'+t.computed_cost_usd.toFixed(4);
+      if(t.cost_usd_n>0)return '$'+t.cost_usd.toFixed(4);
+      return '-';
+    }
+    if(kind==='tokens')return t.tokens_n>0?String(Math.round(t.tokens_in+t.tokens_out)):'-';
+    if(kind==='wall')return t.repeats>0?t.wall_clock_seconds.toFixed(1)+'s':'-';
+    return '-';
   }
 
   function esc(v){
@@ -798,7 +979,68 @@ const VIEWER_SCRIPT = `'use strict';
     '</article>'].join('');
   }
 
-  function renderReport(entries,charts,generatedAt){
+  function renderConsumptionSection(results,plan){
+    if((!results||!results.length)&&!plan)return '';
+    var report=compareConsumption(results||[],plan,consumptionWindow);
+    var kind='none';
+    var i;
+    for(i=0;i<report.buckets.length;i++){
+      var pk=consumptionMetric(report.buckets[i].planned).kind;
+      var ak=consumptionMetric(report.buckets[i].actual).kind;
+      if(pk==='usd'||ak==='usd'){kind='usd';break;}
+      if(pk==='tokens'||ak==='tokens')kind=kind==='none'?'tokens':kind;
+      else if((pk==='wall'||ak==='wall')&&kind==='none')kind='wall';
+    }
+    if(kind==='none')kind='usd';
+    var max=0;
+    for(i=0;i<report.buckets.length;i++){
+      max=Math.max(max,consumptionMetric(report.buckets[i].planned).value,consumptionMetric(report.buckets[i].actual).value);
+    }
+    if(max<=0)max=1;
+    var rows=[];
+    for(i=0;i<report.buckets.length;i++){
+      var b=report.buckets[i];
+      var p=consumptionMetric(b.planned);
+      var a=consumptionMetric(b.actual);
+      rows.push('<div class="cons-row"><span class="cons-key">'+esc(b.key)+'</span><div class="cons-bars">'
+        +'<div class="cons-bar cons-bar--planned" style="width:'+((p.value/max)*100).toFixed(1)+'%"></div>'
+        +'<div class="cons-bar cons-bar--actual" style="width:'+((a.value/max)*100).toFixed(1)+'%"></div>'
+        +'</div><span class="cons-vals">'+esc(formatConsumptionMetric(b.planned,kind))
+        +' / '+esc(formatConsumptionMetric(b.actual,kind))
+        +' · '+esc(formatUsageFraction(preferredUsage(b.usage)))+'</span></div>');
+    }
+    if(rows.length===0){
+      rows.push('<div class="cons-row"><span class="cons-key">TOTAL</span><div class="cons-bars"></div><span class="cons-vals">'
+        +esc(formatConsumptionMetric(report.total.planned,kind))+' / '+esc(formatConsumptionMetric(report.total.actual,kind))
+        +' · '+esc(formatUsageFraction(preferredUsage(report.total.usage)))+'</span></div>');
+    }
+    var weekPressed=consumptionWindow==='week'?'true':'false';
+    var hourPressed=consumptionWindow==='hour'?'true':'false';
+    var secNo=results&&results.length?'04':'01';
+    return '<section>'+
+      '<div class="sec-head"><div><span class="kicker">spend</span><h2>Planned vs actual</h2></div>'+
+        '<div class="cons-toolbar">'+
+          '<button type="button" class="cons-toggle" data-cons-window="week" aria-pressed="'+weekPressed+'">Weekly</button>'+
+          '<button type="button" class="cons-toggle" data-cons-window="hour" aria-pressed="'+hourPressed+'">Hourly</button>'+
+        '</div><div class="sec-no">'+secNo+'</div></div>'+
+      '<div class="report-panel">'+
+        '<div class="report-title"><span class="rt-k">UTC '+esc(consumptionWindow)+' buckets</span>'+
+          '<span class="cons-legend"><span><i class="cons-swatch cons-swatch--planned"></i>planned</span>'+
+          '<span><i class="cons-swatch cons-swatch--actual"></i>actual</span></span></div>'+
+        rows.join('')+
+      '</div></section>';
+  }
+  function bindConsumptionToggles(){
+    var btns=reportBody.querySelectorAll('[data-cons-window]');
+    for(var i=0;i<btns.length;i++){
+      btns[i].addEventListener('click',function(ev){
+        var w=ev.currentTarget.getAttribute('data-cons-window');
+        if(w==='week'||w==='hour'){consumptionWindow=w;renderMerged();}
+      });
+    }
+  }
+
+  function renderReport(entries,charts,generatedAt,results){
     var tasks=groupTasks(entries);
     var harnesses=[];
     var seen={};
@@ -820,9 +1062,9 @@ const VIEWER_SCRIPT = `'use strict';
     }
 
     var html='';
-    if(entries.length===0){
+    if(entries.length===0 && !loadedPlan){
       html='<section><div class="report-panel empty"><span class="kicker">empty</span><h2>No summaries found</h2></div></section>';
-    }else{
+    }else if(entries.length>0){
       var cards=[];
       for(var h=0;h<hs.length;h++)cards.push(renderHarnessCard(hs[h].label,hs[h].stats));
       html+='<section>'+
@@ -857,10 +1099,12 @@ const VIEWER_SCRIPT = `'use strict';
       '</section>';
 
     }
+    html+=renderConsumptionSection(results,loadedPlan);
 
     reportBody.innerHTML=html;
     emptyState.hidden=true;
     viewerBar.hidden=false;
+    bindConsumptionToggles();
   }
 
   reportBody.addEventListener('click',function(e){
@@ -902,6 +1146,7 @@ const VIEWER_SCRIPT = `'use strict';
     for(var k=0;k<entries.length;k++)points.push(chartPoint(entries[k]));
     return{
       entries:entries,
+      results:results,
       charts:{
         cost_vs_completion:points,
         cost_vs_score:points.filter(function(p){return typeof p.score==='number';})
@@ -922,10 +1167,17 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function renderMerged(){
-    if(loadedReports.length===0){showEmpty();return;}
+    if(loadedReports.length===0){
+      if(loadedPlan){
+        renderReport([],{cost_vs_completion:[],cost_vs_score:[]},loadedPlan.generated_at,[]);
+        return;
+      }
+      showEmpty();
+      return;
+    }
     var merged=mergeReports(loadedReports);
     var genAt=loadedReports.length===1?loadedReports[0].generated_at:merged.generated_at;
-    renderReport(merged.entries,merged.charts,genAt);
+    renderReport(merged.entries,merged.charts,genAt,merged.results);
   }
 
   function updateViewerBar(){
@@ -953,6 +1205,7 @@ const VIEWER_SCRIPT = `'use strict';
       });
       document.getElementById('vb-clear-btn').addEventListener('click',function(){
         loadedReports=[];
+        loadedPlan=null;
         showEmpty();
         updateViewerBar();
       });
@@ -969,11 +1222,21 @@ const VIEWER_SCRIPT = `'use strict';
     return JSON.parse(text);
   }
 
+  function addPayload(obj){
+    if(obj&&obj.schema==='metabench/plan/v1'){
+      loadedPlan=obj;
+      renderMerged();
+      updateViewerBar();
+      return true;
+    }
+    return addReport(obj);
+  }
+
   document.getElementById('file-input').addEventListener('change',async function(e){
     for(var i=0;i<e.target.files.length;i++){
       try{
         var r=await loadFromFile(e.target.files[i]);
-        addReport(r);
+        addPayload(r);
       }catch(err){
         console.error('Failed to load '+e.target.files[i].name+':',err);
       }
@@ -1001,7 +1264,7 @@ const VIEWER_SCRIPT = `'use strict';
       if(f.name.endsWith('.json')){
         try{
           var r=await loadFromFile(f);
-          addReport(r);
+          addPayload(r);
         }catch(err){
           console.error('Failed to load '+f.name+':',err);
         }
@@ -1010,6 +1273,10 @@ const VIEWER_SCRIPT = `'use strict';
   });
 
   async function init(){
+    var planEl=document.getElementById('embedded-plan');
+    if(planEl&&planEl.textContent){
+      try{loadedPlan=JSON.parse(planEl.textContent);}catch(e){console.error('Failed to parse embedded plan:',e);}
+    }
     var embedded=document.getElementById('embedded-report');
     if(embedded&&embedded.textContent){
       try{
@@ -1025,7 +1292,7 @@ const VIEWER_SCRIPT = `'use strict';
       for(var i=0;i<srcs.length;i++){
         try{
           var r=await loadFromUrl(srcs[i]);
-          addReport(r);
+          addPayload(r);
         }catch(e){
           console.error('Failed to load '+srcs[i]+':',e);
         }
@@ -1038,8 +1305,20 @@ const VIEWER_SCRIPT = `'use strict';
       }catch(e){
       }
     }
-    if(loadedReports.length===0){
+    if(!loadedPlan&&location.protocol!=='file:'){
+      try{
+        var p2=await loadFromUrl('plan.json');
+        if(p2&&p2.schema==='metabench/plan/v1'){
+          loadedPlan=p2;
+          if(loadedReports.length>0||loadedPlan)renderMerged();
+        }
+      }catch(e){
+      }
+    }
+    if(loadedReports.length===0&&!loadedPlan){
       showEmpty();
+    }else if(loadedReports.length===0&&loadedPlan){
+      renderMerged();
     }
   }
 

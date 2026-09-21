@@ -15,7 +15,7 @@ generated output as completion plus an optional deterministic score.
     shell-contract enforcement
   - `adapters/` — pluggable harness adapters
   - `benchmarks/` — manifest schema, discovery, validation
-  - `results/` — result schemas, writers, aggregation, report rendering
+  - `results/` — result schemas, writers, aggregation, planned consumption, snapshots, report rendering
   - `util/` — exec, env, fs helpers
 - `benchmarks/` — pluggable benchmark folders. They are invoked by shell
   contract only; do not import from `src/`.
@@ -78,6 +78,27 @@ A stat block with `n: 0` means no repeat was measured; renderers show `-`, never
 stochastic and most bundled judges are pass/fail, so a single repeat cannot
 separate two harnesses; a lone draw renders as `mean (n=1)` rather than a bare
 mean that reads as a point estimate.
+
+Planned consumption is a separate read-time view. `run --dry-run` (and the start
+of a real run) writes `plan.json` (`metabench/plan/v1`) with the intended matrix
+and per-repeat rates taken from prior scored results when `--history` or an
+existing results dir provides them. Missing rates stay unavailable (`-`), not
+zero. `metabench report consumption --window week|hour` and the viewer derive
+UTC weekly and hourly planned-vs-actual buckets from that plan plus raw
+timestamps — they do not persist rolled-up spend on `run.json`. Each bucket
+and the total also carry usage fractions (actual ÷ planned) for cost, tokens,
+wall-clock, and repeats; missing planned rates stay `-`, not 0%. A serial
+capacity plan places cells at `planned_start` and stacks each cell's planned
+wall-clock; weekly/hourly actuals use each repeat's `timestamp`. Weekly (and
+hourly) reports freeze a before/after snapshot pair so period usage is
+after − before, not a live re-sum of whatever files are on disk. `run` snapshots the completing harness immediately after `run.json` is
+written and before the judge starts, so spend is frozen without waiting on
+grading. `report consumption` still snapshots every supported harness
+(`listAdapters()`, plus any extra names in the plan or results). Each harness
+owns `snapshots/<harness>/weekly/<ISO-week>/{before,after}.json`. The
+week-open `before.json` is never overwritten; a missing one inherits that
+harness's previous period `after.json`, or starts empty. Period usage is
+delta actual ÷ current planned.
 
 ## Shell Contracts
 
@@ -232,7 +253,8 @@ Matrix runs then write `report.json` with the raw per-repeat results — each
 `run.json` is joined with its sibling `judge.json` at collection time; the viewer
 aggregates them and derives the cost-vs-completion and cost-vs-score points when
 opened. Matrix ergonomics: `run --dry-run` prints the harness × benchmark
-expansion with no spend, slugs/harnesses are resolved up front (a typo aborts
+expansion with no spend and writes `plan.json` next to `--report-out` (default
+`<results>/report`), slugs/harnesses are resolved up front (a typo aborts
 at combo 0), progress prints `[k/N]` per combo, `--model` is rejected with
 multiple harnesses, `--report-out` redirects the report (default
 `<results>/report`), and SIGINT/SIGTERM stops after the in-flight combo (a
@@ -330,7 +352,10 @@ runtime image.
 Cross-harness comparable cost is derived at read time from the raw `run_cost`
 tokens × the versioned price table (not persisted on each result): the viewer and
 the CLI report price the tokens when they aggregate. Override the table with
-`METABENCH_PRICES_FILE`.
+`METABENCH_PRICES_FILE`. `report consumption` prices planned and actual tokens
+the same way. Weekly and hourly buckets are UTC (ISO week). Period usage is
+the after − before snapshot delta per supported harness, not a live re-sum of
+files on disk.
 
 Pin models with `--model` or `METABENCH_*_MODEL` for comparable cost identity.
 Reports warn when rows mix benchmark content, Docker/isolation mode, or network
@@ -346,11 +371,13 @@ policy.
   score. `examples/sha256-{node,python,ruby}`, `apps/factorial-zeros` and
   `robustness/bytesize` ship one; the rest still need one.
 - `claude-code` builds an isolated `CLAUDE_CONFIG_DIR`, using explicit auth env
-  first and otherwise copying only a standard file-backed Claude credential.
+  first and otherwise copying only a standard file-backed Claude credential. The
+  built-in profile selects `claude-fable-5-1` at max effort.
 - `codex` builds an isolated `CODEX_HOME`, prefers standard
   `CODEX_HOME`/`~/.codex/auth.json` (ChatGPT plan / file-backed login) and only
   falls back to `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` via `codex login` when no
-  file-backed login is present, then runs `codex exec`.
+  file-backed login is present, then runs `codex exec`. The built-in profile
+  selects `gpt-6-astra` at ultra reasoning effort.
 - `grok` installs the native xAI Grok CLI (pinned binary from `x.ai/cli`, not
   npm), creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
   (subscription/OIDC login) and only falls back to `XAI_API_KEY` when no

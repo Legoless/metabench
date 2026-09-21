@@ -28,6 +28,26 @@ import {
 import { buildBenchmarkViewer } from "./benchmarks/viewer.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import {
+  compareConsumption,
+  parseConsumptionWindow,
+} from "./results/consumption.js";
+import {
+  recordHarnessConsumptionAfterRun,
+  recordSupportedHarnessSnapshots,
+  resolveSnapshotDir,
+  resolveSnapshotPeriod,
+  type RecordedSupportedHarnessSnapshots,
+} from "./results/snapshot.js";
+import type { RunArtifact, RunResult } from "./results/schema.js";
+import {
+  buildConsumptionPlan,
+  parsePlanStart,
+  readPlan,
+  writePlan,
+  type ConsumptionPlan,
+  type PlanDraftCell,
+} from "./results/plan.js";
+import {
   buildReport,
   deriveEntries,
   loadReportSources,
@@ -36,12 +56,12 @@ import {
 } from "./results/report.js";
 import type { RunSummary } from "./results/aggregate.js";
 import { loadPricingTable } from "./results/pricing-file.js";
-import type { RunResult } from "./results/schema.js";
 import { cleanupMode, releaseTrackedImages, removeTrackedImages } from "./runner/cleanup.js";
 import { recoverStaleDockerArtifacts, removeImage } from "./runner/docker.js";
 import { RunAbortedError, runBenchmark } from "./runner/orchestrator.js";
 import {
   heading,
+  renderHarnessConsumptionReports,
   renderKeyValues,
   renderMessage,
   renderReportSummary,
@@ -604,6 +624,132 @@ async function buildViewReport(root: string): Promise<ReturnType<typeof buildRep
   return buildReport(await loadReportSources(reportJsons.length > 0 ? reportJsons : [root]));
 }
 
+function resolvePlanModel(harness: string, cliModel?: string): string | undefined {
+  if (cliModel?.trim()) return cliModel.trim();
+  const profile = loadHarnessProfileSync(harness);
+  if (!profile) return undefined;
+  const type = profile.manifest.type;
+  const fromEnv =
+    type === "claude-code" ? process.env.METABENCH_CLAUDE_MODEL
+    : type === "codex" ? process.env.METABENCH_CODEX_MODEL
+    : type === "grok" ? process.env.METABENCH_GROK_MODEL
+    : type === "kimicode" ? process.env.METABENCH_KIMICODE_MODEL ?? process.env.KIMI_MODEL_NAME
+    : type === "opencode" ? process.env.METABENCH_OPENCODE_MODEL
+    : undefined;
+  const model = fromEnv?.trim() || profile.manifest.model;
+  return model && model.length > 0 ? model : undefined;
+}
+
+function planCellsFor(
+  harnesses: string[],
+  benchmarks: string[],
+  repeats: number,
+  cliModel?: string,
+): PlanDraftCell[] {
+  return benchmarks.flatMap((benchmark) =>
+    harnesses.map((harness) => ({
+      harness,
+      benchmark,
+      model: resolvePlanModel(harness, cliModel),
+      repeats,
+    })),
+  );
+}
+
+async function loadHistoryResults(explicit: string[], fallback: string): Promise<RunResult[]> {
+  const roots = explicit.length > 0 ? explicit.map((path) => resolve(path)) : [resolve(fallback)];
+  const existing: string[] = [];
+  for (const root of roots) {
+    if (await isDirectory(root) || await isFile(root)) existing.push(root);
+  }
+  if (existing.length === 0) return [];
+  return loadReportSources(existing);
+}
+
+async function findLatestPlan(roots: string[]): Promise<ConsumptionPlan | undefined> {
+  const files: string[] = [];
+  for (const root of roots) {
+    if (root.endsWith("plan.json") && await isFile(root)) {
+      files.push(root);
+      continue;
+    }
+    if (await isDirectory(root)) files.push(...await findFilesNamed(root, "plan.json"));
+  }
+  let best: ConsumptionPlan | undefined;
+  for (const file of files) {
+    const plan = await readPlan(file);
+    if (!plan) continue;
+    if (!best || plan.generated_at > best.generated_at) best = plan;
+  }
+  return best;
+}
+
+async function snapshotWeeklyHarnessUsage(input: {
+  roots: string[];
+  plan?: ConsumptionPlan;
+  snapshotDir?: string;
+}): Promise<{ snapshotDir: string; recorded: RecordedSupportedHarnessSnapshots }> {
+  const resolved = resolveSnapshotPeriod({ window: "week" });
+  if ("error" in resolved) {
+    throw new Error(resolved.error);
+  }
+  const snapshotDir = await resolveSnapshotDir(input.snapshotDir, input.roots);
+  const results = await loadReportSources(input.roots);
+  const plan = input.plan ?? await findLatestPlan(input.roots);
+  const recorded = await recordSupportedHarnessSnapshots({
+    snapshotDir,
+    window: "week",
+    period: resolved.period,
+    supported: listAdapters(),
+    plan,
+    results,
+    priceRules: loadPricingTable(process.env).rules,
+  });
+  return { snapshotDir, recorded };
+}
+
+function harnessCompleteSnapshot(input: {
+  snapshotDir: string;
+  roots: string[];
+  plan?: ConsumptionPlan;
+  json: boolean;
+}): (run: RunArtifact) => Promise<void> {
+  return async (run) => {
+    await recordHarnessConsumptionAfterRun({
+      snapshotDir: input.snapshotDir,
+      harness: run.harness.name,
+      current: run,
+      roots: input.roots,
+      plan: input.plan,
+      priceRules: loadPricingTable(process.env).rules,
+    });
+    if (!input.json) {
+      logMessage(`weekly snapshot ${run.harness.name} after harness (before judge)`, "success");
+    }
+  };
+}
+
+async function emitConsumptionPlan(input: {
+  harnesses: string[];
+  benchmarks: string[];
+  repeats: number;
+  model?: string;
+  history: string[];
+  resultsRoot: string;
+  planOut?: string;
+  reportOut?: string;
+  planStart?: string;
+}): Promise<{ plan: ConsumptionPlan; outDir: string }> {
+  const plan = buildConsumptionPlan({
+    cells: planCellsFor(input.harnesses, input.benchmarks, input.repeats, input.model),
+    history: await loadHistoryResults(input.history, input.resultsRoot),
+    plannedStart: input.planStart,
+  });
+  const outDir = resolve(input.planOut ?? input.reportOut ?? join(input.resultsRoot, "report"));
+  await writePlan(outDir, plan);
+  return { plan, outDir };
+}
+
 // Text report for the CLI: derive per-benchmark entries from the raw report
 // (cost priced from raw tokens against the active table) and render them.
 function renderReportText(report: ReturnType<typeof buildReport>): string {
@@ -665,7 +811,10 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--repeats <n>", "Repeats per harness x benchmark cell (default: 1). Agents are stochastic and most judges are pass/fail, so a single repeat cannot separate two harnesses.", "1")
     .option("--verify-judge", "Grade every repeat twice and fail if the two verdicts differ. Proves the judge is a pure function of the agent's output plus the committed fixtures. Doubles grading cost; run it when authoring or changing a judge.")
     .option("--model <model>", "Model alias to pass to the adapter (single-harness runs only)")
-    .option("--dry-run", "Print the harness × benchmark expansion and exit without running")
+    .option("--dry-run", "Print the harness × benchmark expansion, write plan.json, and exit without running")
+    .option("--history <path>", "Prior results or report.json used to estimate planned per-repeat rates (repeatable)", collectOption, [])
+    .option("--plan-start <iso>", "UTC instant to place the serial capacity plan (default: now)")
+    .option("--plan-out <dir>", "Directory for plan.json (default: --report-out or <results-dir>/report)")
     .option("--report-out <path>", "Matrix report output directory (default: <results-dir>/report)")
     .option("--results-dir <path>", "Results output directory", "results")
     .option("--cleanup <mode>", "Docker cleanup after the run: none, container, or full (default: container)")
@@ -716,6 +865,12 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         failCommand("--repeats must be a whole number between 1 and 100", isJson(), "run");
         return;
       }
+      const planStart = typeof opts.planStart === "string" ? parsePlanStart(opts.planStart) : undefined;
+      if (typeof opts.planStart === "string" && !planStart) {
+        failCommand("--plan-start must be a valid ISO timestamp", isJson(), "run");
+        return;
+      }
+      const historyPaths = optionValues(opts.history);
       const harnesses = optionValues(opts.harness);
       const benchmarkSlugs = optionValues(opts.benchmark);
       const matrixMode = opts.all === true || harnesses.length > 1 || benchmarkSlugs.length > 1;
@@ -734,19 +889,58 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           );
         }
         if (opts.dryRun) {
+          const slug = `${loaded.manifest.suite}/${loaded.manifest.id}`;
+          const { plan, outDir } = await emitConsumptionPlan({
+            harnesses: [adapter.name],
+            benchmarks: [slug],
+            repeats: repeat,
+            model: opts.model,
+            history: historyPaths,
+            resultsRoot,
+            planOut: opts.planOut,
+            reportOut: opts.reportOut,
+            planStart,
+          });
+          const pricing = loadPricingTable(process.env);
+          const { snapshotDir, recorded } = await snapshotWeeklyHarnessUsage({
+            roots: [resultsRoot, outDir],
+            plan,
+          });
+          const consumption = {
+            week: compareConsumption({ window: "week", results: [], plan, priceRules: pricing.rules }),
+            hour: compareConsumption({ window: "hour", results: [], plan, priceRules: pricing.rules }),
+          };
           if (isJson()) {
             printJson({
               ok: true,
               dry_run: true,
               harness: adapter.name,
-              benchmark: `${loaded.manifest.suite}/${loaded.manifest.id}`,
+              benchmark: slug,
               repeat,
+              plan,
+              consumption,
+              snapshots: recorded,
             });
           } else {
+            logMessage(`plan written to ${outDir}/plan.json`, "success");
+            console.log(renderHarnessConsumptionReports(recorded.harnesses));
+            logMessage(`weekly snapshots written for ${recorded.harnesses.length} harness(es) under ${snapshotDir}`, "success");
             logMessage("dry run — no containers built, no API spend", "success");
           }
           return;
         }
+        const { plan, outDir } = await emitConsumptionPlan({
+          harnesses: [adapter.name],
+          benchmarks: [`${loaded.manifest.suite}/${loaded.manifest.id}`],
+          repeats: repeat,
+          model: opts.model,
+          history: historyPaths,
+          resultsRoot,
+          planOut: opts.planOut,
+          reportOut: opts.reportOut,
+          planStart,
+        });
+        const snapshotDir = await resolveSnapshotDir(undefined, [resultsRoot, outDir]);
         let run: Awaited<ReturnType<typeof runBenchmark>>;
         try {
           run = await runBenchmark({
@@ -756,6 +950,12 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             metabenchVersion: VERSION,
             repeat,
             shouldStop: () => abortSignal !== undefined,
+            onHarnessComplete: harnessCompleteSnapshot({
+              snapshotDir,
+              roots: [resultsRoot, outDir],
+              plan,
+              json: isJson(),
+            }),
           });
         } catch (err) {
           if (!(err instanceof RunAbortedError) || !abortSignal) throw err;
@@ -821,6 +1021,26 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         logMessage(`matrix: ${selectedHarnesses.length} harness(es) × ${selectedBenchmarks.length} benchmark(s) = ${total} combination(s), repeat=${repeat}`);
       }
       if (opts.dryRun) {
+        const { plan, outDir } = await emitConsumptionPlan({
+          harnesses: selectedHarnesses,
+          benchmarks: selectedBenchmarks,
+          repeats: repeat,
+          model: opts.model,
+          history: historyPaths,
+          resultsRoot,
+          planOut: opts.planOut,
+          reportOut: opts.reportOut,
+          planStart,
+        });
+        const pricing = loadPricingTable(process.env);
+        const { snapshotDir, recorded } = await snapshotWeeklyHarnessUsage({
+          roots: [resultsRoot, outDir],
+          plan,
+        });
+        const consumption = {
+          week: compareConsumption({ window: "week", results: [], plan, priceRules: pricing.rules }),
+          hour: compareConsumption({ window: "hour", results: [], plan, priceRules: pricing.rules }),
+        };
         if (isJson()) {
           printJson({
             ok: true,
@@ -829,6 +1049,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             combinations: selectedBenchmarks.flatMap((benchmark) =>
               selectedHarnesses.map((harness) => ({ harness, benchmark })),
             ),
+            plan,
+            consumption,
+            snapshots: recorded,
           });
         } else {
           for (const benchmark of selectedBenchmarks) {
@@ -836,13 +1059,35 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               logMessage(`  ${harness} × ${benchmark}`);
             }
           }
+          logMessage(`plan written to ${outDir}/plan.json`, "success");
+          console.log(renderHarnessConsumptionReports(recorded.harnesses));
+          logMessage(`weekly snapshots written for ${recorded.harnesses.length} harness(es) under ${snapshotDir}`, "success");
           logMessage("dry run — no containers built, no API spend", "success");
         }
         return;
       }
 
+      const { plan, outDir: planDir } = await emitConsumptionPlan({
+        harnesses: selectedHarnesses,
+        benchmarks: selectedBenchmarks,
+        repeats: repeat,
+        model: opts.model,
+        history: historyPaths,
+        resultsRoot,
+        planOut: opts.planOut,
+        reportOut: opts.reportOut,
+        planStart,
+      });
+
       const results: RunResult[] = [];
       const failures: MatrixRunFailure[] = [];
+      const snapshotDir = await resolveSnapshotDir(undefined, [resultsRoot, planDir]);
+      const onHarnessComplete = harnessCompleteSnapshot({
+        snapshotDir,
+        roots: [resultsRoot, planDir],
+        plan,
+        json: isJson(),
+      });
       let combo = 0;
       for (const benchmark of selectedBenchmarks) {
         if (abortSignal) break;
@@ -864,6 +1109,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
               metabenchVersion: VERSION,
               repeat,
               shouldStop: () => abortSignal !== undefined,
+              onHarnessComplete,
             });
             results.push(...runs);
             if (!isJson()) logSummary(summary);
@@ -929,7 +1175,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   const reportCommand = program
     .command("report")
-    .description("Merge and view reports")
+    .description("Merge, view, and inspect planned vs actual consumption")
     .action(() => {
       if (isJson()) {
         printJsonError("report requires a subcommand", "report");
@@ -958,6 +1204,82 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     });
 
   reportCommand
+    .command("consumption")
+    .description("Derive planned vs actual token and cost consumption by UTC week or hour")
+    .argument("<paths...>", "Paths to scan for run/judge pairs, report.json, or plan.json")
+    .option("--window <window>", "Bucket size: week or hour (default: week)", "week")
+    .option("--plan <file>", "plan.json to compare against (default: newest plan.json under the given paths)")
+    .option("--week <iso-week>", "ISO week to open/close snapshots for (default: current UTC week)")
+    .option("--period <key>", "Period key to open/close snapshots for (ISO week or UTC hour)")
+    .option("--snapshot-dir <dir>", "Directory for per-harness before/after snapshots (default: <first-path>/snapshots)")
+    .action(async (paths, opts) => {
+      const window = parseConsumptionWindow(opts.window);
+      if (!window) {
+        failCommand("--window must be week or hour", isJson(), "report consumption");
+        return;
+      }
+      const resolvedPeriod = resolveSnapshotPeriod({
+        window,
+        week: typeof opts.week === "string" ? opts.week : undefined,
+        period: typeof opts.period === "string" ? opts.period : undefined,
+      });
+      if ("error" in resolvedPeriod) {
+        failCommand(resolvedPeriod.error, isJson(), "report consumption");
+        return;
+      }
+      const roots = (paths as string[]).map((path) => resolve(path));
+      const results = await loadReportSources(roots);
+      const pricing = loadPricingTable(process.env);
+      let plan: ConsumptionPlan | undefined;
+      if (typeof opts.plan === "string") {
+        plan = await readPlan(resolve(opts.plan));
+        if (!plan) {
+          failCommand(`invalid or missing plan: ${opts.plan}`, isJson(), "report consumption");
+          return;
+        }
+      } else {
+        plan = await findLatestPlan(roots);
+      }
+      const snapshotDir = await resolveSnapshotDir(
+        typeof opts.snapshotDir === "string" ? resolve(opts.snapshotDir) : undefined,
+        roots,
+      );
+      const recorded = await recordSupportedHarnessSnapshots({
+        snapshotDir,
+        window,
+        period: resolvedPeriod.period,
+        supported: listAdapters(),
+        plan,
+        results,
+        priceRules: pricing.rules,
+      });
+      if (isJson()) {
+        printJson({
+          ok: true,
+          window,
+          period: recorded.period,
+          plan: plan ?? null,
+          consumption: recorded.consumption,
+          delta: recorded.delta,
+          harnesses: recorded.harnesses.map((entry) => ({
+            harness: entry.harness,
+            baseline: entry.baseline,
+            snapshots: {
+              before: entry.before,
+              after: entry.after,
+              before_path: entry.beforePath,
+              after_path: entry.afterPath,
+            },
+            consumption: entry.consumption,
+            delta: entry.delta,
+          })),
+        });
+      } else {
+        console.log(renderHarnessConsumptionReports(recorded.harnesses));
+      }
+    });
+
+  reportCommand
     .command("view")
     .description("Serve an interactive viewer for a results or report directory")
     .argument("<dir>", "Directory containing results or report.json files")
@@ -965,9 +1287,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const root = resolve(dir);
       const report = await buildViewReport(root);
       const pricing = loadPricingTable(process.env);
-      const html = renderViewerHtml(report, pricing);
+      const plan = await findLatestPlan([root]);
+      const html = renderViewerHtml(report, pricing, plan ? { plan } : undefined);
       const entryCount = deriveEntries(report.results, pricing.rules).length;
       const json = `${JSON.stringify(report, null, 2)}\n`;
+      const planJson = plan ? `${JSON.stringify(plan, null, 2)}\n` : undefined;
       const server = createServer((req, res) => {
         const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
         if (path === "/") {
@@ -978,6 +1302,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         if (path === "/report.json") {
           res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
           res.end(json);
+          return;
+        }
+        if (path === "/plan.json" && planJson) {
+          res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+          res.end(planJson);
           return;
         }
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });

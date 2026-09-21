@@ -95,7 +95,7 @@ own harness in `metabench harness list` and in reports — **no `npm run build`,
 ```
 metabench harness create my-codex-xhigh \
   --type codex \
-  --model gpt-5.5 \
+  --model gpt-6-astra \
   --config '{"model_reasoning_effort":"xhigh"}' \
   --skill ./skills/create-benchmark        # repeatable; --plugin/--marketplace/--extra-arg too
 ```
@@ -111,7 +111,7 @@ Other useful flags: `--agent <name>` (opencode default agent) and
 {
   "name": "claude-code-omc",
   "type": "claude-code",
-  "model": "claude-opus-4-8",
+  "model": "claude-fable-5-1",
   "version": "2.1.197",
   "skills": [{ "source": "./skills/create-benchmark" }],
   "extraArgs": ["--effort", "max"],
@@ -126,8 +126,8 @@ Other useful flags: `--agent <name>` (opencode default agent) and
 {
   "name": "codex",
   "type": "codex",
-  "model": "gpt-5.6-sol",
-  "version": "0.144.3",
+  "model": "gpt-6-astra",
+  "version": "0.155.1",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
   "config": { "model_reasoning_effort": "ultra" }
 }

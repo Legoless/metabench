@@ -59,7 +59,7 @@ test("built-in harness profiles load from root harnesses by default", async () =
     };
   };
   assert.equal(adapter.name, "codex");
-  assert.equal(adapter.opts.model, "gpt-5.6-sol");
+  assert.equal(adapter.opts.model, "gpt-6-astra");
   assert.deepEqual(adapter.opts.extensions?.config, { model_reasoning_effort: "ultra" });
 
   const omc = getAdapter("claude-code-omc") as unknown as {
@@ -85,11 +85,11 @@ test("stock built-in harness profiles provide defaults while env still overrides
     const codex = getAdapter("codex") as unknown as {
       opts: { model?: string; extensions?: { config?: Record<string, string> } };
     };
-    assert.equal(codex.opts.model, "gpt-5.6-sol");
+    assert.equal(codex.opts.model, "gpt-6-astra");
     assert.deepEqual(codex.opts.extensions?.config, { model_reasoning_effort: "ultra" });
 
     const claude = getAdapter("claude-code") as unknown as { opts: { model?: string; extraArgs?: string[] } };
-    assert.equal(claude.opts.model, "claude-opus-5");
+    assert.equal(claude.opts.model, "claude-fable-5-1");
     assert.deepEqual(claude.opts.extraArgs, ["--effort", "max"]);
 
     const grok = getAdapter("grok") as unknown as { opts: { model?: string; extraArgs?: string[] } };
@@ -456,7 +456,7 @@ test("CLI harness list labels CLI and profile location type", async () => {
     await main(["node", "metabench", "harness", "list"]);
     const stdout = captured.join("\n");
     assert.match(stdout, /Name\s+CLI\s+Type\s+Model\s+Profile dir/);
-    assert.match(stdout, /codex\s+codex\s+Built-in\s+gpt-5\.6-sol/);
+    assert.match(stdout, /codex\s+codex\s+Built-in\s+gpt-6-astra/);
     assert.match(stdout, /project-only\s+codex\s+Project\s+project-model/);
     assert.match(stdout, /user-only\s+codex\s+User\s+user-model/);
   } finally {

@@ -239,3 +239,31 @@ test("viewer surfaces failure reasons from the report results themselves", () =>
   // No longer depends on injected taskFailures config for display.
   assert.ok(!html.includes("VIEWER_CONFIG.taskFailures"), "does not read taskFailures for display");
 });
+
+test("viewer embeds a plan and derives UTC weekly buckets in the client", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] }, {
+    plan: {
+      schema: "metabench/plan/v1",
+      generated_at: "2026-06-15T09:00:00.000Z",
+      planned_start: "2026-06-15T10:00:00.000Z",
+      timezone: "UTC",
+      cells: [{
+        harness: "claude-code",
+        benchmark: "examples/sha256-node",
+        model: "claude-opus-5",
+        repeats: 1,
+        rate_source: "history",
+        rate: { tokens_in: 1000, tokens_out: 0, cache_read_tokens: 0, cache_creation_tokens: 0, wall_clock_seconds: 60 },
+      }],
+    },
+  });
+  assert.ok(html.includes('id="embedded-plan"'), "embeds plan.json next to the report");
+  assert.ok(html.includes("function compareConsumption("), "derives planned vs actual at read time");
+  const start = html.indexOf("function utcHourKey(");
+  const end = html.indexOf("\n  function emptyConsumption(", start);
+  const keys = runInNewContext(`${html.slice(start, end)}
+    ({hour: utcHourKey('2026-06-15T10:32:00.000Z'), week: utcWeekKey('2025-12-29T12:00:00.000Z')});
+  `) as { hour: string; week: string };
+  assert.equal(keys.hour, "2026-06-15T10:00:00.000Z");
+  assert.equal(keys.week, "2026-W01");
+});

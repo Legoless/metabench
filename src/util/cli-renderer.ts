@@ -1,5 +1,8 @@
 import chalk, { Chalk, type ChalkInstance } from "chalk";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
+import type { ConsumptionReport, ConsumptionTotals, ConsumptionUsage } from "../results/consumption.js";
+import { preferredUsage } from "../results/consumption.js";
+import type { SnapshotBaseline } from "../results/snapshot.js";
 import { preferredCost } from "../results/cost.js";
 import { comparabilityWarnings, type ReportEntry } from "../results/report.js";
 
@@ -288,4 +291,163 @@ export function renderReportSummary(
       options,
     ),
   ].join("\n");
+}
+
+function formatConsumptionUsd(totals: ConsumptionTotals): string {
+  if (totals.computed_cost_usd_n > 0) return `$${totals.computed_cost_usd.toFixed(4)}`;
+  if (totals.cost_usd_n > 0) return `$${totals.cost_usd.toFixed(4)}`;
+  return "-";
+}
+
+function formatConsumptionTokens(totals: ConsumptionTotals): string {
+  if (totals.tokens_n === 0) return "-";
+  return `${Math.round(totals.tokens_in)} in / ${Math.round(totals.tokens_out)} out`;
+}
+
+function formatConsumptionWall(totals: ConsumptionTotals): string {
+  if (totals.repeats === 0) return "-";
+  return `${totals.wall_clock_seconds.toFixed(1)}s`;
+}
+
+function formatConsumptionRepeats(planned: number, actual: number): string {
+  return `${planned === 0 ? "-" : planned} / ${actual === 0 ? "-" : actual}`;
+}
+
+function formatUsageFraction(value: number | undefined): string {
+  return value === undefined ? "-" : `${(value * 100).toFixed(1)}%`;
+}
+
+function formatUsageBreakdown(usage: ConsumptionUsage): string {
+  const preferred = preferredUsage(usage);
+  if (preferred === undefined) return "-";
+  const parts = [
+    usage.cost !== undefined ? `cost ${formatUsageFraction(usage.cost)}` : undefined,
+    usage.tokens !== undefined ? `tokens ${formatUsageFraction(usage.tokens)}` : undefined,
+    usage.wall !== undefined ? `wall ${formatUsageFraction(usage.wall)}` : undefined,
+    usage.repeats !== undefined ? `repeats ${formatUsageFraction(usage.repeats)}` : undefined,
+  ].filter((part): part is string => part !== undefined);
+  return parts.join(" · ");
+}
+
+export interface ConsumptionRenderOptions extends CliRenderOptions {
+  harness?: string;
+  period?: string;
+  baseline?: SnapshotBaseline;
+  snapshotBefore?: string;
+  snapshotAfter?: string;
+  calendar?: ConsumptionReport;
+}
+
+export function renderConsumptionReport(
+  report: ConsumptionReport,
+  options: ConsumptionRenderOptions = {},
+): string {
+  const c = palette(options);
+  const snapshot = options.period !== undefined || options.baseline !== undefined
+    || options.snapshotBefore !== undefined || options.snapshotAfter !== undefined;
+  const lines = [
+    c.bold(options.harness ? `Metabench consumption — ${options.harness}` : "Metabench consumption"),
+    renderKeyValues(
+      [
+        { label: "Window", value: report.window },
+        { label: "Timezone", value: report.timezone },
+        { label: "Planned start", value: report.planned_start ?? "-" },
+        ...(options.harness !== undefined ? [{ label: "Harness", value: options.harness }] : []),
+        ...(options.period !== undefined ? [{ label: "Period", value: options.period }] : []),
+        ...(options.baseline !== undefined
+          ? [{ label: "Baseline", value: formatSnapshotBaseline(options.baseline) }]
+          : []),
+        ...(options.snapshotBefore !== undefined
+          ? [{ label: "Before snapshot", value: options.snapshotBefore }]
+          : []),
+        ...(options.snapshotAfter !== undefined
+          ? [{ label: "After snapshot", value: options.snapshotAfter }]
+          : []),
+        { label: "Buckets", value: report.buckets.length },
+        { label: "Usage", value: formatUsageBreakdown(report.total.usage) },
+      ],
+      options,
+    ),
+    "",
+    ...(snapshot ? [c.bold("Since snapshot"), consumptionTable(report, options), ""] : []),
+    ...(options.calendar
+      ? [c.bold("All files"), consumptionTable(options.calendar, options)]
+      : snapshot
+        ? []
+        : [consumptionTable(report, options)]),
+  ];
+  return lines.filter((line, index) => line !== "" || lines[index + 1] !== undefined).join("\n").replace(/\n+$/, "");
+}
+
+export function renderHarnessConsumptionReports(
+  records: Array<{
+    harness: string;
+    period: string;
+    baseline: SnapshotBaseline;
+    beforePath: string;
+    afterPath: string;
+    consumption: ConsumptionReport;
+    delta: ConsumptionReport;
+  }>,
+  options: CliRenderOptions = {},
+): string {
+  return records
+    .map((record) => renderConsumptionReport(record.delta, {
+      ...options,
+      harness: record.harness,
+      period: record.period,
+      baseline: record.baseline,
+      snapshotBefore: record.beforePath,
+      snapshotAfter: record.afterPath,
+      calendar: record.consumption,
+    }))
+    .join("\n\n");
+}
+
+function formatSnapshotBaseline(baseline: SnapshotBaseline): string {
+  if (baseline === "week-open") return "week open";
+  if (baseline === "previous-period") return "previous period";
+  return "empty";
+}
+
+function consumptionTable(report: ConsumptionReport, options: CliRenderOptions): string {
+  const rows = [
+    ...report.buckets.map((bucket) => ({
+      bucket: bucket.key,
+      plannedCost: formatConsumptionUsd(bucket.planned),
+      actualCost: formatConsumptionUsd(bucket.actual),
+      plannedTokens: formatConsumptionTokens(bucket.planned),
+      actualTokens: formatConsumptionTokens(bucket.actual),
+      plannedWall: formatConsumptionWall(bucket.planned),
+      actualWall: formatConsumptionWall(bucket.actual),
+      repeats: formatConsumptionRepeats(bucket.planned.repeats, bucket.actual.repeats),
+      usage: formatUsageFraction(preferredUsage(bucket.usage)),
+    })),
+    {
+      bucket: "TOTAL",
+      plannedCost: formatConsumptionUsd(report.total.planned),
+      actualCost: formatConsumptionUsd(report.total.actual),
+      plannedTokens: formatConsumptionTokens(report.total.planned),
+      actualTokens: formatConsumptionTokens(report.total.actual),
+      plannedWall: formatConsumptionWall(report.total.planned),
+      actualWall: formatConsumptionWall(report.total.actual),
+      repeats: formatConsumptionRepeats(report.total.planned.repeats, report.total.actual.repeats),
+      usage: formatUsageFraction(preferredUsage(report.total.usage)),
+    },
+  ];
+  return renderTable(
+    rows,
+    [
+      { header: "Bucket", value: (row) => row.bucket },
+      { header: "Planned cost", value: (row) => row.plannedCost, align: "right" },
+      { header: "Actual cost", value: (row) => row.actualCost, align: "right" },
+      { header: "Planned tokens", value: (row) => row.plannedTokens, align: "right" },
+      { header: "Actual tokens", value: (row) => row.actualTokens, align: "right" },
+      { header: "Planned wall", value: (row) => row.plannedWall, align: "right" },
+      { header: "Actual wall", value: (row) => row.actualWall, align: "right" },
+      { header: "Repeats P/A", value: (row) => row.repeats, align: "right" },
+      { header: "Usage", value: (row) => row.usage, align: "right" },
+    ],
+    options,
+  );
 }

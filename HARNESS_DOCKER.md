@@ -195,7 +195,7 @@ steps 3 and 5 use that CLI's setup and run arguments with its config home.
 | | `claude-code` | `codex` | `kimicode` | `opencode` |
 |---|---|---|---|---|
 | npm package | `@anthropic-ai/claude-code` | `@openai/codex` | `@moonshot-ai/kimi-code` | `opencode-ai` |
-| locked version | `2.1.207` | `0.144.3` | `0.27.0` | `1.17.12` |
+| locked version | `2.1.207` | `0.155.1` | `0.27.0` | `1.17.12` |
 | in-container bin | `claude` | `codex` | `kimi` | `opencode` |
 | subcommand | `-p` (print) | `exec` | `-p` (prompt) | `run` |
 | config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-kimicode-home` | `/harness-opencode` |
@@ -261,7 +261,7 @@ Auth keys forwarded via `--env-file`: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-codex-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=0.144.3 <tmp>             # Dockerfile: npm i -g @openai/codex@0.144.3
+  --build-arg CLI_VERSION=0.155.1 <tmp>             # Dockerfile: npm i -g @openai/codex@0.155.1
 ```
 
 **Step 5 — Room A**

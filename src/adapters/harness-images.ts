@@ -155,7 +155,7 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 // version is known without ever running a `<cli> --version` probe container.
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
   "claude-code": "2.1.207",
-  codex: "0.144.3",
+  codex: "0.155.1",
   grok: "0.2.106",
   kimicode: "0.27.0",
   opencode: "1.17.12",

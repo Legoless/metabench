@@ -52,7 +52,7 @@ export interface UserHarnessManifest {
   providerType?: "kimi" | "openai" | "anthropic";
   // Model/auth hosts allowed by default when a benchmark uses network:model-apis.
   allowHosts?: string[];
-  // Locked CLI version for this harness (e.g. "0.144.3"). Baked into the composed
+  // Locked CLI version for this harness (e.g. "0.155.1"). Baked into the composed
   // agent image (build-arg CLI_VERSION) and recorded as the harness version. Bump
   // it here to upgrade a bundled harness. Falls back to HARNESS_CLI_VERSION.
   version?: string;

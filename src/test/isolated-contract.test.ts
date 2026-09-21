@@ -8,6 +8,7 @@ import { runBenchmark } from "../runner/orchestrator.js";
 import { exec } from "../util/exec.js";
 import type { CompletionContract } from "../adapters/completion.js";
 import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "../adapters/types.js";
+import type { RunArtifact } from "../results/schema.js";
 
 class CompletionAdapter implements HarnessAdapter {
   readonly name = "completion-fixture";
@@ -190,6 +191,7 @@ async function runFixture(
   completion: CompletionContract | undefined,
   resultsRoot: string,
   writeOutput = true,
+  onHarnessComplete?: (run: RunArtifact) => Promise<void>,
 ) {
   return runBenchmark({
     loaded: await loadManifest(manifestPath),
@@ -197,6 +199,7 @@ async function runFixture(
     resultsRoot,
     metabenchVersion: "test",
     repeat: 1,
+    ...(onHarnessComplete ? { onHarnessComplete } : {}),
   });
 }
 
@@ -208,11 +211,21 @@ test("harness-returned runCommand is an invalid completion contract", async (t) 
 
   const manifestPath = await writeBenchmark();
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
+  let harnessSchema: string | undefined;
+  let judgeExistedAtHarnessComplete = false;
   const { runs } = await runFixture(
     manifestPath,
     { success: true, outputs: ["answer.txt"], runCommand: "judge/run.sh" },
     resultsRoot,
+    true,
+    async (run) => {
+      harnessSchema = run.schema;
+      const entries = await readdir(resultsRoot, { recursive: true });
+      judgeExistedAtHarnessComplete = entries.some((entry) => String(entry).endsWith("judge.json"));
+    },
   );
+  assert.equal(harnessSchema, "metabench/run/v1");
+  assert.equal(judgeExistedAtHarnessComplete, false, "weekly snapshot must fire before the judge starts");
 
   assert.equal(runs[0]!.run_cost.exit_reason, "agent_error");
   assert.equal(runs[0]!.agent_claim.contract_valid, false);

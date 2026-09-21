@@ -49,6 +49,14 @@ export async function readJudgeArtifact(path: string): Promise<TestResultJson | 
   return judge.success ? judge.data : undefined;
 }
 
+export function runArtifactAsResult(run: RunArtifact): RunResult {
+  return joinRunAndJudge(run, {
+    completion: 0,
+    duration: 0,
+    skipped_reason: "consumption snapshot before judge",
+  });
+}
+
 export function joinRunAndJudge(run: RunArtifact, judge: TestResultJson): RunResult {
   const { schema: _schema, missing_required_files, ...rest } = run;
   return {

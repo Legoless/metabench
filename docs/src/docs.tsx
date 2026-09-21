@@ -708,7 +708,7 @@ KIMI_MODEL_API_KEY=...
           <h3>3. Add a built-in CLI profile</h3>
           <CodeBlock>{`metabench harness create my-codex \\
   --type codex \\
-  --model gpt-5.5 \\
+  --model gpt-6-astra \\
   --config '{"model_reasoning_effort":"high"}'
 
 metabench harness --show my-codex
@@ -851,6 +851,7 @@ function CommandsPage() {
             <b>Reports</b>
             <span className="doc-command-stack">
               <code>metabench report merge results --out results/report</code>
+              <code>metabench report consumption results/report --window week</code>
               <code>metabench report view results/report</code>
             </span>
           </div>
@@ -877,7 +878,10 @@ function CommandsPage() {
                 { field: "--benchmark <slug>", need: "optional", defaultValue: "—", children: <>Benchmark slug as <code>suite/task</code>. Repeatable; <code>--all</code> defaults to every benchmark.</> },
                 { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Valid only when one harness is selected.</> },
-                { field: "--dry-run", need: "optional", defaultValue: "off", children: <>Print the harness × benchmark expansion and exit without building containers or spending API credits.</> },
+                { field: "--dry-run", need: "optional", defaultValue: "off", children: <>Print the harness × benchmark expansion, write <code>plan.json</code>, and exit without building containers or spending API credits.</> },
+                { field: "--history <path>", need: "optional", defaultValue: "<results-dir>", children: <>Prior results or <code>report.json</code> used to estimate planned per-repeat rates. Repeatable.</> },
+                { field: "--plan-start <iso>", need: "optional", defaultValue: "now", children: <>UTC instant to place the serial capacity plan.</> },
+                { field: "--plan-out <dir>", need: "optional", defaultValue: "--report-out", children: <>Directory for <code>plan.json</code>.</> },
                 { field: "--report-out <path>", need: "optional", defaultValue: "<results-dir>/report", children: <>Matrix report output directory.</> },
                 { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory.</> },
                 { field: "--cleanup <mode>", need: "optional", defaultValue: "container", children: <>Docker cleanup after the run. <code>container</code> removes per-run containers and scratch images but keeps the cached benchmark/agent images; <code>full</code> also removes those images once the whole run finishes; <code>none</code> keeps per-run containers and images for debugging.</> },
@@ -895,6 +899,18 @@ function CommandsPage() {
               rows: [
                 { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for sibling <code>run.json</code> / <code>judge.json</code> pairs, or direct <code>report.json</code> files.</> },
                 { field: "--out <dir>", need: "optional", defaultValue: ".", children: <>Output directory for <code>report.json</code>.</> },
+              ],
+            },
+            {
+              usage: "metabench report consumption <paths...> --window week",
+              children: <>Derive planned vs actual token and cost consumption by UTC week or hour, including usage percentages when a plan is available. A live run snapshots the completing harness immediately after it finishes and before the judge starts. Weekly usage is that harness's after − before delta.</>,
+              rows: [
+                { field: "<paths...>", need: "required", defaultValue: "—", children: <>Paths to scan for results, <code>report.json</code>, or <code>plan.json</code>.</> },
+                { field: "--window <week|hour>", need: "optional", defaultValue: "week", children: <>Bucket size. Weekly buckets use the ISO week; hourly buckets use the UTC hour of each repeat's timestamp.</> },
+                { field: "--plan <file>", need: "optional", defaultValue: "newest plan.json", children: <>Explicit <code>plan.json</code> to compare against.</> },
+                { field: "--week <iso-week>", need: "optional", defaultValue: "current UTC week", children: <>ISO week to open/close snapshots for. Week window only.</> },
+                { field: "--period <key>", need: "optional", defaultValue: "current period", children: <>Period key to open/close. ISO week or UTC hour; overrides <code>--week</code>.</> },
+                { field: "--snapshot-dir <dir>", need: "optional", defaultValue: "<first-path>/snapshots", children: <>Directory for per-harness <code>before.json</code> / <code>after.json</code>. Each supported harness is snapshotted automatically. Week-open before is never overwritten.</> },
               ],
             },
             {
@@ -1131,9 +1147,9 @@ function ReferencePage() {
         <CodeBlock>{`{
   "name": "codex",
   "type": "codex",
-  "model": "gpt-5.6-sol",
+  "model": "gpt-6-astra",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  "version": "0.144.3"
+  "version": "0.155.1"
 }`}</CodeBlock>
         <FieldTable
           rows={[
@@ -1272,7 +1288,7 @@ function ReferencePage() {
           <div>
             <b><code>codex</code></b>
             <p>
-              A stored profile for <code>codex exec</code>. It defaults to <code>gpt-5.6-sol</code> with ultra reasoning,
+              A stored profile for <code>codex exec</code>. It defaults to <code>gpt-6-astra</code> with ultra reasoning,
               creates a fresh <code>CODEX_HOME</code>, copies only standard auth when explicit auth is absent, and installs
               only extensions declared by the profile or environment.
             </p>
@@ -1289,7 +1305,7 @@ function ReferencePage() {
           <div>
             <b><code>claude-code</code></b>
             <p>
-              A stored profile for <code>claude -p</code>. It defaults to <code>claude-fable-5</code> at max effort,
+              A stored profile for <code>claude -p</code>. It defaults to <code>claude-fable-5-1</code> at max effort,
               creates an isolated <code>CLAUDE_CONFIG_DIR</code>, copies only a standard file-backed credential when
               needed, and bundles no plugins or skills. Explicit settings can still add them.
             </p>

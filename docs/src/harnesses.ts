@@ -109,19 +109,19 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       "Default OpenAI Codex harness with their best available model.",
     tags: [
       { label: "codex", kind: "lang" },
-      { label: "GPT 5.6 SOL - ULTRA" },
+      { label: "GPT 6 ASTRA - ULTRA" },
       { label: `v${bundleCliVersion("codex") ?? "?"}` },
     ],
     slug: "built-in harness / codex",
     title: "Codex harness",
-    chips: [["lang", "codex"], ["", "gpt-5.6-sol"], ["", "ultra effort"], ["", "CODEX_HOME"]],
+    chips: [["lang", "codex"], ["", "gpt-6-astra"], ["", "ultra effort"], ["", "CODEX_HOME"]],
     summary:
       "Use this built-in harness when you want the baseline Codex CLI behavior with a declared model and reasoning effort. Metabench creates an isolated CODEX_HOME, preferring standard auth.json (ChatGPT plan / file-backed login) and only falling back to OPENAI_API_KEY or CODEX_ACCESS_TOKEN via codex login when no file-backed login is present, and does not add bundled skills or plugins.",
     commands: "metabench run --harness codex --benchmark examples/sha256-node",
     bundleRoot: "harnesses/codex",
     files: bundleWithDockerfile("codex"),
     facts: [
-      ["model", "gpt-5.6-sol"],
+      ["model", "gpt-6-astra"],
       ["effort", "ultra"],
       ["cli version", bundleCliVersion("codex") ?? "locked"],
       ["authentication", "~/.codex/auth.json, else OPENAI_API_KEY / CODEX_ACCESS_TOKEN"],
@@ -195,19 +195,19 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       "Default Anthropic Claude Code harness with their best available model.",
     tags: [
       { label: "claude-code", kind: "lang" },
-      { label: "CLAUDE FABLE 5 - MAX" },
+      { label: "CLAUDE FABLE 5.1 - MAX" },
       { label: `v${bundleCliVersion("claude-code") ?? "?"}` },
     ],
     slug: "built-in harness / claude-code",
     title: "Claude Code harness",
-    chips: [["lang", "claude-code"], ["", "claude-fable-5"], ["", "max effort"], ["", "CLAUDE_CONFIG_DIR"]],
+    chips: [["lang", "claude-code"], ["", "claude-fable-5-1"], ["", "max effort"], ["", "CLAUDE_CONFIG_DIR"]],
     summary:
       "Use this built-in harness when you want the baseline Claude Code behavior with a declared model and max effort. In Docker runs, Metabench prepares an isolated Claude config directory, preferring explicit auth and otherwise copying only a standard file-backed credential, and does not add bundled plugins, skills, or settings.",
     commands: "metabench run --harness claude-code --benchmark examples/sha256-node",
     bundleRoot: "harnesses/claude-code",
     files: bundleWithDockerfile("claude-code"),
     facts: [
-      ["model", "claude-fable-5"],
+      ["model", "claude-fable-5-1"],
       ["effort", "max"],
       ["cli version", bundleCliVersion("claude-code") ?? "locked"],
       ["CLI type", "Claude Code CLI"],
@@ -221,7 +221,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       "Claude Code plus the oh-my-claude-code plugin suite — its skills, agents, and commands, pinned.",
     tags: [
       { label: "claude-code", kind: "lang" },
-      { label: "CLAUDE OPUS 4.8 - MAX" },
+      { label: "CLAUDE FABLE 5.1 - MAX" },
       { label: `v${bundleCliVersion("claude-code-omc") ?? "?"}` },
       { label: `omc v${bundleOmcVersion("claude-code-omc") ?? "?"}` },
     ],
@@ -229,18 +229,18 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     title: "Claude Code + oh-my-claude-code",
     chips: [
       ["lang", "claude-code"],
-      ["", "claude-opus-4-8"],
+      ["", "claude-fable-5-1"],
       ["", "max effort"],
       ["", "oh-my-claude-code"],
       ["", "CLAUDE_CONFIG_DIR"],
     ],
     summary:
-      "The same claude-code harness (Opus, max effort) with the oh-my-claude-code plugin installed into the isolated CLAUDE_CONFIG_DIR — bringing all its skills, agents, and commands. The omc marketplace is pinned to the v4.15.1 tag for reproducible installs. It needs no Dockerfile of its own: the default claude-code image layer (npm i -g @anthropic-ai/claude-code) sets it up exactly as for claude-code, and omc loads from the mounted config dir at run time.",
+      "The same claude-code harness (Fable 5.1, max effort) with the oh-my-claude-code plugin installed into the isolated CLAUDE_CONFIG_DIR — bringing all its skills, agents, and commands. The omc marketplace is pinned to the v4.15.1 tag for reproducible installs. It needs no Dockerfile of its own: the default claude-code image layer (npm i -g @anthropic-ai/claude-code) sets it up exactly as for claude-code, and omc loads from the mounted config dir at run time.",
     commands: "metabench run --harness claude-code-omc --benchmark examples/sha256-node",
     bundleRoot: "harnesses/claude-code-omc",
     files: bundleFiles["claude-code-omc"] ?? [],
     facts: [
-      ["model", "claude-opus-4-8"],
+      ["model", "claude-fable-5-1"],
       ["effort", "max"],
       ["cli version", bundleCliVersion("claude-code-omc") ?? "locked"],
       ["omc version", bundleOmcVersion("claude-code-omc") ?? "4.15.1"],
@@ -266,7 +266,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     summary:
       "Use this built-in harness when you want the baseline opencode CLI behavior. It pins no default model — pass --model in provider/model form (or set METABENCH_OPENCODE_MODEL). Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
     commands:
-      "metabench run --harness opencode --benchmark examples/sha256-node --model anthropic/claude-fable-5",
+      "metabench run --harness opencode --benchmark examples/sha256-node --model anthropic/claude-fable-5-1",
     bundleRoot: "harnesses/opencode",
     files: bundleWithDockerfile("opencode"),
     facts: [

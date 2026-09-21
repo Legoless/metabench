@@ -83,6 +83,9 @@ export interface OrchestratorOptions {
   // Checked between repeats: when it returns true no further repeats are
   // started (SIGINT/SIGTERM abort). In-flight cleanup still runs.
   shouldStop?: () => boolean;
+  // Fires after run.json is written with harness spend, before the judge
+  // starts, so weekly usage can snapshot without waiting on grading.
+  onHarnessComplete?: (run: RunArtifact) => Promise<void>;
 }
 
 export interface RepeatedResult {
@@ -279,6 +282,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           manifestSha,
           materializedRepo,
           secrets,
+          ...(opts.onHarnessComplete ? { onHarnessComplete: opts.onHarnessComplete } : {}),
         });
         await sanitizeDirectory(repeatDir, secrets, {
           preserveFiles: repeatCanonicalArtifacts(repeatDir),
@@ -469,6 +473,7 @@ interface RunOnceOptions {
   manifestSha: string;
   materializedRepo: MaterializedRepo | undefined;
   secrets: SecretRegistry;
+  onHarnessComplete?: (run: RunArtifact) => Promise<void>;
 }
 
 async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
@@ -631,6 +636,15 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     run.agent_claim = agentClaim;
     run.missing_required_files = missingOnDisk;
     await writeRunArtifact(join(repeatDir, "run.json"), opts.secrets.redactValue(run));
+
+    if (opts.onHarnessComplete) {
+      try {
+        await opts.onHarnessComplete(opts.secrets.redactValue(run));
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        process.stderr.write(`[metabench] weekly snapshot after harness failed: ${message}\n`);
+      }
+    }
 
     const judgePath = join(repeatDir, "judge.json");
 

@@ -1,4 +1,5 @@
 import { parseRepeats } from "../cli.js";
+import { listAdapters } from "../adapters/registry.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
@@ -107,6 +108,7 @@ test("--json wraps commander help and version output", async () => {
     { args: ["--json", "help", "report"], expected: /Usage: metabench report/ },
     { args: ["--json", "report", "merge", "--help"], expected: /Usage: metabench report merge/ },
     { args: ["--json", "report", "view", "--help"], expected: /Usage: metabench report view/ },
+    { args: ["--json", "report", "consumption", "--help"], expected: /Usage: metabench report consumption/ },
     { args: ["--json", "help", "harness"], expected: /Usage: metabench harness/ },
   ];
 
@@ -197,6 +199,7 @@ test("--json emits parseable errors for invalid command usage", async () => {
     ["--json", "report"],
     ["--json", "report", "merge"],
     ["--json", "report", "view"],
+    ["--json", "report", "consumption"],
   ];
 
   for (const args of cases) {
@@ -451,4 +454,274 @@ test("parseRepeats accepts a bounded whole number and rejects the rest", () => {
   assert.equal(parseRepeats("2.5"), undefined);
   assert.equal(parseRepeats("many"), undefined);
   assert.equal(parseRepeats(""), undefined);
+});
+
+test("run --dry-run writes plan.json and report consumption buckets it", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-plan-cli-"));
+  const planOut = join(dir, "report");
+  const history = join(dir, "prior", "report.json");
+  await mkdir(join(dir, "prior"), { recursive: true });
+  await writeFile(
+    history,
+    JSON.stringify({
+      schema: "metabench/report/v1",
+      generated_at: "2026-06-01T00:00:00.000Z",
+      results: [{
+        schema: "metabench/result/v1",
+        run_id: "hist-1",
+        repeat_index: 0,
+        timestamp: "2026-06-01T00:00:00.000Z",
+        metabench: { version: "0.1.0" },
+        host: { os: "linux", arch: "arm64", cpu: "test", cores: 8 },
+        benchmark: {
+          suite: "examples",
+          task: "sha256-node",
+          instruction: "default",
+          manifest_sha: "0".repeat(64),
+          content_sha: "1".repeat(64),
+        },
+        harness: { name: "claude-code", version: "1.0.0", model: "claude-fable-5-1" },
+        execution: { isolated: true },
+        run_cost: {
+          wall_clock_seconds: 90,
+          adapter_reported_wall_clock_seconds: 90,
+          tokens_in: 2000,
+          tokens_out: 400,
+          cache_read_tokens: 0,
+          cache_creation_tokens: 0,
+          cost_usd: 0.2,
+          exit_reason: "success",
+        },
+        agent_claim: {
+          contract_present: true,
+          contract_valid: true,
+          success: true,
+          errors: [],
+          outputs: [],
+          files_unverified: [],
+        },
+        correctness: { completion: 1, missing_required_files: [] },
+        artifacts: { judge: "judge.json" },
+      }],
+    }),
+    "utf8",
+  );
+
+  const dry = await runCli(
+    [
+      "--json", "run", "--dry-run",
+      "--harness", "claude-code",
+      "--benchmark", "examples/sha256-node",
+      "--repeats", "2",
+      "--history", history,
+      "--plan-start", "2026-06-15T10:00:00Z",
+      "--plan-out", planOut,
+      "--results-dir", join(dir, "results"),
+    ],
+    { ...process.env },
+  );
+  assert.equal(dry.exitCode, 0, `stdout:\n${dry.stdout}\nstderr:\n${dry.stderr}`);
+  const dryOut = JSON.parse(dry.stdout) as {
+    ok: boolean;
+    dry_run: boolean;
+    plan: { cells: Array<{ rate_source: string; rate?: { tokens_in: number }; repeats: number }> };
+    snapshots: { harnesses: Array<{ harness: string }> };
+  };
+  assert.equal(dryOut.ok, true);
+  assert.equal(dryOut.dry_run, true);
+  assert.equal(dryOut.plan.cells[0]?.rate_source, "history");
+  assert.equal(dryOut.plan.cells[0]?.rate?.tokens_in, 2000);
+  assert.equal(dryOut.plan.cells[0]?.repeats, 2);
+  for (const name of listAdapters()) {
+    assert.ok(
+      dryOut.snapshots.harnesses.some((entry) => entry.harness === name),
+      `dry-run skipped automatic snapshot for ${name}`,
+    );
+  }
+
+  const written = JSON.parse(await readFile(join(planOut, "plan.json"), "utf8")) as { schema: string };
+  assert.equal(written.schema, "metabench/plan/v1");
+
+  const consumption = await runCli(
+    ["--json", "report", "consumption", planOut, "--window", "week"],
+    { ...process.env },
+  );
+  assert.equal(consumption.exitCode, 0, `stdout:\n${consumption.stdout}\nstderr:\n${consumption.stderr}`);
+  const compared = JSON.parse(consumption.stdout) as {
+    ok: boolean;
+    window: string;
+    consumption: {
+      total: {
+        planned: { tokens_in: number; repeats: number };
+        actual: { repeats: number };
+        usage: { tokens?: number; repeats?: number };
+      };
+    };
+  };
+  assert.equal(compared.ok, true);
+  assert.equal(compared.window, "week");
+  assert.equal(compared.consumption.total.planned.repeats, 2);
+  assert.equal(compared.consumption.total.planned.tokens_in, 4000);
+  assert.equal(compared.consumption.total.actual.repeats, 0);
+  assert.equal(compared.consumption.total.usage.tokens, 0);
+  assert.equal(compared.consumption.total.usage.repeats, 0);
+  const harnesses = (JSON.parse(consumption.stdout) as { harnesses: Array<{ harness: string }> }).harnesses;
+  const names = harnesses.map((entry) => entry.harness);
+  for (const name of listAdapters()) {
+    assert.ok(names.includes(name), `missing snapshot for supported harness ${name}`);
+    const after = JSON.parse(await readFile(join(planOut, "snapshots", name, "latest-after.json"), "utf8")) as {
+      harness: string;
+    };
+    assert.equal(after.harness, name);
+  }
+});
+
+function sampleResult(runId: string, timestamp: string): Record<string, unknown> {
+  return {
+    schema: "metabench/result/v1",
+    run_id: runId,
+    repeat_index: 0,
+    timestamp,
+    metabench: { version: "0.1.0" },
+    host: { os: "linux", arch: "arm64", cpu: "test", cores: 8 },
+    benchmark: {
+      suite: "examples",
+      task: "sha256-node",
+      instruction: "default",
+      manifest_sha: "0".repeat(64),
+      content_sha: "1".repeat(64),
+    },
+    harness: { name: "claude-code", version: "1.0.0", model: "claude-opus-5" },
+    execution: { isolated: true },
+    run_cost: {
+      wall_clock_seconds: 60,
+      adapter_reported_wall_clock_seconds: 60,
+      tokens_in: 1000,
+      tokens_out: 200,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: 0.1,
+      exit_reason: "success",
+    },
+    agent_claim: {
+      contract_present: true,
+      contract_valid: true,
+      success: true,
+      errors: [],
+      outputs: [],
+      files_unverified: [],
+    },
+    correctness: { completion: 1, missing_required_files: [] },
+    artifacts: { judge: "judge.json" },
+  };
+}
+
+test("report consumption freezes week-open before and measures after minus before", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-snap-cli-"));
+  const reportPath = join(dir, "report.json");
+  const snapshotDir = join(dir, "snaps");
+  await writeFile(reportPath, JSON.stringify({
+    schema: "metabench/report/v1",
+    generated_at: "2026-06-15T12:00:00.000Z",
+    results: [sampleResult("run-1", "2026-06-15T10:30:00.000Z")],
+  }), "utf8");
+
+  const first = await runCli(
+    [
+      "--json", "report", "consumption", reportPath,
+      "--window", "week",
+      "--week", "2026-W25",
+      "--snapshot-dir", snapshotDir,
+    ],
+    { ...process.env },
+  );
+  assert.equal(first.exitCode, 0, `stdout:\n${first.stdout}\nstderr:\n${first.stderr}`);
+  const opened = JSON.parse(first.stdout) as {
+    period: string;
+    consumption: { total: { actual: { repeats: number } } };
+    delta: { total: { actual: { repeats: number } } };
+    harnesses: Array<{
+      harness: string;
+      baseline: string;
+      snapshots: { before: { captured_at: string; consumption: { total: { actual: { repeats: number } } } } };
+      consumption: { total: { actual: { repeats: number } } };
+      delta: { total: { actual: { repeats: number } } };
+    }>;
+  };
+  const openedClaude = opened.harnesses.find((entry) => entry.harness === "claude-code");
+  assert.equal(opened.period, "2026-W25");
+  assert.ok(openedClaude);
+  assert.equal(openedClaude.baseline, "empty");
+  assert.equal(openedClaude.snapshots.before.consumption.total.actual.repeats, 0);
+  assert.equal(openedClaude.consumption.total.actual.repeats, 1);
+  assert.equal(openedClaude.delta.total.actual.repeats, 1);
+  assert.equal(opened.consumption.total.actual.repeats, 1);
+  assert.equal(opened.delta.total.actual.repeats, 1);
+  assert.deepEqual(
+    opened.harnesses.map((entry) => entry.harness).sort(),
+    [...listAdapters()].sort(),
+  );
+
+  await writeFile(reportPath, JSON.stringify({
+    schema: "metabench/report/v1",
+    generated_at: "2026-06-16T12:00:00.000Z",
+    results: [
+      sampleResult("run-1", "2026-06-15T10:30:00.000Z"),
+      sampleResult("run-2", "2026-06-16T11:00:00.000Z"),
+    ],
+  }), "utf8");
+
+  const second = await runCli(
+    [
+      "--json", "report", "consumption", reportPath,
+      "--window", "week",
+      "--week", "2026-W25",
+      "--snapshot-dir", snapshotDir,
+    ],
+    { ...process.env },
+  );
+  assert.equal(second.exitCode, 0, `stdout:\n${second.stdout}\nstderr:\n${second.stderr}`);
+  const closed = JSON.parse(second.stdout) as {
+    consumption: { total: { actual: { repeats: number } } };
+    delta: { total: { actual: { repeats: number } } };
+    harnesses: Array<{
+      harness: string;
+      baseline: string;
+      snapshots: { before: { captured_at: string; consumption: { total: { actual: { repeats: number } } } } };
+      consumption: { total: { actual: { repeats: number } } };
+      delta: { total: { actual: { repeats: number } } };
+    }>;
+  };
+  const closedClaude = closed.harnesses.find((entry) => entry.harness === "claude-code");
+  assert.ok(closedClaude);
+  assert.equal(closedClaude.baseline, "week-open");
+  assert.equal(closedClaude.snapshots.before.captured_at, openedClaude.snapshots.before.captured_at);
+  assert.equal(closedClaude.snapshots.before.consumption.total.actual.repeats, 0);
+  assert.equal(closedClaude.consumption.total.actual.repeats, 2);
+  assert.equal(closedClaude.delta.total.actual.repeats, 2);
+  assert.equal(closed.consumption.total.actual.repeats, 2);
+  assert.equal(closed.delta.total.actual.repeats, 2);
+
+  const beforeFile = JSON.parse(await readFile(join(snapshotDir, "claude-code", "weekly", "2026-W25", "before.json"), "utf8")) as {
+    captured_at: string;
+    phase: string;
+    harness: string;
+  };
+  const afterFile = JSON.parse(await readFile(join(snapshotDir, "claude-code", "weekly", "2026-W25", "after.json"), "utf8")) as {
+    phase: string;
+    harness: string;
+    consumption: { total: { actual: { repeats: number } } };
+  };
+  assert.equal(beforeFile.phase, "before");
+  assert.equal(beforeFile.harness, "claude-code");
+  assert.equal(beforeFile.captured_at, openedClaude.snapshots.before.captured_at);
+  assert.equal(afterFile.phase, "after");
+  assert.equal(afterFile.harness, "claude-code");
+  assert.equal(afterFile.consumption.total.actual.repeats, 2);
+  for (const name of listAdapters()) {
+    assert.equal(
+      (JSON.parse(await readFile(join(snapshotDir, name, "weekly", "2026-W25", "after.json"), "utf8")) as { harness: string }).harness,
+      name,
+    );
+  }
 });

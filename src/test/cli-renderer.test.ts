@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 import type { ReportEntry } from "../results/report.js";
-import { formatStat, renderReportSummary, renderRunSummary, renderTable, statusLabel } from "../util/cli-renderer.js";
+import { formatStat, renderConsumptionReport, renderReportSummary, renderRunSummary, renderTable, statusLabel } from "../util/cli-renderer.js";
+import { consumptionUsage, emptyConsumptionTotals } from "../results/consumption.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
   return {
@@ -128,4 +129,71 @@ test("a single repeat is labelled n=1 instead of printing as a precise mean", ()
   // Genuine zero variance across several repeats is still reported plainly.
   assert.equal(formatStat({ mean: 1, median: 1, stddev: 0, mad: 0, cv: 0, min: 1, max: 1, n: 4 }), "1.000");
   assert.equal(formatStat({ mean: 0.5, median: 0.5, stddev: 0.25, mad: 0.25, cv: 0.5, min: 0, max: 1, n: 4 }), "0.500 +/- 0.250");
+});
+
+test("renderConsumptionReport shows dashes when planned rates are unknown", () => {
+  const empty = emptyConsumptionTotals();
+  const planned = { ...empty, repeats: 2 };
+  const actual = { ...empty, repeats: 1, tokens_n: 1, tokens_in: 100, tokens_out: 20, computed_cost_usd_n: 1, computed_cost_usd: 0.0123 };
+  const usage = consumptionUsage(planned, actual);
+  const output = renderConsumptionReport(
+    {
+      window: "week",
+      timezone: "UTC",
+      planned_start: "2026-06-15T10:00:00.000Z",
+      buckets: [{ key: "2026-W25", planned, actual, usage }],
+      total: { planned, actual, usage },
+    },
+    { color: false },
+  );
+  assert.match(output, /^Metabench consumption\n/);
+  assert.match(output, /2026-W25/);
+  assert.match(output, /-\s+\$0\.0123/);
+  assert.match(output, /2 \/ 1/);
+  assert.match(output, /50\.0%/);
+});
+
+test("renderConsumptionReport shows since-snapshot usage against the week-open baseline", () => {
+  const empty = emptyConsumptionTotals();
+  const planned = { ...empty, repeats: 2 };
+  const actual = { ...empty, repeats: 1 };
+  const usage = consumptionUsage(planned, actual);
+  const delta = {
+    window: "week" as const,
+    timezone: "UTC" as const,
+    planned_start: "2026-06-15T10:00:00.000Z",
+    buckets: [{ key: "2026-W25", planned, actual, usage }],
+    total: { planned, actual, usage },
+  };
+  const output = renderConsumptionReport(delta, {
+    color: false,
+    period: "2026-W25",
+    baseline: "week-open",
+    snapshotBefore: "/tmp/before.json",
+    snapshotAfter: "/tmp/after.json",
+    calendar: delta,
+  });
+  assert.match(output, /Period\s+2026-W25/);
+  assert.match(output, /Baseline\s+week open/);
+  assert.match(output, /Since snapshot/);
+  assert.match(output, /All files/);
+  assert.match(output, /50\.0%/);
+});
+
+test("renderConsumptionReport names the harness when snapshots are per adapter", () => {
+  const empty = emptyConsumptionTotals();
+  const planned = { ...empty, repeats: 1 };
+  const actual = { ...empty, repeats: 1 };
+  const usage = consumptionUsage(planned, actual);
+  const output = renderConsumptionReport(
+    {
+      window: "week",
+      timezone: "UTC",
+      buckets: [{ key: "2026-W25", planned, actual, usage }],
+      total: { planned, actual, usage },
+    },
+    { color: false, harness: "codex", period: "2026-W25", baseline: "empty" },
+  );
+  assert.match(output, /Metabench consumption — codex/);
+  assert.match(output, /Harness\s+codex/);
 });

@@ -61,8 +61,14 @@ metabench report view results/report
 ```
 
 The viewer derives per-harness summaries, task matrices, and cost-versus-quality
-charts from the raw results. Put `--json` before any command for parseable
-output, for example `metabench --json benchmark list`.
+charts from the raw results. `run --dry-run` writes a `plan.json` with the
+intended matrix and historical per-repeat rates; `metabench report consumption`
+then shows planned vs actual spend by UTC week or hour. Each live run snapshots
+the completing harness as soon as it finishes, before the judge, so weekly usage
+is that harness's period delta.
+
+Put `--json` before any command for parseable output, for example
+`metabench --json benchmark list`.
 
 ## Isolation
 

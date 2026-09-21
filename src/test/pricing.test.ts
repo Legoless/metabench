@@ -24,6 +24,12 @@ test("priceFor matches most-specific prefix and tolerates date suffixes", () => 
   assert.equal(priceFor("claude-opus-4-8-20260115", BUILTIN_PRICES)?.input, 5);
   // 4.1 is the pricier deprecated tier — must not be shadowed by "claude-opus-4".
   assert.equal(priceFor("claude-opus-4-1", BUILTIN_PRICES)?.output, 75);
+  assert.deepEqual(priceFor("gpt-6-astra", BUILTIN_PRICES), {
+    input: 10,
+    output: 50,
+    cacheRead: 1,
+    cacheWrite: 12.5,
+  });
   assert.deepEqual(priceFor("gpt-5.6-sol", BUILTIN_PRICES), {
     input: 5,
     output: 30,
@@ -131,7 +137,16 @@ test("claude-opus-5 has its own price rule and does not collide with the 4.x fam
   assert.equal(priceFor("claude-opus-4", BUILTIN_PRICES)?.input, 15);
   // Every shipped built-in profile's model must be priceable, or its cost
   // column silently empties out.
-  for (const model of ["claude-opus-5", "grok-4.5", "gpt-5.6-sol", "kimi-k3"]) {
+  for (const model of ["claude-fable-5-1", "claude-opus-5", "grok-4.6", "gpt-6-astra", "kimi-k3"]) {
     assert.ok(priceFor(model, BUILTIN_PRICES), `${model} is unpriced`);
   }
+});
+
+test("claude-fable-5-1 is not priced by the claude-fable-5 prefix", () => {
+  const fable51 = priceFor("claude-fable-5-1", BUILTIN_PRICES);
+  const fable5 = priceFor("claude-fable-5", BUILTIN_PRICES);
+  assert.equal(fable51?.input, 10);
+  assert.equal(fable51?.output, 50);
+  assert.equal(fable51?.cacheRead, 0.25);
+  assert.equal(fable5?.cacheRead, 1);
 });
