@@ -343,6 +343,12 @@ async function runCustomWithScript(script: string, options: { authEnv?: string[]
   }
 }
 
+test("custom adapter forwards the profile model as METABENCH_HARNESS_MODEL", async () => {
+  const { result, transcript } = await runCustomWithScript(`printf '%s' "$METABENCH_HARNESS_MODEL"`);
+  assert.equal(result.exitReason, "success");
+  assert.equal(transcript, "my-model-1");
+});
+
 test("custom adapter reports canonical metrics from $METABENCH_RUN", async () => {
   const { result, runJsonGone } = await runCustomWithScript(
     `mkdir -p "$(dirname "$METABENCH_RUN")"; printf '%s' '{"tokens_in":120,"tokens_out":30,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.25,"models":[{"model":"my-model-1","tokens_in":120,"tokens_out":30,"cache_read_tokens":0,"cache_creation_tokens":0,"cost_usd":0.25}]}' > "$METABENCH_RUN"`,

@@ -385,6 +385,14 @@ policy.
   `grok -p … --output-format streaming-json --always-approve`. The built-in
   profile selects `grok-4.6` at high reasoning effort. Token and USD usage come
   from the stream `end` event; incomplete/partial cost is reported unavailable.
+- `cursor` is a shipped custom bundle (`harnesses/cursor`). It installs the
+  pinned Cursor Agent CLI, runs it headless (`-p --force --trust`, sandbox
+  disabled) through `harnesses/cursor/run.py`, and defaults to `grok-4.7-xhigh`.
+  Auth is `CURSOR_API_KEY` (a dashboard API key); a host browser login is not
+  copied into the container. The wrapper prints the assistant's final text so
+  the completion contract parses, and writes token usage to `$METABENCH_RUN`.
+  Cursor reports no dollar figure, so cost stays unavailable. Override the
+  model with `--model` (forwarded as `METABENCH_HARNESS_MODEL`).
 - `kimicode` installs `@moonshot-ai/kimi-code` 0.27.0 plus `ripgrep`, requires
   Node 22.19+, creates an isolated `KIMI_CODE_HOME`, and runs the configured
   `KIMI_MODEL_*` API model through Kimi's in-memory env alias at maximum
@@ -401,7 +409,8 @@ policy.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
   composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
   profile's root `command` (prompt piped to stdin, or substituted for a
-  `{{PROMPT}}` token). The CLI must print the completion JSON to stdout. Token/USD
+  `{{PROMPT}}` token). The profile model is exported as `METABENCH_HARNESS_MODEL`
+  so a wrapper can honor `--model`. The CLI must print the completion JSON to stdout. Token/USD
   usage is not machine-readable across arbitrary CLIs, so custom harnesses have a
   usage API instead: Metabench exports `$METABENCH_RUN` (a reserved `run.json`
   path under the agent workspace) and a script in the harness image may write

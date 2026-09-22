@@ -1424,13 +1424,12 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
         <CodeBlock>{`{
   "name": "cursor",
   "type": "custom",
-  "model": "gpt-5.5",
-  "version": "2026.07.01",
+  "model": "grok-4.7-xhigh",
+  "version": "2026.09.18-9a7762b",
   "dockerfile": "Dockerfile",
-  "command": ["cursor-agent", "--print", "--model", "gpt-5.5", "{{PROMPT}}"],
-  "envFile": "~/.config/cursor/metabench.env",
+  "command": ["/usr/local/bin/metabench-cursor"],
   "authEnv": ["CURSOR_API_KEY"],
-  "allowHosts": ["api.cursor.com"]
+  "allowHosts": ["*.cursor.sh", "*.cursor.com", "*.cursorapi.com"]
 }`}</CodeBlock>
         <p>
           Relative <code>envFile</code> paths resolve from the harness bundle; <code>~</code> and absolute paths are

@@ -246,6 +246,8 @@ const SAMPLE_MODEL_EFFORT: Record<string, string> = {
   "grok-4.6": "high",
   "grok-4.5": "high",
   "kimi-k3": "max",
+  "composer-2.5": "default",
+  "grok-4.7-xhigh": "xhigh",
   "kimi-code/k3": "max",
   "openrouter/z-ai/glm-5.2": "default",
 };

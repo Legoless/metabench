@@ -158,6 +158,33 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     source: "harnesses/grok · src/adapters/registry.ts · src/adapters/grok.ts",
   },
   {
+    key: "cursor",
+    name: "cursor",
+    desc:
+      "Cursor Agent CLI harness with Grok 4.7 at extra-high effort.",
+    tags: [
+      { label: "cursor", kind: "lang" },
+      { label: "GROK 4.7 - XHIGH" },
+      { label: `v${bundleCliVersion("cursor") ?? "?"}` },
+    ],
+    slug: "built-in harness / cursor",
+    title: "Cursor harness",
+    chips: [["lang", "cursor"], ["", "grok-4.7-xhigh"], ["", "CURSOR_API_KEY"]],
+    summary:
+      "Use this harness for the Cursor Agent CLI. It is a custom bundle: the Dockerfile installs a pinned cursor-agent package onto the benchmark image, and a wrapper runs it headless with --force, --trust, and the sandbox disabled. The default model is Grok 4.7 at extra-high effort (grok-4.7-xhigh); pass --model to select another id from `agent models`. Auth is CURSOR_API_KEY from the Cursor dashboard. Token counts come from the CLI's JSON usage object; Cursor does not report dollars, so cost stays unavailable.",
+    commands: "metabench run --harness cursor --benchmark examples/sha256-node",
+    bundleRoot: "harnesses/cursor",
+    files: bundleFiles["cursor"] ?? [],
+    facts: [
+      ["model", "grok-4.7-xhigh"],
+      ["cli version", bundleCliVersion("cursor") ?? "pinned"],
+      ["authentication", "CURSOR_API_KEY"],
+      ["allowed hosts", "*.cursor.sh, *.cursor.com, *.cursorapi.com"],
+      ["CLI type", "Cursor Agent CLI"],
+    ],
+    source: "harnesses/cursor · src/adapters/custom.ts",
+  },
+  {
     key: "kimicode",
     name: "kimicode",
     desc:

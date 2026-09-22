@@ -1,0 +1,10 @@
+{
+  "name": "cursor",
+  "type": "custom",
+  "model": "grok-4.7-xhigh",
+  "version": "2026.09.18-9a7762b",
+  "dockerfile": "Dockerfile",
+  "command": ["/usr/local/bin/metabench-cursor"],
+  "authEnv": ["CURSOR_API_KEY"],
+  "allowHosts": ["*.cursor.sh", "*.cursor.com", "*.cursorapi.com"]
+}

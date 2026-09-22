@@ -258,8 +258,12 @@ export async function ensureComposedAgentImage(
   const profile = loadHarnessProfileSync(harness, env);
   if (profile?.manifest.type === "custom") {
     const dockerfileRel = profile.manifest.dockerfile ?? "Dockerfile";
+    const cliVersion = resolveHarnessCliVersion(harness, env);
     return buildImage(profile.profileDir, dockerfileRel, agentImageTag(harness, benchmarkSlug), {
       BASE_IMAGE: baseImage.ref,
+      // Custom Dockerfiles that pin a CLI declare ARG CLI_VERSION. The profile
+      // version is that pin; Docker ignores the arg when the Dockerfile does not.
+      ...(cliVersion && cliVersion !== "custom" ? { CLI_VERSION: cliVersion } : {}),
     });
   }
   const key = harnessImageKey(harness);

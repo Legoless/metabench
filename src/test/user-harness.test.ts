@@ -9,6 +9,7 @@ import {
   createUserHarnessProfile,
   listHarnessProfilesSync,
   listUserHarnessesSync,
+  loadBuiltInHarnessSync,
   loadHarnessProfileSync,
   loadUserHarnessSync,
 } from "../adapters/user-harness.js";
@@ -18,7 +19,7 @@ import { main } from "../cli.js";
 
 test("built-in harness profiles load from root harnesses by default", async () => {
   const names = listHarnessProfilesSync().map((p) => p.manifest.name);
-  for (const name of ["codex", "claude-code", "grok", "kimicode"]) {
+  for (const name of ["codex", "claude-code", "cursor", "grok", "kimicode"]) {
     assert.ok(names.includes(name), `expected built-in profile ${name}`);
   }
 
@@ -41,6 +42,14 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.equal(grok.manifest.model, "grok-4.6");
   assert.ok(defaultAllowFor("grok", {}).includes("api.x.ai"));
   assert.ok(defaultAllowFor("grok", {}).includes("auth.x.ai"));
+
+  const cursor = loadBuiltInHarnessSync("cursor");
+  assert.ok(cursor);
+  assert.equal(cursor.profileDir, join(process.cwd(), "harnesses", "cursor"));
+  assert.equal(cursor.manifest.type, "custom");
+  assert.equal(cursor.manifest.model, "grok-4.7-xhigh");
+  assert.equal(cursor.manifest.command?.[0], "/usr/local/bin/metabench-cursor");
+  assert.ok(cursor.manifest.allowHosts?.includes("*.cursor.sh"));
 
   const kimi = loadHarnessProfileSync("kimicode");
   assert.ok(kimi);

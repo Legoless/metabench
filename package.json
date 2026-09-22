@@ -22,7 +22,7 @@
     "benchmarks/{apps,coingen,deepswe,examples,github,kingdomslashers,mining,robustness,terminal-bench}/**",
     "!benchmarks/**/.build/**",
     "!benchmarks/**/.omc/**",
-    "harnesses/{claude-code,claude-code-omc,codex,grok,kimicode,opencode}/**",
+    "harnesses/{claude-code,claude-code-omc,codex,cursor,grok,kimicode,opencode}/**",
     "skills/install.sh",
     "skills/{create-benchmark,create-custom-harness,create-harness-config}/**",
     "THIRD-PARTY-NOTICES.md",

@@ -140,6 +140,9 @@ export class CustomAdapter implements HarnessAdapter {
       METABENCH_RUN: containerize
         ? `/workspace/${RUN_JSON_DIR}/${RUN_JSON_BASENAME}`
         : runJsonHostPath,
+      // The profile model (and `metabench run --model`) so a wrapper can pass
+      // it to a CLI whose argv is fixed in harness.json.
+      ...(this.opts.model ? { METABENCH_HARNESS_MODEL: this.opts.model } : {}),
     };
     const customEnv = await customHarnessEnv(this.opts.envFile, this.opts.authEnv);
     const secretEnv = Object.keys(customEnv).length ? customEnv : undefined;
