@@ -1,12 +1,15 @@
 ---
 name: create-benchmark
 description: >
-  Scaffolds a new Metabench benchmark under benchmarks/<suite>/<task>/. Use when
+  Scaffolds a new Metabench benchmark under benchmarks/<suite>/<task>/ in a
+  metabench clone, or .metabench/benchmarks/<suite>/<task>/ in any project. Use when
   adding a benchmark/task, wiring deterministic completion or score grading,
   or porting a task to a new toolchain. Covers the manifest schema, the
   single judge shell contract, the Docker isolation model,
-  network/sandbox policy, and validation. Source of truth: src/benchmarks/manifest.ts
-  and CLAUDE.md (Shell contracts / Isolation).
+  network/sandbox policy, and validation. Source of truth:
+  https://github.com/Legoless/metabench/blob/main/src/benchmarks/manifest.ts
+  and https://github.com/Legoless/metabench/blob/main/AGENTS.md (Shell Contracts /
+  Isolation).
 ---
 
 # Create a Metabench benchmark
@@ -15,8 +18,11 @@ A benchmark runs a harness against a coding task, then **independently** grades
 completion and an optional deterministic score. The agent's code must never run
 where it can read grading fixtures — that's enforced by the Docker isolation split.
 
-Read first: `CLAUDE.md` sections **Shell contracts** and **Isolation (anti-cheat)**,
-and the Zod schema in `src/benchmarks/manifest.ts` (the authoritative field list).
+Read first: the **Shell Contracts** and **Isolation** sections of
+[AGENTS.md](https://github.com/Legoless/metabench/blob/main/AGENTS.md), and the Zod
+schema in
+[`src/benchmarks/manifest.ts`](https://github.com/Legoless/metabench/blob/main/src/benchmarks/manifest.ts)
+(the authoritative field list).
 
 ## 1. Pick the closest template and copy it
 
@@ -29,10 +35,14 @@ Copy a working benchmark dir and edit — never start from scratch:
 | Source the workspace from a **git repo** (history stripped) | `benchmarks/deepswe/anko-default-function-arguments` |
 
 ```bash
+# in a metabench clone
 cp -R benchmarks/examples/sha256-node benchmarks/<suite>/<task>
+# in any other project (npm install): benchmarks live under .metabench/benchmarks/
+mkdir -p .metabench/benchmarks/<suite>
+cp -R "$(npm root -g)/metabench/benchmarks/examples/sha256-node" .metabench/benchmarks/<suite>/<task>
 ```
-If the suite is new, add `benchmarks/<suite>/suite.json` (copy `benchmarks/examples/suite.json`)
-and `benchmarks/<suite>/_shared/parity-fixtures.json`.
+If the suite is new, add `<suite>/suite.json` (copy `benchmarks/examples/suite.json`).
+Then set `suite` and `id` in the copied `benchmark.json` to match the directory.
 
 ## 2. Files in a benchmark dir (what each does)
 
@@ -47,8 +57,7 @@ and `benchmarks/<suite>/_shared/parity-fixtures.json`.
 - `workspace/build.sh` — the agent's **starting** workspace (a STUB that
   the agent replaces). It must produce an executable `./solve`.
 - `judge/run.sh` — mandatory single judge script: builds/runs the agent output and grades it.
-- `<suite>/_shared/parity-fixtures.json` — curated input→`expected_hex` vectors,
-  grouped by key. Shared across the suite's tasks.
+- `judge/fixtures.json` — curated input→`expected*` vectors the judge grades against.
 
 That list is exhaustive: a benchmark root may contain **only** `benchmark.json`
 and the files/dirs its manifest references (`prompt.md`, `Dockerfile`, `judge/`,
@@ -66,7 +75,7 @@ keep them out of the task dir.
   "description": "What this benchmark tests.",
   "language": "node",
   "output": {
-    "files": ["solve" /* the file(s) the agent produces that are graded */]
+    "files": ["build.sh" /* the file(s) the agent produces that are graded */]
   },
   "network": {
     "mode": "model-apis"
@@ -78,7 +87,9 @@ keep them out of the task dir.
   filesystem-workspace dependency warmup, set only the command in
   `docker.prepare`; Metabench supplies the read-only `/workspace` build mount and
   working directory. Remove temporary build artifacts in the command so they do
-  not inflate the cached image layer.
+  not inflate the cached image layer. Make it idempotent (e.g. `mkdir -p`, no bare
+  `git clone` into a fixed path): when the agent runs as a non-root uid it runs a
+  second time with `HOME=/tmp` so the agent shares the warmed caches.
 - Omit `prompt` when the prompt file is `prompt.md`; set `prompt` only for a
   non-default local prompt file, or use `prompt_source` (§7).
 - Omit `workspace` when the starting workspace is `workspace/`; set
@@ -93,16 +104,17 @@ keep them out of the task dir.
   `output.includeWorkspace`, custom `judge.command`
   wrappers that still invoke `judge/run.sh`, and `judge.sandbox: false` when
   grading legitimately needs egress. All optional fields and defaults are in
-  `src/benchmarks/manifest.ts` — read it rather than guessing.
+  [`src/benchmarks/manifest.ts`](https://github.com/Legoless/metabench/blob/main/src/benchmarks/manifest.ts)
+  — read it rather than guessing.
 
 ## 4. Shell contracts (enforced: exit 0 = clean; else the stage fails)
 
 The `judge.command` writes the test JSON to `$METABENCH_OUT`:
 - **Test JSON:** `{completion, score?, duration?}` — `completion` is a required 0.0–1.0 fraction (1.0 = perfect, 0.0 = total failure), the sole correctness signal; `passed`/`failed`/`total`/`failures` are no longer part of the contract.
-- Every benchmark must include an executable `judge/run.sh`; `metabench validate`
+- Every benchmark must include an executable `judge/run.sh`; `metabench benchmark validate`
   fails without it.
 - If `language` is set to a concrete code stack (Swift, Go, Ruby,
-  Node/JavaScript, etc.), keep judge helper code in that stack. `metabench validate`
+  Node/JavaScript, etc.), keep judge helper code in that stack. `metabench benchmark validate`
   rejects obvious Python judge helpers for those non-Python code stacks. Omit
   `language` for stack-neutral tasks where any judge implementation is acceptable.
 
@@ -142,7 +154,7 @@ A wobbling judge reports its own noise as the agent's variance across `--repeats
 which is nearly impossible to spot from the outside. Prove yours does not:
 
 ```bash
-node bin/metabench.js run --harness <h> --benchmark <suite>/<task> --verify-judge
+metabench run --harness <h> --benchmark <suite>/<task> --verify-judge
 ```
 
 It grades every repeat twice over the same agent output and aborts if the two
@@ -159,10 +171,11 @@ verdicts differ.
   committed fixtures come from `/benchmark` (never the agent). The judge DOES execute the
   agent's untrusted output, so keep the default sandbox unless grading needs egress.
 
-Committed fixtures are public data, not secrets. Keep the default
-`network.mode: "model-apis"` so Room A cannot directly fetch the public repository.
-If cases must remain secret, keep them outside the public repository and inject
-them only during grading.
+Committed fixtures are public data, not secrets: bundled ones ship in git and in
+the npm package. Keep the default `network.mode: "model-apis"` to block direct
+non-model egress, but it filters by hostname only (no TLS/SNI inspection), so it
+is not a secrecy boundary. If cases must remain secret, keep them outside the
+public repository and package and inject them only during grading.
 
 ## 6. Correctness — fixtures-compare
 
@@ -197,18 +210,19 @@ Workspace source:
 ## 8. Network / sandbox (optional)
 
 `network` controls the AGENT's egress (`model-apis` default / `open` / `none`) via a
-restricted container gateway. Real harnesses are containerized regardless. See AGENTS.md
-**Agent network control**. Bundled benchmarks explicitly declare `model-apis`; use
+restricted container gateway. Real harnesses are containerized regardless. See the
+**Agent Network Control** section of
+[AGENTS.md](https://github.com/Legoless/metabench/blob/main/AGENTS.md). Bundled
+benchmarks explicitly declare `model-apis`; use
 `open` only when unrestricted egress is part of the benchmark contract.
 
 ## 9. Validate (always do this)
 
 ```bash
-npm run build
-test -x benchmarks/<suite>/<task>/judge/run.sh
-node bin/metabench.js benchmark validate <suite>/<task>
+test -x <task dir>/judge/run.sh
+metabench benchmark validate <suite>/<task>
 # optional: also prove the benchmark Docker image builds (requires Docker)
-node bin/metabench.js benchmark validate <suite>/<task> --build
+metabench benchmark validate <suite>/<task> --build
 ```
 
 Run the smallest direct judge check that proves both a correct output and a
@@ -221,7 +235,7 @@ determinism check something to grade. A judge that has never scored a known-good
 solution is a silent floor on every harness's result:
 
 ```bash
-METABENCH_TEST_ECHO_ADAPTER=1 node bin/metabench.js run \
+METABENCH_TEST_ECHO_ADAPTER=1 metabench run \
   --harness echo --benchmark <suite>/<task> --verify-judge
 ```
 
@@ -233,6 +247,7 @@ two verdicts differ. Run it whenever you author or change a judge.
 - Benchmarks must **not** import from `src/` — shell contract only.
 - Swift solutions must be Linux-portable (judges run on `swift:6.1-jammy`); guard
   platform APIs with `#if canImport(Glibc)/(Darwin)`.
-- Build-artifact dirs are auto-ignored (`src/runner/ignore.ts`); add a basename there
-  if your toolchain emits a new one.
-- No core changes needed — a new folder under `benchmarks/<suite>/<task>/` is enough.
+- Build-artifact dirs are auto-ignored (`src/runner/ignore.ts`); in a metabench clone,
+  add a basename there if your toolchain emits a new one.
+- No core changes needed — a new folder under `benchmarks/<suite>/<task>/` (clone) or
+  `.metabench/benchmarks/<suite>/<task>/` (any project) is enough.

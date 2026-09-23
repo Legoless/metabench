@@ -101,13 +101,6 @@ export async function validateBenchmark(
     issues.push({ level: "error", message: `${judgeRunRel} is not executable` });
   }
 
-  if (loaded.manifest.test_prompt_file) {
-    const testPromptPath = join(loaded.dir, loaded.manifest.test_prompt_file);
-    if (!(await isFile(testPromptPath))) {
-      issues.push({ level: "error", message: `test_prompt_file not found: ${loaded.manifest.test_prompt_file}` });
-    }
-  }
-
   const instruction = findInstruction(loaded.manifest);
 
   if (!invokesScript(instruction.judge.command, judgeRunRel)) {
@@ -171,7 +164,7 @@ export async function validateBenchmark(
   if (!dockerfileExists) {
     issues.push({ level: "error", message: `docker.dockerfile not found: ${dcfg.dockerfile}` });
   }
-  issues.push(...(await checkAnswerMasking(loaded.dir)));
+  issues.push(...(await checkAnswerMasking(loaded.dir, instruction.judge.command)));
   issues.push(...(await checkRootEntries(loaded, instruction, dcfg)));
   issues.push(...(await checkJudgeLanguageStack(loaded.dir, instruction, dcfg.dockerfile)));
   for (const m of dcfg.mounts) {
@@ -322,7 +315,6 @@ async function checkRootEntries(
     if (head) allowed.add(head);
   };
   allow(loaded.manifest.prompt);
-  allow(loaded.manifest.test_prompt_file);
   allow(loaded.manifest.prompt_source?.snapshot_file);
   allow(dcfg.dockerfile);
   if (instruction.workspace.type === "filesystem") {
@@ -403,12 +395,6 @@ async function auditPromptAndGuidance(loaded: LoadedManifest): Promise<AuditFind
   const files: Array<{ label: string; content: string }> = [
     { label: loaded.promptArtifact.label, content: loaded.promptArtifact.text },
   ];
-  if (loaded.manifest.test_prompt_file) {
-    const abs = join(loaded.dir, loaded.manifest.test_prompt_file);
-    if (await isFile(abs)) {
-      files.push({ label: relative(loaded.dir, abs) || abs, content: await readFile(abs, "utf8") });
-    }
-  }
   for (const abs of explicitGuidanceFiles(loaded.dir)) {
     if (await isFile(abs)) {
       files.push({ label: relative(loaded.dir, abs) || abs, content: await readFile(abs, "utf8") });
@@ -519,6 +505,8 @@ async function resolveReferencedScript(root: string, instruction: Instruction, r
   return benchmarkPath;
 }
 
+const METABENCH_INPUTS_ASSIGNMENT = /(^|[\s;&|(`])METABENCH_INPUTS=(?!\s*$)/m;
+
 // The judge container EXECUTES agent-authored code (judge.command builds and
 // runs the agent's output), so metabench mounts an answers-stripped copy of the
 // fixtures and exports it as $METABENCH_INPUTS (src/runner/answers.ts). A judge
@@ -526,8 +514,20 @@ async function resolveReferencedScript(root: string, instruction: Instruction, r
 // back to the agent's own program, which then scores 1.0 without computing
 // anything. The framework cannot stop a judge from doing this, so validation
 // does: catching it here is what keeps it out of CI and out of new benchmarks.
-async function checkAnswerMasking(root: string): Promise<ValidationIssue[]> {
+// Any assignment of METABENCH_INPUTS (in judge.command or judge/*.sh) is suspect:
+// the framework already supplies a masked one, so overriding it can only widen
+// what agent code sees.
+async function checkAnswerMasking(root: string, judgeCommand: string): Promise<ValidationIssue[]> {
   const issues: ValidationIssue[] = [];
+  if (METABENCH_INPUTS_ASSIGNMENT.test(judgeCommand)) {
+    issues.push({
+      level: "error",
+      message:
+        `judge.command assigns METABENCH_INPUTS; metabench already provides it as an ` +
+        `answers-stripped copy of judge/fixtures.json. Overriding it exposes the ` +
+        `expected values to the agent's own program, which is graded in this container.`,
+    });
+  }
   const judgeDir = join(root, "judge");
   let entries: string[];
   try {
@@ -543,10 +543,7 @@ async function checkAnswerMasking(root: string): Promise<ValidationIssue[]> {
     } catch {
       continue;
     }
-    // Any assignment of METABENCH_INPUTS is suspect: the framework already
-    // supplies a masked one, so overriding it can only widen what agent code sees.
-    const assignment = /(^|[\s;&|])METABENCH_INPUTS=(?!\s*$)/m.exec(text);
-    if (assignment) {
+    if (METABENCH_INPUTS_ASSIGNMENT.test(text)) {
       issues.push({
         level: "error",
         message:

@@ -36,10 +36,6 @@ export function renderViewerHtml(
     embedded?: boolean;
     modelEfforts?: Record<string, string>;
     taskDescriptions?: Record<string, string>;
-    // Deprecated: failure reasons are read from report results
-    // (correctness.skipped_reason / agent_claim.errors). Kept optional so older
-    // callers still type-check; the client ignores this field.
-    taskFailures?: Record<string, string[]>;
     plan?: ConsumptionPlan;
   },
 ): string {
@@ -420,8 +416,19 @@ const VIEWER_SCRIPT = `'use strict';
     var stddev=Math.sqrt(variance);
     return {mean:mean,median:med,stddev:stddev,mad:median(absdev),cv:mean!==0?stddev/Math.abs(mean):0,min:min,max:max,n:n};
   }
+  // Mirrors report.ts groupKey: no harness.model, so a repeat that died before
+  // reporting a model stays in its run's row.
   function resultGroupKey(r){
-    return JSON.stringify([r.run_id,r.benchmark.suite,r.benchmark.task,r.benchmark.instruction,r.benchmark.content_sha,r.harness.name,r.harness.model||'']);
+    return JSON.stringify([r.run_id,r.benchmark.suite,r.benchmark.task,r.benchmark.instruction,r.benchmark.content_sha,r.harness.name]);
+  }
+  // Mirrors report.ts hasValidReportResultProvenance: a result missing its cost
+  // or completion would render NaN or throw while summarizing.
+  var COST_FIELDS=['wall_clock_seconds','tokens_in','tokens_out','cache_read_tokens','cache_creation_tokens','cost_usd'];
+  function validResult(r){
+    if(!r||r.schema!=='metabench/result/v1'||!r.benchmark||!r.harness||!r.execution||!r.correctness||!r.run_cost)return false;
+    if(!Number.isFinite(r.correctness.completion)||typeof r.run_cost.exit_reason!=='string')return false;
+    for(var i=0;i<COST_FIELDS.length;i++){if(!Number.isFinite(r.run_cost[COST_FIELDS[i]]))return false;}
+    return true;
   }
   function pick(list,fn){
     var out=[];
@@ -453,11 +460,24 @@ const VIEWER_SCRIPT = `'use strict';
     for(i=0;i<runs.length;i++){if(UNSCORED_EXIT_REASONS.indexOf(runs[i].run_cost.exit_reason)<0)scored.push(runs[i]);}
     var completeUsage=[];for(i=0;i<scored.length;i++){if(scored[i].run_cost.usage_complete!==false)completeUsage.push(scored[i]);}
     var head=scored[0]||runs[0];
+    // Mirrors aggregate.ts: label the run with a repeat that reported its model.
+    function withModel(a,b,fallback){for(var i=0;i<a.length;i++){if(a[i].harness.model)return a[i];}for(var j=0;j<b.length;j++){if(b[j].harness.model)return b[j];}return fallback;}
     var exitReasons={};
     for(i=0;i<runs.length;i++){var reason=runs[i].run_cost.exit_reason;exitReasons[reason]=(exitReasons[reason]||0)+1;}
     var allPassed=0;for(i=0;i<scored.length;i++){if(scored[i].correctness.completion===1)allPassed++;}
     var exec={isolated:head.execution.isolated};
     if(head.execution.network){exec.network_mode=head.execution.network.mode;exec.network_enforced=head.execution.network.enforced;}
+    // Mirrors aggregate.ts summarize degradation flags.
+    var proxyDenied=0,modelUnrecognized=false,noModelActivity=true;
+    for(i=0;i<runs.length;i++){
+      var rn=runs[i],denied=rn.execution.network&&rn.execution.network.proxy_denied;
+      if(typeof denied==='number'&&denied>proxyDenied)proxyDenied=denied;
+      if(rn.harness.model_unrecognized===true)modelUnrecognized=true;
+      if(rn.run_cost.tokens_in!==0||rn.run_cost.tokens_out!==0||rn.correctness.completion!==0||rn.run_cost.exit_reason==='success')noModelActivity=false;
+    }
+    if(proxyDenied>0)exec.proxy_denied=proxyDenied;
+    if(modelUnrecognized)exec.model_unrecognized=true;
+    if(noModelActivity)exec.no_model_activity=true;
     var correctness={
       completion:statBlock(pick(scored,function(r){return r.correctness.completion;})),
       score:statBlock(pick(scored,function(r){return r.correctness.score;})),
@@ -486,7 +506,7 @@ const VIEWER_SCRIPT = `'use strict';
     var models=modelSummaryFor(completeUsage);
     if(models.length)runCost.models=models;
     return {
-      schema:'metabench/summary/v1',run_id:head.run_id,benchmark:head.benchmark,harness:head.harness,host:head.host,
+      schema:'metabench/summary/v1',run_id:head.run_id,benchmark:head.benchmark,harness:withModel(scored,runs,head).harness,host:head.host,
       execution:exec,repeats:runs.length,scored_repeats:scored.length,correctness:correctness,
       run_cost:runCost
     };
@@ -501,7 +521,7 @@ const VIEWER_SCRIPT = `'use strict';
     var entries=[];
     for(var o=0;o<order.length;o++){
       var summary=summarizeGroup(groups[order[o]]);
-      entries.push({suite:summary.benchmark.suite,task:summary.benchmark.task,harness:summary.harness.name,model:summary.harness.model||'<unknown>',summary:summary,source:order[o]});
+      entries.push({suite:summary.benchmark.suite,task:summary.benchmark.task,harness:summary.harness.name,model:summary.harness.model||'<unknown>',summary:summary,source:order[o],runs:groups[order[o]]});
     }
     return entries;
   }
@@ -693,17 +713,11 @@ const VIEWER_SCRIPT = `'use strict';
     var step=n<=1?1:n<=2?2:n<=5?5:10;
     return step*base;
   }
-  function fmt(stat,digits){
-    digits=digits||3;
-    if(stat.n===0)return '\\u2014';
-    if(stat.n===1)return stat.mean.toFixed(digits)+' (n=1)';
-    if(stat.stddev===0)return stat.mean.toFixed(digits);
-    return stat.mean.toFixed(digits)+' \\u00b1 '+stat.stddev.toFixed(digits);
-  }
-  function fmtStat(stat,digits){return statVal(stat)===null?'-':fmt(stat,digits);}
+  // Mirrors cost.ts preferredCost: computed cost only when it priced every
+  // repeat with complete usage, else a partial mean understates spend.
   function prefCost(s){
-    return s.run_cost.computed_cost_usd.n>0
-      ?s.run_cost.computed_cost_usd:s.run_cost.cost_usd;
+    var computed=s.run_cost.computed_cost_usd;
+    return computed.n>0&&computed.n===s.run_cost.tokens_in.n?computed:s.run_cost.cost_usd;
   }
   function harnessLbl(e){return e.harness+' \\u00b7 '+e.model;}
 
@@ -734,6 +748,20 @@ const VIEWER_SCRIPT = `'use strict';
     return result;
   }
 
+  // Several runs of one task and harness/model (a re-run, or two reports loaded
+  // together) share one matrix cell: pool their repeats rather than let the
+  // last run overwrite the others.
+  function poolCells(entries){
+    var map={},out=[],i;
+    for(i=0;i<entries.length;i++){
+      var e=entries[i],key=JSON.stringify([e.suite,e.task,harnessLbl(e)]);
+      if(!map[key]){map[key]={suite:e.suite,task:e.task,harness:e.harness,model:e.model,runs:[]};out.push(map[key]);}
+      map[key].runs=map[key].runs.concat(e.runs);
+    }
+    for(i=0;i<out.length;i++)out[i].summary=summarizeGroup(out[i].runs);
+    return out;
+  }
+
   function summarizeHarnesses(entries){
     var out={};
     for(var i=0;i<entries.length;i++){
@@ -741,7 +769,9 @@ const VIEWER_SCRIPT = `'use strict';
       var label=harnessLbl(e);
       if(!out[label])out[label]={count:0,completionTotal:0,fullPasses:0,costTotal:0,costCount:0,wallTotal:0};
       var s=out[label];
-      var c=statVal(e.summary.correctness.completion)||0;
+      var c=statVal(e.summary.correctness.completion);
+      // An unmeasured cell (only infra_error / model_refusal repeats) is not a 0%.
+      if(c===null)continue;
       var cost=statVal(prefCost(e.summary));
       s.count++;s.completionTotal+=c;
       s.fullPasses+=c>=1?1:0;
@@ -774,22 +804,31 @@ const VIEWER_SCRIPT = `'use strict';
         out.push('model unknown for '+list[i].harness+' (pin --model / METABENCH_*_MODEL \\u2014 cost not computed)');
       if(prefCost(list[i].summary).n===0)
         out.push('cost unavailable for '+list[i].harness+' \\u00b7 '+list[i].model);
+      // Mirrors report.ts executionWarnings.
+      var x=list[i].summary.execution,lbl=list[i].harness+' \\u00b7 '+list[i].model+': ';
+      if(x.proxy_denied)
+        out.push(lbl+'egress denied '+x.proxy_denied+' request(s) \\u2014 the harness may have been crippled, not weak');
+      if(x.model_unrecognized)
+        out.push(lbl+'the harness did not recognise the pinned model and fell back');
+      if(x.no_model_activity)
+        out.push(lbl+'no repeat succeeded and no tokens reached a model \\u2014 the CLI likely never ran (check credentials); this is not a measurement');
     }
-    return out;
+    // Pooled runs of one cell repeat the same per-row warning.
+    return out.filter(function(w,j){return out.indexOf(w)===j;});
   }
 
   function renderHarnessCard(label,s){
-    var avg=s.count>0?s.completionTotal/s.count:0;
+    var avg=s.count>0?s.completionTotal/s.count:null;
     return ['<article class="sample-report-card">',
       '<div class="src-head"><span>',esc(label),'</span><span>',s.count,' rows</span></div>',
-      '<h3>',fmtNum(avg*100,1),'%</h3>',
+      '<h3>',avg===null?'-':fmtNum(avg*100,1)+'%','</h3>',
       '<div class="src-stats">',
         '<span><b>',s.fullPasses,'/',s.count,'</b> fully passed</span>',
         '<span><b>',s.costCount===0?'\\u2014':'$'+fmtNum(s.costTotal,4),'</b> ',
           s.costCount===0?'cost unavailable':'known cost','</span>',
-        '<span><b>',fmtNum(s.wallTotal,1),'s</b> wall time</span>',
+        '<span><b>',s.count===0?'-':fmtNum(s.wallTotal,1)+'s','</b> wall time</span>',
       '</div>',
-      '<div class="meter"><i style="width:',clamp(avg*100,0,100).toFixed(1),'%"></i></div>',
+      '<div class="meter"><i style="width:',clamp((avg||0)*100,0,100).toFixed(1),'%"></i></div>',
     '</article>'].join('');
   }
 
@@ -819,7 +858,8 @@ const VIEWER_SCRIPT = `'use strict';
       '</div></details>',
     ].join('');
     return ['<td class="',tone,'">',
-      '<b>',c===null?'-':fmtNum(c*100,1)+'%','</b>',
+      // A lone draw is not a point estimate: say n=1 rather than a bare mean.
+      '<b>',c===null?'-':fmtNum(c*100,1)+'%'+(s.correctness.completion.n===1?' (n=1)':''),'</b>',
       sc===null?'':'<span>score '+fmtNum(sc,3)+'</span>',
       '<span>',cost===null?'\\u2014':'$'+fmtNum(cost,4),' / ',w===null?'-':fmtNum(w,1)+'s','</span>',
       failHtml,
@@ -827,8 +867,8 @@ const VIEWER_SCRIPT = `'use strict';
   }
 
   function renderMatrixRow(task,entries,harnesses){
-    var byH={};
-    for(var i=0;i<entries.length;i++)byH[harnessLbl(entries[i])]=entries[i];
+    var byH={},cells=poolCells(entries);
+    for(var i=0;i<cells.length;i++)byH[harnessLbl(cells[i])]=cells[i];
     var cells=[];
     for(var j=0;j<harnesses.length;j++)cells.push(renderMatrixCell(byH[harnesses[j]]));
     var warnings=comparabilityWarnings(entries);
@@ -1049,7 +1089,8 @@ const VIEWER_SCRIPT = `'use strict';
       if(!seen[lbl]){seen[lbl]=true;harnesses.push(lbl);}
     }
     harnesses.sort();
-    var hs=summarizeHarnesses(entries);
+    // The overview cards count the same pooled cells the matrix shows.
+    var hs=summarizeHarnesses(poolCells(entries));
     var hasScore=charts.cost_vs_score.length>0;
 
     document.getElementById('hero-summary').textContent=
@@ -1136,7 +1177,7 @@ const VIEWER_SCRIPT = `'use strict';
       if(!r||r.schema!=='metabench/report/v1'||!r.results)continue;
       for(var j=0;j<r.results.length;j++){
         var res=r.results[j];
-        if(!res||res.schema!=='metabench/result/v1')continue;
+        if(!validResult(res))continue;
         var key=resultGroupKey(res)+' '+res.repeat_index;
         if(!seen[key]){seen[key]=true;results.push(res);}
       }

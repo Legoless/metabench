@@ -59,9 +59,8 @@ test("buildSetupDockerArgs bypasses the image entrypoint and exposes only the ow
     "run", "-i", "--name", "metabench-setup-fixed", "--entrypoint", "codex", "--env-file",
   ]);
   assert.equal(flagValues(argv, "--env-file")[0], "/tmp/setup.env");
-  if (typeof process.getuid === "function" && process.getuid() !== 0) {
-    assert.equal(flagValues(argv, "--user")[0], `${process.getuid()}:${process.getgid!()}`);
-  }
+  const uid = process.getuid?.();
+  assert.equal(flagValues(argv, "--user")[0], uid === undefined || uid === 0 ? undefined : `${uid}:${process.getgid!()}`);
   assert.deepEqual(flagValues(argv, "-v"), ["/host/setup-seed:/harness-home:rw"]);
   assert.equal(flagValues(argv, "-w")[0], "/harness-home");
   assert.deepEqual(flagValues(argv, "-e"), ["HOME=/harness-home", "CODEX_HOME=/harness-home"]);

@@ -20,7 +20,8 @@ import {
 import { harnessImageKey } from "../adapters/harness-images.js";
 import { REDACTED, SecretRegistry } from "../adapters/secrets.js";
 import { CLEANUP_BACKOFF_MS } from "../runner/docker.js";
-import { exec } from "../util/exec.js";
+import { exec, killDetachedChildrenSync } from "../util/exec.js";
+import { requireDockerFixtureImage } from "./docker-fixture.js";
 
 function flagValues(argv: string[], flag: string): string[] {
   const out: string[] = [];
@@ -42,7 +43,7 @@ function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
   };
 }
 
-test("buildDockerRunArgs emits the airtight docker run flags", () => {
+test("buildDockerRunArgs emits the isolated docker run flags", () => {
   const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed", "/tmp/metabench-secrets.env");
 
   assert.deepEqual(argv.slice(0, 5), [
@@ -53,9 +54,10 @@ test("buildDockerRunArgs emits the airtight docker run flags", () => {
     "metabench-harness-fixed",
   ]);
   assert.equal(flagValues(argv, "--network")[0], "metabench-net-abc");
-  if (typeof process.getuid === "function" && typeof process.getgid === "function" && process.getuid() !== 0) {
-    assert.equal(flagValues(argv, "--user")[0], `${process.getuid()}:${process.getgid()}`);
-  }
+  // Root keeps the image user; everyone else runs as their own uid:gid.
+  const uid = process.getuid?.();
+  const user = uid === undefined || uid === 0 ? undefined : `${uid}:${process.getgid!()}`;
+  assert.equal(flagValues(argv, "--user")[0], user);
 
   const eVals = flagValues(argv, "-e");
   for (const k of ["HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"]) {
@@ -71,9 +73,7 @@ test("buildDockerRunArgs emits the airtight docker run flags", () => {
     "explicit harness env must override dotenv values",
   );
   assert.ok(!argv.some((v) => v.includes("sk-test")), "secret value must not appear in docker argv");
-  if (typeof process.getuid === "function" && process.getuid() !== 0) {
-    assert.ok(eVals.includes("HOME=/tmp"), "non-root containers need a writable HOME");
-  }
+  assert.equal(eVals.includes("HOME=/tmp"), user !== undefined, "only non-root containers need a writable HOME");
 
   const vVals = flagValues(argv, "-v");
   assert.ok(!vVals.some((v) => v.includes(":/workspace")), "workspace must be baked into the runtime image");
@@ -173,8 +173,9 @@ test("removeDockerContainer rejects when removal cannot be verified", async () =
   assert.deepEqual(delays, [...CLEANUP_BACKOFF_MS]);
 });
 
-test("copyWorkspaceBack replaces the workspace only after a confirmed copy", async () => {
+test("copyWorkspaceBack replaces the workspace only after a confirmed copy", async (t) => {
   const parent = mkdtempSync(join(tmpdir(), "metabench-copyback-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
   const workspaceDir = join(parent, "workspace");
   mkdirSync(workspaceDir);
   writeFileSync(join(workspaceDir, "stale.txt"), "old");
@@ -190,8 +191,9 @@ test("copyWorkspaceBack replaces the workspace only after a confirmed copy", asy
   assert.deepEqual(readdirSync(parent), ["workspace"], "no staging directory is left behind");
 });
 
-test("copyWorkspaceBack leaves the original workspace intact when docker cp fails", async () => {
+test("copyWorkspaceBack leaves the original workspace intact when docker cp fails", async (t) => {
   const parent = mkdtempSync(join(tmpdir(), "metabench-copyback-"));
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
   const workspaceDir = join(parent, "workspace");
   mkdirSync(workspaceDir);
   writeFileSync(join(workspaceDir, "precious.txt"), "paid run output");
@@ -272,6 +274,20 @@ test("collectSecretValues excludes non-secret transport settings and includes de
     }, ["MCP_TOKEN"]),
     ["secret-key-value", "mcp-secret-value"],
   );
+});
+
+test("a declared Bedrock profile's non-secret companions do not break the secret registry", () => {
+  const env = {
+    CLAUDE_CODE_USE_BEDROCK: "1",
+    AWS_REGION: "us-east-1",
+    AWS_ACCESS_KEY_ID: "AKIAEXAMPLEEXAMPLE12",
+    AWS_SECRET_ACCESS_KEY: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+  };
+  const values = collectSecretValues("claude-code", env, Object.keys(env));
+  assert.deepEqual(values, [env.AWS_ACCESS_KEY_ID, env.AWS_SECRET_ACCESS_KEY]);
+  new SecretRegistry().addMany(values); // must not throw
+  // The flag and region are still forwarded, just not raw-scrubbed.
+  assert.deepEqual(Object.keys(collectAuthEnv("claude-code", env, Object.keys(env))).sort(), Object.keys(env).sort());
 });
 
 test("collectSecretValues captures credentials embedded in forwarded base URLs", () => {
@@ -430,21 +446,22 @@ test("waitForLaunchExit kills and flags an over-long run as timedOut", async () 
   assert.equal(result.code, null);
 });
 
-test("a timed-out container copies its workspace checkpoint back before cleanup", { timeout: 30_000 }, async (t) => {
+test("a timed-out container copies its workspace checkpoint back before cleanup", { timeout: 120_000 }, async (t) => {
+  await requireDockerFixtureImage();
   const inspected = await exec(
     "docker",
     ["image", "inspect", "--format", "{{.Id}}", "node:22-slim"],
     { timeoutMs: 30_000 },
   );
-  if (inspected.exitCode !== 0 || inspected.timedOut) {
-    t.skip("Docker with local node:22-slim image is required for this copy-back regression");
-    return;
-  }
+  assert.equal(inspected.exitCode, 0, inspected.stderr);
 
   const parent = mkdtempSync(join(tmpdir(), "metabench-timeout-copyback-"));
   const workspaceDir = join(parent, "workspace");
   mkdirSync(workspaceDir);
   t.after(() => rmSync(parent, { recursive: true, force: true }));
+  // Registered before launch so a timeout during build/create cannot leak it.
+  const containerName = `metabench-timeout-copyback-${process.pid}-${Date.now()}`;
+  t.after(() => exec("docker", ["rm", "-f", containerName], { timeoutMs: 30_000 }));
 
   const handle = await launchHarness({
     bin: "node",
@@ -456,7 +473,7 @@ test("a timed-out container copies its workspace checkpoint back before cleanup"
     workspaceDir,
     network: { mode: "container" },
     image: { ref: "node:22-slim", id: inspected.stdout.trim() },
-    containerName: `metabench-timeout-copyback-${process.pid}-${Date.now()}`,
+    containerName,
   });
   handle.stdin.end();
   t.after(() => handle.kill("SIGKILL"));
@@ -481,6 +498,8 @@ test("waitForLaunchExit leaves a fast exit untouched by the deadline", async () 
 });
 
 test("waitForLaunchExit stops the deadline before slow cleanup finishes", async () => {
+  // Generous enough for a loaded host to spawn and exit node; cleanup outlasts it.
+  const deadlineMs = 2_000;
   let cleaned = false;
   const handle = await launchHarness({
     bin: process.execPath,
@@ -489,12 +508,12 @@ test("waitForLaunchExit stops the deadline before slow cleanup finishes", async 
     workspaceDir: process.cwd(),
     network: { mode: "open" },
     cleanup: async () => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 200));
+      await new Promise<void>((resolve) => setTimeout(resolve, deadlineMs + 500));
       cleaned = true;
     },
   });
   handle.stdin.end();
-  const result = await waitForLaunchExit(handle, 100);
+  const result = await waitForLaunchExit(handle, deadlineMs);
   assert.deepEqual(result, { code: 0 });
   assert.equal(cleaned, true);
 });
@@ -558,4 +577,93 @@ test("exec input to a command that never reads stdin returns normally", async ()
   });
   assert.equal(result.exitCode, 3);
   assert.equal(result.timedOut, false);
+});
+
+// An agent (or its build tool) can leave a read-only directory or an unreadable
+// file in /workspace. Copy-back must still return the whole workspace, readable
+// by Metabench, instead of failing the harness cleanup and losing the run.
+test("copy-back keeps a workspace holding read-only dirs and unreadable files", { timeout: 600_000 }, async (t) => {
+  const inspect = () =>
+    exec("docker", ["image", "inspect", "--format", "{{.Id}}", "node:22-slim"], { timeoutMs: 30_000 });
+  let inspected = await inspect();
+  if (inspected.exitCode !== 0) {
+    await exec("docker", ["pull", "node:22-slim"], { timeoutMs: 540_000 });
+    inspected = await inspect();
+  }
+  assert.equal(inspected.exitCode, 0, `Docker with node:22-slim is required: ${inspected.stderr}`);
+
+  const parent = mkdtempSync(join(tmpdir(), "metabench-readonly-copyback-"));
+  const workspaceDir = join(parent, "workspace");
+  mkdirSync(workspaceDir);
+  t.after(() => rmSync(parent, { recursive: true, force: true }));
+
+  const handle = await launchHarness({
+    bin: "sh",
+    args: [
+      "-c",
+      "echo 42 > answer.txt && mkdir fixtures locked && echo data > fixtures/data && echo y > locked/y && " +
+        "echo s > secret.bin && chmod 555 fixtures && chmod 000 locked secret.bin",
+    ],
+    env: {},
+    workspaceDir,
+    network: { mode: "container" },
+    image: { ref: "node:22-slim", id: inspected.stdout.trim() },
+    containerName: `metabench-readonly-copyback-${process.pid}-${Date.now()}`,
+  });
+  handle.stdin.end();
+  const result = await waitForLaunchExit(handle, 120_000);
+  assert.equal(result.code, 0);
+  assert.equal(readFileSync(join(workspaceDir, "answer.txt"), "utf8"), "42\n");
+  assert.equal(readFileSync(join(workspaceDir, "fixtures", "data"), "utf8"), "data\n");
+  assert.equal(readFileSync(join(workspaceDir, "locked", "y"), "utf8"), "y\n");
+  assert.equal(readFileSync(join(workspaceDir, "secret.bin"), "utf8"), "s\n");
+});
+
+// A terminal Ctrl-C signals the whole foreground process group. While `run`'s
+// graceful-stop handler is installed, exec children (docker build/cp/commit, git)
+// get their own group so only Metabench sees it and can finish the in-flight
+// step; its timeout must still kill the child. Without a handler, Ctrl-C must
+// still take the children down with the process.
+test("exec children get their own process group only under a SIGINT handler, and still time out", async () => {
+  const pgid = async (pid: string): Promise<string> =>
+    (await exec("ps", ["-o", "pgid=", "-p", pid])).stdout.trim();
+  const own = await pgid(String(process.pid));
+  const shared = await exec("sh", ["-c", "ps -o pgid= -p $$"]);
+  assert.equal(shared.stdout.trim(), own);
+
+  const onSigint = (): void => {};
+  process.on("SIGINT", onSigint);
+  try {
+    const child = await exec("sh", ["-c", "ps -o pgid= -p $$"]);
+    assert.equal(child.exitCode, 0);
+    assert.notEqual(child.stdout.trim(), own);
+
+    // The backgrounded grandchild holds stdout open: only a group kill ends it.
+    const started = Date.now();
+    const slow = await exec("sh", ["-c", "sleep 30 & wait"], { timeoutMs: 200 });
+    assert.equal(slow.timedOut, true);
+    assert.ok(Date.now() - started < 10_000, "the timeout kills the detached child's whole group");
+
+    // A forced exit reaps still-running detached groups itself.
+    const pending = exec("sh", ["-c", "sleep 30 & wait"]);
+    await new Promise((resolveWait) => setTimeout(resolveWait, 200));
+    const reapStart = Date.now();
+    killDetachedChildrenSync();
+    const reaped = await pending;
+    assert.equal(reaped.signal, "SIGKILL");
+    assert.ok(Date.now() - reapStart < 10_000, "killDetachedChildrenSync kills the whole detached group");
+  } finally {
+    process.off("SIGINT", onSigint);
+  }
+});
+
+test("collectAuthEnv does not forward a stray Bedrock/Vertex flag into claude-code", () => {
+  assert.deepEqual(
+    collectAuthEnv("claude-code", {
+      CLAUDE_CODE_OAUTH_TOKEN: "t",
+      CLAUDE_CODE_USE_BEDROCK: "1",
+      CLAUDE_CODE_USE_VERTEX: "1",
+    }),
+    { CLAUDE_CODE_OAUTH_TOKEN: "t" },
+  );
 });

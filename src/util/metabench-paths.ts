@@ -38,6 +38,11 @@ export function builtInSkillsRoot(): string {
   return resolve(moduleDir, "..", "..", "skills");
 }
 
+// Metabench's own package root (the parent of the compiled `dist/`).
+export function metabenchPackageRoot(): string {
+  return resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+}
+
 export function uniquePaths(paths: string[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();

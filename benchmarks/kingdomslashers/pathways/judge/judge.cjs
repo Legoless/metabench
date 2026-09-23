@@ -143,6 +143,35 @@ function scorePath(reference, predicted) {
   return [Math.max(0, Math.min(1, score)), distance];
 }
 
+function scoreLevel(refPaths, predPaths) {
+  const pathScores = [];
+  const pathDetails = [];
+  const denominator = Math.max(refPaths.length, predPaths.length, 1);
+  const usedPredictions = new Set();
+
+  for (const refPath of refPaths) {
+    const predictedIndex = predPaths.findIndex((path, index) => (
+      !usedPredictions.has(index) && path.id === refPath.id
+    ));
+    if (predictedIndex < 0) {
+      pathScores.push(0);
+      pathDetails.push(`${refPath.id}=missing`);
+      continue;
+    }
+    usedPredictions.add(predictedIndex);
+    const [score, distance] = scorePath(refPath.points, predPaths[predictedIndex].points);
+    pathScores.push(score);
+    pathDetails.push(`${refPath.id}=${score.toFixed(3)}@${distance.toFixed(1)}px`);
+  }
+  for (const [index, predPath] of predPaths.entries()) {
+    if (usedPredictions.has(index)) continue;
+    pathScores.push(0);
+    pathDetails.push(`${predPath.id}=extra`);
+  }
+
+  return [pathScores.reduce((sum, score) => sum + score, 0) / denominator, pathDetails];
+}
+
 function main() {
   if (process.argv.length !== 4) {
     console.error("usage: judge.js <expected-paths.json> <paths.json>");
@@ -173,32 +202,14 @@ function main() {
       points: parsePoints(path.points),
     }));
     const predPaths = predictedByLevel[levelId] ?? [];
-    const pathScores = [];
-    const pathDetails = [];
-    const denominator = Math.max(refPaths.length, predPaths.length, 1);
-    const usedPredictions = new Set();
-
-    for (const refPath of refPaths) {
-      const predictedIndex = predPaths.findIndex((path, index) => (
-        !usedPredictions.has(index) && path.id === refPath.id
-      ));
-      if (predictedIndex < 0) {
-        pathScores.push(0);
-        pathDetails.push(`${refPath.id}=missing`);
-        continue;
-      }
-      usedPredictions.add(predictedIndex);
-      const [score, distance] = scorePath(refPath.points, predPaths[predictedIndex].points);
-      pathScores.push(score);
-      pathDetails.push(`${refPath.id}=${score.toFixed(3)}@${distance.toFixed(1)}px`);
+    let [levelScore, pathDetails] = scoreLevel(refPaths, predPaths);
+    if (refPaths.length === 2) {
+      // The prompt gives no rule for which road is path0, so accept either
+      // naming of a two-path level and keep the better assignment.
+      const swapped = [{ ...refPaths[0], id: refPaths[1].id }, { ...refPaths[1], id: refPaths[0].id }];
+      const [swappedScore, swappedDetails] = scoreLevel(swapped, predPaths);
+      if (swappedScore > levelScore) [levelScore, pathDetails] = [swappedScore, swappedDetails];
     }
-    for (const [index, predPath] of predPaths.entries()) {
-      if (usedPredictions.has(index)) continue;
-      pathScores.push(0);
-      pathDetails.push(`${predPath.id}=extra`);
-    }
-
-    const levelScore = pathScores.reduce((sum, score) => sum + score, 0) / denominator;
     levelScores.push(levelScore);
     if (levelScore < MIN_LEVEL_PASS_SCORE) {
       failures.push({

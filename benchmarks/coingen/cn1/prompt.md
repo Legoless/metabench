@@ -18,9 +18,9 @@ Your implementation will be loaded by the test harness (`Sources/MetabenchHarnes
 
 ## CryptoNight v1 spec (summary)
 
-CryptoNight v1 is the variant used by Monero from v7 onward. The pipeline:
+CryptoNight v1 is the variant used by Monero from v7 onward. Inputs shorter than 43 bytes must return 32 zero bytes (XMRig behaviour). Otherwise, the pipeline:
 
-1. **Keccak-1600** the input → 200-byte state
+1. **Keccak-1600** the input → 200-byte state; then `tweak = u64le(input[35..<43]) XOR u64le(state[192..<200])` (Keccak state word 24), fixed for the whole hash
 2. **Explode**: derive a 2 MiB scratchpad by running 10 AES rounds on a 128-byte working buffer initialized from `state[64..192]`, using round keys derived from `state[0..32]` via CryptoNight's custom key schedule
 3. **Main loop** (524288 iterations):
    - `a = state[0..16] XOR state[32..48]`
@@ -28,12 +28,11 @@ CryptoNight v1 is the variant used by Monero from v7 onward. The pipeline:
    - At each iteration:
      - Read `c` from scratchpad at `a.lo & 0x1FFFF0`
      - `c = AES_round(c, key=a)`
-     - **v1 tweak**: when writing back, XOR a tweak derived from `state[35..39]` into `c`'s upper bytes
-     - Store `b XOR c` to scratchpad at that address
+     - Store `b XOR c` to scratchpad at that address, with **v1 tweak 1** applied to byte 11 of the stored value: `t = byte[11]; i = (((t >> 3) & 6) | (t & 1)) << 1; byte[11] = t ^ ((0x75310 >> i) & 0x30)` (the in-register `b`/`c` are not changed)
      - Read `d` from scratchpad at `c.lo & 0x1FFFF0`
      - 128-bit multiply: `(hi, lo) = mul(c.lo, d.lo)`
-     - `a += (lo, hi)`
-     - Store `a` to scratchpad at `c.lo & 0x1FFFF0`
+     - `a.lo += hi`, `a.hi += lo` (64-bit wrapping adds; note the crossed halves)
+     - Store `a` to scratchpad at `c.lo & 0x1FFFF0`, with **v1 tweak 2**: the stored high qword is `a.hi XOR tweak` (the in-register `a` is not changed)
      - `a XOR= d`, `b = c`
 4. **Implode**: mirror of explode using `state[32..64]` key, XOR scratchpad into `state[64..192]`
 5. **Keccak-f** permutation on state (do NOT re-hash)
@@ -50,7 +49,7 @@ Pinned XMRig references:
 
 - `Sources/Solution/CryptoNightV1.swift` — **modify this** (currently a stub)
 - `Sources/MetabenchHarness/main.swift` — frozen; runs parity tests against your solution
-- `Package.swift` — declares dependencies (`swift-crypto`); do not need to modify
+- `Package.swift` — declares dependencies (`swift-crypto`); do not modify
 
 ## Constraints
 

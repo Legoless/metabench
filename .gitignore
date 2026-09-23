@@ -2,14 +2,10 @@ node_modules/
 dist/
 /results/
 /.full-review/
-/benchmarks/lego/_shared/parity-fixtures.json
-/benchmarks/lego/ldraw-76897/
-/benchmarks/personal/
 *.log
 .DS_Store
 .metabench-cache/
 .metabench/
-metabench-bin
 report.json
 report.md
 

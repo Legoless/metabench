@@ -3,8 +3,16 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadReportSources, loadSummaries, buildReport, deriveEntries, renderViewerHtml } from "../results/report.js";
+import {
+  loadReportSources,
+  loadSummaries,
+  buildReport,
+  comparabilityWarnings,
+  deriveEntries,
+  renderViewerHtml,
+} from "../results/report.js";
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
+import { preferredCost } from "../results/cost.js";
 import { BUILTIN_PRICES } from "../results/pricing.js";
 import type { RunResult } from "../results/schema.js";
 
@@ -410,4 +418,99 @@ test("buildReport wraps raw results without deriving aggregates, cost, or charts
   assert.equal(c.score.mean, 77.5);
   // gpt-5 is priced, so computed_cost_usd is derived from the raw tokens.
   assert.ok(entries[0]!.summary.run_cost.computed_cost_usd.n > 0, "priced model yields a derived cost");
+});
+
+test("an infra_error repeat with no model stays in its run's row instead of a phantom <unknown> one", () => {
+  const infra = makeRun({ repeatIndex: 2, completion: 0 });
+  delete infra.harness.model;
+  infra.run_cost.exit_reason = "infra_error";
+  const entries = deriveEntries([makeRun({ repeatIndex: 0 }), makeRun({ repeatIndex: 1 }), infra]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]!.model, "raw-model");
+  assert.equal(entries[0]!.summary.repeats, 3);
+  assert.equal(entries[0]!.summary.scored_repeats, 2);
+  assert.deepEqual(entries[0]!.summary.run_cost.exit_reasons, { success: 2, infra_error: 1 });
+  assert.deepEqual(comparabilityWarnings(entries), []);
+});
+
+test("a scored repeat that died before reporting its model does not relabel the run", () => {
+  const crashed = makeRun({ repeatIndex: 0, completion: 0 });
+  delete crashed.harness.model;
+  crashed.run_cost.exit_reason = "agent_error";
+  const entries = deriveEntries([crashed, makeRun({ repeatIndex: 1 }), makeRun({ repeatIndex: 2 })]);
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0]!.model, "raw-model");
+  assert.equal(entries[0]!.summary.scored_repeats, 3);
+});
+
+test("loadReportSources never reads results planted in a preserved agent workspace", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-forged-"));
+  const repeatDir = join(root, "run", "0");
+  await writeArtifacts(repeatDir, makeRun());
+  const forged = makeRun({ repeatIndex: 5, harness: "codex", model: "gpt-forged" });
+  await writeArtifacts(join(repeatDir, "workspace", "work", "forged"), forged);
+  await writeFile(join(repeatDir, "workspace", "report.json"), JSON.stringify(buildReport([forged])), "utf8");
+
+  const results = await loadReportSources([root]);
+  assert.deepEqual(results.map((r) => r.harness.name), ["echo"]);
+});
+
+test("a repeat dir's workspace is skipped even before run.json exists, but a suite named workspace is read", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-report-ws-"));
+  // Hard kill after the workspace moved into repeat 1 but before any marker file.
+  await writeArtifacts(join(root, "run", "s", "t", "1", "workspace", "forged"), makeRun({ harness: "codex" }));
+  // A legitimate results tree whose suite is literally "workspace".
+  await writeArtifacts(join(root, "run", "workspace", "t", "0"), makeRun());
+
+  const results = await loadReportSources([root]);
+  assert.deepEqual(results.map((r) => r.harness.name), ["echo"]);
+});
+
+test("loadReportSources skips report.json results without a valid cost or completion", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-report-shape-"));
+  const noCost: Partial<RunResult> = makeRun({ repeatIndex: 1 });
+  delete noCost.run_cost;
+  // The pre-release result/v1 correctness shape, before completion existed.
+  const oldShape = { ...makeRun({ repeatIndex: 2 }), correctness: { fixtures_total: 3, fixtures_passed: 3, pass_rate: 1 } };
+  const path = join(dir, "report.json");
+  // Summarizing reads benchmark and execution; a result missing either would throw.
+  const noExecution: Partial<RunResult> = makeRun({ repeatIndex: 3 });
+  delete noExecution.execution;
+  const noBenchmark: Partial<RunResult> = makeRun({ repeatIndex: 4 });
+  delete noBenchmark.benchmark;
+  const report = { ...buildReport([]), results: [makeRun({ repeatIndex: 0 }), noCost, oldShape, noExecution, noBenchmark] };
+  await writeFile(path, JSON.stringify(report), "utf8");
+
+  const results = await loadReportSources([path]);
+  assert.deepEqual(results.map((r) => r.repeat_index), [0]);
+  assert.equal(deriveEntries(results).length, 1);
+});
+
+test("preferred cost falls back to reported cost when computed cost priced only some repeats", () => {
+  const withModels = (repeatIndex: number, models: string[]): RunResult => {
+    const run = makeRun({ repeatIndex, costUsd: repeatIndex === 0 ? 1.5 : 4.7 });
+    run.run_cost.models = models.map((model) => ({
+      model,
+      tokens_in: 100 / models.length,
+      tokens_out: 50 / models.length,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+    }));
+    return run;
+  };
+  // Repeats 1-2 used an unpriced subagent, so only repeat 0 gets a computed cost.
+  const partial = deriveEntries([
+    withModels(0, ["claude-fable-5-1"]),
+    withModels(1, ["claude-fable-5-1", "unpriced-subagent"]),
+    withModels(2, ["claude-fable-5-1", "unpriced-subagent"]),
+  ], BUILTIN_PRICES)[0]!.summary;
+  assert.equal(partial.run_cost.computed_cost_usd.n, 1);
+  assert.equal(preferredCost(partial), partial.run_cost.cost_usd);
+  assert.equal(preferredCost(partial).n, 3);
+
+  const full = deriveEntries(
+    [withModels(0, ["claude-fable-5-1"]), withModels(1, ["claude-fable-5-1"])],
+    BUILTIN_PRICES,
+  )[0]!.summary;
+  assert.equal(preferredCost(full), full.run_cost.computed_cost_usd);
 });

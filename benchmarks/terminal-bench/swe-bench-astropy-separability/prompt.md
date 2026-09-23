@@ -55,3 +55,5 @@ array([[ True,  True, False, False],
 
 The inputs and outputs are no longer reported as separable. Fix this bug so
 nested compound models preserve the separability structure of the nested model.
+
+Only `astropy/modeling/separable.py` is graded; changes to any other file are discarded.

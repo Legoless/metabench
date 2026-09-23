@@ -95,7 +95,7 @@ export function parseCompletionFromText(text: string): CompletionParse {
  * Render the contract requirement section appended to harness prompts.
  * Keep benchmark prompt.md files task-only; the runner composes this at runtime.
  */
-export function completionPromptSection(example: CompletionContract, _benchmarkRunCommand?: string): string {
+export function completionPromptSection(example: CompletionContract): string {
   const json = JSON.stringify(example, null, 2);
   const lines = [
     "## Completion contract (required)",
@@ -111,8 +111,8 @@ export function completionPromptSection(example: CompletionContract, _benchmarkR
     "Every declared output must exist on disk in the workspace and must have been",
     "added or modified by you.",
     "",
-    "Do not include `runCommand`; benchmarks always use Metabench's isolated",
-    "respond and judge stages.",
+    "Do not include `runCommand`; grading always runs the benchmark's isolated",
+    "judge stage.",
   ];
   lines.push(
     "",
@@ -129,11 +129,7 @@ export function completionContractExample(outputFiles: string[]): CompletionCont
   };
 }
 
-export function composeHarnessPrompt(
-  prompt: string,
-  example: CompletionContract,
-  _benchmarkRunCommand?: string,
-): string {
+export function composeHarnessPrompt(prompt: string, example: CompletionContract): string {
   const contract = completionPromptSection(example).trimEnd();
   const separator = prompt.length === 0 ? "" : prompt.endsWith("\n") ? "\n" : "\n\n";
   return `${prompt}${separator}${contract}\n`;

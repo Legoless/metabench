@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec } from "../util/exec.js";
@@ -349,6 +351,43 @@ test("clone failures do not expose workspace URL credentials", async () => {
   }
 });
 
+test("a source that asks for credentials fails fast instead of prompting", async (t) => {
+  const server = createServer((_req, res) => {
+    res.writeHead(401, { "WWW-Authenticate": 'Basic realm="private"' }).end();
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  const destDir = await freshDest();
+  // No host credential helper or askpass program may answer for this source.
+  const isolated: Record<string, string | undefined> = {
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ASKPASS: undefined,
+    SSH_ASKPASS: undefined,
+  };
+  const saved = Object.fromEntries(Object.keys(isolated).map((key) => [key, process.env[key]]));
+  const apply = (values: Record<string, string | undefined>): void => {
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+  apply(isolated);
+  t.after(async () => {
+    apply(saved);
+    server.close();
+    await rm(destDir, { recursive: true, force: true });
+  });
+  await assert.rejects(
+    materializeRepo({
+      source: `http://127.0.0.1:${(server.address() as AddressInfo).port}/private.git`,
+      history: "strip",
+      destDir,
+      benchmarkDir: tmpdir(),
+    }),
+    /terminal prompts disabled/,
+  );
+});
+
 test("failed materialization repairs and removes a partial credentialed clone", async () => {
   const src = await makeSourceRepo();
   const sourceDir = `${src.dir}?token=querysecret`;
@@ -441,5 +480,57 @@ test("a relative local source resolves against the benchmark dir", async () => {
   } finally {
     await rm(src.dir, { recursive: true, force: true });
     await rm(destDir, { recursive: true, force: true });
+  }
+});
+
+test("an option-shaped ref is never parsed as a git option", async () => {
+  const src = await makeSourceRepo();
+  const destDir = await freshDest();
+  const marker = join(src.dir, "PWNED");
+  try {
+    await assert.rejects(() =>
+      materializeRepo({
+        source: src.dir,
+        ref: `--upload-pack=touch ${marker}; git-upload-pack`,
+        history: "strip",
+        destDir,
+        benchmarkDir: tmpdir(),
+      }),
+    );
+    assert.equal(await exists(marker), false, "the ref must not run a host command");
+  } finally {
+    await rm(src.dir, { recursive: true, force: true });
+    await rm(destDir, { recursive: true, force: true });
+  }
+});
+
+test("history=squash ignores the user's global hooks and init templates", async () => {
+  const src = await makeSourceRepo();
+  const destDir = await freshDest();
+  const configDir = await mkdtemp(join(tmpdir(), "metabench-global-config-"));
+  const marker = join(configDir, "hook-ran");
+  const hooksDir = join(configDir, "hooks");
+  const templateDir = join(configDir, "template");
+  await mkdir(hooksDir);
+  await mkdir(join(templateDir, "hooks"), { recursive: true });
+  for (const hook of ["pre-commit", "post-commit"]) {
+    await writeFile(join(hooksDir, hook), `#!/bin/sh\ntouch ${JSON.stringify(marker)}\nexit 1\n`, { mode: 0o755 });
+  }
+  await writeFile(join(templateDir, "hooks", "pre-commit"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const globalConfig = join(configDir, "config");
+  await writeFile(globalConfig, `[core]\n\thooksPath = ${hooksDir}\n[init]\n\ttemplateDir = ${templateDir}\n`);
+  const previous = process.env.GIT_CONFIG_GLOBAL;
+  process.env.GIT_CONFIG_GLOBAL = globalConfig;
+  try {
+    await materializeRepo({ source: src.dir, history: "squash", destDir, benchmarkDir: tmpdir() });
+    assert.equal(await exists(marker), false, "a global hook must not run during the squash re-init");
+    assert.equal(await exists(join(destDir, ".git", "hooks", "pre-commit")), false, "no template hook is copied");
+    assert.equal(await git(["rev-list", "--count", "HEAD"], destDir), "1");
+  } finally {
+    if (previous === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+    else process.env.GIT_CONFIG_GLOBAL = previous;
+    await rm(src.dir, { recursive: true, force: true });
+    await rm(destDir, { recursive: true, force: true });
+    await rm(configDir, { recursive: true, force: true });
   }
 });

@@ -153,7 +153,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     const home = seed.path;
     try {
       if (seed.copiedAuth) process.stderr.write("[opencode] setup: auth.json from file-backed login\n");
-      if (!hasOpencodeAuth(process.env, spec) && !(await hasOpencodeHomeAuth(home))) {
+      if (!hasOpencodeAuth(process.env, spec, this.opts.authEnv) && !(await hasOpencodeHomeAuth(home))) {
         throw new Error(
           "[opencode] no provider auth found. Log in with opencode, set a provider key " +
             `(one of ${OPENCODE_PROVIDER_ENV.slice(0, 4).join(", ")}, …), define a provider, or provide ` +

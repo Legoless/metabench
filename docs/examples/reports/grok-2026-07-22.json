@@ -10,7 +10,7 @@
       "model": "grok-4.5"
     }
   ],
-  "note": "Grok short built-ins plus kingdomslashers/pathways. Cost is harness-reported total_cost_usd from Grok headless streaming-json. Short set: 7/7 perfect; pathways graded 52% geometry match. Effort: high (profile default). Raw runs under results/20260722-*.",
+  "note": "Grok short built-ins plus kingdomslashers/pathways. Cost is harness-reported total_cost_usd from Grok headless streaming-json. Short set: 7/7 perfect; pathways graded 52% geometry match. Effort: high (profile default).",
   "results": [
     {
       "benchmark": "apps/factorial-zeros",

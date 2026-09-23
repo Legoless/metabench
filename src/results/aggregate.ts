@@ -189,7 +189,9 @@ export function summarize(runs: RunResult[], priceRules: PriceRule[] = []): RunS
     schema: "metabench/summary/v1",
     run_id: head.run_id,
     benchmark: head.benchmark,
-    harness: head.harness,
+    // A repeat that died before the CLI reported its model must not relabel the
+    // whole run as "<unknown>".
+    harness: (scored.find((r) => r.harness.model) ?? runs.find((r) => r.harness.model) ?? head).harness,
     host: head.host,
     execution: {
       isolated: head.execution.isolated,

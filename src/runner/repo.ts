@@ -209,7 +209,10 @@ async function git(
 ): Promise<string> {
   const res = await exec("git", args, {
     cwd: opts.cwd,
-    env: opts.env,
+    // exec runs git in its own session with no controlling terminal, so a
+    // private source must fail fast rather than try to prompt on /dev/tty.
+    // Credential helpers and askpass still apply.
+    env: { GIT_TERMINAL_PROMPT: "0", ...opts.env },
     timeoutMs: GIT_TIMEOUT_MS,
   });
   if (res.exitCode !== 0) {
@@ -247,11 +250,13 @@ export async function materializeRepo(opts: MaterializeRepoOptions): Promise<Mat
     // bare commit alike); otherwise check out the clone's default HEAD.
     if (opts.ref) {
       try {
-        await runGit(["checkout", "--quiet", "--detach", opts.ref], { cwd: opts.destDir });
+        // --end-of-options: a ref such as `--upload-pack=...` must never parse as
+        // an option (that would run a command on the host, outside Docker).
+        await runGit(["checkout", "--quiet", "--detach", "--end-of-options", opts.ref], { cwd: opts.destDir });
       } catch {
         // The ref may not be among the cloned branch tips (e.g. a server-side-only
         // ref). Fetch it explicitly and retry against FETCH_HEAD.
-        await runGit(["fetch", "--quiet", "origin", opts.ref], { cwd: opts.destDir });
+        await runGit(["fetch", "--quiet", "--end-of-options", "origin", opts.ref], { cwd: opts.destDir });
         await runGit(["checkout", "--quiet", "--detach", "FETCH_HEAD"], { cwd: opts.destDir });
       }
     } else {
@@ -279,10 +284,19 @@ export async function materializeRepo(opts: MaterializeRepoOptions): Promise<Mat
       // Drop all history, then re-init a fresh single-commit repo with no remotes.
       await rm(join(opts.destDir, ".git"), { recursive: true, force: true });
       const env = GIT_IDENTITY_ENV;
-      await runGit(["-c", "init.defaultBranch=main", "init", "--quiet"], { cwd: opts.destDir, env });
+      // No hooks or templates from the user's git config: they would run here
+      // (or be copied into the agent's .git) during the re-init.
+      await runGit(["-c", "init.defaultBranch=main", "-c", "core.hooksPath=/dev/null", "init", "--quiet", "--template="], {
+        cwd: opts.destDir,
+        env,
+      });
       await runGit(["add", "--all"], { cwd: opts.destDir, env });
       const label = `metabench: initial state (${source}${opts.ref ? `@${opts.ref}` : ""})`;
-      await runGit(["-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", label], {
+      await runGit([
+        "-c", "commit.gpgsign=false",
+        "-c", "core.hooksPath=/dev/null",
+        "commit", "--quiet", "--no-verify", "--allow-empty", "-m", label,
+      ], {
         cwd: opts.destDir,
         env,
       });

@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
   compareConsumption,
   consumptionUsage,
   emptyConsumptionTotals,
   mergeConsumptionReports,
-  previousUtcHourKey,
-  previousUtcWeekKey,
   utcHourKey,
   utcWeekKey,
   type ConsumptionBucket,
@@ -15,7 +13,7 @@ import {
   type ConsumptionTotals,
   type ConsumptionWindow,
 } from "./consumption.js";
-import type { ConsumptionPlan } from "./plan.js";
+import { parsePlanStart, type ConsumptionPlan } from "./plan.js";
 import type { PriceRule } from "./pricing.js";
 import type { RunArtifact, RunResult } from "./schema.js";
 import { loadReportSources } from "./report.js";
@@ -89,7 +87,9 @@ export function resolveSnapshotPeriod(input: {
         ? { period }
         : { error: "--week/--period must be an ISO week like 2026-W25" };
     }
-    const period = utcHourKey(raw) ?? utcHourKey(raw.endsWith("Z") ? raw : `${raw}Z`);
+    // Same UTC-instant parsing as --plan-start: a zone-less time is UTC, not host local.
+    const instant = parsePlanStart(raw);
+    const period = instant ? utcHourKey(instant) : undefined;
     return period ? { period } : { error: "--period must be a UTC hour timestamp" };
   }
   const period = periodKeyFor(input.now ?? new Date(), input.window);
@@ -112,10 +112,6 @@ export async function resolveSnapshotDir(
 
 export function periodKeyFor(now: Date, window: ConsumptionWindow): string | undefined {
   return window === "week" ? utcWeekKey(now.toISOString()) : utcHourKey(now.toISOString());
-}
-
-export function previousPeriodKey(period: string, window: ConsumptionWindow): string | undefined {
-  return window === "week" ? previousUtcWeekKey(period) : previousUtcHourKey(period);
 }
 
 export function resultSnapshotId(result: RunResult): string {
@@ -290,7 +286,8 @@ export async function recordConsumptionSnapshots(input: {
     harness: input.harness,
   });
   const root = harnessSnapshotDir(input.snapshotDir, input.harness);
-  const periodDir = join(root, periodFolder(input.window), input.period);
+  const windowDir = join(root, periodFolder(input.window));
+  const periodDir = join(windowDir, input.period);
   const beforePath = join(periodDir, "before.json");
   const afterPath = join(periodDir, "after.json");
   const existingBefore = await readSnapshot(beforePath);
@@ -300,15 +297,8 @@ export async function recordConsumptionSnapshots(input: {
     before = existingBefore;
     baseline = "week-open";
   } else {
-    const previous = previousPeriodKey(input.period, input.window);
-    const previousAfter = previous
-      ? await readSnapshot(join(root, periodFolder(input.window), previous, "after.json"))
-      : undefined;
-    if (
-      previousAfter
-      && previousAfter.window === input.window
-      && previousAfter.harness === input.harness
-    ) {
+    const previousAfter = await latestEarlierAfter(windowDir, input);
+    if (previousAfter) {
       before = {
         ...previousAfter,
         phase: "before",
@@ -441,6 +431,27 @@ export async function recordHarnessConsumptionAfterRun(input: {
     priceRules: input.priceRules,
     now: input.now,
   });
+}
+
+// The most recent earlier period's after.json opens this period. Not only the
+// immediately previous one: after an idle week that one does not exist, and an
+// empty baseline would count all past spend again as this period's usage.
+// Period keys (ISO weeks, UTC hour instants) sort lexically.
+async function latestEarlierAfter(
+  windowDir: string,
+  input: { window: ConsumptionWindow; period: string; harness: string },
+): Promise<ConsumptionSnapshot | undefined> {
+  let periods: string[];
+  try {
+    periods = await readdir(windowDir);
+  } catch {
+    return undefined;
+  }
+  for (const period of periods.filter((p) => p < input.period).sort().reverse()) {
+    const after = await readSnapshot(join(windowDir, period, "after.json"));
+    if (after && after.window === input.window && after.harness === input.harness) return after;
+  }
+  return undefined;
 }
 
 function periodFolder(window: ConsumptionWindow): string {

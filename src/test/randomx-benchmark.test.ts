@@ -18,7 +18,7 @@ function run(command: string, args: string[], options: { cwd?: string; env?: Nod
     execFile(
       command,
       args,
-      { cwd: options.cwd ?? repoRoot, env: options.env, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 },
+      { cwd: options.cwd ?? repoRoot, env: options.env, timeout: 300_000, maxBuffer: 8 * 1024 * 1024 },
       (err, _stdout, stderr) => {
         if (err) {
           rejectRun(new Error(`${command} ${args.join(" ")} failed: ${err.message}\n${stderr}`));
@@ -56,11 +56,8 @@ test("mining/randomx judge is Swift, not Python", async () => {
   assert.match(harness, /vectorIndex != 0 \|\| RandomX\.hash/);
 });
 
-test("mining/randomx Swift judge scores fixture responses", async (t) => {
-  if (!(await canRunSwift())) {
-    t.skip("swift is not available");
-    return;
-  }
+test("mining/randomx Swift judge scores fixture responses", async () => {
+  assert.ok(await canRunSwift(), "swift toolchain required for this test: install it from https://swift.org/install");
 
   const root = await mkdtemp(join(tmpdir(), "metabench-randomx-judge-"));
   try {

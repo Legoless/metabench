@@ -94,7 +94,7 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     if (env.CODEX_ACCESS_TOKEN && !env.OPENAI_API_KEY) hosts.push("chatgpt.com", "auth.openai.com");
     else hosts.push("api.openai.com");
   } else if (family === "grok") {
-    hosts.push("api.x.ai", "auth.x.ai");
+    hosts.push(...DEFAULT_ALLOW_HOSTS_BY_HARNESS.grok);
   } else if (family === "kimicode") {
     hosts.push(kimiModelHost(env, profile) ?? "api.moonshot.ai");
   } else if (family === "opencode") {

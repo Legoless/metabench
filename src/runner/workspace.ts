@@ -37,12 +37,15 @@ export async function provisionWorkspace(
     // build dirs, so the workspace diff is unaffected. The filter still applies
     // to the template overlay below, which is a raw dir that may carry untracked
     // junk.
-    await cp(resolve(sources.repoDir), workDir, { recursive: true });
+    await cp(resolve(sources.repoDir), workDir, { recursive: true, verbatimSymlinks: true });
   }
 
   if (sources.templateDir) {
+    // Relative symlinks stay relative (the default rewrites them to absolute
+    // host paths that do not exist inside the containers).
     await cp(resolve(sources.templateDir), workDir, {
       recursive: true,
+      verbatimSymlinks: true,
       filter: (src) => !shouldIgnore(src.split("/").pop() ?? ""),
     });
   }
@@ -54,6 +57,18 @@ export async function provisionWorkspace(
       await rm(runDir, { recursive: true, force: true });
     },
   };
+}
+
+// Room B's `includeWorkspace` copy of the agent's whole post-run workspace onto
+// the grading scaffolding. Relative symlinks stay relative: the default rewrites
+// them to absolute host temp paths that break inside the judge container.
+export async function copyAgentWorkspace(agentWorkspaceDir: string, gradeWorkDir: string): Promise<void> {
+  await cp(agentWorkspaceDir, gradeWorkDir, {
+    recursive: true,
+    force: true,
+    verbatimSymlinks: true,
+    filter: (src) => !shouldIgnore(src.split("/").pop() ?? ""),
+  });
 }
 
 export interface FileHash {

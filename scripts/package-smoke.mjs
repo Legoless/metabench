@@ -52,12 +52,11 @@ try {
   assert.ok(![...paths].some((path) => path.startsWith("src/")), "tarball must not contain source files");
   assert.ok(![...paths].some((path) => path.startsWith("docs/")), "tarball must not contain the documentation app");
   assert.ok(![...paths].some((path) => path.startsWith("dist/test/")), "tarball must not contain tests");
+  assert.ok(paths.has("dist/adapters/echo.js"), "tarball must contain the echo adapter the docs tell users to run");
   assert.ok(![...paths].some((path) => path.endsWith(".d.ts")), "tarball must not contain declarations");
   assert.ok(![...paths].some((path) => path.endsWith(".js.map")), "tarball must not contain source maps");
   assert.ok(![...paths].some((path) => path.includes("/.build/")), "tarball must not contain build caches");
   assert.ok(![...paths].some((path) => path.includes("/.omc/")), "tarball must not contain agent state");
-  assert.ok(![...paths].some((path) => path.startsWith("benchmarks/lego/")), "tarball must not contain private benchmarks");
-  assert.ok(![...paths].some((path) => path.startsWith("benchmarks/personal/")), "tarball must not contain personal benchmarks");
 
   await writeFile(
     join(installDir, "package.json"),

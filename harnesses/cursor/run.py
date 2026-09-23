@@ -23,6 +23,9 @@ def main() -> int:
     if not prompt.strip():
         print("metabench-cursor: empty prompt", file=sys.stderr)
         return 1
+    if not os.environ.get("CURSOR_API_KEY", "").strip():
+        print("metabench-cursor: CURSOR_API_KEY is not set", file=sys.stderr)
+        return 1
 
     model = os.environ.get("METABENCH_HARNESS_MODEL", "").strip() or DEFAULT_MODEL
     proc = subprocess.run(
@@ -44,6 +47,9 @@ def main() -> int:
     )
     if proc.stderr:
         sys.stderr.write(proc.stderr)
+    # $METABENCH_RUN sits in the agent-writable workspace: drop anything the
+    # agent planted there so only usage this wrapper writes survives.
+    remove_run_file()
 
     payload = parse_result(proc.stdout)
     if isinstance(payload, dict) and isinstance(payload.get("result"), str):
@@ -67,6 +73,16 @@ def parse_result(stdout: str) -> dict | None:
     except json.JSONDecodeError:
         return None
     return parsed if isinstance(parsed, dict) else None
+
+
+def remove_run_file() -> None:
+    path = os.environ.get("METABENCH_RUN", "").strip()
+    if not path:
+        return
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 def write_usage(payload: dict | None, model: str) -> None:

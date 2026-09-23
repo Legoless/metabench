@@ -86,26 +86,6 @@ export function utcWeekKey(iso: string): string | undefined {
   return `${isoYear}-W${String(week).padStart(2, "0")}`;
 }
 
-export function previousUtcHourKey(period: string): string | undefined {
-  const date = new Date(period);
-  if (Number.isNaN(date.getTime())) return undefined;
-  date.setUTCHours(date.getUTCHours() - 1);
-  return utcHourKey(date.toISOString());
-}
-
-export function previousUtcWeekKey(period: string): string | undefined {
-  const match = /^(\d{4})-W(\d{2})$/.exec(period.trim());
-  if (!match) return undefined;
-  const year = Number(match[1]);
-  const week = Number(match[2]);
-  if (week < 1 || week > 53) return undefined;
-  const jan4 = new Date(Date.UTC(year, 0, 4));
-  const jan4Dow = jan4.getUTCDay() || 7;
-  const thursday = new Date(jan4);
-  thursday.setUTCDate(jan4.getUTCDate() + 4 - jan4Dow + (week - 2) * 7);
-  return utcWeekKey(thursday.toISOString());
-}
-
 export function consumptionBucketKey(iso: string, window: ConsumptionWindow): string | undefined {
   return window === "hour" ? utcHourKey(iso) : utcWeekKey(iso);
 }

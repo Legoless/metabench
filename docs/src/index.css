@@ -120,8 +120,6 @@
   }
   .github-badge:hover{border-color:rgba(205,242,74,.46);color:var(--signal);background:rgba(205,242,74,.06);transform:translateY(-1px)}
   .github-badge>svg{width:18px;height:18px;flex:none}
-  .github-badge__stars{display:inline-flex;align-items:center;gap:5px;color:var(--bone);padding-left:9px;border-left:1px solid var(--line)}
-  .github-badge__stars svg{width:13px;height:13px;color:var(--signal);flex:none}
   @media(max-width:560px){
     .hero-github-row{top:16px;justify-content:flex-start}
     .github-badge{width:auto;max-width:100%;justify-content:space-between}

@@ -1,7 +1,7 @@
 # Task: Trailing zeros of N! (APPS-style, Node.js)
 
 A small competitive-programming-style task. Read integers from **stdin**, one per
-line. For each `N` (with `0 ≤ N ≤ 1_000_000_000`), print on its own line the number
+line. For each `N` (with `0 ≤ N ≤ 2_000_000_000`), print on its own line the number
 of **trailing zeros** in `N!` (N factorial).
 
 Example: `N = 25` → `25!` ends in `6` zeros, so print `6`.
@@ -30,7 +30,7 @@ You work in a fresh workspace directory. You must produce:
 
 ## Toolchain
 
-The image is `node:22-slim` (pinned). Node.js 22 + its standard library are
+The image is `node:22-slim` (tagged). Node.js 22 + its standard library are
 available; no network at build time. `BigInt` is available.
 
 ## How you are graded

@@ -89,7 +89,6 @@ export interface StagePlanRequest {
   hostWorkspaceDir: string;   // assembled grading workspace (scaffolding + agent outputs)
   commandTemplate: string;    // manifest command; {{workspace}} placeholders are supported for custom commands
   outPath: string;            // host out file; its dirname is mounted RW at /out
-  extraEnv: Record<string, string>;
   isolation: StageIsolation;
   // Host path, mounted RO and exposed as METABENCH_INPUTS. MUST be answers-free:
   // agent-authored code runs in this container and can read it.
@@ -141,15 +140,6 @@ export function planStage(req: StagePlanRequest): StagePlan {
     const inPath = join(CONTAINER_PATHS.inputsDir, basename(req.inputsFile));
     mounts.push({ host: req.inputsFile, container: inPath, readonly: true });
     env.METABENCH_INPUTS = inPath;
-  }
-
-  // Rewrite host-path env values to in-container mount points.
-  for (const [k, v] of Object.entries(req.extraEnv)) {
-    if (k === "METABENCH_COMPLETION" || k === "METABENCH_RESPONSES") {
-      env[k] = join(CONTAINER_PATHS.outDir, basename(v)); // these live in the repeat dir, mounted at /out
-    } else {
-      env[k] = v;
-    }
   }
 
   // Manifest-declared extra mounts (resolve relative host paths against the benchmark dir).

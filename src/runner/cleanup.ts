@@ -5,6 +5,7 @@
 // images for debugging. Runaway containers from timeouts are still stopped and
 // live infrastructure (the egress gateway) is always torn down — leaving those
 // running is a leak, not a debugging aid.
+import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   lstatSync,
@@ -132,6 +133,27 @@ export function forgetCleanupArtifact(
   if (index < 0) return;
   state.journal.artifacts.splice(index, 1);
   persistJournal(state.path, state.journal);
+}
+
+// A forced exit (second SIGINT/SIGTERM) skips every finally block, so the agent
+// container would keep spending on the model API until the next run's recovery.
+// Synchronously remove (or, under cleanup=none, stop) this process's journaled
+// containers first; networks, images, and paths are left to that recovery.
+export function removeOwnContainersSync(run: typeof execFileSync = execFileSync): void {
+  const refs = (action: CleanupArtifact["action"]): string[] =>
+    [...journalStates.values()].flatMap(({ journal }) =>
+      journal.artifacts
+        .filter((artifact) => artifact.kind === "container" && artifact.action === action)
+        .map((artifact) => artifact.ref),
+    );
+  for (const [verb, names] of [[["rm", "-f"], refs("remove")], [["kill"], refs("stop")]] as const) {
+    if (names.length === 0) continue;
+    try {
+      run("docker", [...verb, ...names], { stdio: "ignore", timeout: 30_000 });
+    } catch {
+      // Best effort: the journal still lists them for the next `metabench run`.
+    }
+  }
 }
 
 export async function recoverCleanupJournals(

@@ -93,18 +93,18 @@ export function planSkillInstalls(skills: ClaudeCodeSkill[], configDir: string):
   });
 }
 
+const CLOUD_AUTH_FLAGS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"] as const;
+const flagSet = (v: string | undefined): boolean => !!v && v !== "0" && v.toLowerCase() !== "false";
+
 // True when a config-dir-independent auth strategy is present: an API key /
-// bearer / OAuth token, or an opt-in to ambient Bedrock/Vertex credentials.
+// bearer / OAuth token, or a CLAUDE_CODE_USE_BEDROCK/VERTEX flag the profile
+// declares in `authEnv` (the only way its cloud credentials reach the
+// container). A stray undeclared flag must not suppress the file-backed login copy.
 // Standard file-backed login discovery is handled by the adapter separately.
-export function hasExplicitAuth(env: NodeJS.ProcessEnv): boolean {
-  const flag = (v: string | undefined): boolean =>
-    !!v && v !== "0" && v.toLowerCase() !== "false";
-  return Boolean(
-    env.ANTHROPIC_API_KEY ||
-      env.ANTHROPIC_AUTH_TOKEN ||
-      env.CLAUDE_CODE_OAUTH_TOKEN ||
-      flag(env.CLAUDE_CODE_USE_BEDROCK) ||
-      flag(env.CLAUDE_CODE_USE_VERTEX),
+export function hasExplicitAuth(env: NodeJS.ProcessEnv, declared: readonly string[] = []): boolean {
+  return (
+    Boolean(env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.CLAUDE_CODE_OAUTH_TOKEN) ||
+    CLOUD_AUTH_FLAGS.some((k) => declared.includes(k) && flagSet(env[k]))
   );
 }
 

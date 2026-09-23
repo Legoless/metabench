@@ -74,6 +74,8 @@ function walk(dir: string, taskDir: string, acc: BenchFile[], assets: AssetImpor
     if (IGNORE.has(ent.name)) continue;
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
+      // Dot-directories hold local tool state (.omc, .venv, ...), never task files.
+      if (ent.name.startsWith(".")) continue;
       walk(full, taskDir, acc, assets);
       continue;
     }

@@ -1,10 +1,10 @@
 import { parseRepeats } from "../cli.js";
 import { listAdapters } from "../adapters/registry.js";
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp as makeTempDir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -12,6 +12,24 @@ import { fileURLToPath } from "node:url";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "bin", "metabench.js");
+
+// CLI subprocesses inherit this env and mostly run with cwd = repo root: drop
+// host METABENCH_* knobs and point the .env loader at a file that never exists.
+// METABENCH_TEST_ECHO_ADAPTER stays: cli.js was already imported (hoisted) with
+// it, so the in-process registry and the subprocesses must keep agreeing.
+for (const key of Object.keys(process.env)) {
+  if (key.startsWith("METABENCH_") && key !== "METABENCH_TEST_ECHO_ADAPTER") delete process.env[key];
+}
+process.env.METABENCH_ENV_FILE = join(tmpdir(), `metabench-no-dotenv-${process.pid}`, ".env");
+
+// Every temp dir this file creates is removed once its tests finish.
+const tempDirs: string[] = [];
+async function mkdtemp(prefix: string): Promise<string> {
+  const dir = await makeTempDir(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 interface CliResult {
   exitCode: number;
@@ -72,6 +90,7 @@ test("CLI loads .env from the invocation directory", async () => {
     );
     const env = { ...process.env };
     delete env.METABENCH_HOME;
+    delete env.METABENCH_ENV_FILE;
     const res = await runCli(["--json", "harness", "list"], env, root);
     assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
     const profiles = JSON.parse(res.stdout) as Array<{ name: string }>;
@@ -155,20 +174,26 @@ test("benchmark install-skill copies the bundled skill into --dest", async () =>
   assert.match(installed, /name:\s*create-benchmark/);
 });
 
-test("harness install-skill copies the bundled create-custom-harness skill into --dest", async () => {
+test("harness install-skill copies both bundled harness skills into --dest", async () => {
   const dir = await mkdtemp(join(tmpdir(), "metabench-install-harness-skill-"));
   const dest = join(dir, "skills");
 
   const res = await runCli(["--json", "harness", "install-skill", "--dest", dest], { ...process.env });
 
   assert.equal(res.exitCode, 0, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
-  const output = JSON.parse(res.stdout) as { ok: boolean; skill?: string; dest?: string };
-  assert.equal(output.ok, true);
-  assert.equal(output.skill, "create-custom-harness");
-  assert.equal(output.dest, join(dest, "create-custom-harness"));
+  const output = JSON.parse(res.stdout) as Array<{ ok: boolean; skill?: string; dest?: string }>;
+  assert.deepEqual(
+    output.map((entry) => [entry.ok, entry.skill, entry.dest]),
+    [
+      [true, "create-custom-harness", join(dest, "create-custom-harness")],
+      [true, "create-harness-config", join(dest, "create-harness-config")],
+    ],
+  );
 
-  const installed = await readFile(join(dest, "create-custom-harness", "SKILL.md"), "utf8");
-  assert.match(installed, /name:\s*create-custom-harness/);
+  for (const skill of ["create-custom-harness", "create-harness-config"]) {
+    const installed = await readFile(join(dest, skill, "SKILL.md"), "utf8");
+    assert.match(installed, new RegExp(`name:\\s*${skill}`));
+  }
 });
 
 test("harness create owns creation-only options", async () => {
@@ -230,6 +255,20 @@ test("report view serves a report directory", async () => {
     ) + "\n",
     "utf8",
   );
+  // A failed repeat preserves the agent's workspace next to its run.json; a
+  // report.json the agent planted there must not be read as a result.
+  const repeatDir = join(reportDir, "run-1", "examples", "sha256-node", "0");
+  await mkdir(join(repeatDir, "workspace", "work"), { recursive: true });
+  await writeFile(join(repeatDir, "run.json"), "{}\n", "utf8");
+  await writeFile(
+    join(repeatDir, "workspace", "work", "report.json"),
+    JSON.stringify({
+      schema: "metabench/report/v1",
+      generated_at: "2026-01-01T00:00:00.000Z",
+      results: [sampleResult("forged", "2026-01-01T00:00:00.000Z")],
+    }),
+    "utf8",
+  );
 
   const child = spawn(process.execPath, [cliPath, "--json", "report", "view", reportDir], {
     cwd: repoRoot,
@@ -276,6 +315,16 @@ test("report view serves a report directory", async () => {
     assert.match(html, /^<!doctype html>/);
     assert.match(html, /id="embedded-report"/);
     assert.match(html, /metabench\/report\/v1/);
+    // DNS-rebinding guard: a foreign Host header must not read the report.
+    const hostileStatus = await new Promise<number>((resolveStatus, rejectStatus) => {
+      const req = httpRequest(new URL("/report.json", output.url), { headers: { host: "attacker.example" } }, (res) => {
+        res.resume();
+        resolveStatus(res.statusCode ?? 0);
+      });
+      req.once("error", rejectStatus);
+      req.end();
+    });
+    assert.equal(hostileStatus, 421);
   } finally {
     if (child.exitCode === null) {
       child.kill("SIGTERM");
@@ -437,6 +486,56 @@ test("--json wraps executable import failures", async () => {
   const output = JSON.parse(res.stdout) as { ok: boolean; error?: string };
   assert.equal(output.ok, false);
   assert.match(output.error ?? "", /dist\/cli\.js/);
+  assert.match(output.error ?? "", /npm run build/);
+});
+
+test("report merge and consumption fail on a missing path instead of writing an empty report", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-cli-missing-path-"));
+  const missing = join(dir, "typo");
+  try {
+    for (const args of [
+      ["report", "merge", missing, "--out", join(dir, "out")],
+      ["report", "consumption", missing],
+    ]) {
+      const res = await runCli(args, { ...process.env });
+      assert.equal(res.exitCode, 1, `${args.join(" ")}\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+      assert.match(res.stderr, /path not found: .*typo/);
+    }
+    await assert.rejects(readFile(join(dir, "out", "report.json"), "utf8"));
+    await assert.rejects(stat(missing), /ENOENT/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("human errors print the [metabench] prefix once", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-cli-prefix-"));
+  try {
+    const res = await runCli(["--root-dir", dir, "harness", "create", "myc", "--type", "custom"], { ...process.env });
+    assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    assert.match(res.stderr, /a custom harness is authored as a bundle/);
+    assert.doesNotMatch(res.stderr, /\[metabench\][^\n]*\[metabench\]/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("run checks Docker before writing plan.json or the results dir", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-cli-no-docker-"));
+  const results = join(dir, "results");
+  try {
+    const res = await runCli(
+      ["--json", "run", "--harness", "codex", "--benchmark", "examples/sha256-node", "--results-dir", results],
+      { ...process.env, DOCKER_HOST: `unix://${join(dir, "missing-docker.sock")}` },
+    );
+    assert.equal(res.exitCode, 1, `stdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
+    const output = JSON.parse(res.stdout) as { ok: boolean; error?: string };
+    assert.equal(output.ok, false);
+    assert.match(output.error ?? "", /Docker/);
+    await assert.rejects(stat(results), /ENOENT/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 // Repeats were hardcoded to 1, which made every published number a single draw
@@ -541,6 +640,21 @@ test("run --dry-run writes plan.json and report consumption buckets it", async (
 
   const written = JSON.parse(await readFile(join(planOut, "plan.json"), "utf8")) as { schema: string };
   assert.equal(written.schema, "metabench/plan/v1");
+
+  // Human output renders only the planned harness, not every supported one.
+  const human = await runCli(
+    [
+      "run", "--dry-run",
+      "--harness", "codex",
+      "--benchmark", "examples/sha256-node",
+      "--plan-out", join(dir, "human-plan"),
+      "--results-dir", join(dir, "human-results"),
+    ],
+    { ...process.env, NO_COLOR: "1" },
+  );
+  assert.equal(human.exitCode, 0, `stdout:\n${human.stdout}\nstderr:\n${human.stderr}`);
+  assert.match(human.stdout, /Metabench consumption — codex/);
+  assert.doesNotMatch(human.stdout, /Metabench consumption — (?!codex\b)/);
 
   const consumption = await runCli(
     ["--json", "report", "consumption", planOut, "--window", "week"],

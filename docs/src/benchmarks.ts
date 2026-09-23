@@ -219,7 +219,7 @@ export const BENCH_CARDS: BenchCard[] = [
   {
     id: SHA256_NODE_ID,
     name: "examples/sha256-node",
-    desc: "A minimal iterated-SHA-256 Node benchmark — the copy-paste template for bringing a pinned language toolchain via Docker.",
+    desc: "A minimal iterated-SHA-256 Node benchmark — the copy-paste template for bringing a tagged language toolchain via Docker.",
     tags: [{ label: "node", kind: "lang" }],
   },
   {
@@ -267,7 +267,7 @@ export const BENCH_CARDS: BenchCard[] = [
   {
     id: KINGDOMSLASHERS_ID,
     name: "kingdomslashers/pathways",
-    desc: "Trace enemy path centerlines from five KingdomSlashers map backgrounds. The judge matches named paths and scores their geometry and travel direction against human-approved routes.",
+    desc: "Trace enemy path centerlines from five KingdomSlashers map backgrounds. The judge matches each expected path (either naming on two-path levels) and scores their geometry and travel direction against human-approved routes.",
     tags: [{ label: "json", kind: "lang" }],
   },
   {
@@ -366,7 +366,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
     title: "Iterated SHA-256 — Node",
     chips: [["lang", "node"]],
     summary: M(sha256Manifest).description ??
-      "A minimal iterated SHA-256 kernel for Node in a pinned Docker image. The agent's build.sh emits an executable solve, the same build.sh → solve contract the Swift and C++ benchmarks use.",
+      "A minimal iterated SHA-256 kernel for Node in a tagged Docker image. The agent's build.sh emits an executable solve, the same build.sh → solve contract the Swift and C++ benchmarks use.",
     run: `metabench run --harness codex --benchmark ${SHA256_NODE_PATH}`,
     facts: factsFromManifest(sha256Manifest, sha256NodeDockerfile),
     filesKey: SHA256_NODE_PATH,
@@ -647,7 +647,7 @@ export const BENCH_DETAIL: Record<string, BenchDetail> = {
       rows: [
         { harness: "opencode", model: "openrouter/z-ai/glm-5.2", completion: 0, score: null, costUsd: 4.3059, wallClockSeconds: 7122.4, tokensIn: 1769736, tokensOut: 73459 },
       ],
-      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["opencode: GLM 5.2 looped on CryptoNight v0 for ~2h (82+ steps, ~11M cached tokens) with no agent-stage timeout; the run was cut and grading was skipped"] },
+      testResult: { passed: 0, failed: 6, total: 6, completion: 0, failures: ["opencode: GLM 5.2 looped on CryptoNight v0 for ~2h (82+ steps, ~11M cached tokens), before the 30-minute agent deadline existed; the run was cut and grading was skipped"] },
     }],
   },
   [CN1_ID]: {

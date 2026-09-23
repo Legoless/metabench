@@ -1,14 +1,17 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
+import type { execFileSync } from "node:child_process";
 import fs, { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   cleanupMode,
+  forgetCleanupArtifact,
   journalCleanupArtifact,
   keepContainers,
   recoverCleanupJournals,
+  removeOwnContainersSync,
   removeTrackedImages,
   trackImageForCleanup,
   type CleanupArtifact,
@@ -273,4 +276,29 @@ test("removeTrackedImages attempts every ref and aggregates failures", async () 
     (err: unknown) => err instanceof AggregateError && err.errors.length === 2,
   );
   assert.deepEqual(attempted, ["metabench-agent-y-b:latest", "metabench-benchmark-b:latest"]);
+});
+
+test("a forced exit removes this process's journaled containers and only stops kept ones", () => {
+  const artifacts: CleanupArtifact[] = [
+    { kind: "container", ref: "metabench-harness-forced", action: "remove" },
+    { kind: "container", ref: "metabench-kept-forced", action: "stop" },
+    { kind: "network", ref: "metabench-net-forced", action: "remove" },
+  ];
+  for (const artifact of artifacts) journalCleanupArtifact(artifact);
+  const calls: string[][] = [];
+  try {
+    removeOwnContainersSync(((file: string, args: readonly string[]) => {
+      calls.push([file, ...args]);
+      throw new Error("docker unavailable"); // best effort: never propagates
+    }) as unknown as typeof execFileSync);
+  } finally {
+    for (const artifact of artifacts) forgetCleanupArtifact(artifact);
+  }
+  // Earlier tests in this process may have journaled containers of their own.
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0]!.slice(0, 3), ["docker", "rm", "-f"]);
+  assert.ok(calls[0]!.includes("metabench-harness-forced"));
+  assert.ok(!calls[0]!.includes("metabench-kept-forced"), "a cleanup=none container is stopped, not removed");
+  assert.deepEqual(calls[1], ["docker", "kill", "metabench-kept-forced"]);
+  assert.ok(!calls.flat().includes("metabench-net-forced"), "networks are left to the next run's recovery");
 });

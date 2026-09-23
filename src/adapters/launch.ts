@@ -11,7 +11,7 @@ import { chmodSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { Readable, Writable } from "node:stream";
-import { exec } from "../util/exec.js";
+import { exec, type ExecResult, shouldDetachChildren, trackDetachedChild } from "../util/exec.js";
 import {
   forgetCleanupArtifact,
   journalCleanupArtifact,
@@ -30,13 +30,13 @@ import {
 } from "../runner/docker.js";
 import { harnessImageKey } from "./harness-images.js";
 import { OPENCODE_PROVIDER_ENV } from "./opencode-config.js";
-import { credentialBearingUrlValues } from "./secrets.js";
+import { credentialBearingUrlValues, isSafeRawSecret, isSensitiveName } from "./secrets.js";
 import type { AdapterNetwork } from "./types.js";
 
 export type LaunchNetwork =
   | { mode: "open" }
-  // Containerized. With dockerNetwork+proxyUrl the agent is on the airtight
-  // egress gateway (restricted); without them it runs on the default network
+  // Containerized. With dockerNetwork+proxyUrl the agent is on the hostname-
+  // allowlisting egress gateway (restricted); without them it runs on the default network
   // (sandbox-only — filesystem isolation, full internet).
   | { mode: "container"; dockerNetwork?: string; proxyUrl?: string; dns?: string };
 
@@ -278,8 +278,8 @@ const AUTH_ENV_KEYS: Record<string, readonly string[]> = {
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
     "ANTHROPIC_BASE_URL",
-    "CLAUDE_CODE_USE_BEDROCK",
-    "CLAUDE_CODE_USE_VERTEX",
+    // Not CLAUDE_CODE_USE_BEDROCK/VERTEX: their cloud credentials and hosts are
+    // not forwarded, so a stray host flag would only break the containerized CLI.
   ],
   codex: ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_BASE_URL"],
   grok: ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"],
@@ -331,11 +331,17 @@ export function collectSecretValues(
   extraKeys: readonly string[] = [],
 ): string[] {
   const key = harnessImageKey(harness);
-  const secretKeys = new Set([...(AUTH_SECRET_ENV_KEYS[key] ?? []), ...extraKeys]);
+  const builtIn = new Set(AUTH_SECRET_ENV_KEYS[key] ?? []);
   const values = new Set<string>();
-  for (const name of secretKeys) {
+  for (const name of new Set([...builtIn, ...extraKeys])) {
     const value = env[name];
-    if (value) values.add(value);
+    if (!value) continue;
+    // A declared non-credential companion (CLAUDE_CODE_USE_BEDROCK=1,
+    // AWS_REGION=us-east-1) is still forwarded, but cannot be raw-scrubbed
+    // safely, so it is not registered as a secret. Credential-named keys stay
+    // registered and fail loudly when too short to scrub.
+    if (!builtIn.has(name) && !isSensitiveName(name) && !isSafeRawSecret(value)) continue;
+    values.add(value);
   }
   for (const name of AUTH_ENV_KEYS[key] ?? []) {
     const value = env[name];
@@ -557,17 +563,83 @@ export async function launchHarness(spec: LaunchSpec): Promise<LaunchHandle> {
 // Copy the post-run workspace out of the container. The copy lands in a fresh
 // sibling directory first and the old workspace is replaced only after the copy
 // is confirmed: a failed cp must not destroy a completed run's only output.
+// `run` receives the logical `docker cp <src> <dir>`; the default streams it
+// through the host tar (see dockerCpThroughTar).
 export async function copyWorkspaceBack(
   containerName: string,
   workspaceDir: string,
-  run: typeof exec = exec,
+  run: typeof exec = dockerCpThroughTar,
 ): Promise<void> {
   const stagingDir = mkdtempSync(join(dirname(workspaceDir), `${basename(workspaceDir)}-copyback-`));
   const res = await run("docker", ["cp", `${containerName}:/workspace/.`, stagingDir], { timeoutMs: 10 * 60_000 });
   if (res.exitCode !== 0 || res.timedOut) {
+    await exec("chmod", ["-R", "u+rwX", stagingDir]);
     rmSync(stagingDir, { recursive: true, force: true });
     throw new Error(`docker cp ${containerName}:/workspace/. failed.\nstdout:\n${res.stdout}\nstderr:\n${res.stderr}`);
   }
+  // Metabench owns this copy: an agent-left unreadable file or read-only
+  // directory must not turn the later diff/grade/cleanup into an infra error.
+  await exec("chmod", ["-R", "u+rwX", stagingDir]);
   rmSync(workspaceDir, { recursive: true, force: true });
   renameSync(stagingDir, workspaceDir);
+}
+
+// `docker cp <ctr>:<path> <dir>` applies each directory's mode before writing
+// into it, so an agent-left read-only directory (0555/000) fails the whole copy
+// and loses the run's output. Streaming the archive (`docker cp ... -`) into the
+// host tar instead defers directory modes until their contents are written.
+function dockerCpThroughTar(_command: string, args: string[], opts: { timeoutMs?: number } = {}): Promise<ExecResult> {
+  const [, src, destDir] = args as [string, string, string];
+  return new Promise((resolvePromise) => {
+    const start = process.hrtime.bigint();
+    const detached = shouldDetachChildren();
+    const cp = spawn("docker", ["cp", src, "-"], { stdio: ["ignore", "pipe", "pipe"], detached });
+    const tar = spawn("tar", ["-xf", "-", "-C", destDir], { stdio: ["pipe", "ignore", "pipe"], detached });
+    if (detached) {
+      trackDetachedChild(cp);
+      trackDetachedChild(tar);
+    }
+    let stderr = "";
+    const collect = (chunk: Buffer): void => {
+      stderr += chunk.toString("utf8");
+    };
+    cp.stderr.on("data", collect);
+    tar.stderr.on("data", collect);
+    tar.stdin.on("error", () => {}); // tar exited early; its exit code says why
+    cp.stdout.pipe(tar.stdin);
+    // A tar that dies mid-stream unpipes cp.stdout; drain it so docker cp exits
+    // instead of blocking on a full pipe until the timeout.
+    tar.once("close", () => cp.stdout.resume());
+    let timedOut = false;
+    const timer = opts.timeoutMs
+      ? setTimeout(() => {
+          timedOut = true;
+          cp.kill("SIGKILL");
+          tar.kill("SIGKILL");
+        }, opts.timeoutMs)
+      : undefined;
+    const closed = (child: ChildProcess): Promise<number | null> =>
+      new Promise((done) => {
+        child.once("close", (code) => done(code));
+        child.once("error", (error) => {
+          stderr += `\nspawn error: ${error.message}\n`;
+          done(null);
+        });
+      });
+    const cpClosed = closed(cp).then((code) => {
+      tar.stdin.end(); // a docker client that never started must not hang tar
+      return code;
+    });
+    void Promise.all([cpClosed, closed(tar)]).then(([cpCode, tarCode]) => {
+      clearTimeout(timer);
+      resolvePromise({
+        exitCode: cpCode !== 0 ? cpCode : tarCode,
+        signal: null,
+        stdout: "",
+        stderr,
+        timedOut,
+        wallClockMs: Number((process.hrtime.bigint() - start) / 1_000_000n),
+      });
+    });
+  });
 }

@@ -147,13 +147,14 @@ test("empty string input errors without throwing", () => {
 });
 
 test("completionPromptSection forbids runCommand and embeds the contract", () => {
-  const section = completionPromptSection(CONTRACT, "judge/run.sh");
+  const section = completionPromptSection(CONTRACT);
   const renderedExample = JSON.stringify(CONTRACT, null, 2);
 
   assert.ok(section.includes("```json\n" + renderedExample + "\n```"));
   assert.ok(section.includes("## Completion contract (required)"));
   assert.ok(section.includes("Do not include `runCommand`"));
-  assert.ok(!section.includes("judge/run.sh"));
+  // The respond stage is gone; the prompt must not point agents at it.
+  assert.ok(!section.includes("respond"));
 
   const roundTrip = parseCompletionFromText(section);
   assert.deepEqual(roundTrip.contract, CONTRACT, "the embedded example must parse back");
@@ -171,7 +172,7 @@ test("completionContractExample never includes runCommand", () => {
 test("composeHarnessPrompt appends the completion contract outside the authored prompt", () => {
   const authoredPrompt = "# Demo task\n\nWrite `hello.txt`.";
   const example = completionContractExample(["hello.txt"]);
-  const composed = composeHarnessPrompt(authoredPrompt, example, "judge/run.sh");
+  const composed = composeHarnessPrompt(authoredPrompt, example);
 
   assert.ok(composed.startsWith(authoredPrompt + "\n\n"));
   assert.ok(composed.includes("## Completion contract (required)"));
@@ -185,11 +186,7 @@ test("composeHarnessPrompt appends the completion contract outside the authored 
 
 test("composeHarnessPrompt preserves authored prompt trailing whitespace", () => {
   const authoredPrompt = "# Demo task\n\nKeep these bytes.  \n";
-  const composed = composeHarnessPrompt(
-    authoredPrompt,
-    completionContractExample(["hello.txt"]),
-    "judge/run.sh",
-  );
+  const composed = composeHarnessPrompt(authoredPrompt, completionContractExample(["hello.txt"]));
 
   assert.ok(composed.startsWith(authoredPrompt + "\n"));
 });

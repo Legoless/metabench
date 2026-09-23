@@ -57,7 +57,7 @@
       "tokensIn": 267202,
       "tokensOut": 40985,
       "exitReason": "agent_error",
-      "note": "Agent declared the correct output files (core/core.go, parser/default_args.go, parser/lexer.go) and modified them, but its fix also spilled into files outside the allowed output set (ast/expr.go, vm/vmExprFunction.go). The benchmark grades with the default expected_outputs overlay (no grading_workspace: agent_workspace), so Room B only received the 3 declared files and the judge could not build/grade the solution (judge exit 1: 'stat core/core.go: no such file or directory'). This is a benchmark grading-config limitation for multi-file solutions, not a clean agent failure."
+      "note": "Agent declared the correct output files (core/core.go, parser/default_args.go, parser/lexer.go) and modified them, but its fix also spilled into files outside the allowed output set (ast/expr.go, vm/vmExprFunction.go). The benchmark grades with the default declared-output overlay (output.includeWorkspace not set), so Room B only received the 3 declared files and the judge could not build/grade the solution (judge exit 1: 'stat core/core.go: no such file or directory'). This is a benchmark grading-config limitation for multi-file solutions, not a clean agent failure."
     },
     {
       "benchmark": "terminal-bench/swe-bench-astropy-separability",

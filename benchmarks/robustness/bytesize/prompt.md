@@ -1,7 +1,7 @@
 # Task: Decimal byte-size formatter (Node.js)
 
 Implement a formatter with an **exact** spec. Read non-negative integers from
-**stdin**, one per line (each `0 ≤ n ≤ 10^18`, so use `BigInt`). For each, print
+**stdin**, one per line (each `0 ≤ n ≤ 2·10^18`, so use `BigInt`). For each, print
 one line: the byte count formatted per the rules below.
 
 ## The spec (follow it exactly)
@@ -42,10 +42,10 @@ You work in a fresh workspace directory. You must produce:
 
 ## Toolchain
 
-The image is `node:22-slim` (pinned). Node.js 22 + its standard library are
+The image is `node:22-slim` (tagged). Node.js 22 + its standard library are
 available; no network at build time. `BigInt` is available.
 
 ## How you are graded
 
 - **completion** — the fraction of all exact-output cases your `solve` gets right,
-  including unit boundaries, half-up ties, unit carry, and values up to `10^18`.
+  including unit boundaries, half-up ties, unit carry, and values up to `2·10^18`.

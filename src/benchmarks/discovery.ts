@@ -128,14 +128,7 @@ export async function resolveBenchmark(root: string | string[], slug: string): P
     }
     return loaded;
   }
-  const manifestPath = join(roots[0] ?? ".", suite, task, "benchmark.json");
-  const loaded = await loadManifest(manifestPath);
-  if (loaded.manifest.suite !== suite || loaded.manifest.id !== task) {
-    throw new Error(
-      `Manifest suite/id mismatch: directory says ${suite}/${task}, manifest says ${loaded.manifest.suite}/${loaded.manifest.id}`,
-    );
-  }
-  return loaded;
+  throw new Error(`Unknown benchmark "${slug}". Run 'metabench benchmark list'`);
 }
 
 async function isDirectory(path: string): Promise<boolean> {

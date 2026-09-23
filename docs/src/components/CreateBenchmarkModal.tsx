@@ -102,7 +102,7 @@ export function CreateBenchmarkModal() {
                 </div>
                 <div className="cb-step-desc">
                   Trusted code checks the generated output against fixtures, reference behavior, or
-                  deterministic rules, then writes <code>completion</code> (0–100%) and an optional{" "}
+                  deterministic rules, then writes <code>completion</code> as a 0.0–1.0 fraction and an optional{" "}
                   <code>score</code>.
                 </div>
               </li>

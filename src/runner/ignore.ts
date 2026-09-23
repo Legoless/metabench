@@ -7,6 +7,8 @@
 export const DEFAULT_WORKSPACE_IGNORE: readonly string[] = [
   // VCS
   ".git",
+  // macOS Finder metadata (would make content_sha differ from a clean clone)
+  ".DS_Store",
   // JS / TS
   "node_modules",
   // Swift

@@ -3,7 +3,8 @@
 // the browser viewer can import the pure pricing helpers without pulling node:fs
 // into the bundle.
 import { readFileSync } from "node:fs";
-import { BUILTIN_AS_OF, BUILTIN_PRICES, type ModelPrice, type PriceRule, type PricingTable } from "./pricing.js";
+import { z } from "zod";
+import { BUILTIN_AS_OF, BUILTIN_PRICES, type PriceRule, type PricingTable } from "./pricing.js";
 
 // Load the active price table: an operator JSON file (METABENCH_PRICES_FILE)
 // takes precedence (its rules are checked first), else the built-in defaults.
@@ -16,22 +17,34 @@ export function loadPricingTable(env: NodeJS.ProcessEnv): PricingTable {
   } catch (err) {
     throw new Error(`[metabench] METABENCH_PRICES_FILE not readable/parseable (${file}): ${(err as Error).message}`);
   }
-  const fileRules = parseFileRules(parsed.prices);
+  const fileRules = parseFileRules(file, parsed.prices);
   // File rules first (more specific to the operator), then built-ins as fallback.
   return { asOf: parsed.as_of ?? BUILTIN_AS_OF, rules: [...fileRules, ...BUILTIN_PRICES], source: "file" };
 }
 
-function parseFileRules(raw: unknown): PriceRule[] {
-  if (!Array.isArray(raw)) return [];
-  const out: PriceRule[] = [];
-  for (const row of raw) {
-    if (typeof row !== "object" || row === null) continue;
-    const r = row as Record<string, unknown>;
-    if (typeof r.match !== "string" || typeof r.input !== "number" || typeof r.output !== "number") continue;
-    const price: ModelPrice = { input: r.input, output: r.output };
-    if (typeof r.cacheRead === "number") price.cacheRead = r.cacheRead;
-    if (typeof r.cacheWrite === "number") price.cacheWrite = r.cacheWrite;
-    out.push({ match: r.match, price });
+// Strict: a typo'd key ("rules", "cache_read") must fail loudly rather than
+// leave the override silently doing nothing while reporting source "file".
+const FileRuleSchema = z
+  .object({
+    match: z.string().min(1),
+    input: z.number().finite().nonnegative(),
+    output: z.number().finite().nonnegative(),
+    cacheRead: z.number().finite().nonnegative().optional(),
+    cacheWrite: z.number().finite().nonnegative().optional(),
+  })
+  .strict();
+
+function parseFileRules(file: string, raw: unknown): PriceRule[] {
+  if (!Array.isArray(raw)) {
+    throw new Error(`[metabench] METABENCH_PRICES_FILE (${file}): "prices" must be an array of {match, input, output, cacheRead?, cacheWrite?}`);
   }
-  return out;
+  return raw.map((row, index) => {
+    const parsed = FileRuleSchema.safeParse(row);
+    if (!parsed.success) {
+      const why = parsed.error.issues.map((i) => `${i.path.join(".") || "row"}: ${i.message}`).join("; ");
+      throw new Error(`[metabench] METABENCH_PRICES_FILE (${file}): prices[${index}] is invalid (${why})`);
+    }
+    const { match, ...price } = parsed.data;
+    return { match, price };
+  });
 }

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { BENCH_DETAIL, type BenchDetail, type OutputExample } from "../benchmarks";
 import { navigatePopup, usePopupRoute } from "../hooks/usePopupHash";
-import { buildReport, renderViewerHtml, type RunResult } from "../viewer";
+import { buildReport, renderViewerHtml, UNSCORED_EXIT_REASONS, type RunResult } from "../viewer";
+import { sampleExitReason } from "../sampleExitReason";
 import { CodeBlock, Facts, Section } from "./DetailModalParts";
 import { FileBrowser } from "./FileBrowser";
 
@@ -173,9 +174,13 @@ function OutputExampleView({ benchmarkKey, detail, examples }: { benchmarkKey: s
                   <td>{reportRow.harnesses.join(" · ")}</td>
                   <td>{reportRow.models.join(" · ")}</td>
                   <td>
-                    <span className={reportRow.averageCompletion >= 80 ? "ok" : reportRow.averageCompletion >= 50 ? "warn" : "bad"}>
-                      {formatPercent(reportRow.averageCompletion)}
-                    </span>
+                    {reportRow.averageCompletion === undefined ? (
+                      "—"
+                    ) : (
+                      <span className={reportRow.averageCompletion >= 80 ? "ok" : reportRow.averageCompletion >= 50 ? "warn" : "bad"}>
+                        {formatPercent(reportRow.averageCompletion)}
+                      </span>
+                    )}
                   </td>
                   {hasScores && <td>{reportRow.scoreRows}</td>}
                   <td>{formatCost(reportRow.totalCost)}</td>
@@ -254,11 +259,18 @@ const SAMPLE_MODEL_EFFORT: Record<string, string> = {
 
 function outputExampleReportRow(ex: OutputExample) {
   const costs = ex.rows.map((row) => row.costUsd);
+  // Refusals and operator-cut runs are not coding outcomes: average only the
+  // scored rows, and show "—" when none were measured.
+  const scored = ex.rows.filter(
+    (row) => !UNSCORED_EXIT_REASONS.includes(sampleExitReason(row.completion, sampleFailureReasons(ex, row))),
+  );
   return {
     date: ex.date,
     harnesses: [...new Set(ex.rows.map((row) => row.harness))],
     models: [...new Set(ex.rows.map((row) => row.model ? `${row.model} (${SAMPLE_MODEL_EFFORT[row.model] ?? "unknown"})` : "—"))],
-    averageCompletion: ex.rows.reduce((total, row) => total + row.completion, 0) / ex.rows.length,
+    averageCompletion: scored.length > 0
+      ? scored.reduce((total, row) => total + row.completion, 0) / scored.length
+      : undefined,
     scoreRows: ex.rows.filter((row) => row.score !== null && row.score !== undefined).length,
     totalCost: costs.every((cost): cost is number => cost !== undefined)
       ? costs.reduce((total, cost) => total + cost, 0)
@@ -294,7 +306,6 @@ function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResu
   return ex.rows.map((row) => {
     const failureReasons = sampleFailureReasons(ex, row);
     const skipped = failureReasons.some((f) => /grading was skipped|no completion json|contract invalid/i.test(f));
-    const failed = row.completion < 100 || failureReasons.length > 0;
     return {
       schema: "metabench/result/v1" as const,
       run_id: runId,
@@ -320,7 +331,7 @@ function outputExampleToResults(detail: BenchDetail, ex: OutputExample): RunResu
         cache_creation_tokens: row.cacheCreationTokens ?? 0,
         cost_usd: row.costUsd ?? 0,
         ...(row.costUsd === undefined ? { cost_usd_available: false } : {}),
-        exit_reason: failed ? "agent_error" : "success",
+        exit_reason: sampleExitReason(row.completion, failureReasons),
       },
       agent_claim: {
         contract_present: !skipped,

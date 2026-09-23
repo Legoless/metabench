@@ -1,10 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { ClaudeCodeAdapter } from "../adapters/claude-code.js";
+import { SecretRegistry } from "../adapters/secrets.js";
 
 // End-to-end smoke-test coverage: spawn the real CLI (bin/metabench.js) to run
 // `harness validate <name>` against a hand-authored custom bundle. The
@@ -71,7 +75,15 @@ async function withCustomBundle(
       "utf8",
     );
     await writeFile(join(dir, "Dockerfile"), DOCKERFILE, "utf8");
-    await fn({ ...process.env, METABENCH_HOME: home, METABENCH_HARNESS_SMOKE_BASE: SMOKE_BASE });
+    // The CLI runs with cwd = repo root: keep host METABENCH_* knobs and a
+    // developer's untracked .env out of it (the env file path never exists).
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("METABENCH_")));
+    await fn({
+      ...env,
+      METABENCH_ENV_FILE: join(root, "no.env"),
+      METABENCH_HOME: home,
+      METABENCH_HARNESS_SMOKE_BASE: SMOKE_BASE,
+    });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -122,4 +134,50 @@ test("harness validate (all) stays static and does not build custom harnesses", 
     const smoke = out.profiles.find((p) => p.name === "smoke-cli");
     assert.equal(smoke?.ok, true, `smoke-cli should statically validate; profiles: ${JSON.stringify(out.profiles)}`);
   });
+});
+
+// Container mode must run the image's `claude`: a host METABENCH_CLAUDE_BIN path
+// does not exist inside the agent container, so the run would fail to launch.
+test("claude-code runs the image's claude in a container, not a host METABENCH_CLAUDE_BIN", async () => {
+  const docker = promisify(execFile);
+  const root = await mkdtemp(join(tmpdir(), "metabench-claude-bin-e2e-"));
+  const ref = `metabench-test-claude-bin:${randomBytes(4).toString("hex")}`;
+  const prior = { bin: process.env.METABENCH_CLAUDE_BIN, key: process.env.ANTHROPIC_API_KEY };
+  const adapter = new ClaudeCodeAdapter();
+  try {
+    const context = join(root, "image");
+    await mkdir(context);
+    const result = JSON.stringify({ type: "result", result: "from-image-claude" });
+    await writeFile(join(context, "claude"), `#!/bin/sh\ncat >/dev/null\necho '${result}'\n`, "utf8");
+    await chmod(join(context, "claude"), 0o755);
+    await writeFile(join(context, "Dockerfile"), `FROM ${SMOKE_BASE}\nCOPY claude /usr/local/bin/claude\n`, "utf8");
+    await docker("docker", ["build", "-q", "-t", ref, context], { timeout: 300_000 });
+    const { stdout: id } = await docker("docker", ["image", "inspect", "--format", "{{.Id}}", ref]);
+    // Stand in for describe(), which would compose a real Claude Code image.
+    (adapter as unknown as { harnessImage: { ref: string; id: string } }).harnessImage = { ref, id: id.trim() };
+    process.env.METABENCH_CLAUDE_BIN = "/host/only/claude";
+    process.env.ANTHROPIC_API_KEY = "sk-smoke-not-a-real-key";
+    const workspaceDir = join(root, "workspace");
+    const logDir = join(root, "logs");
+    await mkdir(workspaceDir);
+    await mkdir(logDir);
+    const run = await adapter.run({
+      prompt: "solve",
+      workspaceDir,
+      manifest: {} as never,
+      instruction: {} as never,
+      network: { mode: "open", containerize: true, allow: [] },
+      env: { runId: "claude-bin", logDir },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(run.finalMessage, "from-image-claude", JSON.stringify(run));
+  } finally {
+    await adapter.dispose();
+    for (const [k, v] of [["METABENCH_CLAUDE_BIN", prior.bin], ["ANTHROPIC_API_KEY", prior.key]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    await docker("docker", ["rmi", "-f", ref]).catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
+  }
 });

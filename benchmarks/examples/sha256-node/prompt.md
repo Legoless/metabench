@@ -2,7 +2,7 @@
 
 This is a **minimal example benchmark** that demonstrates Metabench's per-benchmark
 Docker toolchain. The task is intentionally tiny; the point is the pipeline (build
-in a pinned Node.js image → fixture-backed parity judge). You may use the Node.js
+in a tagged Node.js image → fixture-backed parity judge). You may use the Node.js
 standard library (`crypto`).
 
 ## The kernel
@@ -40,19 +40,16 @@ You work in a fresh workspace directory. You must produce:
    write to **stdout** one line: the 64-lowercase-hex iterated digest. Keep reading
    until EOF, then exit 0. Only digest lines on stdout; logging goes to stderr.
 
-   **Deliver each line promptly.** The judge helper feeds one input at a time and
-   waits for each reply before sending the next, so a fully buffered stdout would
-   deadlock. `readline` over stdin plus `process.stdout.write(line + "\n")` per
-   reply is sufficient (Node flushes pipe writes on the event loop).
+   Write one line per input, in input order; stdin is closed after the last line.
 
 `key_hex` / `input_hex` are lowercase hex, no `0x` (e.g. `"abc"` → `616263`).
 
 ## Toolchain
 
-The build image is `node:22-slim` (pinned). Node.js 22 + its standard library are
+The build image is `node:22-slim` (tagged). Node.js 22 + its standard library are
 available; no network at build time. Single-threaded is fine.
 
 ## How you are scored
 
-- **Correctness** — `./solve hash` is run against shared parity fixtures and
+- **Correctness** — `./solve hash` is run against the benchmark's parity fixtures and
   compared byte-for-byte. One wrong digest fails that vector.

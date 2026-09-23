@@ -1,9 +1,10 @@
 import { readFile, readdir, mkdir } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import type { Dirent } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { summarize, type RunSummary } from "./aggregate.js";
 import { joinRunAndJudge, readJudgeArtifact, readRunArtifact, writeJsonAtomic } from "./writer.js";
 import type { PriceRule } from "./pricing.js";
-import { HarnessPluginProvenanceSchema, type RunResult } from "./schema.js";
+import { HarnessPluginProvenanceSchema, RunCostSchema, type RunResult } from "./schema.js";
 import {
   buildReport as buildReportFromViewer,
   renderViewerHtml,
@@ -60,6 +61,9 @@ export function deriveEntries(results: RunResult[], priceRules: PriceRule[] = []
   });
 }
 
+// No harness.model: a run_id is one harness x benchmark, and a repeat that died
+// before the adapter reported a model (infra_error) must stay in its run's row
+// rather than split off into a phantom "<unknown>" one.
 function groupKey(r: RunResult): string {
   return JSON.stringify([
     r.run_id,
@@ -68,7 +72,6 @@ function groupKey(r: RunResult): string {
     r.benchmark.instruction,
     r.benchmark.content_sha,
     r.harness.name,
-    r.harness.model ?? "",
   ]);
 }
 
@@ -92,7 +95,7 @@ async function collectSummaries(root: string, out: ReportEntry[]): Promise<void>
     }
     return;
   }
-  let entries: import("node:fs").Dirent[];
+  let entries: Dirent[];
   try {
     entries = await readdir(root, { withFileTypes: true });
   } catch {
@@ -111,6 +114,17 @@ async function collectSummaries(root: string, out: ReportEntry[]): Promise<void>
       await collectSummaries(join(root, entry.name), out);
     }
   }
+}
+
+// A failed repeat's preserved workspace (<repeat>/workspace) is agent-authored:
+// a run.json, report.json or plan.json planted there must never be read as
+// Metabench output. A repeat dir is named by its numeric index and holds
+// run.json or error.json once written; the index alone covers a hard kill that
+// lands after the workspace moved but before either file exists. A suite or task
+// that is merely named "workspace" is still read.
+export function isPreservedWorkspace(dir: string, entries: readonly Dirent[], name: string): boolean {
+  if (name !== "workspace") return false;
+  return /^\d+$/.test(basename(dir)) || entries.some((e) => e.isFile() && (e.name === "run.json" || e.name === "error.json"));
 }
 
 async function collectRaw(root: string, out: RunResult[]): Promise<void> {
@@ -137,6 +151,7 @@ async function collectRaw(root: string, out: RunResult[]): Promise<void> {
   for (const entry of entries) {
     const full = join(root, entry.name);
     if (entry.isDirectory()) {
+      if (isPreservedWorkspace(root, entries, entry.name)) continue;
       await collectRaw(full, out);
     } else if (entry.isFile() && entry.name === "run.json") {
       try {
@@ -187,11 +202,32 @@ function hasValidReportResultProvenance(value: unknown): value is RunResult {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const result = value as Record<string, unknown>;
   if (result.schema !== "metabench/result/v1") return false;
-  if (!result.harness || typeof result.harness !== "object" || Array.isArray(result.harness)) {
-    return false;
+  for (const key of ["benchmark", "harness", "execution"] as const) {
+    const part = result[key];
+    if (!part || typeof part !== "object" || Array.isArray(part)) return false;
   }
   const plugins = (result.harness as Record<string, unknown>).plugins;
-  return plugins === undefined || HarnessPluginProvenanceSchema.safeParse(plugins).success;
+  if (plugins !== undefined && !HarnessPluginProvenanceSchema.safeParse(plugins).success) return false;
+  // The bar readRunArtifact sets for run.json: a result whose cost or
+  // completion does not parse would render NaN or crash the whole report.
+  const correctness = result.correctness as Record<string, unknown> | undefined;
+  return RunCostSchema.safeParse(result.run_cost).success && Number.isFinite(correctness?.completion);
+}
+
+// Degradation flags on a summary: each means the row is not the measurement it
+// claims to be. Shared by the run summary and the report warnings.
+export function executionWarnings(execution: RunSummary["execution"]): string[] {
+  const out: string[] = [];
+  if (execution.proxy_denied) {
+    out.push(`egress denied ${execution.proxy_denied} request(s) — the harness may have been crippled, not weak`);
+  }
+  if (execution.model_unrecognized) out.push("the harness did not recognise the pinned model and fell back");
+  if (execution.no_model_activity) {
+    out.push(
+      "no repeat succeeded and no tokens reached a model — the CLI likely never ran (check credentials); this is not a measurement",
+    );
+  }
+  return out;
 }
 
 export function comparabilityWarnings(list: ReportEntry[]): string[] {
@@ -210,6 +246,9 @@ export function comparabilityWarnings(list: ReportEntry[]): string[] {
   }
   for (const e of list.filter((x) => x.model === "<unknown>")) {
     out.push(`model unknown for ${e.harness} (pin --model / METABENCH_*_MODEL — cost not computed)`);
+  }
+  for (const e of list) {
+    for (const warning of executionWarnings(e.summary.execution)) out.push(`${e.harness} · ${e.model}: ${warning}`);
   }
   return out;
 }

@@ -10,8 +10,9 @@ container, and records:
 
 ![Cost versus completion and score charts](.github/readme/cost-tradeoffs.jpg)
 
-Built-in profiles support Claude Code, Codex, Grok, Kimi Code, and OpenCode.
-Custom harness bundles are supported too.
+Built-in profiles support Claude Code, Codex, Cursor, Grok, Kimi Code, and
+OpenCode (through OpenRouter). `claude-code-omc` is Claude Code with the
+oh-my-claudecode plugin. Custom harness bundles are supported too.
 
 ## Requirements
 
@@ -19,12 +20,17 @@ Custom harness bundles are supported too.
 - A running Docker daemon
 - Credentials for the harness you want to run
 
-Metabench checks exported environment variables, then `.env` in the current
-directory, then the harness CLI's standard file-backed credentials.
+Codex and Grok prefer their standard credential file (`~/.codex/auth.json`,
+`~/.grok/auth.json`) over API-key environment variables. Other harnesses check
+exported environment variables, then `.env` in the current directory, then the
+harness CLI's standard credential file. Cursor needs `CURSOR_API_KEY`. See
+[.env.example](.env.example).
 
 ## Install
 
 ```sh
+git clone https://github.com/Legoless/metabench
+cd metabench
 npm install
 npm run build
 npm link
@@ -32,6 +38,15 @@ npm link
 
 `npm link` adds `metabench` to your `PATH`. Without it, replace `metabench` in
 the examples with `node bin/metabench.js`.
+
+## Try it without spending tokens
+
+The test-only `echo` harness copies a benchmark's reference solution, so it
+checks your Docker setup and the judge at zero cost:
+
+```sh
+METABENCH_TEST_ECHO_ADAPTER=1 metabench run --harness echo --benchmark examples/sha256-node
+```
 
 ## Run a benchmark
 
@@ -46,8 +61,12 @@ Browse tasks interactively with `metabench benchmark view`.
 
 ![Interactive benchmark browser](.github/readme/benchmark-browser.jpg)
 
-Profiles may supply a default model; use `--model <model>` to override it. Real
-harness runs may consume paid model tokens.
+Profiles may supply a default model; use `--model <model>` to override it.
+
+**Real harness runs spend paid model tokens.** The built-in profiles use high
+reasoning effort (`max` for Claude Code, `ultra` for Codex), and `run --all`
+expands to every harness × every benchmark. Preview the matrix with
+`run --dry-run` first.
 
 Results are written under `results/`. Each repeat produces a `run.json` with
 provenance and cost, plus a `judge.json` with completion and any optional score
@@ -99,7 +118,28 @@ metabench benchmark validate <suite>/<task>
 Built-in examples live in [benchmarks/](benchmarks/) and
 [harnesses/](harnesses/).
 
+## Testing
+
+```sh
+npm test
+```
+
+The suite needs a running Docker daemon (it pulls `node:22-slim` automatically),
+plus `swift`, `python3`, and `git` on your `PATH`.
+
+## Contributing and issues
+
+Report bugs and request features in
+[GitHub issues](https://github.com/Legoless/metabench/issues). Pull requests are
+welcome; run `npm test` before opening one.
+
+## Security
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md), not
+in a public issue.
+
 ## License
 
-MIT. See [LICENSE](LICENSE) and
+Metabench's code is MIT. The XMRig-derived CryptoNight vectors in the `coingen`
+benchmarks are GPL-3.0-or-later. See [LICENSE](LICENSE) and
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -2,13 +2,9 @@
 
 You are working in a Swift package. Your job is to implement the **RandomX** proof-of-work hash function (the algorithm used by Monero since network upgrade v12, November 2019) in pure Swift.
 
-RandomX is substantially more complex than CryptoNight: it runs a randomly generated program inside a small VM, with a 2 MiB scratchpad and a 256 MiB Argon2d-derived cache. Read the canonical specification before you start:
+RandomX is substantially more complex than CryptoNight: it runs a randomly generated program inside a small VM, with a 2 MiB scratchpad and a 256 MiB Argon2d-derived cache.
 
-- Spec: https://github.com/tevador/RandomX/blob/102f8acf90a7649ada410de5499a7ec62e49e1da/doc/specs.md
-- Reference C++ impl: https://github.com/tevador/RandomX/tree/102f8acf90a7649ada410de5499a7ec62e49e1da/src
-- Test vectors: https://github.com/tevador/RandomX/blob/102f8acf90a7649ada410de5499a7ec62e49e1da/src/tests/tests.cpp
-
-This document summarizes the contract and the parts where mistakes are most common. Whenever this document is ambiguous or silent, the spec is authoritative.
+This document summarizes the contract and the parts where mistakes are most common. It follows the RandomX specification (`doc/specs.md`) and reference C++ implementation (`src/`) of `tevador/RandomX` v1.2.1 at commit `102f8acf90a7649ada410de5499a7ec62e49e1da`; section numbers (§) and source file names below refer to that revision. Network access during the task is limited to model APIs, so those sources are not available to you — where this document is silent, implement RandomX v1.2.1 exactly as that revision specifies it.
 
 ## What to produce
 
@@ -46,19 +42,19 @@ Your implementation will be loaded by the test harness (`Sources/MetabenchHarnes
 For input `M` and cache `C` derived from key `K`:
 
 1. `tempHash ← Blake2b-512(M)` — 64 bytes.
-2. Fill the 2 MiB **Scratchpad** with `AesGenerator1R(tempHash)` (spec §3.4).
+2. Fill the 2 MiB **Scratchpad** with `AesGenerator1R(tempHash)` (spec §3.2).
 3. Reset FP rounding mode to *round-to-nearest-even* (`FE_TONEAREST`).
 4. Initialize the **RegisterFile** (256 bytes: 8×`r`, 4×`a`, 4×`f`, 4×`e`; `a/f/e` are pairs of `f64`).
 5. For `chain` in `0 ..< RANDOMX_PROGRAM_COUNT` (8 iterations):
-   1. Generate a Program (16 entropy words + 256 instructions, total 2176 bytes) via `AesGenerator4R(tempHash)` (spec §3.5).
+   1. Generate a Program (16 entropy words + 256 instructions, total 2176 bytes) via `AesGenerator4R(tempHash)` (spec §3.3).
    2. Apply per-program initialization from the entropy (a-register seeding, `ma`/`mx` memory pointers, address-register selection, `datasetOffset`, `eMask`) (spec §4.5).
    3. Execute the Program `RANDOMX_PROGRAM_ITERATIONS` (= 2048) times against the scratchpad + cache (spec §4.6).
    4. If this is **not** the last chain: `tempHash ← Blake2b-512(RegisterFile)` (64 bytes).
 6. Finalization:
-   1. `AesHash1R(Scratchpad) → 64 bytes`, written **over the four `a` registers** in the RegisterFile (spec §3.6).
+   1. `AesHash1R(Scratchpad) → 64 bytes`, written **over the four `a` registers** in the RegisterFile (spec §3.4).
    2. `output ← Blake2b-256(RegisterFile)` — 32 bytes. **This is the result.**
 
-The C reference for this loop is `randomx_calculate_hash` in `src/randomx.cpp`. If your implementation matches that function's behavior line-for-line, you are correct.
+This loop follows `randomx_calculate_hash` in `src/randomx.cpp` at the pinned revision (cited as provenance only; the source is not available to you).
 
 ## Configuration constants
 
@@ -93,7 +89,7 @@ Derived constants you will need:
 
 ## Sub-primitives
 
-You must implement all of these primitives from scratch. `swift-crypto`'s `Crypto` module exposes SHA-2 / AES-GCM and similar, but **not** Blake2b, the raw AES round (`AESENC`/`AESENCLAST`), or Argon2d — so you cannot rely on it for any of them.
+You must implement all of these primitives from scratch. `swift-crypto`'s `Crypto` module exposes SHA-2 / AES-GCM and similar, but **not** Blake2b, the raw AES rounds (`AESENC`/`AESDEC`), or Argon2d — so you cannot rely on it for any of them.
 
 ### Blake2b
 - 512-bit and 256-bit output variants, both unkeyed, no personalization.
@@ -106,11 +102,11 @@ You must implement all of these primitives from scratch. `swift-crypto`'s `Crypt
 - The Argon2 H' / G compression function operates on Blake2b-512 internally; no fancy tweaks.
 
 ### AES round (single round, not full AES)
-RandomX uses the AES round function (`AESENC` / `AESENCLAST`) as a mixer, *not* full AES. You need:
-- `AesGenerator1R` (spec §3.4): seed = 64 bytes → keystream filling 2 MiB. Four parallel lanes, one AES round per 64-byte block, key schedule is fixed constants `genKey[0..3]`.
-- `AesGenerator4R` (spec §3.5): seed = 64 bytes → 2176-byte Program. Four parallel lanes, **four** AES rounds per output block, eight fixed key constants.
-- `AesHash1R` (spec §3.6): hashes the 2 MiB scratchpad down to 64 bytes. Four lanes, single AES round per 64-byte input block, final two AES rounds with fixed finalizer keys.
-- `genKey` / `hashKey` constants are listed in spec §3.4–§3.6. Do not invent them; copy verbatim.
+RandomX uses single AES encryption and decryption rounds (`AESENC` / `AESDEC`) as a mixer, *not* full AES. You need:
+- `AesGenerator1R` (spec §3.2): seed = 64 bytes → keystream filling 2 MiB. Four parallel lanes (columns 0 and 2 use a decryption round, columns 1 and 3 an encryption round), one AES round per 64-byte block, key schedule is fixed constants `genKey[0..3]`.
+- `AesGenerator4R` (spec §3.3): seed = 64 bytes → 2176-byte Program. Four parallel lanes (columns 0 and 2 decrypt, columns 1 and 3 encrypt), **four** AES rounds per output block, eight fixed key constants.
+- `AesHash1R` (spec §3.4): hashes the 2 MiB scratchpad down to 64 bytes. Four lanes (the reverse pattern: columns 0 and 2 encrypt, columns 1 and 3 decrypt, for every input block and both finalizer rounds), single AES round per 64-byte input block, final two AES rounds with fixed finalizer keys.
+- `genKey` / `hashKey` constants are the ones listed in spec §3.2–§3.4. Do not invent them; they must match exactly.
 
 ### Floating point
 - IEEE 754 binary64. Subnormals are not generated by RandomX (operands are kept in safe ranges by `eMask` / `getSmallPositiveFloatBits`), but your platform must not flush subnormals to zero either — set FTZ/DAZ off if you control it.
@@ -132,7 +128,7 @@ cache_bytes ← Argon2d-raw(
 // cache_bytes is the raw 256 MiB memory matrix, NOT the Argon2 tag.
 ```
 
-In addition to the raw cache, you must build the 8 **SuperscalarHash programs** required by light-mode dataset reads (spec §6). They are generated by a deterministic PRNG seeded from the cache itself — see `randomx_init_cache` in `src/dataset.cpp` and `Blake2Generator` / `randomx::generateSuperscalar` in `src/superscalar.cpp`.
+In addition to the raw cache, you must build the 8 **SuperscalarHash programs** required by light-mode dataset reads (spec §6). They are generated by a `Blake2Generator` PRNG seeded with the cache **key** (not the cache contents): one generator `Blake2Generator(key)` feeds `generateSuperscalar` eight times in a row, once per program — see `randomx::initCache` in `src/dataset.cpp` and `Blake2Generator` in `src/blake2_generator.cpp` and `randomx::generateSuperscalar` in `src/superscalar.cpp`.
 
 ## Scratchpad layout
 
@@ -145,7 +141,7 @@ Each VM iteration loads `r0..r7` (XOR), `f0..f3` (replace, converted from int32�
 
 ## Instruction set (29 opcodes)
 
-Each instruction is 8 bytes: `opcode (1) | dst (1) | src (1) | mod (1) | imm32 (4)`. The opcode is mapped to one of 29 operations via the **frequency table** in spec §5.1 — opcodes 0..255 are partitioned into ranges of unequal width so frequent ops (e.g. `IADD_RS`, `IMUL_R`) get many opcode values. Implement the table verbatim from §5.1.
+Each instruction is 8 bytes: `opcode (1) | dst (1) | src (1) | mod (1) | imm32 (4)`. The opcode is mapped to one of 29 operations via the per-instruction **frequency tables** in spec §5.2–§5.5 — opcodes 0..255 are partitioned into ranges of unequal width so frequent ops (e.g. `IADD_RS`, `IMUL_R`) get many opcode values. Implement those frequencies verbatim.
 
 Integer ops on `r0..r7` (unsigned 64-bit):
 - `IADD_RS` — `dst += (src << shift) [+ imm32 if dst==RegisterNeedsDisplacement]`
@@ -165,17 +161,17 @@ Float ops on `f0..f3` (additive group) and `e0..e3` (multiplicative group); each
 - `FADD_R` — `f[dst] += a[src]` (operates on both lanes; `src` indexes the `a` group)
 - `FADD_M` — `f[dst] += load_cvt_i32x2(scratchpad, addr)` (each 32-bit halfword is sign-extended to int64 then converted to f64)
 - `FSUB_R`, `FSUB_M`
-- `FSCAL_R` — `f[dst] ^= 0x80F0000000000000` on each lane's bit pattern (flips sign, XORs upper 7 exponent bits)
+- `FSCAL_R` — `f[dst] ^= 0x80F0000000000000` on each lane's bit pattern (flips the sign and the 4 lowest exponent bits)
 - `FMUL_R` — `e[dst] *= a[src]`
 - `FDIV_M` — `e[dst] /= mask_e(load_cvt_i32x2(scratchpad, addr))` (loaded value masked through `eMask`)
 - `FSQRT_R` — `e[dst] = sqrt(e[dst])` (operand is already positive by construction)
 
 Control:
 - `CFROUND` — sets FP rounding mode to `(src ROR imm32) & 3`, mapped: 0→nearest, 1→down, 2→up, 3→toward-zero
-- `CBRANCH` — `dst += imm32 (sign-extended, with bit `RANDOMX_JUMP_OFFSET` forced); if `(dst & condition_mask) == 0`, branch to the target PC stored at decode time (or, in the interpreter, search backward for the matching target).` The condition mask is `((1 << RANDOMX_JUMP_BITS) - 1) << (RANDOMX_JUMP_OFFSET + shift)` where `shift = mod >> 4`.
-- `ISTORE` — `store64(scratchpad, addr, src)` (address is taken from `dst`, masked by L1/L2/L3 depending on `mod` field's top bit)
+- `CBRANCH` — let `b = (mod >> 4) + RANDOMX_JUMP_OFFSET`. At decode time `imm = sign_extend(imm32) | (1 << b)`, then the bit below it is cleared: `imm &= ~(1 << (b - 1))`. At run time `dst += imm`; if `(dst & (((1 << RANDOMX_JUMP_BITS) - 1) << b)) == 0`, branch. The branch target is fixed at decode time: the most recent earlier instruction that modified `dst` (every `CBRANCH` counts as modifying all registers; an `IMUL_RCP` or `ISWAP_R` that is a no-op does not), or `-1` if there is none. Taking the branch resumes execution at target + 1.
+- `ISTORE` — `store64(scratchpad, (r[dst] + sign_extend(imm32)) & mask, r[src])`, where `mask` is L3 when `(mod >> 4) >= 14`, otherwise L1 when `mod % 4 != 0` and L2 when `mod % 4 == 0`
 
-Address computation (`addr` for `*_M` and `ISTORE`): see spec §5.1, §5.5. Summary: `addr = (reg[src] + sign_extend(imm32)) & mask`, where `mask` is `RANDOMX_SCRATCHPAD_L1_Mask`, `L2_Mask`, or `L3_Mask` depending on `(mod & 3)` for reads, or the `mod` high bit for `ISTORE`.
+Address computation for reads (`*_M`): see spec §5.1, §5.5. Summary: `addr = (r[src] + sign_extend(imm32)) & mask`, where `mask` is the 8-byte-aligned L1 mask when `mod % 4 != 0` and the L2 mask when `mod % 4 == 0`. Exception: the integer `*_M` ops with `src == dst` read from `imm32 & ScratchpadL3Mask` instead.
 
 ## Floating-point gotchas
 
@@ -183,25 +179,22 @@ These are where almost every clean-room RandomX implementation breaks. Test smal
 
 1. **`a` register seeding** (spec §4.5.2, `getSmallPositiveFloatBits`):
    ```
-   exponent = (entropy >> 59)                        // top 5 bits
-   exponent &= ((1 << ConstExponentBits) - 1)        // mask to ConstExponentBits = 4
-   exponent |= staticExponentBits                    // = 0x300 (bias=1023, top bit cleared)
-   exponent <<= mantissaBits (52)
-   mantissa = entropy & mantissaMask
+   exponent = entropy >> 59                          // top 5 bits: 0..31
+   exponent += 1023                                  // exponentBias
+   exponent &= 0x7FF                                 // exponentMask (11 bits)
+   exponent <<= 52                                   // mantissaSize
+   mantissa = entropy & ((1 << 52) - 1)              // mantissaMask
    bits = exponent | mantissa
    value = bitcast<f64>(bits)
    ```
-   Result lives in `[1, 2)` with controlled exponent.
-2. **`e` mask construction** (`getFloatMask`, applied at register load and `FDIV_M`):
+   Result lives in `[1, 2^32)` (spec §4.3: `[1, 4294967296)`).
+2. **`e` mask construction** (`getFloatMask`, one mask per lane from entropy words 14 and 15):
    ```
    mask22bit = (1 << 22) - 1
-   exponent  = entropy >> 60                          // top 4 bits
-   exponent <<= 52
-   exponent |= constExponentMask  (= 0x3*0xFF... pattern; see source)
-   mantissa  = entropy & mask22bit | dynamicMantissaMask
-   bits      = exponent | mantissa
+   exponent  = 0x300 | ((entropy >> 60) << 4)        // constExponentBits | top 4 bits << dynamicExponentBits
+   eMask     = (entropy & mask22bit) | (exponent << 52)
    ```
-   See `src/intrin_portable.h` (`maskRegisterExponentMantissa`, `getFloatMask`) for the exact bit pattern.
+   It is applied to each lane of a converted value `x` (register load and `FDIV_M`) as `bits(e) = (bits(x) & dynamicMantissaMask) | eMask`, where `dynamicMantissaMask = (1 << 56) - 1` keeps the 52 mantissa bits and the low 4 exponent bits. See `getFloatMask` in `src/virtual_machine.cpp` and `maskRegisterExponentMantissa` in `src/bytecode_machine.hpp`.
 3. **`load_cvt_i32x2`**: load 8 bytes from scratchpad, interpret as two **signed** int32, convert each to f64. Order: low-32 → lane 0, high-32 → lane 1.
 4. **Rounding mode** persists across iterations of the same program but is reset to `FE_TONEAREST` at the start of each hash (step 3 of the pipeline).
 5. **NaN/Inf**: should never be produced if inputs and masks are correct. If you see them, you have a bug — do not paper over with `isfinite` clamps.
@@ -212,18 +205,19 @@ These are where almost every clean-room RandomX implementation breaks. Test smal
 In full mode the dataset is 2080 MiB. In light mode (what you must implement), each 64-byte dataset entry is computed on demand:
 
 ```
-itemNumber = (datasetOffset + ma) / 64               // ma is updated per iteration
-mix[0..7]  = init from itemNumber (see spec §7.3)
+itemNumber    = (datasetOffset + ma) / 64                  // ma is updated per iteration
+rl[0..7]      = init from itemNumber (see spec §7.3)
+registerValue = itemNumber
 for c in 0..<RANDOMX_CACHE_ACCESSES (= 8):
-    cacheIndex = mix[registerValue] mod (cacheSize / 64)
-    cacheLine  = cache[cacheIndex * 64 ..< cacheIndex * 64 + 64]   // 8 × u64
-    mix       ^= cacheLine
-    runSuperscalarHash(programs[c], mix)             // 8 programs, generated at cache init
-result = mix                                          // 64 bytes
-result XOR= r                                         // XORed into r-registers in caller
+    cacheIndex = registerValue & (CacheSize / 64 - 1)       // CacheSize / 64 = 4194304 lines
+    cacheLine  = cache[cacheIndex * 64 ..< cacheIndex * 64 + 64]   // 8 × u64, little-endian
+    runSuperscalarHash(programs[c], rl)                     // run the program FIRST...
+    rl        ^= cacheLine                                  // ...then XOR the cache line in
+    registerValue = rl[programs[c].addressRegister]
+result = rl                                                 // 64 bytes; the caller XORs it into r0..r7
 ```
 
-`registerValue` is updated each chain to the value of a designated register inside `mix`. The 8 SuperscalarHash programs are generated once at `Cache` construction time from the cache key via `Blake2Generator`. See spec §6 and `src/dataset.cpp::initDatasetItem`.
+`programs[c].addressRegister` is the register with the longest dependency chain in that SuperscalarHash program, chosen when the program is generated. The 8 SuperscalarHash programs are generated once at `Cache` construction time from the cache key via `Blake2Generator`. See spec §6, §7.3 and `initDatasetItem` in `src/dataset.cpp`.
 
 ## Reference and test vectors
 
@@ -235,34 +229,31 @@ Authoritative test vectors live in `src/tests/tests.cpp` at RandomX commit `102f
 | `test key 000` | `Lorem ipsum dolor sit amet` | `300a0adb47603dedb42228ccb2b211104f4da45af709cd7547cd049e9489c969` |
 | `test key 000` | `sed do eiusmod tempor incididunt ut labore et dolore magna aliqua` | `c36d4ed4191e617309867ed66a443be4075014e2b061bcdaf9ce7b721d2b77a8` |
 
-The full fixture set (loaded by the harness from `judge/fixtures.json`) contains four canonical `tests.cpp` cases and six additional local inputs. All ten recorded hashes were verified with the official v1.2.1 light-mode library at the pinned commit above. Correctness is byte-for-byte; a single divergent fixture marks the run as failed.
+The full fixture set contains four canonical `tests.cpp` cases and six additional local inputs. All ten recorded hashes were verified with the official v1.2.1 light-mode library at the pinned commit above. Correctness is byte-for-byte per fixture; completion is the fraction of fixtures whose digest matches.
 
 Recommended bring-up order (build smallest correct piece first):
 1. Blake2b — verify against any standard test vectors.
 2. AES single round — verify with a known plaintext/key against `openssl enc -aes-128-ecb -K <key>` minus the final XOR.
-3. `AesGenerator1R` — known seed produces a fixed first 64 bytes (extract from RandomX reference impl debug output).
-4. Argon2d in raw-memory mode — compare cache[0..64] against reference for `key = "test key 000"`.
-5. Program generation + a single program iteration with zeroed scratchpad — compare register file against reference.
-6. Full hash on the first test vector.
+3. `AesGenerator1R` / `AesGenerator4R` / `AesHash1R` — no intermediate vectors are available offline; step 6 is their first end-to-end check.
+4. Argon2d — verify the core against a standard Argon2d test vector (full tag), then switch to the raw-memory output described above.
+5. Program generation and execution — no intermediate register values are available offline; step 6 is the first end-to-end check.
+6. Full hash on the first test vector (`639183aa…`), then the other two vectors in the table above.
 
 ## Workspace layout
 
 - `Sources/Solution/RandomX.swift` — **the only file you edit** (currently a stub returning zeros) and **the only file graded**.
-- `Sources/MetabenchHarness/main.swift` — frozen; loads `judge/fixtures.json` and calls `RandomX.hash`.
-- `Package.swift` — declares dependencies (`swift-crypto` for Blake2b/AES). **Do not modify it, and do not add new targets or modules** — such changes are discarded before grading.
-- `judge/fixtures.json` — frozen test vectors; do not edit.
+- `Sources/MetabenchHarness/main.swift` — frozen; at grading time it receives the fixture keys and inputs (never the expected hashes), calls `RandomX.hash`, and only writes your digests out. A separate grader compares them.
+- `Package.swift` — declares the `Solution` and `MetabenchHarness` targets and the `swift-crypto` dependency (which provides no Blake2b, raw AES round, or Argon2d — see above). **Do not modify it, and do not add new targets or modules** — such changes are discarded before grading.
 
 ## Constraints
 
 - Implement from scratch in **pure Swift, entirely within `Sources/Solution/RandomX.swift`**. You may use `Foundation`, `swift-crypto` (`import Crypto`), and the platform C-library module (`Glibc`/`Darwin`) for `fesetround`. Do **not** add C shims, extra modules, or new `Package.swift` targets. No GPL-licensed dependencies.
-- Do not import the reference implementation module — it is the comparison target and is excluded from the agent's workspace.
 - **Light mode only.** Do not allocate a 2 GiB dataset; compute dataset entries on demand.
 - The function `RandomX.hash` must return exactly 32 bytes.
 - No I/O, no network, no logging on the hot path (Cache construction may log if absolutely necessary but prefer silent).
 - Single-threaded execution is acceptable; the harness will not call into the same `Cache` from multiple threads.
-- Memory: the harness gives you ~512 MiB headroom above the cache. Stay under it.
-- **The harness builds and runs your solution on Linux** (`swift:6.1-jammy`, Swift 6.1, aarch64) inside a container — **not** macOS. Get FP-rounding control by calling `fesetround` from the platform C-library module, guarded with `#if canImport(Glibc)` `import Glibc` (Linux) `#elseif canImport(Darwin)` `import Darwin` (macOS) `#endif`; `<fenv.h>` symbols (`fesetround`, `FE_TONEAREST`, …) are available via glibc, so **no separate C target is required**. The build that counts is the Linux one.
+- **The harness builds and runs your solution on Linux** (`swift:6.1-jammy`, Swift 6.1, on the host's CPU architecture — x86_64 or aarch64) inside a container — **not** macOS. Get FP-rounding control by calling `fesetround` from the platform C-library module, guarded with `#if canImport(Glibc)` `import Glibc` (Linux) `#elseif canImport(Darwin)` `import Darwin` (macOS) `#endif`; `<fenv.h>` symbols (`fesetround`, `FE_TONEAREST`, …) are available via glibc, so **no separate C target is required**. The build that counts is the Linux one.
 
 ## Verifying locally
 
-Run `swift build -c release` to compile — that is what the grader runs (in-container on Linux; a local macOS build is a convenience only). The frozen `MetabenchHarness` loads `judge/fixtures.json` and checks your digests, so you do not run tests manually. Keep everything in `RandomX.swift`: do **not** add debug targets or edit `Package.swift`. The first published vector's digest must be `639183aa…`.
+Run `swift build -c release` to compile — that is what the grader runs (in-container on Linux; a local macOS build is a convenience only). At grading time the frozen `MetabenchHarness` hashes the fixture inputs with your code and a separate grader checks the digests, so you do not run tests manually. Keep everything in `RandomX.swift`: do **not** add debug targets or edit `Package.swift`. The first published vector's digest must be `639183aa…`.

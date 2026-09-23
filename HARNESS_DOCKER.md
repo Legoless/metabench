@@ -1,10 +1,11 @@
 # Harness Docker Commands — Built-in Reference
 
 What `docker` commands Metabench actually runs for each built-in harness
-(`claude-code`, `codex`, `kimicode`, `opencode`), from building the benchmark
-image through grading. This is a derived reference; the source of truth is the
-files linked at the end. Trusted `echo` runs no CLI and is not containerized, so
-it is not covered.
+(`claude-code`, `codex`, `grok`, `kimicode`, `opencode`), from building the
+benchmark image through grading. This is a derived reference; the source of truth
+is the files linked at the end. Custom bundles such as `cursor` use the same
+seams, but step 2 builds their own `Dockerfile` and step 5 runs their `command`.
+Trusted `echo` runs no CLI and is not containerized, so it is not covered.
 
 Placeholders: `<benchmarkDir>` = the benchmark folder, `<suite>`/`<task>` are
 the benchmark directory slug (`<task>` is manifest `id`; `<benchmark>` = `<suite>-<task>`), `<model>` is the pinned
@@ -38,7 +39,7 @@ CLI layer:
 
 ```
 benchmark Dockerfile ──build──▶ metabench-benchmark-<benchmark>      ← Room B grades with THIS (no CLI)
-                                        │ build: FROM it + npm i -g <cli>@<locked version>
+                                        │ build: FROM it + <cli>@<locked version> (npm; grok: native binary)
                                         ▼
                                  metabench-agent-<harness>-<benchmark>   ← Room A base
                                  (workspace is copied into a throwaway runtime image;
@@ -74,26 +75,26 @@ built benchmark/agent images after the whole run.
 
 ---
 
-## 2. Shared seams (same code for all four harnesses)
+## 2. Shared seams (same code for every harness)
 
 Every Docker call goes through one of these. Per-harness differences are the CLI
 package, setup commands, and Room A `<bin> <args>` + config env.
 
-### Preflight — `ensureDockerAvailable` (`src/runner/docker.ts:32`)
+### Preflight — `ensureDockerAvailable` (`src/runner/docker.ts`)
 ```sh
 docker version
 ```
 
-### `buildImage` (`src/runner/docker.ts:39`) — used by steps 1 and 2
+### `buildImage` (`src/runner/docker.ts`) — used by steps 1 and 2
 ```sh
 docker build -f <benchmarkDir>/<dockerfile> -t <ref> \
   [--target <stage>] [--build-arg <k>=<v> ...] \
   [--build-context <name>=<path> ...] <benchmarkDir>
 docker image inspect --format '{{.Id}}' <ref>     # capture id for provenance
 ```
-Builds are memoized per process (`docker.ts:23`), so the toolchain is identical
+Builds are memoized per process (`docker.ts`), so the toolchain is identical
 across stages and build cost is paid once. Step 2 always passes
-`--build-arg CLI_VERSION=<locked>` (`harness-images.ts:102`), so the agent image
+`--build-arg CLI_VERSION=<locked>` (`harness-images.ts`), so the agent image
 is reproducible.
 
 When `docker.prepare` is present, step 1 first builds the benchmark Dockerfile as
@@ -104,10 +105,16 @@ When `docker.prepare` is present, step 1 first builds the benchmark Dockerfile a
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 RUN --mount=type=bind,from=workspace,target=/workspace,ro cd /workspace && <prepare command>
+ARG AGENT_USER
+RUN --mount=type=bind,from=workspace,target=/workspace,ro { [ -z "$AGENT_USER" ] || [ "$(id -u)" != 0 ]; } && exit 0; cd /workspace && export HOME=/tmp && <prepare command>
+RUN if [ -n "$AGENT_USER" ] && [ "$(id -u)" = 0 ]; then find /tmp -mindepth 1 -maxdepth 1 -exec chown -R "$AGENT_USER" {} +; fi
 ```
 
-The second build passes `--build-arg BASE_IMAGE=<base tag>` and
-`--build-context workspace=<filesystem workspace>`. Benchmark Dockerfiles do not
+The second build passes `--build-arg BASE_IMAGE=<base tag>`,
+`--build-arg AGENT_USER=<uid:gid>` (empty when Metabench runs as root) and
+`--build-context workspace=<filesystem workspace>`. On a non-root host the
+prepare command therefore runs twice — once for the root judge's `HOME`, once
+with `HOME=/tmp` handed to the agent's uid — so it must be idempotent. Benchmark Dockerfiles do not
 own that mount or working-directory wrapper.
 
 ### Setup commands (`src/adapters/setup-command.ts`) — step 3
@@ -158,9 +165,10 @@ Key invariants:
 - `/workspace` is copied into the runtime image, not bind-mounted from the host.
 - **`/benchmark` is never mounted here** — the agent cannot see the judge folder,
   fixtures, or answers through the local filesystem boundary. Committed public
-  fixtures are not secret; restricted egress prevents direct repository fetches.
+  fixtures are not secret (they ship in git and in the npm package); restricted
+  egress filters by hostname only (§6), so it does not keep them from the agent.
 - Secrets go via a temporary mode-`0600` `--env-file`, keeping their literal
-  values out of the Docker client argv (`launch.ts:108`). Credential/config homes
+  values out of the Docker client argv (`launch.ts`). Credential/config homes
   are disposable per repeat.
 - Persisted outputs receive exact-match redaction for known secret values. That
   does not reliably catch transformed or encoded values. Raw-scrubbed secrets
@@ -189,21 +197,22 @@ it uses the benchmark image **without** the CLI).
 
 ## 3. Per-harness — the only things that differ
 
-For each harness, step 2 installs a different npm package into the agent image;
-steps 3 and 5 use that CLI's setup and run arguments with its config home.
+For each harness, step 2 installs a different CLI into the agent image (an npm
+package, or grok's native binary from `x.ai/cli`); steps 3 and 5 use that CLI's
+setup and run arguments with its config home.
 
-| | `claude-code` | `codex` | `kimicode` | `opencode` |
-|---|---|---|---|---|
-| npm package | `@anthropic-ai/claude-code` | `@openai/codex` | `@moonshot-ai/kimi-code` | `opencode-ai` |
-| locked version | `2.1.207` | `0.155.1` | `0.27.0` | `1.17.12` |
-| in-container bin | `claude` | `codex` | `kimi` | `opencode` |
-| subcommand | `-p` (print) | `exec` | `-p` (prompt) | `run` |
-| config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-kimicode-home` | `/harness-opencode` |
-| config env var | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `KIMI_CODE_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
-| model flag | `--model <model>` | `-m <model>` | `-m __kimi_env_model__` | `-m <model>` |
-| prompt delivery | **stdin** | **stdin** | **positional argv** (after `-p`) | **positional argv** (after `--`) |
-| model env fallback | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_KIMICODE_MODEL` | `METABENCH_OPENCODE_MODEL` |
-| version env override | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_KIMICODE_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
+| | `claude-code` | `codex` | `grok` | `kimicode` | `opencode` |
+|---|---|---|---|---|---|
+| CLI package | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | `opencode-ai` |
+| locked version | `2.1.207` | `0.155.1` | `0.2.106` | `0.27.0` | `1.17.12` |
+| in-container bin | `claude` | `codex` | `grok` | `kimi` | `opencode` |
+| subcommand | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `run` |
+| config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-opencode` |
+| config env var | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `GROK_HOME` | `KIMI_CODE_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
+| model flag | `--model <model>` | `-m <model>` | `-m <model>` | `-m __kimi_env_model__` | `-m <model>` |
+| prompt delivery | **stdin** | **stdin** | **positional argv** (after `-p`) | **positional argv** (after `-p`) | **positional argv** (after `--`) |
+| model env fallback | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_GROK_MODEL` | `METABENCH_KIMICODE_MODEL` | `METABENCH_OPENCODE_MODEL` |
+| version env override | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_GROK_HARNESS_VERSION` | `METABENCH_KIMICODE_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
 
 Except for Kimi's fixed in-memory env alias, the model flag is omitted when no
 model is resolved and the CLI falls back to its own/config default. Non-secret
@@ -251,8 +260,10 @@ docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
 # prompt is written to STDIN, not argv
 ```
 Auth keys forwarded via `--env-file`: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
-`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `CLAUDE_CODE_USE_BEDROCK`,
-`CLAUDE_CODE_USE_VERTEX` (present values only). Refs: `claude-code.ts:262-270,293-315`.
+`CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL` (present values only), plus any
+names the profile declares in `authEnv` — the only way `CLAUDE_CODE_USE_BEDROCK`
+/ `CLAUDE_CODE_USE_VERTEX` and their cloud credentials reach the container.
+Refs: `claude-code.ts`, `launch.ts`.
 
 ### 4.2 `codex`
 
@@ -282,7 +293,7 @@ docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
 `-c model_reasoning_effort=high`) and MCP environment-name mappings. Literal
 secret-looking config keys are rejected; secret values belong in referenced
 environment variables.
-Refs: `codex.ts:272-286,308-319`, `codex-config.ts:114`.
+Refs: `codex.ts`, `codex-config.ts`.
 
 ### 4.3 `opencode`
 
@@ -310,7 +321,7 @@ docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
 ```
 Forwarded provider keys = `OPENCODE_PROVIDER_ENV` (OpenAI, Anthropic, OpenRouter,
 Gemini, Groq, xAI, Mistral, DeepSeek, Cerebras, Together, Fireworks) + `OPENAI_BASE_URL`,
-`ANTHROPIC_BASE_URL`. Refs: `opencode.ts:233-244,255-279`, `opencode-config.ts:66`.
+`ANTHROPIC_BASE_URL`. Refs: `opencode.ts`, `opencode-config.ts`.
 
 ### 4.4 `kimicode`
 
@@ -352,19 +363,21 @@ USD pricing is represented as unavailable rather than zero.
 ## 5. Grading (Room B) — identical for every harness
 
 Step 6 is **host filesystem, no Docker**: a fresh grading workspace is built from
-the benchmark scaffolding, then only the agent's declared `expectedOutputs` are
-overlaid with `fs.copyFile` (`orchestrator.ts:909-923`). This is what stops
-hardcoding — the agent influences grading solely through those declared files.
+the benchmark scaffolding, then only the agent's declared `output.files` are
+overlaid with `fs.copyFile` (`orchestrator.ts`). This is what stops hardcoding —
+the agent influences grading solely through those declared files. A benchmark
+can opt into `output.includeWorkspace: true`, which copies the agent's whole
+workspace instead: a weaker boundary, since the agent then controls the build tree.
 
 Step 7 copies that workspace into a throwaway image derived from the benchmark
 image **without the CLI**, then runs the judge command with `--network=none`:
 
 ```sh
 docker run --name metabench-<rand> \
-  -v <benchmarkDir>:/benchmark:ro \
-  -v <privateJudgeOutputDir>:/out \
-  -v <suiteDir>/_shared:/_shared:ro \
-  -v <fixtures.json>:/inputs/<file>:ro \             # judge/fixtures.json or _shared/parity-fixtures.json
+  --mount type=bind,source=<benchmarkDir>,target=/benchmark,readonly \
+  --mount type=bind,source=<privateJudgeOutputDir>,target=/out \
+  --mount type=bind,source=<suiteDir>/_shared,target=/_shared,readonly \   # only when _shared/ exists
+  --mount type=bind,source=<inputs-only.json>,target=/inputs/<file>,readonly \  # answers-stripped copy of judge/fixtures.json or _shared/parity-fixtures.json (src/runner/answers.ts)
   -e METABENCH_OUT=/out/judge.json \
   -e METABENCH_WORKSPACE=/workspace \
   -e METABENCH_INPUTS=/inputs/<file> \
@@ -372,7 +385,7 @@ docker run --name metabench-<rand> \
   <judgeRuntimeImage.ref> \
   /bin/sh -c '<judge_command>'
 ```
-Mount order and env come from `planStage` (`stage.ts:65-124`); the judge command
+Mount order and env come from `planStage` (`stage.ts`); the judge command
 comes from the loaded manifest defaults. A non-zero exit here scores completion 0
 (the agent's output failed to build/run/grade). `--network=none` is appended last
 so it wins over any manifest `run_args`. The named container is inspected and
@@ -394,14 +407,15 @@ container beyond the agent + judge), and step 5 attaches the agent to it via the
 
 ```sh
 # standup
-docker network create --internal <networkName>                          # :50  airtight, no route off-box
-docker run -d --rm --name <proxyName> --network <networkName> \          # :57  allowlisting proxy
-  --network-alias egress -v <hostProxyDir>:/proxy:ro -v <auditLog>:/auditlog \
+docker network create --internal <networkName>                          # internal: no route off-box
+docker run -d --rm --name <proxyName> --network <networkName> \          # allowlisting proxy
+  --network-alias egress --mount type=bind,source=<hostProxyDir>,target=/proxy,readonly \
+  --mount type=bind,source=<auditLog>,target=/auditlog \
   -e METABENCH_PROXY_ALLOW=<allow-csv> -e METABENCH_PROXY_PORT=8888 \
   -e METABENCH_PROXY_LOG=/auditlog/proxy.log node:22-slim node /proxy/proxy.js
-docker network connect bridge <proxyName>                               # :80  dual-home: only proxy reaches internet
-docker logs <proxyName>                                                 # :108 poll for "metabench-proxy listening"
-docker inspect -f '{{.State.Running}}' <proxyName>                      # :112 detect early crash
+docker network connect bridge <proxyName>                               # dual-home: only proxy reaches internet
+docker logs <proxyName>                                                 # poll for "metabench-proxy listening"
+docker inspect -f '{{.State.Running}}' <proxyName>                      # detect early crash
 
 # teardown (retried, inspected, and required to succeed)
 docker rm -f <proxyName>                                                # remove endpoint first…
@@ -409,6 +423,10 @@ docker inspect <proxyName>                                              # absenc
 docker network rm <networkName>                                        # …then the network
 docker network inspect <networkName>                                   # absence must be confirmed
 ```
+
+The proxy allowlists by CONNECT hostname only. It does not inspect TLS or the SNI
+server name, so an allowlisted host on a shared CDN can front other origins on
+that CDN.
 
 `proxy.log` records only the decision and a bounded reason/error code. It never
 stores the requested authority, because an agent can place credential text in a
@@ -427,11 +445,14 @@ not receive harness credentials.
 | Containerized login/plugin/MCP setup | `src/adapters/setup-command.ts` |
 | Locked `version` per built-in harness | `harnesses/<harness>/harness.json` |
 | Room A `docker run` argv builder + launch/kill | `src/adapters/launch.ts` |
-| Pipeline order, benchmark image name, Room B respond+judge assembly | `src/runner/orchestrator.ts` |
+| Pipeline order, benchmark image name, Room B judge assembly | `src/runner/orchestrator.ts` |
+| Answers-stripped `$METABENCH_INPUTS` fixtures | `src/runner/answers.ts` |
 | Stage mounts / env / `--network=none` (pure planner) | `src/runner/stage.ts` |
 | `DescribeContext.benchmarkSlug` (agent image name input) | `src/adapters/types.ts` |
 | `claude-code` bin/args/config/auth | `src/adapters/claude-code.ts`, `claude-code-plugins.ts` |
 | `codex` bin/args/config/auth | `src/adapters/codex.ts`, `codex-config.ts` |
+| `grok` bin/args/auth/usage | `src/adapters/grok.ts` |
 | `kimicode` bin/args/config/auth/usage | `src/adapters/kimicode.ts` |
 | `opencode` bin/args/config/auth | `src/adapters/opencode.ts`, `opencode-config.ts` |
+| `custom` bundles (e.g. `cursor`) | `src/adapters/custom.ts`, `harnesses/<name>/` |
 | Egress gateway (restricted network) | `src/runner/docker-network.ts` |

@@ -1,7 +1,7 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp as makeTempDir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,9 +13,21 @@ import {
   type GithubIssuePayload,
 } from "../benchmarks/prompt.js";
 
+// Keep the developer's untracked repo-root .env out of CLI runs under test.
+process.env.METABENCH_ENV_FILE = join(tmpdir(), `metabench-no-dotenv-${process.pid}`, ".env");
+
 const PROMPT = "# Demo task\n\nWrite the solution.\n";
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "bin", "metabench.js");
+
+// Every temp dir this file creates is removed once its tests finish.
+const tempDirs: string[] = [];
+async function mkdtemp(prefix: string): Promise<string> {
+  const dir = await makeTempDir(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 interface CliResult {
   exitCode: number;
@@ -29,7 +41,6 @@ async function writeBenchmark(
     prompt?: string;
     promptSource?: Record<string, unknown>;
     promptSnapshot?: { file: string; issue: GithubIssuePayload };
-    testPrompt?: string;
     guidance?: string;
     omitDockerfile?: boolean;
     omitJudgeRun?: boolean;
@@ -46,7 +57,6 @@ async function writeBenchmarkAt(
     prompt?: string;
     promptSource?: Record<string, unknown>;
     promptSnapshot?: { file: string; issue: GithubIssuePayload };
-    testPrompt?: string;
     guidance?: string;
     omitDockerfile?: boolean;
     omitJudgeRun?: boolean;
@@ -75,7 +85,6 @@ async function writeBenchmarkAt(
     id: "demo",
     title: "Demo benchmark",
     ...(extras.promptSource ? { prompt_source: extras.promptSource } : {}),
-    test_prompt_file: extras.testPrompt ? "test-prompt.md" : undefined,
     ...rootFields,
   };
 
@@ -88,7 +97,6 @@ async function writeBenchmarkAt(
       "utf8",
     );
   }
-  if (extras.testPrompt) await writeFile(join(dir, "test-prompt.md"), extras.testPrompt, "utf8");
   if (extras.guidance) await writeFile(join(dir, "AGENTS.md"), extras.guidance, "utf8");
   return join(dir, "benchmark.json");
 }
@@ -624,7 +632,6 @@ test("validation accepts manifest-referenced root entries", async () => {
     {
       promptSource: { type: "github_issue", url, snapshot_file: "issue-snapshot.json" },
       promptSnapshot: { file: "issue-snapshot.json", issue: makeIssuePayload() },
-      testPrompt: "# Test prompt\n",
       guidance: "# Guidance\n",
     },
   );
@@ -935,6 +942,35 @@ test("validation rejects a judge that re-points METABENCH_INPUTS at the fixtures
     ),
     `expected an answer-masking error, got: ${JSON.stringify(result.issues)}`,
   );
+});
+
+test("validation rejects a judge.command that re-points METABENCH_INPUTS", async () => {
+  const manifestPath = await writeBenchmark({
+    judge: { command: "METABENCH_INPUTS=/benchmark/judge/fixtures.json judge/run.sh" },
+  });
+
+  const result = await validateBenchmark(manifestPath);
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.issues.some(
+      (issue) => issue.level === "error" && issue.message.startsWith("judge.command assigns METABENCH_INPUTS"),
+    ),
+    `expected an answer-masking error, got: ${JSON.stringify(result.issues)}`,
+  );
+});
+
+test("validation rejects METABENCH_INPUTS assignments inside a subshell or command substitution", async () => {
+  for (const command of [
+    "(METABENCH_INPUTS=/benchmark/judge/fixtures.json node solve.js)",
+    "x=$(METABENCH_INPUTS=/benchmark/judge/fixtures.json node solve.js)",
+    "x=`METABENCH_INPUTS=/benchmark/judge/fixtures.json node solve.js`",
+  ]) {
+    const result = await validateBenchmark(await writeBenchmark({ judge: { command } }));
+    assert.ok(
+      result.issues.some((issue) => issue.message.startsWith("judge.command assigns METABENCH_INPUTS")),
+      `expected an answer-masking error for ${command}`,
+    );
+  }
 });
 
 test("validation accepts a judge that uses the framework's METABENCH_INPUTS", async () => {

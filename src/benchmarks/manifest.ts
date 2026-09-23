@@ -55,7 +55,11 @@ const GitWorkspaceSchema = z.object({
   // Branch, tag, or commit to materialize. Pin a commit or tag for
   // reproducibility; omitting it uses the source's default-branch HEAD (which can
   // move between runs).
-  ref: z.string().min(1).optional(),
+  ref: z
+    .string()
+    .min(1)
+    .refine((ref) => !ref.startsWith("-"), "workspace.ref must not start with '-'")
+    .optional(),
   // How prior git history is erased before the agent sees the workspace:
   //   "strip"  (default) — remove .git entirely; the agent gets files only.
   //   "squash"           — re-init a fresh repo with a single commit (git stays
@@ -83,8 +87,11 @@ const WorkspaceSchema = z
 //                            remain host-side because they do not execute agents.
 //   "model-apis" (default) — the agent runs INSIDE a container whose only egress
 //                            is an allowlisting proxy (the harness profile's
-//                            model/auth APIs + any `allow` hosts). Airtight: raw
-//                            sockets / unset-env / hard-coded IPs cannot escape.
+//                            model/auth APIs + any `allow` hosts). Raw sockets /
+//                            unset-env / hard-coded IPs cannot bypass it, but the
+//                            allowlist checks only the CONNECT hostname (no TLS
+//                            SNI binding), so other sites sharing an allowlisted
+//                            host's CDN front can be reachable.
 //   "none"                 — same restricted container, with no default hosts.
 //                            Blocks the model API too unless `allow` adds it, so
 //                            it is primarily for offline / local-model harnesses.
@@ -116,11 +123,20 @@ const DockerRunArgSchema = z.string().refine(
 
 const DockerConfigSchema = z.object({
   dockerfile: BenchmarkRelativePathSchema.default("Dockerfile"), // relative to the benchmark dir
-  image: z.string().min(1).optional(),                 // explicit tag; else derived
+  // Explicit tag; else derived. Metabench builds, tags, and (under --cleanup
+  // full) force-removes it, so it must stay in Metabench's own namespace rather
+  // than clobber an existing image such as node:22-slim.
+  image: z
+    .string()
+    .min(1)
+    .refine((image) => image.startsWith("metabench-"), "docker.image must start with 'metabench-'")
+    .optional(),
   build_args: z.record(z.string()).optional(),
   // Optional build-time dependency warmup. Metabench mounts the filesystem
   // workspace read-only at /workspace and runs this command from there in a
-  // cached layer on top of the benchmark image.
+  // cached layer on top of the benchmark image. It must be idempotent: on a
+  // non-root host it runs once for the root judge's HOME and again with
+  // HOME=/tmp for the agent, which runs as the host uid.
   prepare: z
     .string()
     .trim()
@@ -191,7 +207,6 @@ export const BenchmarkManifestSchema = z
     description: z.string().min(1).optional(),
     prompt: BenchmarkRelativePathSchema.optional(),
     prompt_source: PromptSourceSchema.optional(),
-    test_prompt_file: BenchmarkRelativePathSchema.optional(),
     language: z.string().min(1).optional(),
     // The agent's starting workspace. Defaults to the "workspace" directory next
     // to benchmark.json; set type="git" to clone a repo instead.

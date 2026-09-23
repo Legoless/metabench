@@ -18,6 +18,7 @@ import {
 import { OpencodeAdapter } from "../adapters/opencode.js";
 import { SecretRegistry } from "../adapters/secrets.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
+import { loadBuiltInHarnessSync } from "../adapters/user-harness.js";
 
 test("hasOpencodeWork: false for empty, true when any surface is set", () => {
   assert.equal(hasOpencodeWork(undefined), false);
@@ -54,8 +55,17 @@ test("auth: detected from provider env keys OR a config-defined provider", () =>
   assert.deepEqual(detectedProviderAuth({ OPENAI_API_KEY: "x", FOO: "y" }), ["OPENAI_API_KEY"]);
   assert.equal(hasOpencodeAuth({}, {}), false);
   assert.equal(hasOpencodeAuth({ ANTHROPIC_API_KEY: "x" }, {}), true);
-  // a config that defines its own provider is allowed even with no known env key
-  assert.equal(hasOpencodeAuth({}, { config: { provider: { myco: {} } } }), true);
+  // a provider that carries its own credential or endpoint is allowed with no known env key
+  assert.equal(hasOpencodeAuth({}, { config: { provider: { myco: { options: { apiKey: "k" } } } } }), true);
+  assert.equal(hasOpencodeAuth({}, { config: { provider: { local: { options: { baseURL: "http://h/v1" } } } } }), true);
+  const envRef = { config: { provider: { myco: { options: { apiKey: "{env:MYCO_KEY}" } } } } };
+  assert.equal(hasOpencodeAuth({}, envRef), false);
+  // Set on the host but never forwarded into the container: not auth.
+  assert.equal(hasOpencodeAuth({ MYCO_KEY: "x" }, envRef), false);
+  assert.equal(hasOpencodeAuth({ MYCO_KEY: "x" }, envRef, ["MYCO_KEY"]), true);
+  // a provider entry that only lists models (the built-in OpenRouter profile) is not auth
+  assert.equal(hasOpencodeAuth({}, { config: { provider: { myco: {} } } }), false);
+  assert.equal(hasOpencodeAuth({}, { config: loadBuiltInHarnessSync("opencode")?.manifest.config }), false);
 });
 
 test("parseOpencodeEvents: tolerates a JSON array doc, JSONL, and garbage", () => {

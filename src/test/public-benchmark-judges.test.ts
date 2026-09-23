@@ -79,6 +79,12 @@ test("pathways matches path IDs and ignores sample density while enforcing direc
     const reordered = structuredClone(expected);
     for (const level of reordered.levels) level.paths.reverse();
 
+    // The prompt never says which road is path0, so swapped names must still score.
+    const renamed = structuredClone(expected);
+    for (const level of renamed.levels) {
+      if (level.paths.length === 2) [level.paths[0].id, level.paths[1].id] = [level.paths[1].id, level.paths[0].id];
+    }
+
     const resampled = structuredClone(expected);
     for (const level of resampled.levels) {
       for (const path of level.paths) path.points = path.points.flatMap((point: unknown) => [point, point]);
@@ -91,6 +97,7 @@ test("pathways matches path IDs and ignores sample density while enforcing direc
 
     assert.equal(await completion("exact", expected), 1);
     assert.equal(await completion("reordered", reordered), 1);
+    assert.equal(await completion("renamed", renamed), 1);
     assert.equal(await completion("resampled", resampled), 1);
     assert.ok(await completion("reversed", reversed) < 0.85);
   } finally {
@@ -272,13 +279,73 @@ test("swift judges hand the compute step an answers-stripped fixture view", asyn
   }
 });
 
+// Regression: anko compiled the agent's core.go into the grading binary and
+// astropy imported the agent's separable.py into the grading process, so agent
+// code could write a perfect $METABENCH_OUT or patch the comparison. The agent
+// code now runs in a compute step without the grader's env, and a trusted step
+// that holds the expected values writes the verdict afterwards.
+test("anko and astropy judges run agent code apart from the grader", async () => {
+  for (const [suite, benchmark, compute, grader] of [
+    ["deepswe", "anko-default-function-arguments", "anko_check.go", "grade.go"],
+    ["terminal-bench", "swe-bench-astropy-separability", "respond.py", "check.py"],
+  ] as const) {
+    const judgeDir = join(repoRoot, "benchmarks", suite, benchmark, "judge");
+    const runSh = await readFile(join(judgeDir, "run.sh"), "utf8");
+    const label = `${suite}/${benchmark}`;
+    assert.match(
+      runSh,
+      /env -u METABENCH_OUT -u METABENCH_INPUTS -u METABENCH_WORKSPACE/,
+      `${label} runs agent code with the grader's env`,
+    );
+    assert.ok(runSh.indexOf(compute) >= 0, `${label} run.sh does not run ${compute}`);
+    assert.ok(runSh.lastIndexOf(grader) > runSh.indexOf(compute), `${label} grades before the compute step`);
+    const computeSource = await readFile(join(judgeDir, compute), "utf8");
+    assert.doesNotMatch(computeSource, /Getenv\("METABENCH_OUT"\)|environ\["METABENCH_OUT"\]/, `${label} compute step writes the verdict`);
+  }
+
+  // Go randomises map iteration, so the anko scripts must run from an ordered
+  // slice: agent code may keep state between runs, and the judge must be
+  // deterministic.
+  const ankoCheck = await readFile(join(repoRoot, "benchmarks", "deepswe", "anko-default-function-arguments", "judge", "anko_check.go"), "utf8");
+  assert.match(ankoCheck, /var scripts = \[\]struct/, "anko scripts must run in a fixed order");
+
+  // The trusted astropy step never imports the agent's module: it only compares
+  // the recorded matrices, and missing results score zero.
+  const judgeDir = join(repoRoot, "benchmarks", "terminal-bench", "swe-bench-astropy-separability", "judge");
+  const root = await mkdtemp(join(tmpdir(), "metabench-astropy-judge-"));
+  try {
+    const eye = (n: number) => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => i === j));
+    const projection = [[true, true, false, false], [true, true, false, false], [false, false, true, false], [false, false, false, true]];
+    const results = join(root, "results.json");
+    const out = join(root, "out.json");
+    await writeFile(results, JSON.stringify({
+      "diagonal-pair": { matrix: eye(2) },
+      "flat-projection": { matrix: projection },
+      "nested-projection": { matrix: projection },
+      "nested-linear": { matrix: eye(3) },
+      "nested-both-sides": { error: "ValueError: agent code raised" },
+    }), "utf8");
+    await run("python3", ["-I", "-S", join(judgeDir, "check.py"), results], { ...process.env, METABENCH_OUT: out });
+    assert.equal(JSON.parse(await readFile(out, "utf8")).completion, 0.8);
+
+    await run("python3", ["-I", "-S", join(judgeDir, "check.py"), join(root, "missing.json")], { ...process.env, METABENCH_OUT: out });
+    assert.equal(JSON.parse(await readFile(out, "utf8")).completion, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 // The CI docker-e2e gate runs the echo harness against a bundled benchmark. It
 // could never pass: echo needs a reference solution, the legacy top-level
 // reference/ dir is rejected by `benchmark validate`, and a sibling test forbids
-// one. At least one benchmark must therefore carry judge/reference, which is
-// trusted and Room B only, so the gate has something to prove the judge with.
-test("at least one bundled benchmark ships a reference solution echo can run", async () => {
+// one. Every bundled benchmark except the three Swift kernels (anchored by
+// upstream-verified vectors instead) carries judge/reference, which is trusted
+// and Room B only, so echo can prove each judge awards 1.0.
+const NO_REFERENCE = ["coingen/cn0", "coingen/cn1", "mining/randomx"];
+
+test("every bundled benchmark but the Swift kernels ships a reference solution echo can run", async () => {
   const withReference: string[] = [];
+  const discovered: string[] = [];
   const suites = await readdir(join(repoRoot, "benchmarks"), { withFileTypes: true });
   for (const suite of suites.filter((entry) => entry.isDirectory())) {
     const tasks = await readdir(join(repoRoot, "benchmarks", suite.name), { withFileTypes: true });
@@ -290,6 +357,7 @@ test("at least one bundled benchmark ships a reference solution echo can run", a
       } catch {
         continue;
       }
+      discovered.push(`${suite.name}/${task.name}`);
       const referenceDir = join(repoRoot, "benchmarks", suite.name, task.name, "judge", "reference");
       let entries: string[];
       try {
@@ -309,8 +377,9 @@ test("at least one bundled benchmark ships a reference solution echo can run", a
       withReference.push(`${suite.name}/${task.name}`);
     }
   }
-  assert.ok(
-    withReference.length > 0,
-    "no bundled benchmark ships judge/reference, so the CI docker-e2e gate cannot pass",
+  assert.deepEqual(
+    withReference.sort(),
+    discovered.filter((slug) => !NO_REFERENCE.includes(slug)).sort(),
+    "every non-Swift bundled benchmark must ship judge/reference (the CI echo gate runs them all)",
   );
 });

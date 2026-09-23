@@ -142,6 +142,29 @@ test("claude-opus-5 has its own price rule and does not collide with the 4.x fam
   }
 });
 
+test("a malformed METABENCH_PRICES_FILE fails loudly instead of silently doing nothing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-prices-bad-"));
+  let n = 0;
+  const load = async (body: unknown) => {
+    const file = join(dir, `${n++}.json`);
+    await writeFile(file, JSON.stringify(body), "utf8");
+    return () => loadPricingTable({ METABENCH_PRICES_FILE: file });
+  };
+  assert.throws(await load({ rules: [] }), /"prices" must be an array/);
+  assert.throws(
+    await load({ prices: [{ match: "m", input: 1, output: 2 }, { match: "m2", input: 1, output: 2, cache_read: 0.1 }] }),
+    /prices\[1\] is invalid.*cache_read/,
+  );
+  assert.throws(await load({ prices: [{ match: "m", input: "1", output: 2 }] }), /prices\[0\] is invalid.*input/);
+});
+
+test("Opus 5.5 and Sonnet 5 carry their own prices", () => {
+  assert.deepEqual(priceFor("claude-opus-5-5", BUILTIN_PRICES), { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 });
+  assert.deepEqual(priceFor("claude-sonnet-5", BUILTIN_PRICES), { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 });
+  // Opus 5.5 must not be served by the claude-opus-5 prefix, nor shadow it.
+  assert.equal(priceFor("claude-opus-5", BUILTIN_PRICES)?.input, 5);
+});
+
 test("claude-fable-5-1 is not priced by the claude-fable-5 prefix", () => {
   const fable51 = priceFor("claude-fable-5-1", BUILTIN_PRICES);
   const fable5 = priceFor("claude-fable-5", BUILTIN_PRICES);

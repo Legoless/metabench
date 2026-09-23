@@ -4,8 +4,6 @@ import {
   compareConsumption,
   consumptionUsage,
   emptyConsumptionTotals,
-  previousUtcHourKey,
-  previousUtcWeekKey,
   utcHourKey,
   utcWeekKey,
 } from "../results/consumption.js";
@@ -87,11 +85,6 @@ test("UTC hour and ISO week keys", () => {
   assert.equal(utcWeekKey("2025-12-29T12:00:00.000Z"), "2026-W01");
   assert.equal(utcWeekKey("2026-12-31T00:00:00.000Z"), "2026-W53");
   assert.equal(utcHourKey("not-a-date"), undefined);
-  assert.equal(previousUtcWeekKey("2026-W25"), "2026-W24");
-  assert.equal(previousUtcWeekKey("2026-W01"), "2025-W52");
-  assert.equal(previousUtcWeekKey("2016-W01"), "2015-W53");
-  assert.equal(previousUtcHourKey("2026-06-15T00:00:00.000Z"), "2026-06-14T23:00:00.000Z");
-  assert.equal(previousUtcWeekKey("nope"), undefined);
 });
 
 test("actual buckets exclude unscored repeats and incomplete tokens", () => {

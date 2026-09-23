@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  copyAgentWorkspace,
   prepareContainedDestinationFile,
   provisionWorkspace,
   resolveContainedRegularFile,
@@ -21,6 +22,27 @@ async function exists(p: string): Promise<boolean> {
 async function read(p: string): Promise<string> {
   return readFile(p, "utf8");
 }
+
+test("provisionWorkspace keeps relative symlinks relative in the repo base and the template", async () => {
+  const base = await mkdtemp(join(tmpdir(), "metabench-prov-links-"));
+  const repoDir = join(base, "repo");
+  const tplDir = join(base, "tpl");
+  await mkdir(join(repoDir, "sub"), { recursive: true });
+  await writeFile(join(repoDir, "sub", "a"), "a", "utf8");
+  await symlink("sub/a", join(repoDir, "link"));
+  await mkdir(join(tplDir, "docs"), { recursive: true });
+  await writeFile(join(tplDir, "docs", "r.md"), "r", "utf8");
+  await symlink("docs/r.md", join(tplDir, "README"));
+
+  const ws = await provisionWorkspace({ repoDir, templateDir: tplDir }, "prov-links");
+  try {
+    assert.equal(await readlink(join(ws.workDir, "link")), "sub/a");
+    assert.equal(await readlink(join(ws.workDir, "README")), "docs/r.md");
+  } finally {
+    await ws.cleanup();
+    await rm(base, { recursive: true, force: true });
+  }
+});
 
 test("provisionWorkspace copies the repo base verbatim and overlays the template on top", async () => {
   const base = await mkdtemp(join(tmpdir(), "metabench-prov-"));
@@ -178,5 +200,24 @@ test("prepareContainedDestinationFile rejects symlink parents and destinations",
     assert.equal(await exists(join(outside, "output.txt")), false);
   } finally {
     await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("copyAgentWorkspace keeps relative symlinks relative and skips build artifacts", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-agent-copy-"));
+  try {
+    const agent = join(root, "agent");
+    const grade = join(root, "grade");
+    await mkdir(join(agent, "sub"), { recursive: true });
+    await mkdir(join(agent, "node_modules"));
+    await mkdir(grade);
+    await writeFile(join(agent, "x"), "x\n");
+    await symlink("../x", join(agent, "sub", "rel"));
+    await copyAgentWorkspace(agent, grade);
+    assert.equal(await readlink(join(grade, "sub", "rel")), "../x");
+    assert.equal(await read(join(grade, "sub", "rel")), "x\n");
+    assert.equal(await exists(join(grade, "node_modules")), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });

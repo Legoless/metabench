@@ -61,10 +61,12 @@ test("hasExplicitAuth: true only for a config-dir-independent auth strategy", ()
   assert.equal(hasExplicitAuth({ ANTHROPIC_API_KEY: "sk-x" }), true);
   assert.equal(hasExplicitAuth({ CLAUDE_CODE_OAUTH_TOKEN: "tok" }), true);
   assert.equal(hasExplicitAuth({ ANTHROPIC_AUTH_TOKEN: "tok" }), true);
-  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_BEDROCK: "1" }), true);
-  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_BEDROCK: "0" }), false);
-  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_VERTEX: "true" }), true);
-  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_VERTEX: "false" }), false);
+  // Bedrock/Vertex credentials reach the container only through a profile's
+  // authEnv, so an undeclared flag must not suppress the file-backed login copy.
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_BEDROCK: "1" }), false);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_VERTEX: "true" }), false);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_BEDROCK: "1" }, ["CLAUDE_CODE_USE_BEDROCK"]), true);
+  assert.equal(hasExplicitAuth({ CLAUDE_CODE_USE_VERTEX: "false" }, ["CLAUDE_CODE_USE_VERTEX"]), false);
 });
 
 test("planPluginSetup: marketplaces, then installs, then MCP — all user scope", () => {
@@ -234,10 +236,9 @@ test("marketplace provenance distinguishes staged local content without retainin
   }
 });
 
-test("registry: claude-code-ruflo is registered as a distinct named harness", () => {
-  assert.ok(listAdapters().includes("claude-code-ruflo"));
-  const ruflo = getAdapter("claude-code-ruflo");
-  assert.equal(ruflo.name, "claude-code-ruflo");
+test("registry: the unpinned claude-code-ruflo harness is not registered", () => {
+  assert.equal(listAdapters().includes("claude-code-ruflo"), false);
+  assert.throws(() => getAdapter("claude-code-ruflo"), /Unknown harness "claude-code-ruflo"/);
   // Bare claude-code keeps its identity (no plugin work, no name override).
   assert.equal(getAdapter("claude-code").name, "claude-code");
 });

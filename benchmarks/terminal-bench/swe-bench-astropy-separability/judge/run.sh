@@ -22,4 +22,16 @@ SEP="$(python3 -c 'import importlib.util, os; s = importlib.util.find_spec("astr
 cp "${AGENT_SEP}" "${SEP}"
 find "$(dirname "${SEP}")/__pycache__" -name 'separable*.pyc' -delete 2>/dev/null || true
 
-python3 "${SCRIPT_DIR}/check.py"
+# The compute step imports the agent's code, so it runs without the grader's
+# env and only records raw matrices. A crash there leaves no results, which the
+# trusted check.py scores as failed cases; check.py writes $METABENCH_OUT last.
+TMP="$(mktemp -d)"
+trap 'rm -rf "${TMP}"' EXIT
+RESULTS="${TMP}/results.json"
+if ! env -u METABENCH_OUT -u METABENCH_INPUTS -u METABENCH_WORKSPACE \
+  python3 "${SCRIPT_DIR}/respond.py" "${RESULTS}"; then
+  echo "[judge] agent separable.py failed during the compute step" >&2
+fi
+
+# -I -S: the trusted step must not load site hooks the compute step could plant.
+METABENCH_OUT="${OUT}" python3 -I -S "${SCRIPT_DIR}/check.py" "${RESULTS}"

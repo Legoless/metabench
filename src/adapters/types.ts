@@ -109,7 +109,7 @@ export interface AdapterRunResult {
   completionErrors?: string[];
   finalMessage?: string;
   extra?: Record<string, unknown>;
-  // Provenance for harnesses that load plugins/MCP servers (e.g. claude-code-ruflo).
+  // Provenance for harnesses that load plugins/MCP servers (e.g. claude-code-omc).
   // The orchestrator copies this into result.harness.plugins.
   plugins?: HarnessPluginProvenance;
 }

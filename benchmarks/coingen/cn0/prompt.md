@@ -31,7 +31,7 @@ The original CryptoNight pipeline. Same as v1 except **no variant tweak** in the
      - Store `b XOR c` to scratchpad at that address
      - Read `d` from scratchpad at `c.lo & 0x1FFFF0`
      - 128-bit multiply: `(hi, lo) = mul(c.lo, d.lo)`
-     - `a += (lo, hi)`
+     - `a.lo += hi`, `a.hi += lo` (64-bit wrapping adds; note the crossed halves)
      - Store `a` to scratchpad at `c.lo & 0x1FFFF0`
      - `a XOR= d`, `b = c`
 4. **Implode**: mirror of explode using `state[32..64]` key, XOR scratchpad into `state[64..192]`

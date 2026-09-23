@@ -1,16 +1,17 @@
 import { Command } from "commander";
 import { spawn } from "node:child_process";
-import { createReadStream } from "node:fs";
-import { createServer } from "node:http";
+import { createReadStream, existsSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { getAdapter, listAdapters, registerAdapter } from "./adapters/registry.js";
+import { getAdapter, listAdapters, modelFromEnv, registerAdapter } from "./adapters/registry.js";
 import { customDockerfileLayersOnBaseImage } from "./adapters/harness-images.js";
 import { smokeTestCustomHarness } from "./adapters/harness-smoke.js";
 import {
   builtInHarnessesDir,
   createUserHarnessProfile,
   harnessesDirs,
+  isHarnessType,
   listHarnessProfilesSync,
   loadHarnessProfileSync,
   readJsonConfigOption,
@@ -50,15 +51,17 @@ import {
 import {
   buildReport,
   deriveEntries,
+  isPreservedWorkspace,
   loadReportSources,
   renderViewerHtml,
   writeReport,
 } from "./results/report.js";
 import type { RunSummary } from "./results/aggregate.js";
 import { loadPricingTable } from "./results/pricing-file.js";
-import { cleanupMode, releaseTrackedImages, removeTrackedImages } from "./runner/cleanup.js";
-import { recoverStaleDockerArtifacts, removeImage } from "./runner/docker.js";
-import { RunAbortedError, runBenchmark } from "./runner/orchestrator.js";
+import { cleanupMode, releaseTrackedImages, removeOwnContainersSync, removeTrackedImages } from "./runner/cleanup.js";
+import { ensureDockerAvailable, recoverStaleDockerArtifacts, removeImage } from "./runner/docker.js";
+import { RunAbortedError, assertResultsOutsideBenchmark, runBenchmark } from "./runner/orchestrator.js";
+import { killDetachedChildrenSync } from "./util/exec.js";
 import {
   heading,
   renderHarnessConsumptionReports,
@@ -80,12 +83,12 @@ import {
 
 const VERSION = "0.1.0";
 
-// Test-only hook: the "echo" harness (a trusted, no-cost stub adapter used by the
-// e2e test suite to exercise the pipeline without a real agent) lives under
-// src/test/, not src/adapters/, so it never ships as a real user-facing harness.
-// The e2e tests spawn this built CLI as a subprocess and opt in via this env var.
+// Opt-in hook: the "echo" harness (a trusted, no-cost stub adapter that copies a
+// benchmark's judge/reference solution) proves a judge can award 1.0 without a
+// real agent. It ships with the package but is registered only when this env var
+// is set, so it never appears as a default user-facing harness.
 if (process.env.METABENCH_TEST_ECHO_ADAPTER === "1") {
-  const { EchoAdapter } = await import("./test/echo-adapter.js");
+  const { EchoAdapter } = await import("./adapters/echo.js");
   registerAdapter("echo", () => new EchoAdapter());
 }
 
@@ -120,7 +123,7 @@ interface SkillInstallOutput {
 // The authoring skills installed by `metabench <group> install-skill`. Both live in
 // the bundled top-level `skills/` dir (see builtInSkillsRoot).
 const BENCHMARK_SKILL = "create-benchmark";
-const HARNESS_SKILL = "create-custom-harness";
+const HARNESS_SKILLS = ["create-custom-harness", "create-harness-config"];
 
 interface HarnessProfileRecord {
   name: string;
@@ -198,13 +201,19 @@ function printJson(value: unknown): void {
 function printJsonError(error: string, command?: string): void {
   printJson({
     ok: false,
-    error,
+    error: cliErrorMessage(error),
     ...(command ? { command } : {}),
   } satisfies CliErrorOutput);
 }
 
+// Many thrown messages already carry the "[metabench] " prefix that
+// renderMessage adds; strip it once here instead of at every throw site.
+function cliErrorMessage(message: string): string {
+  return message.replace(/^\[metabench\] /, "");
+}
+
 export function handleFatalError(err: unknown, argv: string[] = process.argv): void {
-  const message = err instanceof Error ? err.message : String(err);
+  const message = cliErrorMessage(err instanceof Error ? err.message : String(err));
   if (argv.includes("--json")) {
     printJsonError(message);
   } else {
@@ -213,7 +222,8 @@ export function handleFatalError(err: unknown, argv: string[] = process.argv): v
   process.exit(1);
 }
 
-function failCommand(message: string, json: boolean, command?: string): void {
+function failCommand(rawMessage: string, json: boolean, command?: string): void {
+  const message = cliErrorMessage(rawMessage);
   if (json) {
     printJsonError(message, command);
   } else {
@@ -228,6 +238,21 @@ function logSummary(summary: RunSummary): void {
 
 function logMessage(message: string, tone: "info" | "success" | "warning" | "error" = "info"): void {
   console.error(renderMessage(message, tone));
+}
+
+// DNS-rebinding guard for the local viewers: answer only requests addressed to
+// the loopback host:port the server bound; anything else gets 421.
+function rejectForeignHost(req: IncomingMessage, res: ServerResponse): boolean {
+  const port = req.socket.localPort;
+  const host = req.headers.host?.toLowerCase();
+  if (port && (host === `127.0.0.1:${port}` || host === `localhost:${port}`)) return false;
+  res.writeHead(421, {
+    "content-type": "text/plain; charset=utf-8",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+  });
+  res.end("misdirected request\n");
+  return true;
 }
 
 function openBrowser(url: string): void {
@@ -457,27 +482,32 @@ function skillsDestDir(opts: Record<string, unknown>): string {
   return join(userHome(), ".claude", "skills");
 }
 
+// JSON output is one SkillInstallOutput for a single skill, else an array.
 async function installSkillCommand(
-  skill: string,
+  skills: string[],
   commandLabel: string,
   opts: Record<string, unknown>,
   json: boolean,
 ): Promise<void> {
-  const source = join(builtInSkillsRoot(), skill);
-  if (!(await isDirectory(source))) {
-    failCommand(`bundled skill "${skill}" not found at ${source}`, json, commandLabel);
-    return;
+  for (const skill of skills) {
+    const source = join(builtInSkillsRoot(), skill);
+    if (!(await isDirectory(source))) {
+      failCommand(`bundled skill "${skill}" not found at ${source}`, json, commandLabel);
+      return;
+    }
   }
   const destRoot = skillsDestDir(opts);
-  const dest = join(destRoot, skill);
   await mkdir(destRoot, { recursive: true });
-  await rm(dest, { recursive: true, force: true });
-  await cp(source, dest, { recursive: true });
-  if (json) {
-    printJson({ ok: true, skill, source, dest } satisfies SkillInstallOutput);
-  } else {
-    logMessage(`installed ${skill} skill -> ${dest}`, "success");
+  const installed: SkillInstallOutput[] = [];
+  for (const skill of skills) {
+    const source = join(builtInSkillsRoot(), skill);
+    const dest = join(destRoot, skill);
+    await rm(dest, { recursive: true, force: true });
+    await cp(source, dest, { recursive: true });
+    installed.push({ ok: true, skill, source, dest });
+    if (!json) logMessage(`installed ${skill} skill -> ${dest}`, "success");
   }
+  if (json) printJson(installed.length === 1 ? installed[0] : installed);
 }
 
 async function validateHarnessCommand(name: string | undefined, json: boolean): Promise<void> {
@@ -606,9 +636,11 @@ async function isFile(path: string): Promise<boolean> {
 
 async function findFilesNamed(root: string, name: string): Promise<string[]> {
   const found: string[] = [];
-  for (const entry of await readdir(root, { withFileTypes: true })) {
+  const entries = await readdir(root, { withFileTypes: true });
+  for (const entry of entries) {
     const full = join(root, entry.name);
     if (entry.isDirectory()) {
+      if (isPreservedWorkspace(root, entries, entry.name)) continue;
       found.push(...(await findFilesNamed(full, name)));
     } else if (entry.isFile() && entry.name === name) {
       found.push(full);
@@ -628,15 +660,7 @@ function resolvePlanModel(harness: string, cliModel?: string): string | undefine
   if (cliModel?.trim()) return cliModel.trim();
   const profile = loadHarnessProfileSync(harness);
   if (!profile) return undefined;
-  const type = profile.manifest.type;
-  const fromEnv =
-    type === "claude-code" ? process.env.METABENCH_CLAUDE_MODEL
-    : type === "codex" ? process.env.METABENCH_CODEX_MODEL
-    : type === "grok" ? process.env.METABENCH_GROK_MODEL
-    : type === "kimicode" ? process.env.METABENCH_KIMICODE_MODEL ?? process.env.KIMI_MODEL_NAME
-    : type === "opencode" ? process.env.METABENCH_OPENCODE_MODEL
-    : undefined;
-  const model = fromEnv?.trim() || profile.manifest.model;
+  const model = modelFromEnv(profile.manifest.type) ?? profile.manifest.model;
   return model && model.length > 0 ? model : undefined;
 }
 
@@ -750,6 +774,14 @@ async function emitConsumptionPlan(input: {
   return { plan, outDir };
 }
 
+// A dry run snapshots every supported harness but prints only the planned ones.
+function plannedHarnessReports(
+  recorded: RecordedSupportedHarnessSnapshots,
+  harnesses: string[],
+): RecordedSupportedHarnessSnapshots["harnesses"] {
+  return recorded.harnesses.filter((entry) => harnesses.includes(entry.harness));
+}
+
 // Text report for the CLI: derive per-benchmark entries from the raw report
 // (cost priced from raw tokens against the active table) and render them.
 function renderReportText(report: ReturnType<typeof buildReport>): string {
@@ -808,7 +840,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--harness <name>", "Harness adapter name (repeatable; --all defaults to every adapter)", collectOption, [])
     .option("--benchmark <slug>", 'Benchmark slug as "suite/task" (repeatable; --all defaults to every benchmark)', collectOption, [])
     .option("--all", "Run every selected harness against every selected benchmark")
-    .option("--repeats <n>", "Repeats per harness x benchmark cell (default: 1). Agents are stochastic and most judges are pass/fail, so a single repeat cannot separate two harnesses.", "1")
+    .option("--repeats <n>", "Repeats per harness x benchmark cell. Agents are stochastic and most judges are pass/fail, so a single repeat cannot separate two harnesses.", "1")
     .option("--verify-judge", "Grade every repeat twice and fail if the two verdicts differ. Proves the judge is a pure function of the agent's output plus the committed fixtures. Doubles grading cost; run it when authoring or changing a judge.")
     .option("--model <model>", "Model alias to pass to the adapter (single-harness runs only)")
     .option("--dry-run", "Print the harness × benchmark expansion, write plan.json, and exit without running")
@@ -828,6 +860,13 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         return;
       }
       if (!opts.dryRun) {
+        // Fail before plan.json or the results dir are written.
+        try {
+          await ensureDockerAvailable();
+        } catch (err) {
+          failCommand(err instanceof Error ? err.message : String(err), isJson(), "run");
+          return;
+        }
         try {
           const recovered = await recoverStaleDockerArtifacts();
           if (!isJson() && (recovered.recovered > 0 || recovered.deferred > 0)) {
@@ -849,7 +888,13 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       // immediate exit.
       let abortSignal: NodeJS.Signals | undefined;
       const onAbortSignal = (signal: NodeJS.Signals): void => {
-        if (abortSignal) process.exit(signal === "SIGINT" ? 130 : 143);
+        if (abortSignal) {
+          // process.exit skips every finally block: reap this run's containers
+          // first so a force-quit agent stops spending on the model API.
+          removeOwnContainersSync();
+          killDetachedChildrenSync();
+          process.exit(signal === "SIGINT" ? 130 : 143);
+        }
         abortSignal = signal;
         process.stderr.write(
           `[metabench] ${signal} — finishing the current step, then stopping (signal again to force exit)\n`,
@@ -881,6 +926,8 @@ export async function main(argv: string[] = process.argv): Promise<void> {
           return;
         }
         const loaded = await resolveBenchmark(benchmarkRoots, benchmarkSlugs[0]!);
+        // Before plan.json exists: results inside the benchmark fail its tamper check.
+        assertResultsOutsideBenchmark(loaded.dir, resultsRoot);
         const adapter = getAdapter(harnesses[0]!, { model: opts.model });
 
         if (!isJson()) {
@@ -923,7 +970,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             });
           } else {
             logMessage(`plan written to ${outDir}/plan.json`, "success");
-            console.log(renderHarnessConsumptionReports(recorded.harnesses));
+            console.log(renderHarnessConsumptionReports(plannedHarnessReports(recorded, [adapter.name])));
             logMessage(`weekly snapshots written for ${recorded.harnesses.length} harness(es) under ${snapshotDir}`, "success");
             logMessage("dry run — no containers built, no API spend", "success");
           }
@@ -1006,7 +1053,9 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const resolvedBenchmarks = new Map<string, Awaited<ReturnType<typeof resolveBenchmark>>>();
       try {
         for (const slug of selectedBenchmarks) {
-          resolvedBenchmarks.set(slug, await resolveBenchmark(benchmarkRoots, slug));
+          const loaded = await resolveBenchmark(benchmarkRoots, slug);
+          assertResultsOutsideBenchmark(loaded.dir, resultsRoot);
+          resolvedBenchmarks.set(slug, loaded);
         }
         for (const harness of selectedHarnesses) {
           getAdapter(harness, { model: opts.model });
@@ -1060,7 +1109,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             }
           }
           logMessage(`plan written to ${outDir}/plan.json`, "success");
-          console.log(renderHarnessConsumptionReports(recorded.harnesses));
+          console.log(renderHarnessConsumptionReports(plannedHarnessReports(recorded, selectedHarnesses)));
           logMessage(`weekly snapshots written for ${recorded.harnesses.length} harness(es) under ${snapshotDir}`, "success");
           logMessage("dry run — no containers built, no API spend", "success");
         }
@@ -1191,7 +1240,13 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .argument("<paths...>", "Paths to scan for run/judge pairs, or direct report.json files")
     .option("--out <dir>", "Output directory for report.json", ".")
     .action(async (paths, opts) => {
-      const results = await loadReportSources(paths.map((p: string) => resolve(p)));
+      const roots = (paths as string[]).map((p) => resolve(p));
+      const missing = roots.find((p) => !existsSync(p));
+      if (missing) {
+        failCommand(`path not found: ${missing}`, isJson(), "report merge");
+        return;
+      }
+      const results = await loadReportSources(roots);
       const report = buildReport(results);
       const outDir = resolve(opts.out);
       await writeReport(outDir, report);
@@ -1207,7 +1262,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .command("consumption")
     .description("Derive planned vs actual token and cost consumption by UTC week or hour")
     .argument("<paths...>", "Paths to scan for run/judge pairs, report.json, or plan.json")
-    .option("--window <window>", "Bucket size: week or hour (default: week)", "week")
+    .option("--window <window>", "Bucket size: week or hour", "week")
     .option("--plan <file>", "plan.json to compare against (default: newest plan.json under the given paths)")
     .option("--week <iso-week>", "ISO week to open/close snapshots for (default: current UTC week)")
     .option("--period <key>", "Period key to open/close snapshots for (ISO week or UTC hour)")
@@ -1228,6 +1283,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         return;
       }
       const roots = (paths as string[]).map((path) => resolve(path));
+      const missing = roots.find((p) => !existsSync(p));
+      if (missing) {
+        failCommand(`path not found: ${missing}`, isJson(), "report consumption");
+        return;
+      }
       const results = await loadReportSources(roots);
       const pricing = loadPricingTable(process.env);
       let plan: ConsumptionPlan | undefined;
@@ -1293,6 +1353,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       const json = `${JSON.stringify(report, null, 2)}\n`;
       const planJson = plan ? `${JSON.stringify(plan, null, 2)}\n` : undefined;
       const server = createServer((req, res) => {
+        if (rejectForeignHost(req, res)) return;
         const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
         if (path === "/") {
           res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
@@ -1334,7 +1395,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   const harnessCommand = program
     .command("harness")
-    .description("Manage harness profiles in ./harnesses, ./.metabench/harnesses, and ~/.metabench/harnesses")
+    .description("Manage harness profiles in ./.metabench/harnesses, ~/.metabench/harnesses, and the bundled harnesses")
     .option("--show <name>", "Print a user harness manifest")
     .action(async (opts) => {
       if (opts.show) {
@@ -1413,11 +1474,11 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
   harnessCommand
     .command("install-skill")
-    .description("Install the bundled create-custom-harness authoring skill into a Claude Code skills directory")
+    .description("Install the bundled create-custom-harness and create-harness-config authoring skills into a Claude Code skills directory")
     .option("--project", "Install into <cwd>/.claude/skills instead of ~/.claude/skills")
     .option("--dest <dir>", "Install into an explicit skills directory")
     .action(async (opts) => {
-      await installSkillCommand(HARNESS_SKILL, "harness install-skill", opts, isJson());
+      await installSkillCommand(HARNESS_SKILLS, "harness install-skill", opts, isJson());
     });
 
   const benchmarkCommand = program
@@ -1469,17 +1530,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       );
       const viewer = await buildBenchmarkViewer(benchmarks);
       const server = createServer((req, res) => {
-        const port = req.socket.localPort;
-        const host = req.headers.host?.toLowerCase();
-        if (!port || (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`)) {
-          res.writeHead(421, {
-            "content-type": "text/plain; charset=utf-8",
-            "cache-control": "no-store",
-            "x-content-type-options": "nosniff",
-          });
-          res.end("misdirected request\n");
-          return;
-        }
+        if (rejectForeignHost(req, res)) return;
         const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
         if (path === "/") {
           res.writeHead(200, {
@@ -1559,7 +1610,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--project", "Install into <cwd>/.claude/skills instead of ~/.claude/skills")
     .option("--dest <dir>", "Install into an explicit skills directory")
     .action(async (opts) => {
-      await installSkillCommand(BENCHMARK_SKILL, "benchmark install-skill", opts, isJson());
+      await installSkillCommand([BENCHMARK_SKILL], "benchmark install-skill", opts, isJson());
     });
 
   try {
@@ -1617,12 +1668,6 @@ async function removeBuiltImagesIfRequested(): Promise<void> {
 
 function parseHarnessType(value: unknown): UserHarnessType | undefined {
   if (value === undefined) return undefined;
-  if (value === "claude-code" || value === "codex" || value === "kimicode" || value === "opencode" || value === "custom") return value;
+  if (isHarnessType(value)) return value;
   throw new Error(`unsupported harness type "${String(value)}"`);
-}
-
-// Auto-invoke when this file is the entry point (e.g., under `bun build --compile`).
-declare const Bun: unknown | undefined;
-if (typeof Bun !== "undefined" && import.meta && (import.meta as { main?: boolean }).main) {
-  main().catch((err) => handleFatalError(err));
 }

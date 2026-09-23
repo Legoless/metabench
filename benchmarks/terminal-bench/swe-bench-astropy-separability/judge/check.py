@@ -1,9 +1,10 @@
 """Behavioral judge for the Astropy separability fix.
 
-The agent's astropy/modeling/separable.py has already been copied over the
-installed astropy package (see run.sh). This runs the prompt's exact
-separability_matrix examples through the real modeling stack and checks the
-resulting matrices — rather than grepping the source for a reference line.
+respond.py ran the prompt's exact separability_matrix examples through the real
+modeling stack with the agent's separable.py, in a separate process without the
+grader's environment, and recorded the raw matrices. This trusted step never
+imports the agent's code: it compares those matrices with the expected ones and
+writes $METABENCH_OUT. A missing or unreadable results file fails every case.
 completion = fraction of behavioral cases whose matrix is correct.
 """
 import json
@@ -15,52 +16,42 @@ start = time.time()
 out_path = os.environ["METABENCH_OUT"]
 
 
-def write(completion):
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"duration": round(time.time() - start, 6), "completion": completion}, f, indent=2)
-        f.write("\n")
+def eye(n):
+    return [[i == j for j in range(n)] for i in range(n)]
 
 
-try:
-    import numpy as np
-    from astropy.modeling import models as m
-    from astropy.modeling.separable import separability_matrix
-except Exception as exc:  # agent's separable.py broke import → agent failure
-    sys.stderr.write(f"[judge] astropy import failed with agent separable.py: {exc}\n")
-    write(0.0)
-    sys.exit(0)
-
-
-def M(rows):
-    return np.array(rows, dtype=bool)
-
-
-# (name, model, expected separability matrix) — straight from the task prompt.
-cm = m.Linear1D(10) & m.Linear1D(5)
+# (name, expected separability matrix) — straight from the task prompt.
+projection = [[True, True, False, False], [True, True, False, False],
+              [False, False, True, False], [False, False, False, True]]
 cases = [
-    ("diagonal-pair", m.Linear1D(10) & m.Linear1D(5), M([[1, 0], [0, 1]])),
-    ("flat-projection", m.Pix2Sky_TAN() & m.Linear1D(10) & m.Linear1D(5),
-     M([[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])),
-    ("nested-projection", m.Pix2Sky_TAN() & cm,
-     M([[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])),
-    ("nested-linear", m.Linear1D(1) & (m.Linear1D(10) & m.Linear1D(5)), np.eye(3, dtype=bool)),
-    ("nested-both-sides", (m.Linear1D(1) & m.Linear1D(2)) & (m.Linear1D(3) & m.Linear1D(4)),
-     np.eye(4, dtype=bool)),
+    ("diagonal-pair", eye(2)),
+    ("flat-projection", projection),
+    ("nested-projection", projection),
+    ("nested-linear", eye(3)),
+    ("nested-both-sides", eye(4)),
 ]
 
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        results = json.load(f)
+    if not isinstance(results, dict):
+        raise ValueError("results are not an object")
+except Exception as exc:  # agent's separable.py broke the compute step
+    sys.stderr.write(f"[judge] no separability results from the agent's separable.py: {exc}\n")
+    results = {}
+
 passed = 0
-for name, model, expected in cases:
-    try:
-        got = separability_matrix(model)
-        ok = got.shape == expected.shape and bool(np.array_equal(got, expected))
-    except Exception as exc:
-        ok = False
-        sys.stderr.write(f"[judge] {name}: raised {exc}\n")
-    if ok:
+for name, expected in cases:
+    got = results.get(name)
+    # List equality checks shape and values; True == 1, matching np.array_equal.
+    if isinstance(got, dict) and got.get("matrix") == expected:
         passed += 1
     else:
-        sys.stderr.write(f"[judge] FAIL {name}\n")
+        detail = got.get("error", "wrong matrix") if isinstance(got, dict) else "missing"
+        sys.stderr.write(f"[judge] FAIL {name}: {detail}\n")
 
 total = len(cases)
 sys.stderr.write(f"[judge] passed={passed}/{total}\n")
-write(passed / total if total else 0.0)
+with open(out_path, "w", encoding="utf-8") as f:
+    json.dump({"duration": round(time.time() - start, 6), "completion": passed / total}, f, indent=2)
+    f.write("\n")

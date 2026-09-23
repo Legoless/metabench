@@ -236,8 +236,68 @@ test("viewer surfaces failure reasons from the report results themselves", () =>
   assert.ok(html.includes('<details class="harness-error"><summary><span>Harness error: '));
   assert.ok(html.includes('class="harness-error__body"'), "keeps the full message in an expandable body");
   assert.ok(html.includes('class="fail"'), "renders full failure text with fail class");
-  // No longer depends on injected taskFailures config for display.
-  assert.ok(!html.includes("VIEWER_CONFIG.taskFailures"), "does not read taskFailures for display");
+});
+
+test("viewer matrix and cards pool re-runs, keep infra repeats in their row, and never score an unmeasured cell", () => {
+  const html = renderViewerHtml(buildReport([]), { asOf: "", rules: [] });
+  const slice = (from: string, to: string) => {
+    const start = html.indexOf(from);
+    const end = html.indexOf(to, start);
+    assert.ok(start >= 0 && end > start, from);
+    return html.slice(start, end);
+  };
+  const repeat = (runId: string, task: string, repeatIndex: number, completion: number, exitReason = "success") => ({
+    schema: "metabench/result/v1",
+    run_id: runId,
+    repeat_index: repeatIndex,
+    benchmark: { suite: "s", task, instruction: "default", content_sha: "sha" },
+    harness: { name: "h", model: "m" } as { name: string; model?: string },
+    host: {},
+    execution: { isolated: true } as Record<string, unknown>,
+    run_cost: {
+      wall_clock_seconds: 10,
+      tokens_in: exitReason === "success" ? 10 : 0,
+      tokens_out: 0,
+      cache_read_tokens: 0,
+      cache_creation_tokens: 0,
+      cost_usd: 0.01,
+      exit_reason: exitReason,
+    } as Record<string, unknown> | undefined,
+    correctness: { completion },
+    agent_claim: { errors: [] },
+  });
+  const a0 = repeat("run-a", "t", 0, 0);
+  a0.execution = { isolated: true, network: { mode: "model-apis", enforced: true, proxy_denied: 3 } };
+  const infra = repeat("run-b", "t", 1, 0, "infra_error");
+  delete infra.harness.model;
+  const broken = repeat("run-d", "t", 0, 1);
+  broken.run_cost = undefined;
+  const results = [a0, repeat("run-b", "t", 0, 1), infra, repeat("run-c", "t2", 0, 0, "model_refusal"), broken];
+
+  const out = runInNewContext(
+    [
+      slice("function normalizeModelId(", "\n  // Mirrors src/results/consumption.ts"),
+      slice("function esc(", "\n  function chartTicks("),
+      slice("function mergeReports(", "\n  function addReport("),
+      `var merged=mergeReports([{schema:'metabench/report/v1',results:results}]);
+      var t=merged.entries.filter(function(e){return e.task==='t';});
+      var t2=merged.entries.filter(function(e){return e.task==='t2';});
+      function card(list){var hs=summarizeHarnesses(poolCells(list));return renderHarnessCard(hs[0].label,hs[0].stats);}
+      ({entries:merged.entries.length,cells:poolCells(merged.entries).length,card:card(merged.entries),
+        emptyCard:card(t2),row:renderMatrixRow('s/t',t,['h \\u00b7 m']),
+        unmeasured:renderMatrixRow('s/t2',t2,['h \\u00b7 m']),single:renderMatrixCell(t[0])});`,
+    ].join("\n"),
+    { PRICES: { rules: [] }, VIEWER_CONFIG: {}, results },
+  ) as Record<string, string | number>;
+
+  assert.equal(out.entries, 3, "one entry per run; the model-less infra repeat joins run-b, the broken result is skipped");
+  assert.equal(out.cells, 2, "run-a and run-b share one task x harness cell");
+  assert.match(String(out.card), /<span>1 rows<\/span>.*<h3>50\.0%<\/h3>/, "the refusal-only task is not a 0% row");
+  assert.match(String(out.emptyCard), /<h3>-<\/h3>/);
+  assert.match(String(out.row), /<b>50\.0%<\/b>/, "both runs are pooled, neither overwrites the other");
+  assert.match(String(out.row), /h · m: egress denied 3 request\(s\)/);
+  assert.match(String(out.unmeasured), /<td class="missing"><b>-<\/b>/);
+  assert.match(String(out.single), /<b>0\.0% \(n=1\)<\/b>/);
 });
 
 test("viewer embeds a plan and derives UTC weekly buckets in the client", () => {

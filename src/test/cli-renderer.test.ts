@@ -119,6 +119,27 @@ test("renderReportSummary surfaces comparability warnings", () => {
   assert.match(output, /mining\/randomx\s+model unknown for echo/);
 });
 
+test("wall clock keeps its unit on the number: 12.3s (n=1), and a bare dash when unmeasured", () => {
+  const summary = makeSummary();
+  summary.run_cost.wall_clock_seconds = stat(12.34, 0, 1);
+  assert.match(renderRunSummary(summary, { color: false }), /Wall\s+12\.3s \(n=1\)/);
+  assert.match(renderReportSummary([entryFor(summary)], "2026-01-01T00:00:00.000Z", { color: false }), /\$0\.1234\s+12\.3s \(n=1\)/);
+
+  summary.run_cost.wall_clock_seconds = stat(0, 0, 0);
+  const output = renderRunSummary(summary, { color: false });
+  assert.match(output, /Wall\s+-$/m);
+  assert.doesNotMatch(output, /-s\b/);
+});
+
+test("renderReportSummary warns about proxy denials, model fallback and a dead CLI", () => {
+  const summary = makeSummary();
+  summary.execution = { isolated: true, proxy_denied: 7, model_unrecognized: true, no_model_activity: true };
+  const output = renderReportSummary([entryFor(summary)], "2026-01-01T00:00:00.000Z", { color: false });
+  assert.match(output, /echo · m1: egress denied 7 request\(s\)/);
+  assert.match(output, /echo · m1: the harness did not recognise the pinned model/);
+  assert.match(output, /echo · m1: no repeat succeeded and no tokens reached a model/);
+});
+
 // Repeats are configurable again but default to 1, and a single draw of a
 // pass/fail judge is not a point estimate. Say n=1 rather than printing a bare
 // mean that reads as precise.

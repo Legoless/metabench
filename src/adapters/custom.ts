@@ -13,7 +13,7 @@ import type {
 import type { DockerImageIdentity } from "../runner/docker.js";
 import { RunMetricsSchema } from "../results/schema.js";
 import { parseDotenv } from "../util/dotenv.js";
-import { isSensitiveName } from "./secrets.js";
+import { isSafeRawSecret, isSensitiveName } from "./secrets.js";
 
 // A token in `command` that, if present, is replaced with the full prompt (and
 // stdin is left closed) — for CLIs that take the prompt as an argument rather
@@ -56,13 +56,17 @@ export async function customHarnessEnv(
   return values;
 }
 
+// Declared authEnv values are always secrets (a value too short to scrub fails
+// loudly). An undeclared envFile key that merely looks sensitive by name
+// (MAX_OUTPUT_TOKENS=32000, SORT_KEY=name) is scrubbed only when its value is
+// safe to scrub, rather than aborting every run.
 export function customHarnessSecretValues(
   env: Record<string, string>,
   authEnv: readonly string[] = [],
 ): string[] {
   const declared = new Set(authEnv);
   return Object.entries(env)
-    .filter(([key]) => declared.has(key) || isSensitiveName(key))
+    .filter(([key, value]) => declared.has(key) || (isSensitiveName(key) && isSafeRawSecret(value)))
     .map(([, value]) => value);
 }
 

@@ -4,13 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { exec } from "../util/exec.js";
 import { forgetCleanupArtifact, journalCleanupArtifact } from "./cleanup.js";
-import { ensureDockerAvailable, removeDockerArtifact } from "./docker.js";
+import { bindMountSpec, ensureDockerAvailable, removeDockerArtifact } from "./docker.js";
 import { PROXY_SOURCE } from "./proxy-source.js";
 
-// The airtight egress gateway for the agent phase: an `--internal` Docker network
-// (no route off-box) plus a dual-homed allowlisting proxy. The agent container
+// The egress gateway for the agent phase: an `--internal` Docker network (no
+// route off-box) plus a dual-homed allowlisting proxy. The agent container
 // attaches to ONLY the internal network, so its sole egress path is the proxy's
-// hostname allowlist — raw sockets / unset-env / hard-coded IPs cannot escape.
+// hostname allowlist — raw sockets / unset-env / hard-coded IPs cannot bypass it.
+// The allowlist checks only the CONNECT hostname (no TLS SNI binding), so other
+// sites behind an allowlisted host's shared CDN front can still be reachable.
 export interface EgressGateway {
   networkName: string;
   proxyName: string;
@@ -63,8 +65,8 @@ export async function startEgressGateway(opts: {
         "--name", proxyName,
         "--network", networkName,
         "--network-alias", PROXY_ALIAS,
-        "-v", `${hostProxyDir}:/proxy:ro`,
-        "-v", `${opts.auditLogDir}:/auditlog`,
+        "--mount", bindMountSpec(hostProxyDir, "/proxy", true),
+        "--mount", bindMountSpec(opts.auditLogDir, "/auditlog"),
         "-e", `METABENCH_PROXY_ALLOW=${opts.allow.join(",")}`,
         "-e", `METABENCH_PROXY_PORT=${PROXY_PORT}`,
         "-e", "METABENCH_PROXY_LOG=/auditlog/proxy.log",

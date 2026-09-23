@@ -13,7 +13,8 @@ the licenses published with their packages.
 ## mattn/anko — MIT
 
 - **Used in:** the pinned workspace and base implementation for
-  `benchmarks/deepswe/anko-default-function-arguments/`.
+  `benchmarks/deepswe/anko-default-function-arguments/`, including the Anko code
+  carried in its `judge/reference/` solution.
 - **Source:** [`mattn/anko` at `9d2d84bb1564e9513287998c56ccf16c01c19008`](https://github.com/mattn/anko/tree/9d2d84bb1564e9513287998c56ccf16c01c19008)
 - **License:** [MIT](third_party/licenses/anko-MIT.txt)
 
@@ -21,7 +22,7 @@ The DeepSWE changes layered onto these files are identified separately below.
 
 ## DataCurve DeepSWE task — Apache License 2.0
 
-- **Used in:** the task text for
+- **Used in:** the task text and the `judge/reference/` implementation for
   `benchmarks/deepswe/anko-default-function-arguments/`.
 - **Source:** [`datacurve-ai/deep-swe` task snapshot at `6db64a40f3318d8659238ff34a8cc4b491c49205`](https://github.com/datacurve-ai/deep-swe/tree/6db64a40f3318d8659238ff34a8cc4b491c49205/tasks/anko-default-function-arguments)
 - **License:** [Apache License 2.0](third_party/licenses/Apache-2.0.txt)
@@ -33,26 +34,30 @@ and received the Harbor name `datacurve/anko-default-function-arguments` in
 Both snapshots predate the repository's Apache-2.0 license, added in
 [`f2975d3457b8add60d4ee6e8a65ad3aaffe86fd2`](https://github.com/datacurve-ai/deep-swe/commit/f2975d3457b8add60d4ee6e8a65ad3aaffe86fd2).
 The licensed snapshot retains the same substantive prompt plus an appended
-branch/commit instruction. Metabench adapted the prompt to its benchmark
-contract. The pinned upstream snapshot has no `NOTICE` file.
+branch/commit instruction, and its solution patch is byte-identical. Metabench
+adapted the prompt to its benchmark contract, and the reference source files
+carry modification notices. The pinned upstream snapshot has no `NOTICE` file.
 
 ## EddieHubCommunity/EddieBotUI — MIT
 
 - **Used in:**
-  `benchmarks/github/eddiebotui-readme-typo/judge/expected/README.md`.
+  `benchmarks/github/eddiebotui-readme-typo/judge/expected/README.md` and its
+  identical `judge/reference/README.md`.
 - **Source:** [`EddieHubCommunity/EddieBotUI` at `5e89e9a9955f1408766785903f20905044387b0a`](https://github.com/EddieHubCommunity/EddieBotUI/tree/5e89e9a9955f1408766785903f20905044387b0a)
 - **Issue provenance:** [`EddieBotUI#18`](https://github.com/EddieHubCommunity/EddieBotUI/issues/18),
   stored locally with content digest
-  `0ed008cfe28469dc4f8cb8e59cc378f6def7e0bb75cf72a271ad7a66336a4059`.
+  `0ed0086823471c30981f8933ebea5531169cc1138509341c90a8b5ab0eccd104`.
 - **License:** [MIT](third_party/licenses/eddiebotui-MIT.txt)
 
 ## astropy/astropy — BSD 3-Clause
 
-- **Used in:** the pinned workspace for
-  `benchmarks/terminal-bench/swe-bench-astropy-separability/`.
+- **Used in:** the pinned workspace and
+  `benchmarks/terminal-bench/swe-bench-astropy-separability/judge/reference/astropy/modeling/separable.py`.
 - **Starting source:** [`astropy/astropy` at `d16bfe05a744909de4b27f5875fe0d4ed41ce607`](https://github.com/astropy/astropy/tree/d16bfe05a744909de4b27f5875fe0d4ed41ce607)
-- **Known fix:** [`astropy/astropy` at `738068e5d397490e4b1565b026a95301dc1cddec`](https://github.com/astropy/astropy/commit/738068e5d397490e4b1565b026a95301dc1cddec)
+- **Reference fix:** [`astropy/astropy` at `738068e5d397490e4b1565b026a95301dc1cddec`](https://github.com/astropy/astropy/commit/738068e5d397490e4b1565b026a95301dc1cddec)
 - **License:** [BSD 3-Clause](third_party/licenses/astropy-BSD-3-Clause.txt)
+
+The upstream file's license header is preserved in the reference solution.
 
 ## Terminal-Bench task — Apache License 2.0
 
@@ -80,22 +85,25 @@ revision has no `NOTICE` file.
 ## Wellinator/tyracraft — Apache License 2.0
 
 - **Used in:**
-  `benchmarks/github/tyracraft-readme-grammar/judge/expected/README.md`.
+  `benchmarks/github/tyracraft-readme-grammar/judge/expected/README.md` and its
+  identical `judge/reference/README.md`.
 - **Source:** [`Wellinator/tyracraft` at `04cc36fc9304f92dde55199a86e4b1a6bdab9bc9`](https://github.com/Wellinator/tyracraft/tree/04cc36fc9304f92dde55199a86e4b1a6bdab9bc9)
 - **Issue provenance:** [`Wellinator/tyracraft#13`](https://github.com/Wellinator/tyracraft/issues/13),
   stored locally with content digest
   `6c64a6747d53dae4eb0df26d6c42c0b47841ce97427829fe32f67ab65bf96b72`.
 - **License:** [Apache License 2.0](third_party/licenses/Apache-2.0.txt)
 
-The expected README carries a prominent notice for Metabench's grammar fix.
+The expected and reference READMEs carry a prominent notice for Metabench's grammar fix.
 The judge ignores only that notice while comparing the expected edit. The pinned
 upstream revision has no `NOTICE` file.
 
 ## XMRig CryptoNight vectors — GPL-3.0-or-later
 
-- **Used in:** `benchmarks/coingen/cn0/judge/fixtures.json` and
-  `benchmarks/coingen/cn1/judge/fixtures.json`. Their prompts cite the pinned
-  XMRig sources below.
+- **Used in:** `benchmarks/coingen/cn0/judge/fixtures.json`,
+  `benchmarks/coingen/cn1/judge/fixtures.json`, and the canonical vector input
+  hard-coded in `benchmarks/coingen/cn0/workspace/Sources/MetabenchHarness/main.swift`
+  and `benchmarks/coingen/cn1/workspace/Sources/MetabenchHarness/main.swift`.
+  Their prompts cite the pinned XMRig sources below.
 - **Source:** [`xmrig/xmrig` at `6e4a5a6d94b33d6ed93890126c699b62f9553f50`](https://github.com/xmrig/xmrig/tree/6e4a5a6d94b33d6ed93890126c699b62f9553f50)
 - **Vector header:** [`src/crypto/cn/CryptoNight_test.h`](https://github.com/xmrig/xmrig/blob/6e4a5a6d94b33d6ed93890126c699b62f9553f50/src/crypto/cn/CryptoNight_test.h)
 - **License:** [GNU GPL version 3 or later](third_party/licenses/xmrig-GPL-3.0.txt)
@@ -137,6 +145,11 @@ The five PNG maps under
 `benchmarks/kingdomslashers/pathways/workspace/maps/` are not third-party assets.
 They were generated by Dal Rupnik using OpenAI GPT Image 2 and are distributed
 with Metabench under the MIT License to the extent any licensable rights apply.
-Their private source revision and exact Git blob identifiers are recorded in
-the benchmark workspace's
-[`README.md`](benchmarks/kingdomslashers/pathways/workspace/README.md).
+They first appeared in the private `Legoless/KingdomSlashers` repository at
+commit `bbcb4ce0f2e401cd6d6eb2c9341fe77530cc25bc`. Their Git blob IDs are:
+
+- `level1.png`: `74b8e18c5f072045b530279517bae8841fa7a4c5`
+- `level2.png`: `24249bf560e0a11274813a594f33e4080f084268`
+- `level3.png`: `7cbe387344abac71caa3d622970779d1ca31b254`
+- `level4.png`: `736e6bcf491711ff4328e9a15c31f4784569ed9f`
+- `level5.png`: `9221cfd58064e9a315b015048d870cf7bdb3568c`

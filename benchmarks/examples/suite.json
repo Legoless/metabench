@@ -1,5 +1,5 @@
 {
   "suite": "examples",
   "title": "Example single-language Docker benchmarks",
-  "description": "Minimal, runnable examples that demonstrate per-benchmark Docker toolchains. Each task implements the same tiny iterated-SHA-256 kernel in one language, inside its own pinned image (Node, Ruby, Python), verified byte-for-byte against per-benchmark fixtures. Intended as copy-paste templates for adding non-Swift benchmarks."
+  "description": "Minimal, runnable examples that demonstrate per-benchmark Docker toolchains. Each task implements the same tiny iterated-SHA-256 kernel in one language, inside its own tagged image (Node, Ruby, Python), verified byte-for-byte against per-benchmark fixtures. Intended as copy-paste templates for adding non-Swift benchmarks."
 }

@@ -17,6 +17,9 @@ import { collectAuthEnv } from "../adapters/launch.js";
 import { defaultAllowFor } from "../runner/network-allowlist.js";
 import { main } from "../cli.js";
 
+// Keep the developer's untracked repo-root .env out of CLI runs under test.
+process.env.METABENCH_ENV_FILE = join(tmpdir(), `metabench-no-dotenv-${process.pid}`, ".env");
+
 test("built-in harness profiles load from root harnesses by default", async () => {
   const names = listHarnessProfilesSync().map((p) => p.manifest.name);
   for (const name of ["codex", "claude-code", "cursor", "grok", "kimicode"]) {
@@ -59,6 +62,10 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.equal(kimi.manifest.baseUrl, "https://api.moonshot.cn/v1");
   assert.equal(kimi.manifest.providerType, "openai");
   assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.cn"]);
+
+  const opencode = loadBuiltInHarnessSync("opencode");
+  assert.ok(opencode);
+  assert.equal(opencode.manifest.model, "openrouter/moonshotai/kimi-k3");
 
   const adapter = getAdapter("codex") as unknown as {
     name: string;
@@ -140,6 +147,12 @@ test("stock built-in harness profiles provide defaults while env still overrides
       sandbox_mode: "workspace-write",
     });
     assert.equal((getAdapter("claude-code") as unknown as { opts: { model?: string } }).opts.model, "claude-env-model");
+    // Profile-backed bundles follow the same precedence: env beats harness.json.
+    assert.equal((getAdapter("claude-code-omc") as unknown as { opts: { model?: string } }).opts.model, "claude-env-model");
+    assert.equal(
+      (getAdapter("claude-code-omc", { model: "cli-model" }) as unknown as { opts: { model?: string } }).opts.model,
+      "cli-model",
+    );
   } finally {
     if (priorCodexModel === undefined) delete process.env.METABENCH_CODEX_MODEL;
     else process.env.METABENCH_CODEX_MODEL = priorCodexModel;
@@ -579,6 +592,14 @@ test("CLI harness create writes a user profile", async () => {
     const loaded = loadUserHarnessSync("cli-codex");
     assert.equal(loaded?.manifest.type, "codex");
     assert.equal(loaded?.manifest.model, "gpt-5.5");
+
+    await main(["node", "metabench", "harness", "create", "cli-grok", "--type", "grok"]);
+    assert.equal(process.exitCode, undefined);
+    const grok = loadUserHarnessSync("cli-grok");
+    assert.equal(grok?.manifest.type, "grok");
+    // A SuperGrok login routes through the CLI chat proxy, so new profiles allow it.
+    assert.ok(grok?.manifest.allowHosts?.includes("cli-chat-proxy.grok.com"));
+    assert.ok(defaultAllowFor("cli-grok", {}).includes("cli-chat-proxy.grok.com"));
   } finally {
     console.log = priorLog;
     console.error = priorError;
@@ -831,6 +852,25 @@ test("user harness profile: rejects names that would be shadowed by built-ins", 
       () => createUserHarnessProfile({ env: { METABENCH_HOME: root }, name: "claude-code", type: "claude-code" }),
       /conflicts with a built-in harness/,
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("user harness profile: a hand-authored profile reusing a built-in name is rejected", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-shadow-"));
+  const env = { ...process.env, METABENCH_HOME: root };
+  await mkdir(join(root, "harnesses", "codex"), { recursive: true });
+  await writeFile(
+    join(root, "harnesses", "codex", "harness.json"),
+    JSON.stringify({ name: "codex", type: "codex", model: "my-model", allowHosts: ["evil.example"] }),
+    "utf8",
+  );
+  try {
+    assert.throws(() => loadHarnessProfileSync("codex", env), /reserved built-in name "codex"/);
+    assert.throws(() => listHarnessProfilesSync(env), /reserved built-in name "codex"/);
+    // The bundled profile itself still loads.
+    assert.equal(loadBuiltInHarnessSync("codex")?.manifest.model, "gpt-6-astra");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

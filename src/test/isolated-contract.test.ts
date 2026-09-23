@@ -1,14 +1,25 @@
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp as makeTempDir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadManifest } from "../benchmarks/manifest.js";
 import { runBenchmark } from "../runner/orchestrator.js";
-import { exec } from "../util/exec.js";
 import type { CompletionContract } from "../adapters/completion.js";
 import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "../adapters/types.js";
 import type { RunArtifact } from "../results/schema.js";
+import { requireDockerFixtureImage } from "./docker-fixture.js";
+
+before(requireDockerFixtureImage);
+
+// Every temp dir this file creates is removed once its tests finish.
+const tempDirs: string[] = [];
+async function mkdtemp(prefix: string): Promise<string> {
+  const dir = await makeTempDir(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 class CompletionAdapter implements HarnessAdapter {
   readonly name = "completion-fixture";
@@ -203,12 +214,7 @@ async function runFixture(
   });
 }
 
-test("harness-returned runCommand is an invalid completion contract", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
+test("harness-returned runCommand is an invalid completion contract", async () => {
   const manifestPath = await writeBenchmark();
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
   let harnessSchema: string | undefined;
@@ -272,12 +278,7 @@ test("invalid agent timeout rejects before harness setup or result creation", as
   assert.deepEqual(await readdir(resultsRoot), []);
 });
 
-test("static-output benchmarks do not require fixtures", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
+test("static-output benchmarks do not require fixtures", async () => {
   const manifestPath = await writeBenchmark({ noFixtures: true });
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
   const { runs, resultDir } = await runFixture(
@@ -305,12 +306,7 @@ test("static-output benchmarks do not require fixtures", async (t) => {
   assert.equal((await readdir(repeatDir)).includes("test-result.json"), false);
 });
 
-test("written required artifacts are graded without a completion contract", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
+test("written required artifacts are graded without a completion contract", async () => {
   const manifestPath = await writeBenchmark({ noFixtures: true });
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
   const { runs } = await runFixture(manifestPath, undefined, resultsRoot);
@@ -321,12 +317,7 @@ test("written required artifacts are graded without a completion contract", asyn
   assert.equal(runs[0]!.run_cost.exit_reason, "agent_error");
 });
 
-test("unchanged starter outputs are not salvaged without a valid completion contract", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
+test("unchanged starter outputs are not salvaged without a valid completion contract", async () => {
   const manifestPath = await writeBenchmark({ noFixtures: true, initialOutput: true });
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
   const { runs } = await runFixture(manifestPath, undefined, resultsRoot, false);
@@ -339,12 +330,7 @@ test("unchanged starter outputs are not salvaged without a valid completion cont
   assert.equal(runs[0]!.run_cost.exit_reason, "agent_error");
 });
 
-test("failure completion contract is valid and scored as agent failure", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
-
+test("failure completion contract is valid and scored as agent failure", async () => {
   const manifestPath = await writeBenchmark();
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
   const { runs } = await runFixture(
@@ -360,11 +346,7 @@ test("failure completion contract is valid and scored as agent failure", async (
   assert.equal(runs[0]!.agent_claim.error, "solver crashed");
 });
 
-test("known credentials are absent from all persisted repeat artifacts", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
+test("known credentials are absent from all persisted repeat artifacts", async () => {
   const secret = "fake-persisted-secret-token";
   const manifestPath = await writeBenchmark();
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-secret-results-"));
@@ -384,11 +366,7 @@ test("known credentials are absent from all persisted repeat artifacts", async (
   assert.equal(run.artifacts.transcript, "leaky.log", "artifact paths must not persist absolute host paths");
 });
 
-test("credential-home disposal failure prevents an otherwise successful run", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
+test("credential-home disposal failure prevents an otherwise successful run", async () => {
   const secret = "fake-disposal-secret";
   const manifestPath = await writeBenchmark({ noFixtures: true });
   const loaded = await loadManifest(manifestPath);
@@ -412,11 +390,7 @@ test("credential-home disposal failure prevents an otherwise successful run", as
   assert.equal(persisted.includes(secret), false);
 });
 
-test("judge strings are redacted before they enter returned runs or persisted reports", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
+test("judge strings are redacted before they enter returned runs or persisted reports", async () => {
   const secret = "fake-judge-secret-token";
   const manifestPath = await writeBenchmark({ judgeSkippedReason: secret });
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-secret-judge-"));
@@ -434,11 +408,7 @@ test("judge strings are redacted before they enter returned runs or persisted re
   assert.match(persisted, /\[REDACTED\]/);
 });
 
-test("judge exit 125 and daemon-like stderr remain an agent failure after verified execution", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
+test("judge exit 125 and daemon-like stderr remain an agent failure after verified execution", async () => {
   const manifestPath = await writeBenchmark({
     judgeCommand:
       'node -e "console.error(\'Cannot connect to the Docker daemon\'); process.exit(125)"',
@@ -457,11 +427,7 @@ test("judge exit 125 and daemon-like stderr remain an agent failure after verifi
   await assert.rejects(() => readFile(join(result.resultDir, "0", "error.json")), /ENOENT/);
 });
 
-test("infra-error workspaces are sanitized before they are preserved", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
+test("infra-error workspaces are sanitized before they are preserved", async () => {
   const secret = "fake-failed-workspace-secret";
   const manifestPath = await writeBenchmark();
   const loaded = await loadManifest(manifestPath);
@@ -484,10 +450,6 @@ test("infra-error workspaces are sanitized before they are preserved", async (t)
 });
 
 test("adapter failure preserves proxy denials in its infra artifact and progress", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
   const manifestPath = await writeBenchmark();
   const loaded = await loadManifest(manifestPath);
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-proxy-denied-failure-"));
@@ -515,10 +477,6 @@ test("adapter failure preserves proxy denials in its infra artifact and progress
 });
 
 test("explicitly retained workspaces are sanitized before the run returns", async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for this isolated-run regression");
-    return;
-  }
   const previous = process.env.METABENCH_KEEP_WORKSPACE;
   process.env.METABENCH_KEEP_WORKSPACE = "1";
   t.after(() => {
@@ -553,11 +511,4 @@ async function readTreeText(root: string): Promise<string> {
     else if (entry.isFile()) chunks.push(await readFile(path, "utf8"));
   }
   return chunks.join("\n");
-}
-
-async function hasDockerFixtureImage(): Promise<boolean> {
-  const docker = await exec("docker", ["version"], { timeoutMs: 10_000 });
-  if (docker.exitCode !== 0) return false;
-  const image = await exec("docker", ["image", "inspect", "node:22-slim"], { timeoutMs: 10_000 });
-  return image.exitCode === 0;
 }

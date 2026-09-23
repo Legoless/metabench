@@ -7,17 +7,11 @@
   </svg>
   <div class="wrap hero-github-row">
     <a class="top-docs-link" href="docs/">Docs</a>
-    <a class="github-badge" href="https://github.com/Legoless/metabench" target="_blank" rel="noreferrer" aria-label="View Metabench on GitHub, 0 stars">
+    <a class="github-badge" href="https://github.com/Legoless/metabench" target="_blank" rel="noreferrer" aria-label="View Metabench on GitHub">
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path fill="currentColor" d="M12 .5C5.65.5.5 5.65.5 12c0 5.1 3.29 9.41 7.86 10.94.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.38-3.88-1.38-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.16 1.18A10.9 10.9 0 0 1 12 6.21c.98 0 1.95.13 2.87.39 2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.42-2.69 5.38-5.25 5.67.41.36.78 1.07.78 2.15v3.02c0 .31.21.67.8.56A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
       </svg>
       <span class="github-badge__label">GitHub</span>
-      <span class="github-badge__stars" aria-hidden="true">
-        <svg viewBox="0 0 24 24">
-          <path fill="currentColor" d="m12 2 2.96 6 6.62.96-4.79 4.67 1.13 6.6L12 17.12l-5.92 3.11 1.13-6.6-4.79-4.67L9.04 8 12 2Z"/>
-        </svg>
-        0
-      </span>
     </a>
   </div>
   <div class="wrap hero-inner">
@@ -32,24 +26,24 @@
 
     <div class="readout reveal">
       <div class="meta">
-        <span class="lbl">benchmark</span>
+        <span class="lbl">recorded run · 2026-07-16</span>
         <span class="val">examples / sha256-node</span>
         <span class="val"><span class="live">●</span> claude-code</span>
       </div>
       <div class="gauge" style="--c:var(--correct)">
         <span class="g-lbl">completion</span>
-        <span class="g-val"><span class="count" data-to="70.6" data-dec="1" data-suffix="%">0%</span></span>
+        <span class="g-val"><span class="count" data-to="100" data-suffix="%">0%</span></span>
         <span class="g-note">Result correct</span>
       </div>
       <div class="gauge" style="--c:var(--score)">
         <span class="g-lbl">score</span>
-        <span class="g-val"><span class="count" data-to="192">0</span></span>
-        <span class="g-note">Benchmark score</span>
+        <span class="g-val">—</span>
+        <span class="g-note">Not emitted by this benchmark</span>
       </div>
       <div class="gauge" style="--c:var(--cost)">
         <span class="g-lbl">cost</span>
-        <span class="g-val"><span class="count" data-to="3.48" data-dec="2" data-prefix="$">$0</span></span>
-        <span class="g-note">1.122 tokens used</span>
+        <span class="g-val"><span class="count" data-to="1.90" data-dec="2" data-prefix="$">$0</span></span>
+        <span class="g-note">22,830 tokens used</span>
       </div>
     </div>
   </div>
@@ -61,7 +55,7 @@
     <p>Benchmark your <em>own setup</em> on the problems you actually run.</p>
     <p class="tag">Metabench packages your real tasks as repeatable cases, then runs the same case through Codex, Claude Code, Grok, Kimi Code, opencode, or any configured harness. Add a skill, plugin, model, or config change, run it again, and see whether it improved completion, score, or cost on your work.</p>
     <div class="principle-install" aria-label="Metabench quickstart commands">
-      <code>npm install metabench</code>
+      <code>npm install -g metabench</code>
       <code>metabench run --harness codex --benchmark examples/sha256-node</code>
     </div>
   </div>
@@ -110,8 +104,8 @@
 
         <div class="node"><span class="n">5</span><div>
           <h4>Generate the report</h4>
-          <p>Prepare a nicely formatted HTML report with charts, costs and scores.</p>
-          <span class="art">report.html</span>
+          <p>Write the raw results to report.json; the interactive viewer adds charts, costs and scores.</p>
+          <span class="art">report.json · metabench report view</span>
         </div></div>
       </div>
 

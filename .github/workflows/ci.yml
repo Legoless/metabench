@@ -6,26 +6,32 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # Pinned, not ubuntu-latest: the Swift judge tests need the host Swift
+    # toolchain, which the 24.04 image ships and the 26.04 image does not.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
 
-      - name: Install xxd (used by diagnostics/hello test script)
-        run: sudo apt-get update && sudo apt-get install -y xxd
-
       - name: Install dependencies
         run: npm ci
 
-      # The Docker isolation and e2e tests t.skip() without this image, and the
-      # suite still exits 0 — so without the pull CI passes having run none of
-      # the anti-cheat boundary tests.
+      # The Docker isolation and e2e tests need this image; pulling it up front
+      # keeps registry latency out of their per-test timeouts.
       - name: Pull the fixture image the Docker tests require
         run: docker pull node:22-slim
 
@@ -36,18 +42,21 @@ jobs:
       # `bash -e`, where `npm test | tee` would exit 0 and hide a red suite).
       - name: Unit tests (pretest builds)
         shell: bash
+        env:
+          NO_COLOR: "1"
         run: |
           set -o pipefail
           npm test 2>&1 | tee test-output.txt
 
-      - name: Assert no test was skipped
+      # Fails closed: a missing, colored or non-zero summary line all fail, so a
+      # skipped isolation test can never pass as a green one.
+      - name: Assert tests ran and none was skipped or todo
+        shell: bash
         run: |
-          skipped=$(sed -n 's/^[^0-9]*skipped \([0-9][0-9]*\).*/\1/p' test-output.txt | tail -1)
-          if [ "${skipped:-0}" -ne 0 ]; then
-            echo "FAIL: ${skipped} test(s) skipped; a skipped isolation test is not a passing one" >&2
-            exit 1
-          fi
-          echo "OK: 0 tests skipped"
+          for want in 'tests [1-9][0-9]*' 'skipped 0' 'todo 0'; do
+            grep -qxE "(ℹ|#) ${want}" test-output.txt || { echo "FAIL: test summary has no '${want}' line" >&2; exit 1; }
+          done
+          echo "OK: tests ran, 0 skipped, 0 todo"
 
       - name: Package smoke
         run: npm run test:package
@@ -55,13 +64,51 @@ jobs:
       - name: Validate benchmarks
         run: node bin/metabench.js benchmark validate
 
-  docker-e2e:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
+      - name: Validate harnesses
+        run: node bin/metabench.js harness validate
 
-      - uses: actions/setup-node@v4
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            docs/package-lock.json
+
+      # docs/ imports ../src and the bundled benchmarks, so it needs the root
+      # dependencies too.
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install docs dependencies
+        working-directory: docs
+        run: npm ci
+
+      - name: Typecheck docs
+        working-directory: docs
+        run: npm run typecheck
+
+      - name: Test docs
+        working-directory: docs
+        run: npm test
+
+      - name: Build docs
+        working-directory: docs
+        run: npm run build
+
+  docker-e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -73,14 +120,23 @@ jobs:
         run: npm run build
 
       # The echo harness is a trusted no-cost stub registered only behind this
-      # env var (it lives in src/test/, not src/adapters/). Without it the step
-      # failed with "Unknown harness echo".
-      - name: Run echo harness against examples/sha256-node in Docker
+      # env var. It copies each benchmark's judge/reference, so every judge must
+      # award 1.0 — twice, since --verify-judge fails a nondeterministic judge.
+      # The three Swift kernels ship no reference (see AGENTS.md).
+      - name: Run echo harness against every benchmark with a reference solution
         env:
           METABENCH_TEST_ECHO_ADAPTER: "1"
-        run: node bin/metabench.js run --harness echo --benchmark examples/sha256-node --repeats 1 --results-dir ci-results
+        run: >-
+          node bin/metabench.js run --harness echo --verify-judge --repeats 1 --results-dir ci-results
+          --benchmark examples/sha256-node --benchmark examples/sha256-python --benchmark examples/sha256-ruby
+          --benchmark apps/factorial-zeros --benchmark robustness/bytesize
+          --benchmark github/eddiebotui-readme-typo --benchmark github/tyracraft-readme-grammar
+          --benchmark kingdomslashers/pathways --benchmark deepswe/anko-default-function-arguments
+          --benchmark terminal-bench/swe-bench-astropy-separability
 
-      - name: Assert summary (completion 1, isolated true)
+      - name: Assert summaries (completion 1, isolated true)
+        env:
+          EXPECTED_SUMMARIES: "10"
         run: |
           node - <<'EOF'
           const fs = require("fs");
@@ -103,28 +159,27 @@ jobs:
           }
 
           const summaries = findSummaries(root);
-          if (summaries.length !== 1) {
-            console.error(`FAIL: expected exactly 1 summary.json under ${root}, found ${summaries.length}:`);
+          const expected = Number(process.env.EXPECTED_SUMMARIES);
+          if (summaries.length !== expected) {
+            console.error(`FAIL: expected exactly ${expected} summary.json under ${root}, found ${summaries.length}:`);
             for (const s of summaries) console.error(`  - ${s}`);
             process.exit(1);
           }
 
-          const file = summaries[0];
-          const summary = JSON.parse(fs.readFileSync(file, "utf8"));
-
-          const completion = summary?.correctness?.completion?.mean;
-          const isolated = summary?.execution?.isolated;
-
-          if (completion !== 1) {
-            console.error(`FAIL: ${file}: correctness.completion.mean === ${JSON.stringify(completion)}, expected 1`);
-            console.error(JSON.stringify(summary, null, 2));
-            process.exit(1);
+          for (const file of summaries) {
+            const summary = JSON.parse(fs.readFileSync(file, "utf8"));
+            const completion = summary?.correctness?.completion?.mean;
+            const isolated = summary?.execution?.isolated;
+            if (completion !== 1) {
+              console.error(`FAIL: ${file}: correctness.completion.mean === ${JSON.stringify(completion)}, expected 1`);
+              console.error(JSON.stringify(summary, null, 2));
+              process.exit(1);
+            }
+            if (isolated !== true) {
+              console.error(`FAIL: ${file}: execution.isolated === ${JSON.stringify(isolated)}, expected true`);
+              console.error(JSON.stringify(summary, null, 2));
+              process.exit(1);
+            }
+            console.log(`OK: ${file} — completion.mean=1, isolated=true`);
           }
-          if (isolated !== true) {
-            console.error(`FAIL: ${file}: execution.isolated === ${JSON.stringify(isolated)}, expected true`);
-            console.error(JSON.stringify(summary, null, 2));
-            process.exit(1);
-          }
-
-          console.log(`OK: ${file} — completion.mean=1, isolated=true`);
           EOF

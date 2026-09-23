@@ -46,10 +46,12 @@ export interface PlanDraftCell {
   repeats: number;
 }
 
+// A UTC instant. JS reads a zone-less date-time ("2026-06-15T10:00") as host
+// local time, so pin it to UTC explicitly.
 export function parsePlanStart(raw: string): string | undefined {
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
-  const date = new Date(trimmed);
+  const date = new Date(/[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(trimmed) ? `${trimmed}Z` : trimmed);
   if (Number.isNaN(date.getTime())) return undefined;
   return date.toISOString();
 }

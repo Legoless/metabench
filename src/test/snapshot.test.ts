@@ -195,6 +195,48 @@ test("missing week-open before inherits the previous week's after", async () => 
   assert.ok(Math.abs((next.delta.total.usage.repeats ?? 0) - 0.5) < 1e-12);
 });
 
+test("a gap week inherits the latest earlier after, not an empty baseline", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-snap-gap-"));
+  const w30 = makeRun({ timestamp: "2026-07-22T10:00:00.000Z" });
+  await recordConsumptionSnapshots({
+    snapshotDir: dir,
+    harness: "claude-code",
+    window: "week",
+    period: "2026-W30",
+    results: [w30],
+    now: new Date("2026-07-22T11:00:00.000Z"),
+  });
+  // Nothing ran in W31.
+  const w32 = await recordConsumptionSnapshots({
+    snapshotDir: dir,
+    harness: "claude-code",
+    window: "week",
+    period: "2026-W32",
+    results: [w30, makeRun({ run_id: "run-2", timestamp: "2026-08-05T10:00:00.000Z" })],
+    now: new Date("2026-08-05T11:00:00.000Z"),
+  });
+  assert.equal(w32.baseline, "previous-period");
+  assert.equal(w32.delta.total.actual.repeats, 1, "W30 spend must not count again as W32 usage");
+  assert.equal(w32.delta.total.actual.cost_usd, 2);
+});
+
+test("a zone-less --period hour is UTC regardless of the host timezone", () => {
+  const saved = process.env.TZ;
+  try {
+    for (const tz of ["America/Los_Angeles", "Europe/Ljubljana"]) {
+      process.env.TZ = tz;
+      assert.deepEqual(
+        resolveSnapshotPeriod({ window: "hour", period: "2026-06-15T10:00" }),
+        { period: "2026-06-15T10:00:00.000Z" },
+        tz,
+      );
+    }
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+});
+
 test("delta consumption keeps planned totals and allows a negative actual", () => {
   const empty = emptyConsumptionTotals();
   const before = {

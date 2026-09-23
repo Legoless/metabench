@@ -9,7 +9,7 @@ generated output as completion plus an optional deterministic score.
 ## Layout
 
 - `src/` — TypeScript source. Compiled to `dist/` via `npm run build`.
-  - `cli.ts` — commander entry, `metabench run|list|report`
+  - `cli.ts` — commander entry, `metabench run|report|harness|benchmark`
   - `runner/orchestrator.ts` — benchmark pipeline
   - `runner/stage.ts` — pure stage planning, isolation profiles, timeouts, and
     shell-contract enforcement
@@ -97,7 +97,8 @@ grading. `report consumption` still snapshots every supported harness
 (`listAdapters()`, plus any extra names in the plan or results). Each harness
 owns `snapshots/<harness>/weekly/<ISO-week>/{before,after}.json`. The
 week-open `before.json` is never overwritten; a missing one inherits that
-harness's previous period `after.json`, or starts empty. Period usage is
+harness's latest earlier `after.json` (so a gap week does not re-count old
+spend), or starts empty. Period usage is
 delta actual ÷ current planned.
 
 ## Shell Contracts
@@ -257,7 +258,7 @@ expansion with no spend and writes `plan.json` next to `--report-out` (default
 `<results>/report`), slugs/harnesses are resolved up front (a typo aborts
 at combo 0), progress prints `[k/N]` per combo, `--model` is rejected with
 multiple harnesses, `--report-out` redirects the report (default
-`<results>/report`), and SIGINT/SIGTERM stops after the in-flight combo (a
+`<results>/report`), and SIGINT/SIGTERM stops after the in-flight repeat (a
 second signal forces exit).
 
 ## Isolation
@@ -302,21 +303,26 @@ that from inside a judge script, so `benchmark validate` errors on any
 
 Two defences sit on top for the paths the masked variable does not cover:
 Node/Python/Ruby `respond.*` helpers strip every `METABENCH_*` variable from the
-solver's environment (so it cannot reach `$METABENCH_OUT` either), and the Swift
+solver's environment (so it cannot reach `$METABENCH_OUT` either), the Swift
 judges, whose agent code is linked into `MetabenchHarness` and reads `argv`, pass
-it `judge/strip_answers.swift` output under `env -u`. Full enforcement of the
+it `judge/strip_answers.swift` output under `env -u`, and the anko and astropy
+judges run the step that loads agent code (`anko_check.go`, `respond.py`) under
+`env -u METABENCH_OUT -u METABENCH_INPUTS -u METABENCH_WORKSPACE`, emitting raw
+results that a trusted grader compares. Full enforcement of the
 remaining channel needs privilege separation in Room B: agent code and the
 grader still run as the same user, so agent code can still overwrite the
 grader's files. `src/test/answers.test.ts` and
 `src/test/public-benchmark-judges.test.ts` pin both halves — a fixture-reading
 solver scores 0, an honest one still scores 1.
 
-Non-mounting does not make committed public fixtures secret. Bundled benchmarks
-explicitly use `model-apis`, also the default, to block direct non-model egress
-such as fetching this repository. Cases that must remain secret belong outside
-the public repository and must be injected only during grading. This boundary
-also does not stop an agent's output from reading fixtures at runtime while
-`judge.command` executes it.
+Non-mounting does not make committed public fixtures secret: bundled fixtures,
+answers included, are public in git AND in the npm package. Bundled benchmarks
+explicitly use `model-apis`, also the default, to block direct non-model egress,
+but that proxy filters by hostname only (see Agent Network Control), so it does
+not keep public fixtures from an agent. Cases that must remain secret belong
+outside the public repository and package and must be injected only during
+grading. This boundary also does not stop an agent's output from reading
+fixtures at runtime while `judge.command` executes it.
 `runCommand` is unsupported. Harness completion JSON must not include it.
 
 The harness phase is a separate trust boundary. Trusted adapters such as `echo`
@@ -344,6 +350,9 @@ A benchmark defines `network` on its manifest:
 - `model-apis` (default) — containerized harness with egress through an allowlisting proxy.
 - `none` — containerized harness with no default egress; explicit `allow` hosts still apply.
 
+The proxy checks only the CONNECT hostname; it does not inspect TLS or SNI, so
+an allowlisted host on a shared CDN can front other origins on that CDN.
+
 Real harnesses are always containerized with the workspace copied into their
 runtime image.
 
@@ -363,13 +372,15 @@ policy.
 
 ## Harnesses
 
-- `echo` copies a reference solution into the workspace and is trusted. The
+- `echo` copies a reference solution into the workspace and is trusted. It is
+  registered only when `METABENCH_TEST_ECHO_ADAPTER=1` is set. The
   reference lives in `judge/reference/` (mirroring the declared `output.files`),
   which is trusted and mounted only in Room B, so the agent never sees it. It
   exists to prove the judge can actually award 1.0 at zero cost — a judge never
   scored against a known-good solution is a silent floor on every harness's
-  score. `examples/sha256-{node,python,ruby}`, `apps/factorial-zeros` and
-  `robustness/bytesize` ship one; the rest still need one.
+  score. Every bundled benchmark ships one except the three Swift kernels
+  (`coingen/cn0`, `coingen/cn1`, `mining/randomx`), whose judges are anchored
+  by upstream-verified fixture vectors instead.
 - `claude-code` builds an isolated `CLAUDE_CONFIG_DIR`, using explicit auth env
   first and otherwise copying only a standard file-backed Claude credential. The
   built-in profile selects `claude-fable-5-1` at max effort.
@@ -406,6 +417,8 @@ policy.
   reported as unavailable, not zero.
 - `opencode` builds isolated config/data homes, using provider env first and
   otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
+  The built-in profile routes through OpenRouter (`OPENROUTER_API_KEY`) and pins
+  `openrouter/moonshotai/kimi-k3`.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
   composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
   profile's root `command` (prompt piped to stdin, or substituted for a

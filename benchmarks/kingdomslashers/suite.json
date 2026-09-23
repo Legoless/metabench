@@ -1,0 +1,5 @@
+{
+  "suite": "kingdomslashers",
+  "title": "KingdomSlashers visual tasks",
+  "description": "Vision tasks built on project-generated KingdomSlashers tower-defense maps. Agents read the map images and emit structured geometry that is scored by geometric closeness to reference paths."
+}

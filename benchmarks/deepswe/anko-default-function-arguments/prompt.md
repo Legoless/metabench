@@ -24,3 +24,6 @@ invalid default argument declaration
 The solution must work with the repository contents and toolchain available in
 this checkout, without relying on regenerating checked-in parser artifacts with
 external parser generators.
+
+Only `core/core.go`, `parser/lexer.go` and a new `parser/default_args.go` are
+graded; changes to any other file are discarded.

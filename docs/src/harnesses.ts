@@ -60,7 +60,7 @@ function bundleCliVersion(key: string): string | null {
 }
 
 // The omc plugin version, read from the semver tag its marketplace is pinned to
-// (…oh-my-claudecode.git#v4.15.1) — no separate field to drift out of sync.
+// (…oh-my-claudecode.git#v5.2.0) — no separate field to drift out of sync.
 function bundleOmcVersion(key: string): string | null {
   const f = (bundleFiles[key] ?? []).find((x) => x.path.endsWith("harness.json"));
   if (!f?.content) return null;
@@ -133,7 +133,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     key: "grok",
     name: "grok",
     desc:
-      "Default xAI Grok CLI harness with Grok 4.5 at high effort.",
+      "Default xAI Grok CLI harness with Grok 4.6 at high effort.",
     tags: [
       { label: "grok", kind: "lang" },
       { label: "GROK 4.6 - HIGH" },
@@ -152,7 +152,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["effort", "high"],
       ["cli version", bundleCliVersion("grok") ?? "0.2.106"],
       ["authentication", "~/.grok/auth.json, else XAI_API_KEY"],
-      ["allowed hosts", "api.x.ai, auth.x.ai"],
+      ["allowed hosts", "api.x.ai, auth.x.ai, cli-chat-proxy.grok.com"],
       ["CLI type", "Grok CLI (native binary)"],
     ],
     source: "harnesses/grok · src/adapters/registry.ts · src/adapters/grok.ts",
@@ -262,7 +262,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["", "CLAUDE_CONFIG_DIR"],
     ],
     summary:
-      "The same claude-code harness (Fable 5.1, max effort) with the oh-my-claude-code plugin installed into the isolated CLAUDE_CONFIG_DIR — bringing all its skills, agents, and commands. The omc marketplace is pinned to the v4.15.1 tag for reproducible installs. It needs no Dockerfile of its own: the default claude-code image layer (npm i -g @anthropic-ai/claude-code) sets it up exactly as for claude-code, and omc loads from the mounted config dir at run time.",
+      `The same claude-code harness (Fable 5.1, max effort) with the oh-my-claude-code plugin installed into the isolated CLAUDE_CONFIG_DIR — bringing all its skills, agents, and commands. The omc marketplace is pinned to the v${bundleOmcVersion("claude-code-omc") ?? "?"} tag for reproducible installs. It needs no Dockerfile of its own: the default claude-code image layer (npm i -g @anthropic-ai/claude-code) sets it up exactly as for claude-code, and omc loads from the mounted config dir at run time.`,
     commands: "metabench run --harness claude-code-omc --benchmark examples/sha256-node",
     bundleRoot: "harnesses/claude-code-omc",
     files: bundleFiles["claude-code-omc"] ?? [],
@@ -270,8 +270,8 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["model", "claude-fable-5-1"],
       ["effort", "max"],
       ["cli version", bundleCliVersion("claude-code-omc") ?? "locked"],
-      ["omc version", bundleOmcVersion("claude-code-omc") ?? "4.15.1"],
-      ["plugins", "oh-my-claude-code (pinned @ v4.15.1 tag)"],
+      ["omc version", bundleOmcVersion("claude-code-omc") ?? "?"],
+      ["plugins", `oh-my-claude-code (pinned @ v${bundleOmcVersion("claude-code-omc") ?? "?"} tag)`],
       ["agent image", "default claude-code layer (no Dockerfile)"],
       ["CLI type", "Claude Code CLI"],
     ],
@@ -281,24 +281,26 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     key: "opencode",
     name: "opencode",
     desc:
-      "Default sst/opencode harness — multi-provider, pin the model per run.",
+      "Default sst/opencode harness with Kimi K3 through OpenRouter.",
     tags: [
       { label: "opencode", kind: "lang" },
-      { label: "MULTI-PROVIDER" },
+      { label: "KIMI K3 - OPENROUTER" },
       { label: `v${bundleCliVersion("opencode") ?? "?"}` },
     ],
     slug: "built-in harness / opencode",
     title: "opencode harness",
-    chips: [["lang", "opencode"], ["", "provider/model per run"], ["", "XDG homes"]],
+    chips: [["lang", "opencode"], ["", "openrouter/moonshotai/kimi-k3"], ["", "OPENROUTER_API_KEY"], ["", "XDG homes"]],
     summary:
-      "Use this built-in harness when you want the baseline opencode CLI behavior. It pins no default model — pass --model in provider/model form (or set METABENCH_OPENCODE_MODEL). Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
+      "Use this built-in harness when you want the baseline opencode CLI behavior. The shipped profile pins openrouter/moonshotai/kimi-k3 through OpenRouter (OPENROUTER_API_KEY), and its egress allowlist admits only OpenRouter, models.dev, and the npm registry — to use another provider under the default model-apis network, create a profile whose allowHosts include that provider. --model (provider/model form) or METABENCH_OPENCODE_MODEL overrides the model. Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
     commands:
-      "metabench run --harness opencode --benchmark examples/sha256-node --model anthropic/claude-fable-5-1",
+      "metabench run --harness opencode --benchmark examples/sha256-node --model openrouter/moonshotai/kimi-k3",
     bundleRoot: "harnesses/opencode",
     files: bundleWithDockerfile("opencode"),
     facts: [
-      ["model", "per run (--model provider/model)"],
+      ["model", "openrouter/moonshotai/kimi-k3"],
       ["cli version", bundleCliVersion("opencode") ?? "locked"],
+      ["authentication", "OPENROUTER_API_KEY, else opencode auth.json"],
+      ["allowed hosts", "openrouter.ai, models.dev, registry.npmjs.org"],
       ["CLI type", "opencode CLI"],
     ],
     source: "harnesses/opencode · src/adapters/registry.ts · src/adapters/opencode.ts",

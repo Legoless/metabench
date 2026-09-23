@@ -29,6 +29,31 @@ test("parseDotenv: quotes (double unescape, single literal) and inline comments"
   assert.equal(env.EMPTY, "");
 });
 
+test("parseDotenv: an inline comment is never part of the value", () => {
+  const env = parseDotenv(
+    [
+      'DQ="sk-123" # prod key',
+      "SQ='sk-456'   # staging key",
+      "EMPTY=   # `claude setup-token`",
+      "BARE=value # c",
+      "NOSPACE=val#ue",
+      'ESCAPED="a\\" # b" # c',
+    ].join("\n"),
+  );
+  assert.equal(env.DQ, "sk-123");
+  assert.equal(env.SQ, "sk-456");
+  assert.equal(env.EMPTY, "");
+  assert.equal(env.BARE, "value");
+  assert.equal(env.NOSPACE, "val#ue");
+  assert.equal(env.ESCAPED, 'a" # b');
+});
+
+test("parseDotenv: an unescaped inner quote still unwraps the outer quote pair", () => {
+  const env = parseDotenv(['JSON="{"k":"v"}"', "APOS='it's'"].join("\n"));
+  assert.equal(env.JSON, '{"k":"v"}');
+  assert.equal(env.APOS, "it's");
+});
+
 test("parseDotenv: ignores malformed keys and lines without =", () => {
   const env = parseDotenv(["NOEQUALS", "1BAD=x", "good_KEY=y", "=novalue"].join("\n"));
   assert.deepEqual(env, { good_KEY: "y" });

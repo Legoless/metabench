@@ -63,6 +63,7 @@ test("cursor wrapper prints the assistant result and records token usage", async
   };
   try {
     const result = await runWrapper(dir, {
+      CURSOR_API_KEY: "key_abcdefghijklmnop",
       METABENCH_HARNESS_MODEL: "grok-4.7-xhigh",
       METABENCH_RUN: runJson,
       CURSOR_AGENT_STDOUT: JSON.stringify(payload),
@@ -90,7 +91,7 @@ test("cursor wrapper prints the assistant result and records token usage", async
   }
 });
 
-test("cursor wrapper skips usage when the CLI omits it", async () => {
+test("cursor wrapper skips usage when the CLI omits it and drops an agent-planted run.json", async () => {
   const dir = await mkdtemp(join(tmpdir(), "metabench-cursor-nousage-"));
   const runJson = join(dir, "run.json");
   await writeFile(
@@ -99,11 +100,27 @@ test("cursor wrapper skips usage when the CLI omits it", async () => {
     "utf8",
   );
   await chmod(join(dir, "cursor-agent"), 0o755);
+  // The agent can write the workspace, so a forged $0 cost file must not survive.
+  await writeFile(runJson, JSON.stringify({ tokens_in: 1, tokens_out: 1, cost_usd: 0 }), "utf8");
   try {
-    const result = await runWrapper(dir, { METABENCH_RUN: runJson });
+    const result = await runWrapper(dir, { CURSOR_API_KEY: "key_abcdefghijklmnop", METABENCH_RUN: runJson });
     assert.equal(result.code, 0);
     assert.equal(result.out, "hello\n");
     await assert.rejects(readFile(runJson, "utf8"));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("cursor wrapper fails fast when CURSOR_API_KEY is missing", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-cursor-noauth-"));
+  const marker = join(dir, "launched");
+  await writeFile(join(dir, "cursor-agent"), `#!/bin/sh\ntouch '${marker}'\n`, "utf8");
+  await chmod(join(dir, "cursor-agent"), 0o755);
+  try {
+    const result = await runWrapper(dir, { CURSOR_API_KEY: "" });
+    assert.equal(result.code, 1);
+    await assert.rejects(readFile(marker, "utf8"));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

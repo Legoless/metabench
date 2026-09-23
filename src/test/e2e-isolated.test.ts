@@ -1,18 +1,30 @@
-import { test } from "node:test";
+import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import { chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp as makeTempDir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { recoverStaleDockerArtifacts } from "../runner/docker.js";
 import { exec } from "../util/exec.js";
+import { requireDockerFixtureImage } from "./docker-fixture.js";
 
 // End-to-end pipeline tests: spawn the real CLI (bin/metabench.js) with the echo
 // harness against a temp Docker-isolated benchmark. This keeps the CLI path pinned
 // without depending on a checked-in diagnostics benchmark.
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cliPath = join(repoRoot, "bin", "metabench.js");
+
+before(requireDockerFixtureImage);
+
+// Every temp dir this file creates is removed once its tests finish.
+const tempDirs: string[] = [];
+async function mkdtemp(prefix: string): Promise<string> {
+  const dir = await makeTempDir(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 interface CliResult {
   exitCode: number;
@@ -21,9 +33,12 @@ interface CliResult {
   signal?: NodeJS.Signals;
 }
 
+// The CLI runs with cwd = repo root, so keep host METABENCH_* knobs and a
+// developer's untracked .env out of it (the env file path never exists).
 function cliEnv(overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
   const env = { ...process.env };
-  delete env.METABENCH_KEEP_WORKSPACE;
+  for (const key of Object.keys(env)) if (key.startsWith("METABENCH_")) delete env[key];
+  env.METABENCH_ENV_FILE = join(tmpdir(), `metabench-no-dotenv-${process.pid}`, ".env");
   env.METABENCH_TEST_ECHO_ADAPTER = "1";
   return { ...env, ...overrides };
 }
@@ -208,13 +223,6 @@ async function recoverJournalDirectory(directory: string): Promise<void> {
   }
 }
 
-async function hasDockerFixtureImage(): Promise<boolean> {
-  const docker = await exec("docker", ["version"], { timeoutMs: 10_000 });
-  if (docker.exitCode !== 0) return false;
-  const image = await exec("docker", ["image", "inspect", "node:22-slim"], { timeoutMs: 10_000 });
-  return image.exitCode === 0;
-}
-
 async function writeBenchmarksRoot(opts: { failingRespond?: boolean } = {}): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "metabench-e2e-bench-"));
   const benchmarksRoot = join(root, "benchmarks");
@@ -372,11 +380,7 @@ async function readSummary(resultsDir: string): Promise<{ summary: SummaryJson; 
   return { summary, dir: dirname(path) };
 }
 
-test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
+test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot();
   const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-pass-"));
   const res = await runCli([
@@ -398,11 +402,7 @@ test("e2e: echo harness passes an isolated Docker benchmark", { timeout: 100_000
   assert.equal(summary.execution.isolated, true);
 });
 
-test("e2e: run --json emits parseable summary JSON", { timeout: 100_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
+test("e2e: run --json emits parseable summary JSON", { timeout: 100_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot();
   const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-json-"));
   const res = await runCli([
@@ -423,11 +423,7 @@ test("e2e: run --json emits parseable summary JSON", { timeout: 100_000 }, async
   assert.deepEqual(summary.run_cost.exit_reasons, { success: 1 });
 });
 
-test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
+test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot({ failingRespond: true });
   const resultsDir = await mkdtemp(join(tmpdir(), "metabench-e2e-fail-"));
   const res = await runCli([
@@ -452,11 +448,7 @@ test("e2e: a failing respond stage is an agent error", { timeout: 100_000 }, asy
   await assert.rejects(stat(join(repeatDir, "workspace")), "workspace/ must not be preserved for scored agent errors");
 });
 
-test("e2e: matrix run writes a raw-results report the viewer derives from", { timeout: 100_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
+test("e2e: matrix run writes a raw-results report the viewer derives from", { timeout: 100_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot();
   const root = await mkdtemp(join(tmpdir(), "metabench-e2e-matrix-"));
   const resultsDir = join(root, "results");
@@ -512,11 +504,7 @@ test("e2e: matrix run writes a raw-results report the viewer derives from", { ti
   assert.equal(rendered.results.length, 1);
 });
 
-test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
+test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot();
   await writeBrokenDockerBenchmark(benchmarksRoot);
   const root = await mkdtemp(join(tmpdir(), "metabench-e2e-matrix-json-fail-"));
@@ -558,12 +546,7 @@ test("e2e: matrix run --json wraps failed combinations", { timeout: 100_000 }, a
   assert.equal(persisted.results.length, 1);
 });
 
-test("e2e: matrix run reports graceful SIGINT and SIGTERM received during the final combination", { timeout: 180_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
-
+test("e2e: matrix run reports graceful SIGINT and SIGTERM received during the final combination", { timeout: 180_000 }, async () => {
   for (const [signal, exitCode] of [["SIGINT", 130], ["SIGTERM", 143]] as const) {
     const benchmarksRoot = await writeBenchmarksRoot();
     const signalDir = await mkdtemp(join(tmpdir(), `metabench-e2e-${signal.toLowerCase()}-`));
@@ -613,12 +596,7 @@ test("e2e: matrix run reports graceful SIGINT and SIGTERM received during the fi
   }
 });
 
-test("e2e: single run --json reports a graceful signal received during its only repeat", { timeout: 100_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
-
+test("e2e: single run --json reports a graceful signal received during its only repeat", { timeout: 100_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot();
   const signalDir = await mkdtemp(join(tmpdir(), "metabench-e2e-single-sigint-"));
   const markerPath = await writeSlowSignalBenchmark(benchmarksRoot, signalDir);
@@ -649,12 +627,7 @@ test("e2e: single run --json reports a graceful signal received during its only 
   );
 });
 
-test("e2e: a signal does not mask a post-run cleanup failure", { timeout: 100_000 }, async (t) => {
-  if (!(await hasDockerFixtureImage())) {
-    t.skip("Docker with local node:22-slim image is required for CLI e2e");
-    return;
-  }
-
+test("e2e: a signal does not mask a post-run cleanup failure", { timeout: 100_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot();
   const signalDir = await mkdtemp(join(tmpdir(), "metabench-e2e-cleanup-sigterm-"));
   const markerPath = await writeSlowSignalBenchmark(benchmarksRoot, signalDir);
@@ -679,12 +652,7 @@ test("e2e: a signal does not mask a post-run cleanup failure", { timeout: 100_00
   assert.doesNotMatch(output.error, /aborted by SIGTERM/);
 });
 
-test("e2e: the next run reaps artifacts left by a real SIGKILL", { timeout: 180_000 }, async (t) => {
-  if (process.platform === "win32" || !(await hasDockerFixtureImage())) {
-    t.skip("POSIX and Docker with the local node:22-slim image are required for crash recovery");
-    return;
-  }
-
+test("e2e: the next run reaps artifacts left by a real SIGKILL", { timeout: 180_000 }, async () => {
   const benchmarksRoot = await writeBenchmarksRoot();
   const home = dirname(benchmarksRoot);
   const suffix = `${process.pid}-${Date.now().toString(36)}`;

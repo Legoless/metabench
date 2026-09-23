@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 
 export interface ExecOptions {
   cwd?: string;
@@ -22,6 +22,37 @@ export interface ExecResult {
   wallClockMs: number;
 }
 
+// While a graceful-stop SIGINT handler is installed (`metabench run`), children
+// get their own process group: a terminal Ctrl-C then reaches only Metabench,
+// which finishes the in-flight step instead of having its docker build/cp/commit
+// children cancelled underneath it. Commands without such a handler keep the
+// default, so Ctrl-C still ends their children with them.
+export function shouldDetachChildren(): boolean {
+  return process.platform !== "win32" && process.listenerCount("SIGINT") > 0;
+}
+
+// Detached children no longer see the terminal's SIGINT, so a forced exit
+// (second signal) must take their process groups down itself.
+const detachedGroups = new Set<number>();
+
+export function trackDetachedChild(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  detachedGroups.add(pid);
+  child.once("close", () => detachedGroups.delete(pid));
+}
+
+export function killDetachedChildrenSync(): void {
+  for (const pid of detachedGroups) {
+    try {
+      process.kill(-pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  }
+  detachedGroups.clear();
+}
+
 export async function exec(
   command: string,
   args: string[],
@@ -29,11 +60,14 @@ export async function exec(
 ): Promise<ExecResult> {
   return new Promise((resolvePromise) => {
     const start = process.hrtime.bigint();
+    const detached = shouldDetachChildren(); // timeouts kill the whole group
     const child = spawn(command, args, {
       cwd: opts.cwd,
       env: opts.inheritEnv === false ? opts.env : { ...process.env, ...opts.env },
       stdio: ["pipe", "pipe", "pipe"],
+      detached,
     });
+    if (detached) trackDetachedChild(child);
     // stdin is opened but immediately closed (EOF) when no input is supplied —
     // equivalent to /dev/null for the non-stdin-reading commands exec runs.
     // A command that ignores stdin (or exits early, e.g. a login that rejects
@@ -72,7 +106,11 @@ export async function exec(
     if (opts.timeoutMs && opts.timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        try {
+          process.kill(-child.pid!, "SIGKILL"); // the group, so grandchildren holding the pipes die too
+        } catch {
+          child.kill("SIGKILL");
+        }
       }, opts.timeoutMs);
     }
 

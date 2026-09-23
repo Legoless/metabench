@@ -6,7 +6,7 @@
 # Usage:
 #   ./skills/install.sh                 # -> ~/.claude/skills   (Claude Code, global)
 #   ./skills/install.sh --project       # -> <repo>/.claude/skills (in-repo auto-load)
-#   ./skills/install.sh --agents        # -> ~/.agents/skills   (then run the sync-skills skill)
+#   ./skills/install.sh --agents        # -> ~/.agents/skills
 #   ./skills/install.sh --dest <dir>    # -> an explicit skills directory
 #   ./skills/install.sh --list          # list the skills in this bundle and exit
 #
@@ -60,6 +60,3 @@ for name in "${skills[@]}"; do
   echo "installed: ${name} -> ${DEST}/${name}"
 done
 echo "done (${#skills[@]} skill(s)) -> ${DEST}"
-if [ "${TARGET}" = "agents" ]; then
-  echo "tip: run the 'sync-skills' skill to propagate these to Cursor / Antigravity."
-fi

@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "../benchmarks/discovery.js";
 import { main } from "../cli.js";
 
+// Keep the developer's untracked repo-root .env out of CLI runs under test.
+process.env.METABENCH_ENV_FILE = join(tmpdir(), `metabench-no-dotenv-${process.pid}`, ".env");
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const bundledBenchmarks = join(repoRoot, "benchmarks");
 
@@ -56,6 +59,10 @@ test("benchmark discovery merges project-local before home", async () => {
 
     assert.equal((await resolveBenchmark(roots, "shared/task")).prompt, "project prompt\n");
     assert.equal((await resolveBenchmark(roots, "home/only")).prompt, "home-only prompt\n");
+    await assert.rejects(
+      () => resolveBenchmark(roots, "home/onyl"),
+      /^Error: Unknown benchmark "home\/onyl"\. Run 'metabench benchmark list'$/,
+    );
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -18,6 +18,7 @@ import {
   resolveOpencodeSpec,
   resolveProfilePath,
   type LoadedUserHarness,
+  type UserHarnessType,
 } from "./user-harness.js";
 
 // A ':'-separated env list (paths or plugin selectors); empties dropped.
@@ -39,6 +40,25 @@ function envJsonStringArray(name: string): string[] {
   return parsed;
 }
 
+// Per-CLI model env overrides. One precedence for built-in and profile-backed
+// harnesses alike (and for the plan): --model > env > harness.json model.
+const MODEL_ENV: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
+  "claude-code": ["METABENCH_CLAUDE_MODEL"],
+  codex: ["METABENCH_CODEX_MODEL"],
+  grok: ["METABENCH_GROK_MODEL"],
+  kimicode: ["METABENCH_KIMICODE_MODEL", "KIMI_MODEL_NAME"],
+  opencode: ["METABENCH_OPENCODE_MODEL"],
+};
+
+export function modelFromEnv(type: UserHarnessType, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (type === "custom") return undefined;
+  for (const name of MODEL_ENV[type]) {
+    const value = env[name]?.trim();
+    if (value) return value;
+  }
+  return undefined;
+}
+
 export interface AdapterOptions {
   model?: string;
 }
@@ -52,7 +72,7 @@ const envSkills = () => parseSkillsEnv(process.env.METABENCH_CLAUDE_SKILLS);
 registry.set("claude-code", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("claude-code");
   const ccOpts: ClaudeCodeAdapterOptions = {};
-  const model = opts.model ?? process.env.METABENCH_CLAUDE_MODEL ?? profile?.manifest.model;
+  const model = opts.model ?? modelFromEnv("claude-code") ?? profile?.manifest.model;
   if (model) ccOpts.model = model;
   const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
@@ -61,37 +81,6 @@ registry.set("claude-code", (opts: AdapterOptions) => {
   const profilePlugins = profile ? resolveClaudePluginSpec(profile.manifest, profile.profileDir) : undefined;
   const plugins = mergeClaudePluginSpec(profilePlugins, { skills: envSkills() });
   if (hasClaudePluginSpec(plugins)) ccOpts.plugins = plugins;
-  return new ClaudeCodeAdapter(ccOpts);
-});
-
-// Claude Code augmented with the ruflo plugin (commands/agents/skills) + its MCP
-// server, installed into an isolated config dir per run. Reported as its own
-// harness so reports compare it against bare claude-code. The marketplace/plugin/
-// MCP command are overridable via env to pin versions for reproducibility
-// (defaults follow ruflo's documented install: github.com/ruvnet/ruflo).
-registry.set("claude-code-ruflo", (opts: AdapterOptions) => {
-  const plugins: ClaudeCodePluginSpec = {
-    marketplaces: [process.env.METABENCH_RUFLO_MARKETPLACE?.trim() || "ruvnet/ruflo"],
-    install: [process.env.METABENCH_RUFLO_PLUGIN?.trim() || "ruflo-core@ruflo"],
-    mcpServers: [
-      {
-        name: "ruflo",
-        // `|| default` (not `??`) so an empty/whitespace env value falls back
-        // instead of producing a blank command or [""] args.
-        command: process.env.METABENCH_RUFLO_MCP_COMMAND?.trim() || "npx",
-        args: (process.env.METABENCH_RUFLO_MCP_ARGS?.trim() || "ruflo@latest mcp start")
-          .split(/\s+/)
-          .filter(Boolean),
-      },
-    ],
-  };
-  // Extra skills (METABENCH_CLAUDE_SKILLS) layer on top of ruflo's own.
-  const skills = envSkills();
-  if (skills.length) plugins.skills = skills;
-  const ccOpts: ClaudeCodeAdapterOptions = { name: "claude-code-ruflo", plugins };
-  if (opts.model) ccOpts.model = opts.model;
-  const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
-  if (extraArgs.length) ccOpts.extraArgs = extraArgs;
   return new ClaudeCodeAdapter(ccOpts);
 });
 
@@ -105,7 +94,7 @@ registry.set("claude-code-ruflo", (opts: AdapterOptions) => {
 registry.set("codex", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("codex");
   const cOpts: CodexAdapterOptions = {};
-  const model = opts.model ?? process.env.METABENCH_CODEX_MODEL ?? profile?.manifest.model;
+  const model = opts.model ?? modelFromEnv("codex") ?? profile?.manifest.model;
   if (model) cOpts.model = model;
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
@@ -126,11 +115,7 @@ registry.set("codex", (opts: AdapterOptions) => {
 registry.set("kimicode", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("kimicode");
   const kOpts: KimicodeAdapterOptions = {};
-  const model =
-    opts.model ??
-    process.env.METABENCH_KIMICODE_MODEL ??
-    process.env.KIMI_MODEL_NAME ??
-    profile?.manifest.model;
+  const model = opts.model ?? modelFromEnv("kimicode") ?? profile?.manifest.model;
   if (model) kOpts.model = model;
   if (profile?.manifest.baseUrl) kOpts.baseUrl = profile.manifest.baseUrl;
   if (profile?.manifest.providerType) kOpts.providerType = profile.manifest.providerType;
@@ -143,7 +128,7 @@ registry.set("kimicode", (opts: AdapterOptions) => {
 registry.set("grok", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("grok");
   const gOpts: GrokAdapterOptions = {};
-  const model = opts.model ?? process.env.METABENCH_GROK_MODEL ?? profile?.manifest.model;
+  const model = opts.model ?? modelFromEnv("grok") ?? profile?.manifest.model;
   if (model) gOpts.model = model;
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) gOpts.extraArgs = profileExtraArgs;
@@ -160,7 +145,7 @@ registry.set("grok", (opts: AdapterOptions) => {
 registry.set("opencode", (opts: AdapterOptions) => {
   const profile = loadBuiltInHarnessSync("opencode");
   const cOpts: OpencodeAdapterOptions = {};
-  const model = opts.model ?? process.env.METABENCH_OPENCODE_MODEL ?? profile?.manifest.model;
+  const model = opts.model ?? modelFromEnv("opencode") ?? profile?.manifest.model;
   if (model) cOpts.model = model;
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
@@ -268,9 +253,7 @@ function mergeOpencodeSpec(base: OpencodeSpec | undefined, overlay: OpencodeSpec
 
 function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions): HarnessAdapter {
   const { manifest, profileDir } = profile;
-  const model = manifest.type === "kimicode"
-    ? opts.model ?? process.env.METABENCH_KIMICODE_MODEL ?? process.env.KIMI_MODEL_NAME ?? manifest.model
-    : opts.model ?? manifest.model;
+  const model = opts.model ?? modelFromEnv(manifest.type) ?? manifest.model;
   if (manifest.type === "claude-code") {
     const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };
     if (model) ccOpts.model = model;

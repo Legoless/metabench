@@ -1,6 +1,6 @@
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp as makeTempDir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -17,6 +17,15 @@ import {
 } from "../benchmarks/prompt.js";
 
 const PROMPT = "# Demo task\n\nWrite the marker file.\n";
+
+// Every temp dir this file creates is removed once its tests finish.
+const tempDirs: string[] = [];
+async function mkdtemp(prefix: string): Promise<string> {
+  const dir = await makeTempDir(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 // Build minimal root manifest fields; `overrides` replaces top-level keys.
 function makeRootFields(overrides: Record<string, unknown> = {}): Record<string, unknown> {
@@ -240,7 +249,6 @@ test("manifest normalizes every benchmark-relative path", () => {
   const manifest = BenchmarkManifestSchema.parse(
     makeManifest({
       prompt: "./prompts//task.md",
-      test_prompt_file: "./prompts//test.md",
       workspace: { path: "./starter//workspace" },
       docker: { dockerfile: "./docker//Dockerfile" },
       output: { files: ["./Sources//Solution.swift"] },
@@ -248,7 +256,6 @@ test("manifest normalizes every benchmark-relative path", () => {
   );
 
   assert.equal(manifest.prompt, "prompts/task.md");
-  assert.equal(manifest.test_prompt_file, "prompts/test.md");
   assert.deepEqual(manifest.workspace, { type: "filesystem", path: "starter/workspace" });
   assert.equal(manifest.docker?.dockerfile, "docker/Dockerfile");
   assert.deepEqual(manifest.output.files, ["Sources/Solution.swift"]);
@@ -278,11 +285,6 @@ test("manifest rejects traversal in every benchmark-relative path", () => {
         },
       }),
       path: "prompt_source.snapshot_file",
-    },
-    {
-      label: "test_prompt_file",
-      manifest: makeManifest({ test_prompt_file: "../outside.md" }),
-      path: "test_prompt_file",
     },
     {
       label: "workspace.path",
@@ -598,12 +600,33 @@ test("resolveDockerConfig uses root docker config", async () => {
   const manifestPath = await writeBenchmark(
     JSON.stringify(
       makeManifest({
-        docker: { image: "manifest-image:latest" },
+        docker: { image: "metabench-manifest-image:latest" },
       }),
     ),
   );
   const { manifest } = await loadManifest(manifestPath);
-  assert.equal(resolveDockerConfig(manifest, findInstruction(manifest))?.image, "manifest-image:latest");
+  assert.equal(resolveDockerConfig(manifest, findInstruction(manifest))?.image, "metabench-manifest-image:latest");
+});
+
+test("docker.image must stay in Metabench's own image namespace", () => {
+  // Metabench tags and (under --cleanup full) force-removes this image, so a
+  // foreign tag such as the proxy's node:22-slim must never be accepted.
+  for (const image of ["node:22-slim", "manifest-image:latest"]) {
+    assert.throws(
+      () => BenchmarkManifestSchema.parse(makeManifest({ docker: { image } })),
+      /docker\.image must start with 'metabench-'/,
+    );
+  }
+});
+
+test("workspace.ref must not look like a git option", () => {
+  const git = { type: "git", source: "https://example.com/acme/widgets.git" };
+  assert.throws(
+    () => BenchmarkManifestSchema.parse(makeManifest({ workspace: { ...git, ref: "--upload-pack=touch /tmp/x" } })),
+    /workspace\.ref must not start with '-'/,
+  );
+  const ok = BenchmarkManifestSchema.parse(makeManifest({ workspace: { ...git, ref: "v1.2.3" } }));
+  assert.equal(ok.workspace.type === "git" ? ok.workspace.ref : undefined, "v1.2.3");
 });
 
 test("docker.prepare keeps workspace plumbing out of benchmark Dockerfiles", async () => {

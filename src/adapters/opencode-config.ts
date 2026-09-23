@@ -84,11 +84,31 @@ export function detectedProviderAuth(env: NodeJS.ProcessEnv): string[] {
 }
 
 // True when the run can plausibly authenticate from the environment: a known
-// provider key is set, or the config defines its own provider (which may carry
-// credentials via {env:…}/options). Stored auth is checked separately.
-export function hasOpencodeAuth(env: NodeJS.ProcessEnv, spec: OpencodeSpec | undefined): boolean {
+// provider key is set, or the config defines a provider that carries its own
+// credential (options.apiKey, with an {env:NAME} reference resolved) or endpoint
+// (options.baseURL, e.g. a local server). A provider entry that only lists
+// models — like the built-in OpenRouter profile — is not auth. Stored auth is
+// checked separately.
+// An `{env:NAME}` apiKey counts only when NAME reaches the container: a known
+// provider key, or a name the profile forwards through `authEnv`.
+export function hasOpencodeAuth(
+  env: NodeJS.ProcessEnv,
+  spec: OpencodeSpec | undefined,
+  forwarded: readonly string[] = [],
+): boolean {
   if (detectedProviderAuth(env).length > 0) return true;
-  return Boolean(spec?.config && "provider" in spec.config);
+  const providers = spec?.config?.provider;
+  if (!isRecord(providers)) return false;
+  return Object.values(providers).some((provider) => {
+    const options = isRecord(provider) ? provider.options : undefined;
+    if (!isRecord(options)) return false;
+    if (typeof options.baseURL === "string" && options.baseURL.trim()) return true;
+    if (typeof options.apiKey !== "string" || !options.apiKey.trim()) return false;
+    const ref = /^\{env:([^}]+)\}$/.exec(options.apiKey.trim());
+    if (!ref) return true;
+    const name = ref[1]!;
+    return Boolean(env[name]) && (OPENCODE_PROVIDER_ENV.includes(name) || forwarded.includes(name));
+  });
 }
 
 // ---- event parsing (opencode run --format json) ----

@@ -272,6 +272,14 @@ function DocsShell({ children }: { children: ReactNode }) {
           <a className="footer-link" href="https://github.com/Legoless/metabench" target="_blank" rel="noreferrer">
             GitHub
           </a>
+          <a
+            className="footer-link"
+            href="https://github.com/Legoless/metabench/blob/main/THIRD-PARTY-NOTICES.md"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Third-party notices
+          </a>
         </nav>
       </footer>
     </>
@@ -414,9 +422,15 @@ metabench harness list`}</CodeBlock>
           <h3>4. Open the report</h3>
           <CodeBlock>{`metabench report view results/multi-harness/report`}</CodeBlock>
           <p>
-            Compare completion first, then cost and any benchmark-specific score. A matrix currently records one run
-            per combination; rerun the fixed setup and merge saved results when you need more observations.
+            Compare completion first, then cost and any benchmark-specific score. One run per combination is a smoke
+            test: agents are stochastic, so add <code>--repeats</code> (up to 100) when you need more observations.
           </p>
+          <CodeBlock>{`metabench run \\
+  --harness codex \\
+  --harness claude-code \\
+  --benchmark examples/sha256-node \\
+  --repeats 5 \\
+  --results-dir results/multi-harness`}</CodeBlock>
           <p>
             Next: <a href={hrefTo("tutorial-compare")}>read a fair comparison</a> or learn how the{" "}
             <a href={hrefTo("docker")}>two Docker rooms stay isolated</a>.
@@ -436,8 +450,9 @@ metabench harness list`}</CodeBlock>
           <h3>1. Check the prerequisites</h3>
           <p>
             Docker must be running. Metabench checks shell exports, then the current directory's <code>.env</code>,
-            then each CLI's standard file-backed login. Codex accepts <code>OPENAI_API_KEY</code> or
-            <code>CODEX_ACCESS_TOKEN</code>; Claude Code accepts <code>ANTHROPIC_API_KEY</code> or
+            then each CLI's standard file-backed login; Codex and Grok check their file-backed login first. Codex uses
+            {" "}<code>~/.codex/auth.json</code> and otherwise falls back to <code>OPENAI_API_KEY</code> or{" "}
+            <code>CODEX_ACCESS_TOKEN</code>; Claude Code accepts <code>ANTHROPIC_API_KEY</code> or{" "}
             <code>CLAUDE_CODE_OAUTH_TOKEN</code>. Do not commit <code>.env</code>.
           </p>
           <CodeBlock>{`docker info
@@ -466,9 +481,9 @@ metabench benchmark list`}</CodeBlock>
             <li><code>Score</code> appears only when that benchmark defines a meaningful extra metric.</li>
           </ul>
           <p>
-            One run is a smoke test, not a stable ranking. Keep the benchmark, model, profile, and network policy
-            fixed when you collect more results. Use <code>metabench report merge</code> only to combine previously
-            saved runs.
+            One run is a smoke test, not a stable ranking. Rerun with <code>--repeats 5</code> (up to 100) to collect
+            more results, keeping the benchmark, model, profile, and network policy fixed. Use{" "}
+            <code>metabench report merge</code> only to combine previously saved runs.
           </p>
           <p>
             Next: <a href={hrefTo("tutorial-benchmark")}>create a benchmark</a> for your own task.
@@ -578,10 +593,14 @@ metabench run --harness codex --benchmark tutorial/hello`}</CodeBlock>
           </ul>
           <p>
             If the benchmark contains <code>judge/fixtures.json</code> or the suite contains
-            {" "}<code>_shared/parity-fixtures.json</code>, Metabench also mounts that file read-only and exposes its path
-            as <code>$METABENCH_INPUTS</code>. Room A never receives the fixture file. This is a local mount boundary:
-            committed fixtures are public data, so secret cases must live outside the public repository and be injected
-            only during grading.
+            {" "}<code>_shared/parity-fixtures.json</code>, Metabench mounts an answers-stripped copy read-only and exposes
+            its path as <code>$METABENCH_INPUTS</code>. That copy holds inputs only: every key whose name starts with
+            {" "}<code>expected</code> is removed, recursively, because Room B runs the agent's own code. The grader reads
+            expected values from the full fixture file under <code>/benchmark</code> (for example
+            {" "}<code>/benchmark/judge/fixtures.json</code>). Never assign <code>METABENCH_INPUTS</code> in a judge script;
+            {" "}<code>benchmark validate</code> rejects it. Room A never receives the fixture file. This is a local mount
+            boundary: committed fixtures are public data (in git and in the npm package), so secret cases must live
+            outside both and be injected only during grading.
           </p>
 
           <h3>2. Start with a binary result</h3>
@@ -622,6 +641,12 @@ rm -rf "$tmp"`}</CodeBlock>
             <code>metabench benchmark validate tutorial/hello --deep</code>, then run the benchmark end to end.
           </p>
           <p>
+            A judge must be deterministic: the same output must always get the same verdict. Add{" "}
+            <code>--verify-judge</code> to a run while you author or change a judge. It grades every repeat twice and
+            fails when the two verdicts differ.
+          </p>
+          <CodeBlock>{`metabench run --harness codex --benchmark tutorial/hello --verify-judge`}</CodeBlock>
+          <p>
             See the <a href={hrefTo("judge-json")}>judge.json reference</a> for the exact result schema.
           </p>
         </section>
@@ -641,7 +666,8 @@ rm -rf "$tmp"`}</CodeBlock>
             <article>
               <h4>Built-in CLI profile</h4>
               <p>
-                Choose <code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, or <code>opencode</code>{" "}
+                Choose <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, or{" "}
+                <code>opencode</code>{" "}
                 when you only need a stable name for settings that CLI supports. Kimi Code profiles accept a model,
                 API base URL, provider type, version, allowlisted hosts, auth environment names, and extra arguments;
                 extension and config fields are rejected. Use <code>metabench harness create</code>.
@@ -660,13 +686,20 @@ rm -rf "$tmp"`}</CodeBlock>
           <p>
             Export credentials or put them in the current directory's <code>.env</code>; exported values win. Set
             <code>METABENCH_ENV_FILE</code> to load another file. For CLIs with portable file auth, Metabench copies only
-            the standard credential file into a disposable per-repeat home when explicit auth is absent. Kimi Code is
-            env-only. Do not commit credential files.
+            the standard credential file into a disposable per-repeat home when explicit auth is absent. Codex and Grok
+            reverse this: they prefer <code>~/.codex/auth.json</code> or <code>~/.grok/auth.json</code> and use the
+            key only when that file is missing. Kimi Code and Cursor are env-only. Do not commit credential files.
           </p>
           <CodeBlock>{`# .env — keep this out of version control
-# Codex: choose one
+# Codex: used only without ~/.codex/auth.json; choose one
 OPENAI_API_KEY=...
 # CODEX_ACCESS_TOKEN=...
+
+# Grok: used only without ~/.grok/auth.json
+# XAI_API_KEY=...
+
+# Cursor: a Cursor dashboard API key
+# CURSOR_API_KEY=...
 
 # Claude Code: choose one
 ANTHROPIC_API_KEY=...
@@ -677,12 +710,12 @@ KIMI_MODEL_API_KEY=...
 # KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
 # KIMI_MODEL_NAME=kimi-k3
 
-# opencode: use the key for the configured provider
+# opencode: the built-in profile routes through OpenRouter
 # OPENROUTER_API_KEY=...`}</CodeBlock>
           <p>
-            Claude Code also accepts <code>ANTHROPIC_AUTH_TOKEN</code>. Bedrock and Vertex flags satisfy its auth
-            preflight, but the flags are not credentials: declare the cloud credential variables in a named profile's
-            <code>authEnv</code> or bake them into the image. opencode receives only its recognized provider-key variables; provider config does not forward
+            Claude Code also accepts <code>ANTHROPIC_AUTH_TOKEN</code>. A Bedrock or Vertex flag counts as its auth only
+            when a named profile declares the flag in <code>authEnv</code> together with the cloud credential variables
+            (or bakes them into the image); an undeclared host flag is ignored and never reaches the container. opencode receives only its recognized provider-key variables; provider config does not forward
             arbitrary credential variables. A custom harness can name an <code>envFile</code> and/or list overrides in
             <code>authEnv</code>. Under <code>network.mode: "model-apis"</code>, it must also declare provider hosts in
             <code>allowHosts</code>. Keep secret values out of <code>harness.json</code>.
@@ -721,10 +754,10 @@ metabench run --harness my-codex --benchmark examples/sha256-node`}</CodeBlock>
             structure; the first benchmark run verifies the CLI, authentication, skills, and runtime.
           </p>
           <p>
-            Environment-token setup invokes <code>codex login</code> inside the composed harness image against a
-            Metabench-owned seed. A standard host <code>auth.json</code> is copied directly when no environment token is
-            set; alternatively, use <code>METABENCH_CODEX_HOME</code> as a credential source when it contains
-            <code>auth.json</code>.
+            A standard host <code>auth.json</code> is copied directly when present, and environment tokens are then not
+            forwarded. Without one, Metabench invokes <code>codex login</code> with the environment token inside the
+            composed harness image against a Metabench-owned seed. Alternatively, use{" "}
+            <code>METABENCH_CODEX_HOME</code> as a credential source when it contains <code>auth.json</code>.
           </p>
           <p>
             Repeat <code>--skill</code>, <code>--plugin</code>, <code>--marketplace</code>, or <code>--extra-arg</code> as
@@ -844,8 +877,8 @@ function CommandsPage() {
             <code>metabench run --harness codex --benchmark suite/task</code>
           </div>
           <div>
-            <b>Run a matrix</b>
-            <code>metabench run --all --results-dir results</code>
+            <b>Preview a matrix</b>
+            <code>metabench run --all --dry-run</code>
           </div>
           <div>
             <b>Reports</b>
@@ -856,6 +889,11 @@ function CommandsPage() {
             </span>
           </div>
         </div>
+        <p>
+          Without <code>--dry-run</code>, <code>--all</code> runs every harness against every benchmark and spends
+          real API credits on each combination. Preview the expansion first, then narrow it with{" "}
+          <code>--harness</code> or <code>--benchmark</code>.
+        </p>
 
         <h3>Global options</h3>
         <FieldTable
@@ -876,7 +914,9 @@ function CommandsPage() {
               rows: [
                 { field: "--harness <name>", need: "optional", defaultValue: "—", children: <>Harness adapter name. Repeatable; <code>--all</code> defaults to every adapter.</> },
                 { field: "--benchmark <slug>", need: "optional", defaultValue: "—", children: <>Benchmark slug as <code>suite/task</code>. Repeatable; <code>--all</code> defaults to every benchmark.</> },
-                { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
+                { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark. With no <code>--harness</code> or <code>--benchmark</code>, that is every adapter against every benchmark on paid APIs; preview it with <code>--dry-run</code>.</> },
+                { field: "--repeats <n>", need: "optional", defaultValue: "1", children: <>Repeats per harness × benchmark cell, up to 100. Agents are stochastic and most judges are pass/fail, so a single repeat cannot separate two harnesses.</> },
+                { field: "--verify-judge", need: "optional", defaultValue: "off", children: <>Grade every repeat twice and fail if the two verdicts differ. Doubles grading cost; use it when authoring or changing a judge.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias to pass to the adapter. Valid only when one harness is selected.</> },
                 { field: "--dry-run", need: "optional", defaultValue: "off", children: <>Print the harness × benchmark expansion, write <code>plan.json</code>, and exit without building containers or spending API credits.</> },
                 { field: "--history <path>", need: "optional", defaultValue: "<results-dir>", children: <>Prior results or <code>report.json</code> used to estimate planned per-repeat rates. Repeatable.</> },
@@ -941,6 +981,13 @@ function CommandsPage() {
               ],
             },
             {
+              usage: "metabench benchmark view",
+              children: <>Open an interactive browser for available benchmarks.</>,
+              rows: [
+                { field: "--no-open", need: "optional", defaultValue: "off", children: <>Serve the viewer without opening the default browser.</> },
+              ],
+            },
+            {
               usage: "metabench benchmark install-skill",
               children: <>Install the bundled <code>create-benchmark</code> authoring skill into a Claude Code skills directory.</>,
               rows: [
@@ -968,7 +1015,7 @@ function CommandsPage() {
               children: <>Create a harness profile. Custom harnesses are hand-authored bundles, not scaffolded here.</>,
               rows: [
                 { field: "<name>", need: "required", defaultValue: "none", children: <>Harness profile name.</> },
-                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, or <code>opencode</code>.</> },
+                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, or <code>opencode</code>.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Default model for the profile.</> },
                 { field: "--skill <path>", need: "optional", defaultValue: "—", children: <>Add a <code>SKILL.md</code> directory to the profile. Repeatable.</> },
                 { field: "--plugin <selector>", need: "optional", defaultValue: "—", children: <>Add a plugin selector/module to the profile. Repeatable.</> },
@@ -994,7 +1041,7 @@ function CommandsPage() {
             },
             {
               usage: "metabench harness install-skill",
-              children: <>Install the bundled <code>create-custom-harness</code> authoring skill into a Claude Code skills directory.</>,
+              children: <>Install the bundled <code>create-custom-harness</code> and <code>create-harness-config</code> authoring skills into a Claude Code skills directory.</>,
               rows: [
                 { field: "--project", need: "optional", defaultValue: "off", children: <>Install into <code>&lt;cwd&gt;/.claude/skills</code> instead of <code>~/.claude/skills</code>.</> },
                 { field: "--dest <dir>", need: "optional", defaultValue: "~/.claude/skills", children: <>Install into an explicit skills directory.</> },
@@ -1065,6 +1112,17 @@ function ReferencePage() {
               children: <>Prompt file relative to the benchmark directory.</>,
             },
             {
+              field: "prompt_source",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Renders the prompt from a GitHub issue instead of a prompt file. Cannot be combined with <code>prompt</code>.</>,
+              fields: [
+                { field: "type", need: "required", defaultValue: "none", children: <>Must be <code>github_issue</code>.</> },
+                { field: "url", need: "required", defaultValue: "none", children: <>GitHub issue URL. Pull requests are rejected.</> },
+                { field: "snapshot_file", need: "optional", defaultValue: "omitted", children: <>Benchmark-relative JSON snapshot of the issue. Pin one for reproducible runs; without it the issue is fetched at run time.</> },
+              ],
+            },
+            {
               field: "workspace",
               need: "optional",
               defaultValue: "{ type: \"filesystem\", path: \"workspace\" }",
@@ -1114,9 +1172,9 @@ function ReferencePage() {
               children: <>Docker build and run overrides. When omitted, the benchmark's <code>Dockerfile</code> is used as-is.</>,
               fields: [
                 { field: "dockerfile", need: "optional", defaultValue: "Dockerfile", children: <>Benchmark Dockerfile path relative to the benchmark directory.</> },
-                { field: "image", need: "optional", defaultValue: "derived tag", children: <>Explicit image tag. If omitted, Metabench derives one from the benchmark slug.</> },
+                { field: "image", need: "optional", defaultValue: "derived tag", children: <>Explicit image tag; it must start with <code>metabench-</code> so a run never overwrites or deletes an unrelated local image. If omitted, Metabench derives one from the benchmark slug.</> },
                 { field: "build_args", need: "optional", defaultValue: "omitted", children: <>String build args passed to <code>docker build</code>.</> },
-                { field: "prepare", need: "optional", defaultValue: "omitted", children: <>Single-line dependency warmup command run in a cached image layer. Metabench mounts the filesystem workspace read-only at <code>/workspace</code> and runs the command there.</> },
+                { field: "prepare", need: "optional", defaultValue: "omitted", children: <>Single-line dependency warmup command run in a cached image layer. Metabench mounts the filesystem workspace read-only at <code>/workspace</code> and runs the command there. It must be idempotent: when the agent runs as a non-root uid, it runs a second time with <code>HOME=/tmp</code> so the agent shares the warmed caches.</> },
                 { field: "run_args", need: "optional", defaultValue: "[]", children: <>Extra <code>docker run</code> flags, such as CPU or memory limits.</> },
                 { field: "mounts", need: "optional", defaultValue: "[]", children: <>Extra mounts with <code>host</code>, <code>container</code>, and optional <code>readonly</code>.</> },
                 { field: "target", need: "optional", defaultValue: "omitted", children: <>Multi-stage Dockerfile target to build for both agent and judge roles.</> },
@@ -1163,13 +1221,13 @@ function ReferencePage() {
               field: "type",
               need: "required",
               defaultValue: "none",
-              children: <><code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, <code>opencode</code>, or <code>custom</code>.</>,
+              children: <><code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>opencode</code>, or <code>custom</code>.</>,
             },
             {
               field: "model",
               need: "optional",
               defaultValue: "adapter default",
-              children: <>Default model passed to the adapter. <code>metabench run --model</code> overrides it for one run.</>,
+              children: <>Default model passed to the adapter. For built-in CLI types, <code>metabench run --model</code> wins, then the CLI's <code>METABENCH_*_MODEL</code> variable (for example <code>METABENCH_CODEX_MODEL</code> or <code>METABENCH_CLAUDE_MODEL</code>), then this field.</>,
             },
             {
               field: "baseUrl",
@@ -1289,8 +1347,17 @@ function ReferencePage() {
             <b><code>codex</code></b>
             <p>
               A stored profile for <code>codex exec</code>. It defaults to <code>gpt-6-astra</code> with ultra reasoning,
-              creates a fresh <code>CODEX_HOME</code>, copies only standard auth when explicit auth is absent, and installs
-              only extensions declared by the profile or environment.
+              creates a fresh <code>CODEX_HOME</code>, copies only the standard <code>auth.json</code> when present and
+              otherwise logs in with an API token, and installs only extensions declared by the profile or environment.
+            </p>
+          </div>
+          <div>
+            <b><code>grok</code></b>
+            <p>
+              A stored profile for the native xAI Grok CLI (<code>grok -p</code>). It defaults to{" "}
+              <code>grok-4.6</code> at high reasoning effort, creates an isolated <code>GROK_HOME</code>, copies only the
+              standard <code>auth.json</code> when present and otherwise uses <code>XAI_API_KEY</code>. Token and USD
+              usage come from the stream&apos;s end event.
             </p>
           </div>
           <div>
@@ -1318,30 +1385,35 @@ function ReferencePage() {
             </p>
           </div>
           <div>
-            <b><code>claude-code-ruflo</code></b>
+            <b><code>opencode</code></b>
             <p>
-              A registry-only Claude Code variant that adds the ruflo marketplace, plugin, and MCP server. Its defaults
-              follow ruflo's current install unless the <code>METABENCH_RUFLO_*</code> variables override them.
+              A stored profile for <code>opencode run --format json</code>. It defaults to{" "}
+              <code>openrouter/moonshotai/kimi-k3</code> through OpenRouter, and its <code>allowHosts</code> admit only
+              OpenRouter, <code>models.dev</code>, and the npm registry. It creates isolated config and data directories,
+              copies standard stored auth when provider env is absent, and applies the supplied{" "}
+              <code>opencode.json</code>, skills, plugins, and agent.
             </p>
           </div>
           <div>
-            <b><code>opencode</code></b>
+            <b><code>cursor</code></b>
             <p>
-              A registry-only adapter for <code>opencode run --format json</code>. It creates isolated config and data
-              directories, copies standard stored auth when provider env is absent, applies the supplied
-              <code>opencode.json</code>, skills, plugins, and agent, and has no bundled model default.
+              A shipped custom bundle for the Cursor Agent CLI. It installs the pinned CLI, runs it headless through a
+              wrapper, and defaults to <code>grok-4.7-xhigh</code>. It needs <code>CURSOR_API_KEY</code>; Cursor reports
+              tokens but no dollar figure, so cost stays unavailable.
             </p>
           </div>
         </div>
         <p>
-          <code>metabench harness list</code> shows stored profiles. The registry-only names are still accepted by
-          <code>metabench run</code> and included when a run selects all adapters.
+          <code>metabench harness list</code> shows these profiles. A run that selects all adapters includes every one
+          of them.
         </p>
 
         <h3 id="authentication">Authentication</h3>
         <p>
           Built-in precedence is exported variables, then unset values from <code>.env</code> in the invocation
-          directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file where supported. For
+          directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file where supported.
+          Codex and Grok are the exception: they prefer the standard credential file (<code>~/.codex/auth.json</code>,
+          {" "}<code>~/.grok/auth.json</code>) and fall back to API-key variables only when it is missing. For
           each repeat, Metabench copies only the required artifact into a disposable Room A home with mode 0600. Kimi
           Code instead requires its explicit env-only API channel. Keep credential files out of version control.
         </p>
@@ -1349,11 +1421,27 @@ function ReferencePage() {
           <div>
             <b>Codex</b>
             <p>
-              Set <code>OPENAI_API_KEY</code> for API billing or <code>CODEX_ACCESS_TOKEN</code> for a ChatGPT plan.
-              If both exist, the API key wins. When either is set, Metabench runs <code>codex login</code> to seed the
-              isolated home inside the composed harness image. Otherwise it copies
-              <code>{"${CODEX_HOME:-~/.codex}/auth.json"}</code>. An authenticated explicit
-              <code>METABENCH_CODEX_HOME</code> can be used as the credential source and needs no login step.
+              Copies <code>{"${CODEX_HOME:-~/.codex}/auth.json"}</code> (ChatGPT plan or file-backed login) when present;{" "}
+              <code>OPENAI_API_KEY</code> and <code>CODEX_ACCESS_TOKEN</code> are then not forwarded. Otherwise
+              Metabench runs <code>codex login</code> with <code>OPENAI_API_KEY</code> (preferred) or{" "}
+              <code>CODEX_ACCESS_TOKEN</code> to seed the isolated home inside the composed harness image. An
+              authenticated explicit <code>METABENCH_CODEX_HOME</code> can be used as the credential source and needs no
+              login step.
+            </p>
+          </div>
+          <div>
+            <b>Grok</b>
+            <p>
+              Copies <code>~/.grok/auth.json</code> (subscription/OIDC login) or an authenticated{" "}
+              <code>METABENCH_GROK_HOME</code> when present; <code>XAI_API_KEY</code> is then not forwarded. Otherwise
+              set <code>XAI_API_KEY</code> from the xAI console.
+            </p>
+          </div>
+          <div>
+            <b>Cursor</b>
+            <p>
+              Set <code>CURSOR_API_KEY</code> to a Cursor dashboard API key. A host browser login is not copied into the
+              container.
             </p>
           </div>
           <div>
@@ -1373,8 +1461,9 @@ function ReferencePage() {
             <p>
               Set <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, or
               <code>CLAUDE_CODE_OAUTH_TOKEN</code>. <code>CLAUDE_CODE_USE_BEDROCK</code> and
-              <code>CLAUDE_CODE_USE_VERTEX</code> satisfy preflight, but do not forward AWS or Google credentials;
-              declare the required variables in a named profile's <code>authEnv</code> or bake them into the image.
+              <code>CLAUDE_CODE_USE_VERTEX</code> count only when a named profile declares the flag in
+              <code>authEnv</code> together with its AWS or Google credential variables (or bakes them into the image);
+              an undeclared host flag is ignored.
               Without explicit auth, Metabench
               copies <code>{"${CLAUDE_CONFIG_DIR:-~/.claude}/.credentials.json"}</code> when present. On macOS a
               Keychain-only login is read into the isolated home; if that fails, set an environment token.
@@ -1387,15 +1476,19 @@ function ReferencePage() {
               <code>OPENROUTER_API_KEY</code>, or <code>GEMINI_API_KEY</code>. Other forwarded provider variables include
               Groq, xAI, Mistral, DeepSeek, Cerebras, Together, and Fireworks. Provider configuration can select a
               provider, but it does not forward an arbitrary credential variable. Without provider env, Metabench
-              copies <code>{"${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json"}</code>. Under
-              <code>network.mode: "model-apis"</code>, stored auth enables the built-in provider host set because
-              Metabench does not inspect the credential file to infer its provider.
+              copies <code>{"${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json"}</code>. The built-in profile routes
+              through OpenRouter, so set <code>OPENROUTER_API_KEY</code>; under <code>network.mode: "model-apis"</code>{" "}
+              its <code>allowHosts</code> block other providers, so use another provider through a profile that lists
+              its hosts. For a profile without <code>allowHosts</code>, stored auth enables the built-in provider host
+              set because Metabench does not inspect the credential file to infer its provider.
             </p>
           </div>
         </div>
         <CodeBlock>{`# .env — do not commit
 OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
+XAI_API_KEY=...
+CURSOR_API_KEY=...
 KIMI_MODEL_API_KEY=...
 # KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
 # KIMI_MODEL_NAME=kimi-k3
@@ -1405,7 +1498,7 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           cleanup removes it even if runtime image creation fails. Named setup and agent containers plus throwaway
           workspace images use checked removal; an unconfirmed cleanup prevents a clean harness exit. To use an
           existing home as the credential source, set{" "}
-          <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or{" "}
+          <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_GROK_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or{" "}
           <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only login needs an environment token, or an explicit home
           containing <code>auth.json</code>.
         </p>
@@ -1451,7 +1544,8 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           Metabench finalizes one <code>run.json</code> from every harness adapter before grading.
           Built-in adapters derive metrics from their CLI stream. A custom harness writes the same
           canonical metrics to <code>$METABENCH_RUN</code>; Metabench adds timing, status, identity,
-          and provenance around them.
+          and provenance around them. The agent can write that path too, so the wrapper must delete it after the CLI
+          exits and before writing its own payload (as <code>harnesses/cursor/run.py</code> does).
         </p>
         <CodeBlock>{`{
   "tokens_in": 1300,
@@ -1511,15 +1605,16 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
   "run_id": "20260710-...",
   "repeat_index": 0,
   "benchmark": { "suite": "examples", "task": "sha256-node", "instruction": "default", "...": "..." },
-  "harness": { "name": "codex", "version": "0.106.0", "model": "gpt-5.5" },
+  "harness": { "name": "codex", "version": "0.155.1", "model": "gpt-6-astra" },
   "run_cost": {
     "wall_clock_seconds": 41.2,
     "adapter_reported_wall_clock_seconds": 40.9,
     "tokens_in": 1300,
     "tokens_out": 340,
     "cache_read_tokens": 500,
-    "cache_creation_tokens": 20,
-    "cost_usd": 0.06,
+    "cache_creation_tokens": 0,
+    "cost_usd": 0,
+    "cost_usd_available": false,
     "exit_reason": "success"
   },
   "artifacts": { "judge": "judge.json" }
@@ -1545,8 +1640,8 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
         <h2>judge.json</h2>
         <p>
           The judge writes this JSON shape to <code>$METABENCH_OUT</code> in a private output
-          directory. Metabench copies it to the repeat directory unchanged; no host provenance is
-          added.
+          directory. Metabench validates it, fills defaults such as <code>duration: 0</code>, and writes the
+          normalized result to the repeat directory; no host provenance is added.
         </p>
         <CodeBlock>{`{
   "completion": 0.775,
@@ -1647,6 +1742,12 @@ function PrerequisitesPage() {
           </a>{" "}
           (or your engine) and try again.
         </p>
+        <h2>Git</h2>
+        <p>
+          Benchmarks whose workspace is a Git repository (<code>workspace.type: "git"</code>) clone it on the host, so
+          they also need <code>git</code> on your <code>PATH</code>.
+        </p>
+        <CodeBlock>{`git --version`}</CodeBlock>
         <p>Next: <a href={hrefTo("docker")}>see how each run is split across two isolated Docker rooms</a>.</p>
       </section>
     </DocsShell>
@@ -1759,8 +1860,9 @@ function DockerPage() {
         </p>
         <p>
           Non-mounting does not make public fixtures secret. The default <code>model-apis</code> policy blocks direct
-          arbitrary egress; cases that must remain secret belong outside the public repository and must be injected only
-          into Room B.
+          non-model egress, but it filters by CONNECT hostname only (no TLS/SNI inspection), so an allowlisted host on a
+          shared CDN can front other origins and the proxy is not a secrecy boundary. Fixtures ship in git and in the npm
+          package; cases that must remain secret belong outside both and must be injected only into Room B.
         </p>
 
         <h3>Cleanup after the run</h3>

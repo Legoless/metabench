@@ -2,7 +2,7 @@
 
 This is a **minimal example benchmark** that demonstrates Metabench's per-benchmark
 Docker toolchain. The task is intentionally tiny; the point is the pipeline (build
-in a pinned Python image → fixture-backed parity judge). You may use the Python
+in a tagged Python image → fixture-backed parity judge). You may use the Python
 standard library (`hashlib`).
 
 ## The kernel
@@ -40,18 +40,16 @@ You work in a fresh workspace directory. You must produce:
    write to **stdout** one line: the 64-lowercase-hex iterated digest. Keep reading
    until EOF, then exit 0. Only digest lines on stdout; logging goes to stderr.
 
-   **Flush stdout after every line** (`sys.stdout.flush()`). stdout to a pipe is
-   block-buffered; the judge helper feeds one input at a time and waits for each
-   reply, so without a per-line flush it deadlocks and the run fails.
+   Write one line per input, in input order; stdin is closed after the last line.
 
 `key_hex` / `input_hex` are lowercase hex, no `0x` (e.g. `"abc"` → `616263`).
 
 ## Toolchain
 
-The build image is `python:3.12-slim` (pinned). Python 3.12 + its standard library
+The build image is `python:3.12-slim` (tagged). Python 3.12 + its standard library
 are available; no network at build time. Single-threaded is fine.
 
 ## How you are scored
 
-- **Correctness** — `./solve hash` is run against shared parity fixtures and
+- **Correctness** — `./solve hash` is run against the benchmark's parity fixtures and
   compared byte-for-byte. One wrong digest fails that vector.

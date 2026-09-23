@@ -76,7 +76,9 @@ interface CliResult {
 
 function runCli(args: string[], env: NodeJS.ProcessEnv): Promise<CliResult> {
   return new Promise((resolveRun, rejectRun) => {
-    execFile(process.execPath, [cliPath, ...args], { cwd: repoRoot, env, timeout: 20_000 }, (err, stdout, stderr) => {
+    // Keep the developer's untracked repo-root .env out of these CLI runs.
+    const isolated = { ...env, METABENCH_ENV_FILE: join(tmpdir(), `metabench-no-dotenv-${process.pid}`, ".env") };
+    execFile(process.execPath, [cliPath, ...args], { cwd: repoRoot, env: isolated, timeout: 20_000 }, (err, stdout, stderr) => {
       if (!err) {
         resolveRun({ exitCode: 0, stdout, stderr });
         return;
@@ -128,11 +130,21 @@ test("customHarnessEnv loads a dotenv file and lets declared process env win", a
 test("customHarnessSecretValues excludes ordinary dotenv flags and includes declared or secret-named values", () => {
   assert.deepEqual(
     customHarnessSecretValues(
-      { FEATURE_FLAG: "1", MODE: "oauth", MY_API_KEY: "key-secret", OPAQUE: "declared-secret" },
+      { FEATURE_FLAG: "1", MODE: "oauth", MY_API_KEY: "key-secret-value", OPAQUE: "declared-secret" },
       ["OPAQUE"],
     ),
-    ["key-secret", "declared-secret"],
+    ["key-secret-value", "declared-secret"],
   );
+});
+
+test("customHarnessSecretValues skips unscrubbable values of undeclared secret-looking names", () => {
+  const values = customHarnessSecretValues(
+    { MAX_OUTPUT_TOKENS: "32000", SORT_KEY: "name", CURSOR_API_KEY: "key_abcdefghijklmnop" },
+    ["CURSOR_API_KEY"],
+  );
+  assert.deepEqual(values, ["key_abcdefghijklmnop"]);
+  // The registry accepts the result instead of aborting the run.
+  new SecretRegistry().addMany(values);
 });
 
 test("resolveSmokeBaseImage defaults to debian and honors the env override", () => {

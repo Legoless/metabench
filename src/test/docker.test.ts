@@ -1,14 +1,19 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   BUILD_RETRY_DELAY_MS,
+  bindMountSpec,
+  buildGeneratedImage,
   buildImage,
   CLEANUP_BACKOFF_MS,
   createWorkspaceImage,
+  ensureDockerAvailable,
   removeImage,
   runInContainer,
   stageRunArgv,
@@ -18,7 +23,9 @@ import {
 } from "../runner/docker.js";
 import { cleanupEgressGateway } from "../runner/docker-network.js";
 import { loadManifest, resolveDockerConfig, findInstruction } from "../benchmarks/manifest.js";
-import type { ExecResult } from "../util/exec.js";
+import { runBenchmark } from "../runner/orchestrator.js";
+import type { HarnessAdapter } from "../adapters/types.js";
+import { exec, type ExecResult } from "../util/exec.js";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const cleanupJournalDir = await mkdtemp(join(tmpdir(), "metabench-cleanup-docker-test-"));
@@ -59,9 +66,34 @@ test("workspace preparation Dockerfile owns the mount and working directory", ()
       "ARG BASE_IMAGE",
       "FROM ${BASE_IMAGE}",
       `RUN --mount=type=bind,from=workspace,target=/workspace,ro cd /workspace && ${SWIFT_PREPARE}`,
+      "ARG AGENT_USER",
+      // Again only for a non-root agent's HOME=/tmp, then handed to the agent uid;
+      // both need root, so an image whose USER is non-root skips them.
+      `RUN --mount=type=bind,from=workspace,target=/workspace,ro { [ -z "$AGENT_USER" ] || [ "$(id -u)" != 0 ]; } && exit 0; ` +
+        `cd /workspace && export HOME=/tmp && ${SWIFT_PREPARE}`,
+      'RUN if [ -n "$AGENT_USER" ] && [ "$(id -u)" = 0 ]; then find /tmp -mindepth 1 -maxdepth 1 -exec chown -R "$AGENT_USER" {} +; fi',
       "",
     ].join("\n"),
   );
+});
+
+test("buildGeneratedImage builds from a private context it removes, once per Dockerfile text", async () => {
+  const contexts: string[] = [];
+  const run: typeof exec = async (_command, args) => {
+    if (args[0] !== "build") return { ...dockerResult(), stdout: "sha256:generated\n" };
+    const dockerfile = args[args.indexOf("-f") + 1]!;
+    contexts.push(dirname(dockerfile));
+    assert.equal(await readFile(dockerfile, "utf8"), "FROM scratch\n");
+    assert.equal((await stat(dirname(dockerfile))).mode & 0o077, 0, "context is private to this user");
+    return dockerResult();
+  };
+  const ref = "metabench-generated-test:latest";
+  const first = await buildGeneratedImage("FROM scratch\n", ref, { BASE_IMAGE: "b" }, undefined, run);
+  const again = await buildGeneratedImage("FROM scratch\n", ref, { BASE_IMAGE: "b" }, undefined, run);
+  assert.deepEqual(again, first);
+  assert.equal(contexts.length, 1, "the second call is memoized despite a fresh random context");
+  assert.equal(dirname(contexts[0]!), tmpdir());
+  await assert.rejects(stat(contexts[0]!), "the build context is removed afterwards");
 });
 
 test("buildImage retries a transient network failure once and surfaces its diagnostic", async (t) => {
@@ -280,6 +312,9 @@ test("createWorkspaceImage removes a committed ref when post-commit inspection f
   assert.ok(calls.some((call) => call.startsWith("commit ")));
   assert.ok(calls.some((call) => call.startsWith("rm -f ")));
   assert.ok(calls.includes("rmi -f metabench-agent-workspace:latest"));
+  // The helper's PID 1 is `sleep`, which ignores SIGTERM: a graceful stop would
+  // only wait out the grace period inside the agent's measured wall clock.
+  assert.ok(calls.some((call) => /^stop -t 0 metabench-image-/.test(call)));
 });
 
 test("createWorkspaceImage preserves operation and aggregate cleanup failures", async () => {
@@ -404,6 +439,53 @@ test("stageRunArgv keeps the named container inspectable until explicit cleanup"
     separated.slice(separated.indexOf("--sig-proxy=false"), separated.indexOf("img:latest") + 1),
     ["--sig-proxy=false", "--", "img:latest"],
   );
+});
+
+test("stage mounts use --mount so a host path containing ':' still binds", () => {
+  const argv = stageRunArgv(
+    {
+      benchmarkDir: "/bench",
+      command: "true",
+      mounts: [
+        { host: "/results/run-2026-09-23T12:00/out", container: "/out", readonly: false },
+        { host: "/bench", container: "/benchmark", readonly: true },
+      ],
+      env: {},
+    },
+    "img:latest",
+    "metabench-abc",
+  );
+  assert.equal(argv.includes("-v"), false);
+  assert.deepEqual(
+    argv.flatMap((arg, i) => (arg === "--mount" ? [argv[i + 1]] : [])),
+    [
+      "type=bind,source=/results/run-2026-09-23T12:00/out,target=/out",
+      "type=bind,source=/bench,target=/benchmark,readonly",
+    ],
+  );
+  // Docker parses --mount as CSV: a comma or quote in a path must be quoted.
+  assert.equal(
+    bindMountSpec('/tmp/a,b"c', "/x", true),
+    'type=bind,"source=/tmp/a,b""c",target=/x,readonly',
+  );
+});
+
+test("ensureDockerAvailable keeps docker's own diagnostic", async () => {
+  const saved = { host: process.env.DOCKER_HOST, context: process.env.DOCKER_CONTEXT };
+  process.env.DOCKER_HOST = "unix:///nonexistent/metabench-docker-test.sock";
+  delete process.env.DOCKER_CONTEXT;
+  try {
+    await assert.rejects(ensureDockerAvailable(), (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /^Docker is required for benchmark execution \(is the Docker daemon running\?\): \S/);
+      return true;
+    });
+  } finally {
+    for (const [key, value] of [["DOCKER_HOST", saved.host], ["DOCKER_CONTEXT", saved.context]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 const stageRequest = {
@@ -563,4 +645,57 @@ test("stopDockerContainer fails closed when the container keeps running", async 
   );
   assert.equal(kills, 3);
   assert.deepEqual(delays, [...CLEANUP_BACKOFF_MS]);
+});
+
+// A git workspace clone can hold a tokenized origin URL until `remote set-url`
+// runs, so a hard kill mid-clone must leave it in the cleanup journal for the
+// next run to reap; a finished run drops the entry again.
+test("a git workspace clone dir is journaled during the clone and forgotten after", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-repo-journal-"));
+  const journalText = async (): Promise<string> => {
+    const files = (await readdir(cleanupJournalDir)).filter((file) => file.endsWith(".json"));
+    return (await Promise.all(files.map((file) => readFile(join(cleanupJournalDir, file), "utf8")))).join("\n");
+  };
+  let duringClone: string | undefined;
+  const server = createServer((_req, res) => {
+    void journalText().then((text) => {
+      duringClone ??= text;
+      res.writeHead(404).end();
+    });
+  });
+  await new Promise<void>((listening) => server.listen(0, "127.0.0.1", listening));
+  const ref = "metabench-benchmark-tstjournal-git:latest";
+  t.after(async () => {
+    server.close();
+    await exec("docker", ["rmi", "-f", ref], { timeoutMs: 60_000 });
+    await rm(root, { recursive: true, force: true });
+  });
+  const dir = join(root, "benchmarks", "tstjournal", "git");
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, "prompt.md"), "task\n");
+  await writeFile(join(dir, "Dockerfile"), "FROM scratch\n");
+  await writeFile(
+    join(dir, "benchmark.json"),
+    JSON.stringify({
+      suite: "tstjournal",
+      id: "git",
+      title: "t",
+      output: { files: ["a.txt"] },
+      docker: { image: ref },
+      workspace: { type: "git", source: `http://127.0.0.1:${(server.address() as AddressInfo).port}/repo.git` },
+    }),
+  );
+  const adapter = { name: "journal-fixture", trusted: true, describe: async () => ({ version: "test" }) };
+  await assert.rejects(
+    runBenchmark({
+      loaded: await loadManifest(join(dir, "benchmark.json")),
+      adapter: adapter as unknown as HarnessAdapter,
+      resultsRoot: join(root, "results"),
+      metabenchVersion: "test",
+      repeat: 1,
+    }),
+    /git clone .* failed/,
+  );
+  assert.match(duringClone ?? "", /metabench-[^"]+-repo-src/, "journaled before the clone runs");
+  assert.doesNotMatch(await journalText(), /-repo-src/, "forgotten once the run cleans it up");
 });

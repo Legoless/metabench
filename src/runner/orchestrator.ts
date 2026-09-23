@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, cp, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { composeHarnessPrompt, completionContractExample } from "../adapters/completion.js";
 import { LaunchCleanupError } from "../adapters/launch.js";
 import { SecretRegistry, sanitizeDirectory } from "../adapters/secrets.js";
@@ -33,6 +33,7 @@ import {
   writeRunArtifact,
 } from "../results/writer.js";
 import { generateRunId, hostInfo } from "../util/env.js";
+import { metabenchPackageRoot } from "../util/metabench-paths.js";
 import { exec, type ExecResult } from "../util/exec.js";
 import {
   benchmarkImageTag,
@@ -56,6 +57,7 @@ import {
   type StageIsolation,
 } from "./stage.js";
 import {
+  copyAgentWorkspace,
   diffWorkspace,
   prepareContainedDestinationFile,
   provisionWorkspace,
@@ -64,7 +66,7 @@ import {
   type ProvisionedWorkspace,
   type WorkspaceDiff,
 } from "./workspace.js";
-import { keepContainers } from "./cleanup.js";
+import { forgetCleanupArtifact, journalCleanupArtifact, keepContainers } from "./cleanup.js";
 import { materializeRepo, type MaterializedRepo } from "./repo.js";
 import { shouldIgnore } from "./ignore.js";
 import { writeInputsOnlyFixtures } from "./answers.js";
@@ -118,12 +120,29 @@ interface RunCtx {
   pricing: PricingTable; // for the independently-computed cost
 }
 
+// Results (and the proxy audit log) written inside the fingerprinted benchmark
+// dir or its suite _shared would fail every repeat's tamper check.
+export function assertResultsOutsideBenchmark(benchmarkDir: string, resultsDir: string): void {
+  const resultsRoot = resolve(resultsDir);
+  for (const fingerprinted of [benchmarkDir, join(dirname(benchmarkDir), "_shared")]) {
+    const inside = relative(resolve(fingerprinted), resultsRoot);
+    if (inside === "" || (inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))) {
+      throw new Error(
+        `results dir ${resultsRoot} is inside ${fingerprinted}; results written there fail the ` +
+          `benchmark tamper check on every repeat. Pass --results-dir outside the benchmark directory.`,
+      );
+    }
+  }
+}
+
 export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedResult> {
   const { loaded, adapter } = opts;
   const { manifest } = loaded;
   const instruction = findInstruction(manifest, opts.instructionId);
   const resolvedAgentTimeoutMs = agentTimeoutMs(instruction);
   const runId = generateRunId();
+
+  assertResultsOutsideBenchmark(loaded.dir, opts.resultsRoot);
 
   const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.id);
   await mkdir(resultDir, { recursive: true });
@@ -134,7 +153,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   const dockerCfg = resolveDockerConfig(manifest, instruction);
 
   // Agent-phase network policy. Real harnesses are containerized even for open
-  // egress; restricted modes add the airtight egress gateway on top.
+  // egress; restricted modes add the hostname-allowlisting egress gateway on top.
   const netPolicy = resolveNetworkPolicy(manifest, instruction);
   const containerize = !adapter.trusted;
   const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
@@ -180,10 +199,10 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     pricing: loadPricingTable(process.env),
   };
 
-  // Provenance, computed once per run: benchmark-repo commit (best effort), a
+  // Provenance, computed once per run: Metabench's own commit (best effort), a
   // content fingerprint of the benchmark dir (also the tamper
   // baseline for every repeat), the manifest sha, and the harness version.
-  const benchmarkCommit = await gitCommitSha(loaded.dir);
+  const metabenchCommit = await metabenchCommitSha();
   const benchmarkFingerprint = await fingerprintBenchmarkContext(loaded);
   const manifestSha = await fileSha(loaded.manifestPath);
   // One registry spans setup and every repeat so shared artifacts are scrubbed
@@ -240,6 +259,9 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
 
     if (instruction.workspace.type === "git") {
       repoCacheDir = join(tmpdir(), `metabench-${runId}-repo-src`);
+      // Journaled: a clone can hold a tokenized origin URL until set-url runs,
+      // so a hard kill mid-clone must not strand it.
+      journalCleanupArtifact({ kind: "path", ref: repoCacheDir, action: "remove" });
       if (instruction.workspace.history === "keep") {
         process.stderr.write(
           "[metabench] WARNING: workspace.history=keep — full git history is exposed to the " +
@@ -277,7 +299,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           repeatDir,
           metabenchVersion: opts.metabenchVersion,
           harnessVersion,
-          benchmarkCommit,
+          metabenchCommit,
           benchmarkFingerprint,
           manifestSha,
           materializedRepo,
@@ -301,7 +323,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
             `\n`,
         );
       } catch (err) {
-        if (err instanceof ArtifactCleanupError) throw err;
+        if (err instanceof ArtifactCleanupError || err instanceof JudgeNondeterminismError) throw err;
         if (err instanceof LaunchCleanupError) {
           try {
             await rm(repeatDir, { recursive: true, force: true });
@@ -347,7 +369,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
               repeatIndex: i,
               metabenchVersion: opts.metabenchVersion,
               harnessVersion,
-              benchmarkCommit,
+              metabenchCommit,
               benchmarkFingerprint,
               manifestSha,
               materializedRepo,
@@ -394,9 +416,12 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     }
     // Drop the shared repo checkout once every repeat has copied from it (kept
     // for debugging when the workspace is explicitly retained).
-    if (repoCacheDir && (process.env.METABENCH_KEEP_WORKSPACE !== "1" || !materializedRepo)) {
+    if (repoCacheDir) {
       try {
-        await rm(repoCacheDir, { recursive: true, force: true });
+        if (process.env.METABENCH_KEEP_WORKSPACE !== "1" || !materializedRepo) {
+          await rm(repoCacheDir, { recursive: true, force: true });
+        }
+        forgetCleanupArtifact({ kind: "path", ref: repoCacheDir, action: "remove" });
       } catch (err) {
         cleanupErrors.push(new Error(`workspace source cleanup failed: ${secrets.redact((err as Error).message)}`));
       }
@@ -468,7 +493,7 @@ interface RunOnceOptions {
   repeatDir: string;
   metabenchVersion: string;
   harnessVersion: string;
-  benchmarkCommit: string | undefined;
+  metabenchCommit: string | undefined;
   benchmarkFingerprint: string;
   manifestSha: string;
   materializedRepo: MaterializedRepo | undefined;
@@ -566,7 +591,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       timestamp: new Date().toISOString(),
       metabench: {
         version: opts.metabenchVersion,
-        ...(opts.benchmarkCommit ? { commit: opts.benchmarkCommit } : {}),
+        ...(opts.metabenchCommit ? { commit: opts.metabenchCommit } : {}),
       },
       host: hostInfo(),
       benchmark: {
@@ -887,7 +912,7 @@ function infraErrorRunArtifact(params: {
   repeatIndex: number;
   metabenchVersion: string;
   harnessVersion: string;
-  benchmarkCommit: string | undefined;
+  metabenchCommit: string | undefined;
   benchmarkFingerprint: string;
   manifestSha: string;
   materializedRepo: MaterializedRepo | undefined;
@@ -902,7 +927,7 @@ function infraErrorRunArtifact(params: {
     timestamp: new Date().toISOString(),
     metabench: {
       version: params.metabenchVersion,
-      ...(params.benchmarkCommit ? { commit: params.benchmarkCommit } : {}),
+      ...(params.metabenchCommit ? { commit: params.metabenchCommit } : {}),
     },
     host: hostInfo(),
     benchmark: {
@@ -1048,7 +1073,6 @@ interface StageExecOptions {
   command: string;                        // manifest command template
   outPath: string;
   timeoutMs: number;
-  extraEnv?: Record<string, string>;      // e.g. METABENCH_COMPLETION, METABENCH_RESPONSES
   isolation?: StageIsolation;
   inputsFile?: string;                    // host path; exposed as METABENCH_INPUTS
 }
@@ -1057,14 +1081,12 @@ interface StageExecOptions {
 // Docker; the pure planStage() keeps mount and network isolation unit-testable.
 async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResult> {
   const isolation = opts.isolation ?? {};
-  const extraEnv = opts.extraEnv ?? {};
 
   const plan = planStage({
     benchmarkDir: ctx.loaded.dir,
     hostWorkspaceDir: opts.hostWorkspaceDir,
     commandTemplate: opts.command,
     outPath: opts.outPath,
-    extraEnv,
     isolation,
     ...(opts.inputsFile ? { inputsFile: opts.inputsFile } : {}),
     extraMounts: ctx.dockerCfg.mounts ?? [],
@@ -1133,11 +1155,7 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
       // boundary — hence opt-in per benchmark. The committed judge folder + fixtures
       // are still mounted from /benchmark (not the agent's workspace), so their
       // provenance remains benchmark-owned rather than agent-authored.
-      await cp(agentWorkspaceDir, grade.workDir, {
-        recursive: true,
-        force: true,
-        filter: (src) => !shouldIgnore(src.split("/").pop() ?? ""),
-      });
+      await copyAgentWorkspace(agentWorkspaceDir, grade.workDir);
     } else {
       // Overlay ONLY the agent's declared output files onto the clean scaffolding,
       // so the agent influences grading solely through them.
@@ -1163,6 +1181,10 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
     const maskedInputsPath = fixturesPath
       ? await writeInputsOnlyFixtures(fixturesPath, judgeInputsDir)
       : undefined;
+    // Mount the suite _shared/ only when it exists: a bind mount of a missing
+    // host dir would otherwise fail (or, with -v, create a root-owned empty
+    // dir inside the user's checkout).
+    const mountShared = await stat(join(dirname(loaded.dir), "_shared")).then((s) => s.isDirectory(), () => false);
 
     // One grading pass over the assembled Room B workspace. Factored out so the
     // determinism check below can run it twice against the SAME agent output.
@@ -1186,7 +1208,7 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
           isolation: {
             mountWorkspace: false,
             workspaceInImage: true,
-            mountShared: true,
+            mountShared,
             networkNone: instruction.judge.sandbox,
           },
           ...(maskedInputsPath ? { inputsFile: maskedInputsPath } : {}),
@@ -1226,7 +1248,7 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
         first?.completion === second?.completion &&
         first?.score === second?.score;
       if (!same) {
-        throw new Error(
+        throw new JudgeNondeterminismError(
           `judge is not deterministic: grading the same agent output twice produced ` +
             `${describe(first)} then ${describe(second)}. A judge must depend only on the ` +
             `agent's output and the committed fixtures — not on wall clock, host speed, ` +
@@ -1414,6 +1436,16 @@ class ArtifactCleanupError extends Error {
   }
 }
 
+// --verify-judge found two different verdicts for the same agent output. This
+// aborts the run instead of becoming one more infra_error repeat, which would
+// silently drop the nondeterministic repeats from the denominator.
+export class JudgeNondeterminismError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JudgeNondeterminismError";
+  }
+}
+
 function safeArtifactPath(
   repeatDir: string,
   absolutePath: string,
@@ -1444,6 +1476,20 @@ export async function fingerprintOptionalDirectory(dir: string): Promise<string>
     // Docker creates absent bind-mount directories; missing and empty must match.
   }
   return createHash("sha256").digest("hex").slice(0, 16);
+}
+
+// Recorded as `metabench.commit` only when the package root IS a git checkout's
+// top level: an npm install inside some other repo (or a user benchmark under a
+// project's .metabench/) would otherwise report that repo's HEAD.
+export async function metabenchCommitSha(root = metabenchPackageRoot()): Promise<string | undefined> {
+  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: root, timeoutMs: 10_000 });
+  if (top.exitCode !== 0) return undefined;
+  try {
+    if ((await realpath(top.stdout.trim())) !== (await realpath(root))) return undefined;
+  } catch {
+    return undefined;
+  }
+  return gitCommitSha(root);
 }
 
 async function gitCommitSha(dir: string): Promise<string | undefined> {

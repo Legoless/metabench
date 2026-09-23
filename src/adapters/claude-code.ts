@@ -48,7 +48,7 @@ export interface ClaudeCodeAdapterOptions {
   extraArgs?: string[];
   // Reusable operator-managed CLAUDE_CONFIG_DIR.
   configDir?: string;
-  // Overrides the harness name in results (e.g. "claude-code-ruflo"), so a
+  // Overrides the harness name in results (e.g. "claude-code-omc"), so a
   // plugin-augmented harness is reported as a distinct harness.
   name?: string;
   // When set, plugins/MCP servers are installed into an isolated CLAUDE_CONFIG_DIR
@@ -218,7 +218,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   // wins; otherwise copy only the standard credential file from the host login.
   private async prepareConfigDir(containerize: boolean): Promise<void> {
     const operatorDir = this.opts.configDir ?? process.env.METABENCH_CLAUDE_CONFIG_DIR;
-    const explicitAuth = hasExplicitAuth(process.env);
+    const explicitAuth = hasExplicitAuth(process.env, this.opts.authEnv);
     const seed = await createHarnessHomeSeed("claude-code", {
       ...(operatorDir ? { sourceHome: operatorDir } : {}),
       copyAuth: !explicitAuth,
@@ -230,8 +230,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       if ((containerize || hasPluginWork(this.opts.plugins)) && !explicitAuth && !hasConfigAuth) {
         throw new Error(
           "[claude-code] no Claude auth found. Use a standard file-backed Claude login, set " +
-            "ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or CLAUDE_CODE_OAUTH_TOKEN, or provide " +
-            "METABENCH_CLAUDE_CONFIG_DIR. On macOS a Keychain-only login is read directly; if that " +
+            "ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, or CLAUDE_CODE_OAUTH_TOKEN, provide " +
+            "METABENCH_CLAUDE_CONFIG_DIR, or declare CLAUDE_CODE_USE_BEDROCK/VERTEX with its " +
+            "credentials in a harness profile's authEnv. On macOS a Keychain-only login is read directly; if that " +
             "failed, the Keychain item is missing or its approval prompt was declined.",
         );
       }
@@ -363,7 +364,9 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // install time to the measured run.
     await this.ensureSetup(containerize);
 
-    const bin = this.bin();
+    // In container mode run the image's `claude`: a host METABENCH_CLAUDE_BIN
+    // path would not exist inside the container.
+    const bin = containerize ? "claude" : this.bin();
     const model = this.opts.model ?? process.env.METABENCH_CLAUDE_MODEL;
     const args = [
       "-p",

@@ -4,7 +4,7 @@ import type { ConsumptionReport, ConsumptionTotals, ConsumptionUsage } from "../
 import { preferredUsage } from "../results/consumption.js";
 import type { SnapshotBaseline } from "../results/snapshot.js";
 import { preferredCost } from "../results/cost.js";
-import { comparabilityWarnings, type ReportEntry } from "../results/report.js";
+import { comparabilityWarnings, executionWarnings, type ReportEntry } from "../results/report.js";
 
 export interface CliRenderOptions {
   color?: boolean;
@@ -129,6 +129,13 @@ function formatPercent(stat: StatBlock, digits = 1): string {
   return stat.n === 1 ? `${value} (n=1)` : value;
 }
 
+// Wall clock with the unit on the number: "12.3s (n=1)", never "12.3 (n=1)s" or "-s".
+function formatSeconds(stat: StatBlock): string {
+  if (stat.n === 0) return "-";
+  const value = `${formatStat(stat, 1, { marker: false })}s`;
+  return stat.n === 1 ? `${value} (n=1)` : value;
+}
+
 function reportWarningRows(reportEntries: ReportEntry[]): Array<{ task: string; warning: string }> {
   const tasks = new Map<string, ReportEntry[]>();
   for (const entry of reportEntries) {
@@ -167,21 +174,7 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
         { label: "Exit reasons", value: exitReasons },
         // A degraded run must say so: denied egress and a silent model fallback
         // both read as a weak model otherwise.
-        ...(summary.execution.proxy_denied
-          ? [{
-              label: "WARNING",
-              value: `egress denied ${summary.execution.proxy_denied} request(s) — the harness may have been crippled, not weak`,
-            }]
-          : []),
-        ...(summary.execution.model_unrecognized
-          ? [{ label: "WARNING", value: "the harness did not recognise the pinned model and fell back" }]
-          : []),
-        ...(summary.execution.no_model_activity
-          ? [{
-              label: "WARNING",
-              value: "no repeat succeeded and no tokens reached a model — the CLI likely never ran (check credentials); this is not a measurement",
-            }]
-          : []),
+        ...executionWarnings(summary.execution).map((value) => ({ label: "WARNING", value })),
       ],
       options,
     ),
@@ -202,7 +195,7 @@ export function renderRunSummary(summary: RunSummary, options: CliRenderOptions 
           metric: `  ${m.model}`,
           value: `${Math.round(m.tokens_in)} in / ${Math.round(m.tokens_out)} out`,
         })),
-        { metric: "Wall", value: `${formatStat(cost.wall_clock_seconds, 1)}s` },
+        { metric: "Wall", value: formatSeconds(cost.wall_clock_seconds) },
       ],
       [
         { header: "Metric", value: (row) => row.metric },
@@ -284,7 +277,7 @@ export function renderReportSummary(
         },
         {
           header: "Wall",
-          value: (entry) => `${formatStat(entry.summary.run_cost.wall_clock_seconds, 1)}s`,
+          value: (entry) => formatSeconds(entry.summary.run_cost.wall_clock_seconds),
           align: "right",
         },
       ],

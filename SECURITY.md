@@ -15,16 +15,27 @@ reasonable window to ship a fix before any public disclosure.
 
 Metabench is a test harness whose whole purpose is to **execute untrusted code**:
 
-- It runs **AI-agent CLIs** (Claude Code, Codex, Kimi Code, OpenCode, or a
-  custom harness) that generate and execute arbitrary code while solving a task.
+- It runs **AI-agent CLIs** (Claude Code, Codex, Cursor, Grok, Kimi Code,
+  OpenCode, or a custom harness) that generate and execute arbitrary code while
+  solving a task.
 - It builds and runs **benchmark code** — including third-party solutions and
   fixtures — and grades the agent's output.
 
 The isolation boundary is **Docker**. The agent stage and the grading stage each
 run in per-repeat containers; the grading container defaults to
-`--network=none` (`judge.sandbox`), and a benchmark can further restrict agent
-egress with `network: { mode: "model-apis" }` (allowlisting proxy) or
-`network: { mode: "none" }`.
+`--network=none` (`judge.sandbox`). Agent egress defaults to
+`network: { mode: "model-apis" }`, a proxy that allowlists the harness's model
+and auth hosts; `"none"` restricts it further and `"open"` removes the proxy.
+
+The proxy filters by CONNECT hostname only. It does not inspect TLS or the SNI
+server name, so an allowlisted host on a shared CDN can front other origins on
+that CDN. Treat it as a guard against accidental egress, not an exfiltration
+barrier.
+
+Bundled benchmark fixtures, including expected answers, are public: they ship in
+the git repository and in the npm package, and hostname-only egress filtering
+does not keep them from an agent. Cases that must stay secret belong outside the
+repository and the package, injected only during grading.
 
 Built-in plugin, marketplace, MCP, and login setup also runs inside the composed
 harness image with only a Metabench-owned disposable CLI home mounted. It does
@@ -39,6 +50,10 @@ container escape. Treat every benchmark and harness you run as untrusted:
   code under test; avoid running unreviewed benchmarks on sensitive hosts.
 - Only add benchmarks and harnesses from sources you trust — a benchmark's
   `judge.command` and `Dockerfile` run with your Docker daemon's privileges.
+- Benchmark manifests (`docker.mounts`, `docker.run_args`, workspace git
+  `source`/`ref`) and harness bundles (`envFile`, `skills` paths) are
+  host-privileged configuration: they can reach host paths and pass Docker
+  flags. Review them like code.
 - Keep Docker and base images up to date.
 
 ## Credentials

@@ -6,16 +6,19 @@ description: >
   invocation command, so an arbitrary agent CLI (Kilo Code, Cline, an internal
   wrapper, your own runner) can be benchmarked like the built-ins. Use when the
   agent is NOT claude-code / codex / grok / kimicode / opencode. For configuring a variant of one of
-  those four (model, plugins, MCP, skills, auth), use create-harness-config
-  instead. Source of truth: src/adapters/user-harness.ts (UserHarnessManifest),
-  src/adapters/harness-images.ts, src/adapters/custom.ts, and CLAUDE.md (Harnesses).
+  those five (model, plugins, MCP, skills, auth), use create-harness-config
+  instead. Source of truth: UserHarnessManifest in
+  https://github.com/Legoless/metabench/blob/main/src/adapters/user-harness.ts,
+  plus harness-images.ts and custom.ts in
+  https://github.com/Legoless/metabench/tree/main/src/adapters, and the
+  Harnesses section of https://github.com/Legoless/metabench/blob/main/AGENTS.md.
 ---
 
 # Create a custom Metabench harness
 
-A **custom harness** runs a completely different agent CLI than the four built-in
+A **custom harness** runs a completely different agent CLI than the five built-in
 types (`claude-code`, `codex`, `grok`, `kimicode`, `opencode`). It is a **hand-authored bundle**: a
-directory `harnesses/<name>/` holding a `harness.json` (`type: "custom"`) plus a
+directory `<name>/` holding a `harness.json` (`type: "custom"`) plus a
 `Dockerfile`. Metabench builds the composed agent image **FROM the benchmark image**
 using your Dockerfile, runs your `command` against the task, and grades the result
 with the exact same benchmark used for every other harness.
@@ -23,23 +26,27 @@ with the exact same benchmark used for every other harness.
 Custom harnesses are **not** scaffolded by `metabench harness create`; that command
 creates named variants of the built-in CLI types. You author the bundle by hand.
 
-Read first: `CLAUDE.md` section **Harnesses**, and the `UserHarnessManifest` type in
-`src/adapters/user-harness.ts` (the authoritative field list).
+Read first: the **Harnesses** section of
+[AGENTS.md](https://github.com/Legoless/metabench/blob/main/AGENTS.md), and the
+`UserHarnessManifest` type in
+[`src/adapters/user-harness.ts`](https://github.com/Legoless/metabench/blob/main/src/adapters/user-harness.ts)
+(the authoritative field list).
 
 ## 1. Create the bundle directory
 
-Pick where the harness lives (all three roots are discovered):
+Pick where the harness lives (all three roots are discovered, first match wins):
 
-- `harnesses/<name>/` — shipped in this repo (built-in).
+- `./.metabench/harnesses/<name>/` — project-local.
 - `~/.metabench/harnesses/<name>/` — your user harnesses.
-- `<repo>/.metabench/harnesses/<name>/` — project-local.
+- `harnesses/<name>/` — in a metabench clone, ships it as a bundled harness.
 
 ```
-mkdir -p harnesses/my-harness
+mkdir -p .metabench/harnesses/my-harness
 ```
 
 The `<name>` must match `harness.json`'s `name` and cannot collide with a reserved
-name (`echo`, `claude-code`, `claude-code-ruflo`, `codex`, `grok`, `kimicode`, `opencode`).
+name (`echo`, `claude-code`, `codex`, `grok`, `kimicode`, `opencode`, or another
+bundled harness such as `claude-code-omc` or `cursor`).
 
 ## 2. Write `harness.json`
 
@@ -121,7 +128,9 @@ your CLI can be told to end with a specific final message, have it print this bl
 Without this, token and USD usage are unavailable and cost is wall-clock only. To report
 usage, have a script in your image (run by `command`, e.g. a wrapper that invokes your
 CLI and then parses its logs) write this canonical payload to **`$METABENCH_RUN`** before
-it exits:
+it exits. The agent can write that path as well, so delete any existing file after the CLI
+exits and before writing your own payload (as `harnesses/cursor/run.py` does); otherwise an
+agent can plant a fake, free usage record:
 
 ```json
 {
@@ -177,7 +186,7 @@ It appears in reports alongside every other harness, compared on the same benchm
 
 ## Checklist
 
-- [ ] `harnesses/<name>/harness.json` with `type: "custom"`, a `command`, matching `name`.
-- [ ] `harnesses/<name>/Dockerfile` declaring `ARG BASE_IMAGE` + final `FROM ${BASE_IMAGE}`.
+- [ ] `<name>/harness.json` (under a root from §1) with `type: "custom"`, a `command`, matching `name`.
+- [ ] `<name>/Dockerfile` declaring `ARG BASE_IMAGE` + final `FROM ${BASE_IMAGE}`.
 - [ ] The CLI prints the completion JSON block to stdout.
 - [ ] `metabench harness validate <name>` passes (static + hello).

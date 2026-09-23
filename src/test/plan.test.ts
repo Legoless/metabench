@@ -74,6 +74,22 @@ test("parsePlanStart normalizes valid ISO timestamps and rejects junk", () => {
   assert.equal(parsePlanStart("   "), undefined);
 });
 
+test("parsePlanStart reads a zone-less time as UTC, not host local time", () => {
+  const saved = process.env.TZ;
+  try {
+    for (const tz of ["America/Los_Angeles", "Europe/Ljubljana"]) {
+      process.env.TZ = tz;
+      assert.equal(parsePlanStart("2026-06-15T09:00"), "2026-06-15T09:00:00.000Z", tz);
+      assert.equal(parsePlanStart("2026-06-15T09:00:30.5"), "2026-06-15T09:00:30.500Z", tz);
+      // An explicit offset is still honored.
+      assert.equal(parsePlanStart("2026-06-15T09:00+02:00"), "2026-06-15T07:00:00.000Z", tz);
+    }
+  } finally {
+    if (saved === undefined) delete process.env.TZ;
+    else process.env.TZ = saved;
+  }
+});
+
 test("buildConsumptionPlan attaches historical per-repeat means and leaves unknown rates unavailable", () => {
   const plan = buildConsumptionPlan({
     cells: [

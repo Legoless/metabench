@@ -31,7 +31,6 @@ function makeRequest(overrides: Partial<StagePlanRequest> = {}): StagePlanReques
     hostWorkspaceDir: WORKSPACE_DIR,
     commandTemplate: "bash {{workspace}}/run.sh",
     outPath: OUT_PATH,
-    extraEnv: {},
     isolation: {},
     extraMounts: [],
     extraRunArgs: [],
@@ -148,16 +147,6 @@ test("judge profile mounts the suite _shared readonly and runs network-none", ()
   assert.equal(shared.host, "/host/benchmarks/suite/_shared");
   assert.equal(shared.readonly, true);
   assert.ok(plan.runArgs.includes("--network=none"));
-});
-
-test("judge profile rewrites METABENCH_RESPONSES to /out/<basename>", () => {
-  const plan = planStage(
-    makeRequest({
-      isolation: JUDGE_ISOLATION,
-      extraEnv: { METABENCH_RESPONSES: "/host/tmp/repeat-0/responses.json" },
-    }),
-  );
-  assert.equal(plan.env.METABENCH_RESPONSES, "/out/responses.json");
 });
 
 // ---------------------------------------------------------------------------

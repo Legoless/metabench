@@ -2,7 +2,16 @@
   "name": "metabench",
   "version": "0.1.0",
   "description": "Benchmark framework for AI agent harnesses and models",
-  "license": "MIT",
+  "license": "MIT AND GPL-3.0-or-later",
+  "keywords": [
+    "benchmark",
+    "ai-agents",
+    "llm",
+    "coding-agents",
+    "claude-code",
+    "codex",
+    "cli"
+  ],
   "author": "Legoless",
   "repository": {
     "type": "git",
@@ -33,13 +42,11 @@
     "build": "tsc",
     "dev": "tsc --watch",
     "start": "node bin/metabench.js",
-    "prepack": "npm run clean && npm run build",
+    "prepare": "npm run clean && npm run build",
     "pretest": "npm run clean && npm run build",
-    "test": "node --test dist/test/**/*.test.js",
+    "test": "node --test \"dist/test/**/*.test.js\"",
     "test:package": "node scripts/package-smoke.mjs",
-    "test:e2e": "node --test dist/test/e2e-*.test.js",
     "typecheck": "tsc --noEmit",
-    "binary": "bun build src/cli.ts --compile --outfile metabench-bin",
     "skills:install": "bash skills/install.sh"
   },
   "engines": {
@@ -48,11 +55,10 @@
   "dependencies": {
     "chalk": "^5.6.2",
     "commander": "^12.1.0",
-    "execa": "^9.5.1",
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "@types/node": "^22.10.0",
+    "@types/node": "^24.13.6",
     "typescript": "^5.7.2"
   }
 }

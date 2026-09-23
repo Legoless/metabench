@@ -194,9 +194,7 @@ test("sanitizeDirectory preserves colliding entries and remaps symlink targets",
   }
 });
 
-test("sanitizeDirectory repairs owner access before scrubbing hostile files", {
-  skip: process.platform === "win32" ? "POSIX permission regression" : false,
-}, async () => {
+test("sanitizeDirectory repairs owner access before scrubbing hostile files", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-secret-permissions-"));
   const lockedDir = join(root, "locked");
   const lockedFile = join(lockedDir, "artifact.log");
@@ -219,9 +217,7 @@ test("sanitizeDirectory repairs owner access before scrubbing hostile files", {
   }
 });
 
-test("sanitizeDirectory repairs directory access even when no secrets are registered", {
-  skip: process.platform === "win32" ? "POSIX permission regression" : false,
-}, async () => {
+test("sanitizeDirectory repairs directory access even when no secrets are registered", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-empty-secret-permissions-"));
   const lockedDir = join(root, "locked");
   const lockedFile = join(lockedDir, "artifact.log");

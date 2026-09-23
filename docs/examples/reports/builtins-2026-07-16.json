@@ -15,7 +15,7 @@
       "model": "gpt-5.6-sol"
     }
   ],
-  "note": "One Docker-isolated repeat for every built-in benchmark and both landing-page harnesses. Cost is Metabench's comparable read-time price from raw tokens and the built-in 2026-07-18 price table. The raw 26-result report is results/landing-20260716-builtins/report-final/report.json.",
+  "note": "One Docker-isolated repeat for every built-in benchmark and both landing-page harnesses. Cost is Metabench's comparable read-time price from raw tokens and the built-in 2026-07-18 price table.",
   "results": [
     {
       "benchmark": "apps/factorial-zeros",

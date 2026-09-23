@@ -3,8 +3,9 @@ import { resolve } from "node:path";
 
 // Pure parser for a .env file's contents → key/value map. Handles blank lines,
 // `#` comments, an optional `export ` prefix, single/double-quoted values
-// (double quotes unescape \n \t \r \\ \"), and trailing ` # comment` on
-// unquoted values. No variable expansion.
+// (double quotes unescape \n \t \r \\ \"), and a trailing `# comment` after a
+// quoted value or after whitespace in an unquoted one (`KEY=   # note` is
+// empty; `KEY=a#b` keeps the `#`). No variable expansion.
 export function parseDotenv(content: string): Record<string, string> {
   const out: Record<string, string> = {};
   const unescape: Record<string, string> = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\" };
@@ -16,16 +17,14 @@ export function parseDotenv(content: string): Record<string, string> {
     if (eq <= 0) continue;
     const key = body.slice(0, eq).trim();
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
-    let value = body.slice(eq + 1).trim();
-    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-      value = value.slice(1, -1).replace(/\\([ntr"\\])/g, (_m, c: string) => unescape[c] ?? c);
-    } else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-      value = value.slice(1, -1);
-    } else {
-      const hash = value.indexOf(" #");
-      if (hash >= 0) value = value.slice(0, hash).trimEnd();
-    }
-    out[key] = value;
+    const value = body.slice(eq + 1).trim();
+    // A quote pair with a trailing comment; else (an unescaped inner quote, as in
+    // `A="{"k":"v"}"`) the outer pair of a value wrapped in one quote character.
+    const doubleQuoted = /^"((?:\\.|[^"\\])*)"\s*(?:#.*)?$/.exec(value)?.[1] ?? /^"(.*)"$/.exec(value)?.[1];
+    const singleQuoted = /^'([^']*)'\s*(?:#.*)?$/.exec(value)?.[1] ?? /^'(.*)'$/.exec(value)?.[1];
+    out[key] = doubleQuoted !== undefined
+      ? doubleQuoted.replace(/\\([ntr"\\])/g, (_m, c: string) => unescape[c] ?? c)
+      : singleQuoted ?? value.replace(/(?:^|\s)#.*$/, "").trimEnd();
   }
   return out;
 }

@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Verified against provider pricing pages on this date. UPDATE or override via
 // METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-09-21";
+export const BUILTIN_AS_OF = "2026-09-23";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -37,6 +37,8 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-mythos-5-1", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 0.25 } },
   { match: "claude-fable-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
   { match: "claude-mythos-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
+  // Opus 5.5 must precede the opus-5 prefix: ids start with "claude-opus-5".
+  { match: "claude-opus-5-5", price: { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 } },
   { match: "claude-opus-5", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-8", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-7", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
@@ -44,9 +46,9 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-opus-4-5", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-1", price: { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.5 } },
   { match: "claude-opus-4", price: { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.5 } },
+  { match: "claude-sonnet-5", price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 } },
   { match: "claude-sonnet-4", price: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 } },
   { match: "claude-haiku-4-5", price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
-  { match: "claude-haiku-3-5", price: { input: 0.8, output: 4, cacheWrite: 1, cacheRead: 0.08 } },
   // --- OpenAI (input / cached input / output) ---
   // Astra must precede any future gpt-6 prefix.
   { match: "gpt-6-astra", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },

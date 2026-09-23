@@ -2,7 +2,7 @@
   "agent": {
     "timeout": 5400
   },
-  "description": "Implements CryptoNight v1 hashing in Swift and checks outputs byte-for-byte against Monero fixtures.",
+  "description": "Implements CryptoNight v1 hashing in Swift and checks outputs byte-for-byte against XMRig-derived CryptoNight fixtures.",
   "docker": {
     "prepare": "swift package resolve --scratch-path /tmp/swiftpm-build && rm -rf /tmp/swiftpm-build"
   },

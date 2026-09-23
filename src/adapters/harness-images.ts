@@ -1,15 +1,10 @@
 // The composed "agent" image: the benchmark's agent-stage image with the agent
-// CLI layered on top, for the airtight container path (the macOS-native host
-// binary can't run inside a Linux container). Layering the CLI here is the ONLY
-// thing that separates the agent container (solves the problem, WITH the benchmark
+// CLI layered on top, for the container path (the macOS-native host binary can't
+// run inside a Linux container). Layering the CLI here is the ONLY thing that
+// separates the agent container (solves the problem, WITH the benchmark
 // toolchain) from the judge container (the same agent-stage image, no CLI, runs
-// the grading code). The Dockerfile content is embedded as a string (like the
-// proxy source) so it works under both the node-on-dist and the `bun build
-// --compile` single-binary distributions.
-import { mkdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { agentImageTag, buildImage, type DockerImageIdentity } from "../runner/docker.js";
+// the grading code).
+import { agentImageTag, buildGeneratedImage, buildImage, type DockerImageIdentity } from "../runner/docker.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
 export type HarnessImageKey = "claude-code" | "codex" | "grok" | "kimicode" | "opencode";
@@ -237,11 +232,6 @@ export function composedAgentDockerfile(
   return (manifest?.marketplaces?.length ?? 0) > 0 ? requireAptCommand(base, "git", "git") : base;
 }
 
-// Filesystem-safe slug for the per-harness build-context directory.
-function harnessImageDirSlug(harness: string): string {
-  return harness.replace(/[^a-zA-Z0-9_.-]/g, "-");
-}
-
 export async function ensureComposedAgentImage(
   harness: string,
   baseImage: DockerImageIdentity,
@@ -268,11 +258,6 @@ export async function ensureComposedAgentImage(
   }
   const key = harnessImageKey(harness);
   const dockerfileText = composedAgentDockerfile(key, profile?.manifest);
-  // Keyed by harness (not CLI type) so two profiles of the same CLI with
-  // different package needs cannot overwrite each other's build context.
-  const dir = join(tmpdir(), `metabench-agent-img-${harnessImageDirSlug(harness)}`);
-  await mkdir(dir, { recursive: true });
-  await writeFile(join(dir, "Dockerfile"), dockerfileText, "utf8");
   // BASE_IMAGE is the answer-free benchmark image; CLI_VERSION is the locked pin
   // (or its env override) so the composed agent image is reproducible.
   const buildArgs: Record<string, string> = {
@@ -282,5 +267,5 @@ export async function ensureComposedAgentImage(
   // metabench-agent-<harness>-<benchmark>: one agent image per harness per
   // benchmark. A matrix run gives each harness its own agent image layered over
   // the single shared benchmark image (which never carries a CLI).
-  return buildImage(dir, "Dockerfile", agentImageTag(harness, benchmarkSlug), buildArgs);
+  return buildGeneratedImage(dockerfileText, agentImageTag(harness, benchmarkSlug), buildArgs);
 }

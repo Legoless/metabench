@@ -1,5 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { exec, type ExecResult } from "../util/exec.js";
@@ -75,7 +75,10 @@ export function ephemeralImageTag(prefix: string, id = randomBytes(6).toString("
 export async function ensureDockerAvailable(): Promise<void> {
   const res = await exec("docker", ["version"], { timeoutMs: 30_000 });
   if (res.exitCode !== 0) {
-    throw new Error("Docker is required for benchmark execution.");
+    const detail = res.stderr.trim();
+    throw new Error(
+      `Docker is required for benchmark execution (is the Docker daemon running?)${detail ? `: ${detail}` : "."}`,
+    );
   }
 }
 
@@ -156,14 +159,53 @@ export async function buildImage(
   return identity;
 }
 
+// The prepare command warms caches in the image user's HOME, which the root
+// judge uses. A non-root agent runs as the host uid with HOME=/tmp (see
+// launch.ts), so for that agent (AGENT_USER set) the command runs again with
+// HOME=/tmp and the result is handed to that uid. Neither a copy of the first
+// cache nor a chmod works: clang's module cache embeds its absolute path, and
+// SwiftPM refuses to copy cached repos another user owns. The image HOME itself
+// is unchanged, so later root layers (the composed CLI install) never leave
+// root-owned files in /tmp.
 export function workspacePreparationDockerfile(command: string): string {
+  const mount = "RUN --mount=type=bind,from=workspace,target=/workspace,ro";
   return [
     "# syntax=docker/dockerfile:1",
     "ARG BASE_IMAGE",
     "FROM ${BASE_IMAGE}",
-    `RUN --mount=type=bind,from=workspace,target=/workspace,ro cd /workspace && ${command}`,
+    `${mount} cd /workspace && ${command}`,
+    "ARG AGENT_USER",
+    // The HOME=/tmp handoff to the agent uid needs root; an image whose USER is
+    // already non-root keeps the single pass above.
+    `${mount} { [ -z "$AGENT_USER" ] || [ "$(id -u)" != 0 ]; } && exit 0; cd /workspace && export HOME=/tmp && ${command}`,
+    'RUN if [ -n "$AGENT_USER" ] && [ "$(id -u)" = 0 ]; then find /tmp -mindepth 1 -maxdepth 1 -exec chown -R "$AGENT_USER" {} +; fi',
     "",
   ].join("\n");
+}
+
+// Builds a Metabench-generated Dockerfile from a private per-build context: a
+// fixed name in a shared /tmp could be pre-created by another local user to
+// swap the Dockerfile. Memoized on the Dockerfile text rather than the random
+// context dir, so a matrix builds each generated image once per process.
+export async function buildGeneratedImage(
+  dockerfileText: string,
+  ref: string,
+  buildArgs: Record<string, string>,
+  buildContexts?: Record<string, string>,
+  run: typeof exec = exec,
+): Promise<DockerImageIdentity> {
+  const key = ["generated", dockerfileText, ref, JSON.stringify(buildArgs), JSON.stringify(buildContexts ?? {})].join("|");
+  const cached = builtImages.get(key);
+  if (cached) return cached;
+  const contextDir = await mkdtemp(join(tmpdir(), "metabench-build-"));
+  try {
+    await writeFile(join(contextDir, "Dockerfile"), dockerfileText, "utf8");
+    const identity = await buildImage(contextDir, "Dockerfile", ref, buildArgs, undefined, buildContexts, run);
+    builtImages.set(key, identity);
+    return identity;
+  } finally {
+    await rm(contextDir, { recursive: true, force: true });
+  }
 }
 
 export async function prepareBenchmarkImage(
@@ -172,17 +214,11 @@ export async function prepareBenchmarkImage(
   ref: string,
   command: string,
 ): Promise<DockerImageIdentity> {
-  const dockerfile = workspacePreparationDockerfile(command);
-  const digest = createHash("sha256").update(dockerfile).digest("hex").slice(0, 16);
-  const contextDir = join(tmpdir(), `metabench-workspace-prepare-${digest}`);
-  await mkdir(contextDir, { recursive: true });
-  await writeFile(join(contextDir, "Dockerfile"), dockerfile, "utf8");
-  return buildImage(
-    contextDir,
-    "Dockerfile",
+  return buildGeneratedImage(
+    workspacePreparationDockerfile(command),
     ref,
-    { BASE_IMAGE: baseImage.ref },
-    undefined,
+    // The agent's `--user` (launch.ts): the host uid:gid, unset for root.
+    { BASE_IMAGE: baseImage.ref, AGENT_USER: process.getuid?.() ? `${process.getuid()}:${process.getgid?.()}` : "" },
     { workspace: workspaceDir },
   );
 }
@@ -275,7 +311,9 @@ export async function createWorkspaceImage(
     await checkedDocker(["exec", name, "mkdir", "-p", "/workspace"], 60_000, run);
     await checkedDocker(["cp", `${workspaceDir}/.`, `${name}:/workspace`], 60_000, run);
     if (owner) await checkedDocker(["exec", name, "chown", "-R", owner, "/workspace"], 60_000, run);
-    await checkedDocker(["stop", name], 60_000, run);
+    // `sleep` as PID 1 ignores SIGTERM, so a graceful stop would just wait out
+    // the grace period (inside the agent's measured wall clock).
+    await checkedDocker(["stop", "-t", "0", name], 60_000, run);
     commitAttempted = true;
     journalScratchImage(ref);
     await checkedDocker(["commit", name, ref], 10 * 60_000, run);
@@ -349,6 +387,14 @@ async function checkedDocker(
   return res;
 }
 
+// A `--mount` bind spec. Unlike `-v host:container`, it can express a host path
+// containing ':' (e.g. a timestamped results dir); fields holding a comma or
+// quote are CSV-quoted as Docker's --mount parser expects.
+export function bindMountSpec(host: string, container: string, readonly = false): string {
+  const field = (value: string): string => (/[",]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+  return ["type=bind", field(`source=${host}`), field(`target=${container}`), ...(readonly ? ["readonly"] : [])].join(",");
+}
+
 // Pure: the `docker run` argv for one benchmark stage. The named container is
 // deliberately retained until runInContainer inspects trusted Docker state.
 export function stageRunArgv(
@@ -363,7 +409,7 @@ export function stageRunArgv(
     "run",
     "--name",
     name,
-    ...req.mounts.flatMap((m) => ["-v", `${m.host}:${m.container}${m.readonly ? ":ro" : ""}`]),
+    ...req.mounts.flatMap((m) => ["--mount", bindMountSpec(m.host, m.container, m.readonly)]),
     ...Object.entries(req.env).flatMap(([k, v]) => ["-e", `${k}=${v}`]),
     ...(req.workdir ? ["-w", req.workdir] : []),
     ...runArgs,

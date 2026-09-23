@@ -63,8 +63,8 @@ export function CreateHarnessModal() {
         <div className="bmodal-body">
           <Section label="overview">
             <p>
-              <code>claude-code</code>, <code>codex</code>, <code>kimicode</code>, and <code>opencode</code> are
-              supported out of the box. A <b>custom harness</b> lets you benchmark any other agent CLI — Kilo
+              <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, and{" "}
+              <code>opencode</code> are supported out of the box, plus a shipped <code>cursor</code> custom bundle. A <b>custom harness</b> lets you benchmark any other agent CLI — Kilo
               Code, Cline, an internal wrapper, or your own runner.
             </p>
             <p>

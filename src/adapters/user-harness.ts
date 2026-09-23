@@ -13,7 +13,7 @@ export type UserHarnessType = "claude-code" | "codex" | "grok" | "kimicode" | "o
 export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
   "claude-code": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
   codex: ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  grok: ["api.x.ai", "auth.x.ai"],
+  grok: ["api.x.ai", "auth.x.ai", "cli-chat-proxy.grok.com"],
   // Kimi profiles use the explicit KIMI_MODEL_* API channel. The model host is
   // derived from its provider/base URL instead of granting subscription hosts.
   kimicode: [],
@@ -36,7 +36,6 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
 const RESERVED_HARNESS_NAMES = new Set([
   "echo",
   "claude-code",
-  "claude-code-ruflo",
   "codex",
   "grok",
   "kimicode",
@@ -132,11 +131,6 @@ export function listUserHarnessesSync(env: NodeJS.ProcessEnv = process.env): Loa
   return listHarnessesFromRoots(userHarnessesDirs(env));
 }
 
-export function listBuiltInHarnessesSync(): LoadedUserHarness[] {
-  const root = builtInHarnessesDir();
-  return root ? listHarnessesFromRoots([root]) : [];
-}
-
 export function listHarnessProfilesSync(env: NodeJS.ProcessEnv = process.env): LoadedUserHarness[] {
   return listHarnessesFromRoots(harnessesDirs(env));
 }
@@ -150,6 +144,7 @@ function listHarnessesFromRoots(roots: string[]): LoadedUserHarness[] {
       if (seen.has(name)) continue;
       const profile = loadUserHarnessFromProfileDir(name, join(root, name));
       if (!profile) continue;
+      rejectShadowedBuiltIn(profile, root);
       seen.add(name);
       profiles.push(profile);
     }
@@ -180,9 +175,24 @@ export function loadHarnessProfileSync(
 function loadHarnessFromRoots(name: string, roots: string[]): LoadedUserHarness | undefined {
   for (const root of roots) {
     const loaded = loadUserHarnessFromProfileDir(name, join(root, name));
-    if (loaded) return loaded;
+    if (loaded) {
+      rejectShadowedBuiltIn(loaded, root);
+      return loaded;
+    }
   }
   return undefined;
+}
+
+// Built-in factories load their profile from the bundled dir only, so a project
+// or user profile reusing a built-in name would be half applied (its egress and
+// CLI version, not its model). Reject it instead of silently shadowing.
+function rejectShadowedBuiltIn(profile: LoadedUserHarness, root: string): void {
+  const name = profile.manifest.name;
+  if (root !== builtInHarnessesDir() && isReservedHarnessName(name)) {
+    throw new Error(
+      `[metabench] harness profile ${profile.manifestPath} uses the reserved built-in name "${name}"; rename it`,
+    );
+  }
 }
 
 function loadUserHarnessFromProfileDir(name: string, profileDir: string): LoadedUserHarness | undefined {
@@ -532,7 +542,7 @@ function isReservedHarnessName(name: string): boolean {
   return RESERVED_HARNESS_NAMES.has(name) || loadBuiltInHarnessSync(name) !== undefined;
 }
 
-function isHarnessType(v: unknown): v is UserHarnessType {
+export function isHarnessType(v: unknown): v is UserHarnessType {
   return (
     v === "claude-code" ||
     v === "codex" ||
