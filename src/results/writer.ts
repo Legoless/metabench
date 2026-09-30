@@ -67,6 +67,7 @@ export function joinRunAndJudge(run: RunArtifact, judge: TestResultJson): RunRes
       ...(typeof judge.score === "number" ? { score: judge.score } : {}),
       duration: judge.duration,
       ...(judge.skipped_reason ? { skipped_reason: judge.skipped_reason } : {}),
+      ...(judge.details ? { details: judge.details } : {}),
       missing_required_files,
     },
   };

@@ -22,6 +22,7 @@ test("SecretRegistry redacts exact values longest-first across nested values", (
     secrets.redactValue({ message: "token-secret-value-long", nested: ["safe", "token-secret-value"] }),
     { message: REDACTED, nested: ["safe", REDACTED] },
   );
+  assert.deepEqual(secrets.redactValue({ details: { "token-secret-value": 1 } }), { details: { [REDACTED]: 1 } });
 });
 
 test("short or trivially common raw secrets are rejected without echoing them", () => {

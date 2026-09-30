@@ -39,10 +39,14 @@ Each repeat writes exactly two reporting records. `run.json` is finalized from
 the harness adapter's output before grading and owns run identity, provenance, the agent
 claim, and `run_cost`; it is rewritten with the final `exit_reason` after
 grading. `judge.json` is only the judge's `$METABENCH_OUT` payload
-(`completion`, optional `score`, and optional `duration`) with no
-host provenance added. Report collection joins the sibling files into the raw
+(`completion`, optional `score`, optional `duration`, and optional `details`)
+with no host provenance added. Report collection joins the sibling files into the raw
 `metabench/result/v1` repeat carried by `report.json`. An infra-errored repeat
 whose agent finished keeps its real spend in `run.json` instead of zeros.
+Before grading, every declared `output.files` entry that exists is copied to
+`<repeat>/output/` (`artifacts.outputs: "output"`), so outputs survive success,
+`agent_error`, and later infra errors. Like a preserved `<repeat>/workspace`, it
+is agent-authored: redacted as it is copied, never read by report collection.
 
 `cost_usd_available: false` means the dollar figure is unknown, not zero —
 codex never reports USD, a custom harness may omit `cost_usd` (optional in its
@@ -120,7 +124,9 @@ Test JSON:
 `completion` is required — correctness as a `0.0`–`1.0` fraction (`1.0` = perfect,
 `0.0` = total failure), the sole correctness signal. `score` and `duration` are
 optional; score is included only when the benchmark has a
-meaningful deterministic scalar.
+meaningful deterministic scalar. `details` is an optional flat object of
+finite-number, string, or boolean values (no nesting), carried into
+`correctness.details` as information only (never scored); unknown keys are rejected.
 
 **Judges must be deterministic.** `completion` (and `score`, when emitted) must be
 a pure function of the agent's output files plus the committed fixtures. A judge

@@ -123,6 +123,7 @@ async function writeBenchmark(
   opts: {
     noFixtures?: boolean;
     judgeSkippedReason?: string;
+    judgeDetails?: Record<string, unknown>;
     judgeCommand?: string;
     initialOutput?: boolean;
   } = {},
@@ -163,6 +164,7 @@ async function writeBenchmark(
       ...(opts.judgeSkippedReason
         ? [`  ,skipped_reason: ${JSON.stringify(opts.judgeSkippedReason)}`]
         : []),
+      ...(opts.judgeDetails ? [`  ,details: ${JSON.stringify(opts.judgeDetails)}`] : []),
       "}, null, 2));",
       "",
     ].join("\n"),
@@ -304,6 +306,8 @@ test("static-output benchmarks do not require fixtures", async () => {
   assert.equal("correctness" in runJson, false, "judge output must not be copied into run.json");
   assert.deepEqual(judgeJson, { duration: 0, completion: 1 });
   assert.equal((await readdir(repeatDir)).includes("test-result.json"), false);
+  assert.equal((runJson.artifacts as { outputs?: string }).outputs, "output");
+  assert.equal(await readFile(join(repeatDir, "output", "answer.txt"), "utf8"), "ok\n");
 });
 
 test("written required artifacts are graded without a completion contract", async () => {
@@ -333,7 +337,7 @@ test("unchanged starter outputs are not salvaged without a valid completion cont
 test("failure completion contract is valid and scored as agent failure", async () => {
   const manifestPath = await writeBenchmark();
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-isolated-results-"));
-  const { runs } = await runFixture(
+  const { runs, resultDir } = await runFixture(
     manifestPath,
     { success: false, error: "solver crashed", outputs: [] },
     resultsRoot,
@@ -344,6 +348,9 @@ test("failure completion contract is valid and scored as agent failure", async (
   assert.equal(runs[0]!.agent_claim.contract_valid, true);
   assert.equal(runs[0]!.agent_claim.success, false);
   assert.equal(runs[0]!.agent_claim.error, "solver crashed");
+  // agent_error deletes the workspace; the declared output survives in output/.
+  assert.equal(runs[0]!.artifacts.outputs, "output");
+  assert.equal(await readFile(join(resultDir, "0", "output", "answer.txt"), "utf8"), "ok\n");
 });
 
 test("known credentials are absent from all persisted repeat artifacts", async () => {
@@ -364,6 +371,40 @@ test("known credentials are absent from all persisted repeat artifacts", async (
     artifacts: { transcript?: string };
   };
   assert.equal(run.artifacts.transcript, "leaky.log", "artifact paths must not persist absolute host paths");
+  assert.equal(
+    await readFile(join(resultDir, "0", "output", "answer.txt"), "utf8"),
+    "workspace=[REDACTED]\n",
+    "persisted output/ copies must be redacted",
+  );
+});
+
+test("declared outputs survive a later infra error, redacted", async () => {
+  const secret = "fake-infra-output-secret";
+  // exits 0 without writing $METABENCH_OUT: a host-side failure after the output copy
+  const manifestPath = await writeBenchmark({ judgeCommand: "true" });
+  const loaded = await loadManifest(manifestPath);
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-output-infra-"));
+  await assert.rejects(
+    () => runBenchmark({
+      loaded,
+      adapter: new LeakyAdapter(secret, false),
+      resultsRoot,
+      metabenchVersion: "test",
+      repeat: 1,
+    }),
+    /all 1 repeat/,
+  );
+  const [runId] = await readdir(resultsRoot);
+  assert.ok(runId);
+  const repeatDir = join(resultsRoot, runId, "contract", "isolated", "0");
+  const run = JSON.parse(await readFile(join(repeatDir, "run.json"), "utf8")) as {
+    run_cost: { exit_reason: string };
+    artifacts: { outputs?: string };
+  };
+  assert.equal(run.run_cost.exit_reason, "infra_error");
+  assert.equal(run.artifacts.outputs, "output");
+  assert.equal(await readFile(join(repeatDir, "output", "answer.txt"), "utf8"), "workspace=[REDACTED]\n");
+  assert.equal((await readTreeText(resultsRoot)).includes(secret), false);
 });
 
 test("credential-home disposal failure prevents an otherwise successful run", async () => {
@@ -392,7 +433,8 @@ test("credential-home disposal failure prevents an otherwise successful run", as
 
 test("judge strings are redacted before they enter returned runs or persisted reports", async () => {
   const secret = "fake-judge-secret-token";
-  const manifestPath = await writeBenchmark({ judgeSkippedReason: secret });
+  // details keys are judge-chosen too (e.g. built from agent-authored file names)
+  const manifestPath = await writeBenchmark({ judgeSkippedReason: secret, judgeDetails: { [secret]: 1, v: secret } });
   const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-secret-judge-"));
   const result = await runBenchmark({
     loaded: await loadManifest(manifestPath),
@@ -403,6 +445,7 @@ test("judge strings are redacted before they enter returned runs or persisted re
   });
 
   assert.equal(result.runs[0]!.correctness.skipped_reason, "[REDACTED]");
+  assert.deepEqual(result.runs[0]!.correctness.details, { "[REDACTED]": 1, v: "[REDACTED]" });
   const persisted = await readTreeText(result.resultDir);
   assert.equal(persisted.includes(secret), false);
   assert.match(persisted, /\[REDACTED\]/);

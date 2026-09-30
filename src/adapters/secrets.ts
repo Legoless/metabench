@@ -140,7 +140,7 @@ export class SecretRegistry {
     if (Array.isArray(value)) return value.map((entry) => this.redactValue(entry)) as T;
     if (!value || typeof value !== "object") return value;
     const out: Record<string, unknown> = {};
-    for (const [key, entry] of Object.entries(value)) out[key] = this.redactValue(entry);
+    for (const [key, entry] of Object.entries(value)) out[this.redact(key)] = this.redactValue(entry);
     return out as T;
   }
 

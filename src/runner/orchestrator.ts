@@ -644,9 +644,24 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     const diff = await diffWorkspace(workspace.workDir, preSnapshot);
     await writeFile(join(repeatDir, "workspace-diff.json"), JSON.stringify(diff, null, 2), "utf8");
 
+    // Persist declared outputs into <repeat>/output before grading so they
+    // survive workspace deletion (success/agent_error) and a later infra error
+    // (which reuses run.json from disk). Agent-authored: never read as results,
+    // and redacted as written so a hard kill mid-grading leaves no raw secret.
     const missingOnDisk: string[] = [];
+    const outputDir = join(repeatDir, "output");
     for (const rel of instruction.output.files) {
-      if (!(await resolveContainedRegularFile(workspace.workDir, rel))) missingOnDisk.push(rel);
+      const src = await resolveContainedRegularFile(workspace.workDir, rel);
+      if (!src) {
+        missingOnDisk.push(rel);
+        continue;
+      }
+      await mkdir(outputDir, { recursive: true });
+      await writeFile(
+        await prepareContainedDestinationFile(outputDir, rel),
+        opts.secrets.redactBuffer(await readFile(src)),
+      );
+      run.artifacts.outputs = "output";
     }
 
     const agentClaim = await evaluateAgentClaim(

@@ -14,6 +14,8 @@ export const TestResultSchema = z.object({
   // Set by the orchestrator (not benchmark scripts) when grading was skipped
   // or failed before producing valid judge output.
   skipped_reason: z.string().optional(),
+  // Optional flat per-benchmark breakdown (e.g. sub-scores); primitives only.
+  details: z.record(z.string(), z.union([z.number().finite(), z.string(), z.boolean()])).optional(),
 }).strict();
 
 export type TestResultJson = z.infer<typeof TestResultSchema>;
@@ -251,6 +253,7 @@ export interface RunResult {
     score?: number;
     duration?: number;
     skipped_reason?: string;
+    details?: Record<string, number | string | boolean>;
     missing_required_files: string[];
   };
   artifacts: {
@@ -258,6 +261,8 @@ export interface RunResult {
     judge: string;
     completion?: string;
     prompt_snapshot?: string;
+    // Copies of the declared output.files that existed after the agent run.
+    outputs?: string;
   };
   // Present only on degenerate results recorded when a repeat failed with an
   // infra error (exit_reason "infra_error"); holds the error message.

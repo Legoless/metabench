@@ -1668,6 +1668,12 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
               defaultValue: "0",
               children: <>Judge-measured duration for the checks, in seconds.</>,
             },
+            {
+              field: "details",
+              need: "optional",
+              defaultValue: "omitted",
+              children: <>Flat breakdown object whose values are finite numbers, strings, or booleans (no nesting). Carried into <code>correctness.details</code>; informational only, never scored.</>,
+            },
           ]}
         />
       </section>

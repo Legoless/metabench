@@ -284,6 +284,15 @@ test("parseOutput rejects removed judge fields", async () => {
   );
 });
 
+test("judge details accept flat primitives and reject nested or null values", () => {
+  const details = { parts: 3, label: "ok", valid: true };
+  assert.deepEqual(TestResultSchema.parse({ completion: 1, details }).details, details);
+  for (const bad of [{ nested: { a: 1 } }, { list: [1] }, { none: null }, "flat"]) {
+    assert.equal(TestResultSchema.safeParse({ completion: 1, details: bad }).success, false, JSON.stringify(bad));
+  }
+  assert.equal(TestResultSchema.safeParse({ completion: 1, details: { n: Infinity } }).success, false);
+});
+
 test("parseOutput resolves valid JSON and applies zod defaults", async () => {
   const dir = await mkdtemp(join(tmpdir(), "metabench-stage-"));
   const outPath = join(dir, "good.json");
