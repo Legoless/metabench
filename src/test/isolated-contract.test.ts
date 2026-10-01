@@ -1,10 +1,10 @@
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp as makeTempDir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { chmod, cp, mkdir, mkdtemp as makeTempDir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { loadManifest } from "../benchmarks/manifest.js";
-import { runBenchmark } from "../runner/orchestrator.js";
+import { gradeDeferredResults, runBenchmark } from "../runner/orchestrator.js";
 import type { CompletionContract } from "../adapters/completion.js";
 import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "../adapters/types.js";
 import type { RunArtifact } from "../results/schema.js";
@@ -126,6 +126,8 @@ async function writeBenchmark(
     judgeDetails?: Record<string, unknown>;
     judgeCommand?: string;
     initialOutput?: boolean;
+    includeWorkspace?: boolean;
+    workspaceArtifact?: boolean;
   } = {},
 ): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "metabench-isolated-contract-"));
@@ -158,6 +160,7 @@ async function writeBenchmark(
       "const response = JSON.parse(fs.readFileSync(process.env.METABENCH_RESPONSES, 'utf8'));",
       "const ok = response.answer === true;",
       "const isolatedOut = !fs.existsSync('/out/run.json');",
+      ...(opts.workspaceArtifact ? ["fs.writeFileSync('/workspace/built-by-judge', 'graded\\n');"] : []),
       "fs.writeFileSync(process.env.METABENCH_OUT, JSON.stringify({",
       "  duration: 0,",
       "  completion: ok && isolatedOut ? 1 : 0",
@@ -175,7 +178,10 @@ async function writeBenchmark(
 
   const rootFields: Record<string, unknown> = {
     language: "text",
-    output: { files: ["answer.txt"] },
+    output: {
+      files: ["answer.txt"],
+      ...(opts.includeWorkspace ? { includeWorkspace: true } : {}),
+    },
     judge: {
       command: opts.judgeCommand ??
         'export METABENCH_RESPONSES=/tmp/mb_responses.json; ( set -e; export METABENCH_OUT="$METABENCH_RESPONSES"; node judge/respond.js ) && ( set -e; node judge/judge.js )',
@@ -544,6 +550,70 @@ test("explicitly retained workspaces are sanitized before the run returns", asyn
   const persisted = await readTreeText(retainedRoot);
   assert.equal(persisted.includes(secret), false);
   assert.match(persisted, /workspace=\[REDACTED\]/);
+});
+
+test("a graded repeat keeps harness outputs and the judge workspace", async () => {
+  const manifestPath = await writeBenchmark({ workspaceArtifact: true });
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-judge-artifacts-"));
+  const { runs, resultDir } = await runBenchmark({
+    loaded: await loadManifest(manifestPath),
+    adapter: new CompletionAdapter({ success: true, outputs: ["answer.txt"] }),
+    resultsRoot,
+    metabenchVersion: "test",
+    repeat: 1,
+  });
+  const repeatDir = join(resultDir, "0");
+  assert.equal(await readFile(join(repeatDir, "output", "answer.txt"), "utf8"), "ok\n");
+  assert.equal(await readFile(join(repeatDir, "judge", "built-by-judge"), "utf8"), "graded\n");
+  assert.equal(runs[0]!.artifacts.judge_workspace, "judge");
+  assert.equal(runs[0]!.correctness.completion, 1);
+});
+
+test("skip-judge saves the harness output and gradeDeferredResults scores it later", async () => {
+  const manifestPath = await writeBenchmark({ includeWorkspace: true, workspaceArtifact: true });
+  const sourceDir = dirname(manifestPath);
+  const roots = await mkdtemp(join(tmpdir(), "metabench-grade-roots-"));
+  await cp(sourceDir, join(roots, "contract", "isolated"), { recursive: true });
+  const resultsRoot = await mkdtemp(join(tmpdir(), "metabench-skip-judge-"));
+  const deferred = await runBenchmark({
+    loaded: await loadManifest(manifestPath),
+    adapter: new CompletionAdapter({ success: true, outputs: ["answer.txt"] }),
+    resultsRoot,
+    metabenchVersion: "test",
+    repeat: 1,
+    skipJudge: true,
+  });
+  assert.equal(deferred.judgeDeferred, true);
+  assert.equal(deferred.summary, undefined);
+  assert.equal(deferred.runs.length, 0);
+  const repeatDir = join(deferred.resultDir, "0");
+  assert.equal(await readFile(join(repeatDir, "output", "answer.txt"), "utf8"), "ok\n");
+  assert.equal(await readFile(join(repeatDir, "workspace", "work", "answer.txt"), "utf8"), "ok\n");
+  await assert.rejects(readFile(join(repeatDir, "judge.json"), "utf8"));
+
+  const graded = await gradeDeferredResults(resultsRoot, [roots]);
+  assert.equal(graded.length, 1);
+  assert.equal(graded[0]!.correctness.completion, 1);
+  assert.equal(graded[0]!.artifacts.judge_workspace, "judge");
+  assert.equal(await readFile(join(repeatDir, "judge", "built-by-judge"), "utf8"), "graded\n");
+  const run = JSON.parse(await readFile(join(repeatDir, "run.json"), "utf8")) as {
+    artifacts: { judge_workspace?: string };
+    run_cost: { exit_reason: string };
+  };
+  assert.equal(run.artifacts.judge_workspace, "judge");
+  assert.equal(run.run_cost.exit_reason, "success");
+
+  const saved = { host: process.env.DOCKER_HOST, context: process.env.DOCKER_CONTEXT };
+  process.env.DOCKER_HOST = "unix:///nonexistent/metabench-grade-empty.sock";
+  delete process.env.DOCKER_CONTEXT;
+  try {
+    assert.deepEqual(await gradeDeferredResults(resultsRoot, [roots]), []);
+  } finally {
+    if (saved.host === undefined) delete process.env.DOCKER_HOST;
+    else process.env.DOCKER_HOST = saved.host;
+    if (saved.context === undefined) delete process.env.DOCKER_CONTEXT;
+    else process.env.DOCKER_CONTEXT = saved.context;
+  }
 });
 
 async function readTreeText(root: string): Promise<string> {

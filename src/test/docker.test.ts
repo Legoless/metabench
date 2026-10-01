@@ -608,6 +608,89 @@ test("runInContainer retains successful containers in cleanup=none", async () =>
   });
 });
 
+test("runInContainer copies /workspace before removing the container", async () => {
+  await withCleanupMode("container", async () => {
+    const dest = await mkdtemp(join(tmpdir(), "metabench-capture-"));
+    try {
+      const calls: string[][] = [];
+      const result = await runInContainer(
+        { ...stageRequest, captureWorkspaceTo: dest },
+        { ref: "img:latest", id: "sha256:test" },
+        async (command, args) => {
+          calls.push([command, ...args]);
+          if (command === "docker" && (args[0] === "run" || args[0] === "cp" || args[0] === "rm")) return dockerResult();
+          if (command === "chmod") return dockerResult();
+          return dockerResult(1, "No such container");
+        },
+        instantSleep,
+      );
+      assert.equal(result.exitCode, 0);
+      const cpAt = calls.findIndex((call) => call[1] === "cp");
+      const chmodAt = calls.findIndex((call) => call[0] === "chmod");
+      const rmAt = calls.findIndex((call) => call[1] === "rm");
+      assert.ok(cpAt >= 0 && chmodAt > cpAt && rmAt > chmodAt);
+      assert.match(calls[cpAt]![2]!, /^metabench-[0-9a-f]+:\/workspace\/\.$/);
+      assert.equal(calls[cpAt]![3], dest);
+      assert.deepEqual(calls[chmodAt]!.slice(1), ["-R", "u+rwX", dest]);
+    } finally {
+      await rm(dest, { recursive: true, force: true });
+    }
+  });
+});
+
+test("runInContainer keeps the stage result when the workspace copy fails", async () => {
+  await withCleanupMode("container", async () => {
+    const dest = await mkdtemp(join(tmpdir(), "metabench-capture-fail-"));
+    try {
+      const calls: string[][] = [];
+      const result = await runInContainer(
+        { ...stageRequest, captureWorkspaceTo: dest },
+        { ref: "img:latest", id: "sha256:test" },
+        async (command, args) => {
+          calls.push([command, ...args]);
+          if (command === "docker" && args[0] === "cp") return dockerResult(1, "copy failed");
+          if (command === "docker" && (args[0] === "run" || args[0] === "rm")) return dockerResult();
+          return dockerResult(1, "No such container");
+        },
+        instantSleep,
+      );
+      assert.equal(result.exitCode, 0);
+      assert.equal(calls.some((call) => call[0] === "chmod"), false);
+      assert.ok(calls.some((call) => call[1] === "rm"));
+    } finally {
+      await rm(dest, { recursive: true, force: true });
+    }
+  });
+});
+
+test("runInContainer copies /workspace before reaping a timed-out container", async () => {
+  await withCleanupMode("container", async () => {
+    const dest = await mkdtemp(join(tmpdir(), "metabench-capture-timeout-"));
+    try {
+      const calls: string[][] = [];
+      const result = await runInContainer(
+        { ...stageRequest, captureWorkspaceTo: dest },
+        { ref: "img:latest", id: "sha256:test" },
+        async (command, args) => {
+          calls.push([command, ...args]);
+          if (command === "docker" && args[0] === "run") return { ...dockerResult(), timedOut: true };
+          if (command === "docker" && args[0] === "cp") return dockerResult();
+          if (command === "chmod") return dockerResult();
+          if (command === "docker" && args[0] === "rm") return dockerResult();
+          return dockerResult(1, "No such container");
+        },
+        instantSleep,
+      );
+      assert.equal(result.timedOut, true);
+      const cpAt = calls.findIndex((call) => call[1] === "cp");
+      const rmAt = calls.findIndex((call) => call[1] === "rm");
+      assert.ok(cpAt >= 0 && rmAt > cpAt);
+    } finally {
+      await rm(dest, { recursive: true, force: true });
+    }
+  });
+});
+
 test("stopDockerContainer stops a running container without removing it", async () => {
   const calls: string[][] = [];
   let killIssued = false;

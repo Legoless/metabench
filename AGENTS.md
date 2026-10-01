@@ -9,7 +9,8 @@ generated output as completion plus an optional deterministic score.
 ## Layout
 
 - `src/` — TypeScript source. Compiled to `dist/` via `npm run build`.
-  - `cli.ts` — commander entry, `metabench run|report|harness|benchmark`
+  - `cli.ts` — commander entry, `metabench run|grade|report|harness|benchmark|cloud`
+  - `cloud/` — fleet planner and cloud VM providers
   - `runner/orchestrator.ts` — benchmark pipeline
   - `runner/stage.ts` — pure stage planning, isolation profiles, timeouts, and
     shell-contract enforcement
@@ -20,6 +21,7 @@ generated output as completion plus an optional deterministic score.
 - `benchmarks/` — pluggable benchmark folders. They are invoked by shell
   contract only; do not import from `src/`.
 - `harnesses/` — built-in harness profile bundles loaded by default.
+- `clouds/` — built-in cloud provider profiles (`digitalocean.json`).
 - `results/` — per-run output, gitignored.
 - `bin/metabench.js` — thin shim that loads `dist/cli.js`.
 
@@ -45,8 +47,10 @@ with no host provenance added. Report collection joins the sibling files into th
 whose agent finished keeps its real spend in `run.json` instead of zeros.
 Before grading, every declared `output.files` entry that exists is copied to
 `<repeat>/output/` (`artifacts.outputs: "output"`), so outputs survive success,
-`agent_error`, and later infra errors. Like a preserved `<repeat>/workspace`, it
-is agent-authored: redacted as it is copied, never read by report collection.
+`agent_error`, and later infra errors. The judge container's `/workspace` is
+copied to `<repeat>/judge/` (`artifacts.judge_workspace`) before that container
+is removed, including files the judge builds. Like a preserved `<repeat>/workspace`,
+`output/` and `judge/` are redacted and never read by report collection.
 
 `cost_usd_available: false` means the dollar figure is unknown, not zero —
 codex never reports USD, a custom harness may omit `cost_usd` (optional in its
@@ -187,7 +191,8 @@ two container roles:
   scaffolding + the agent's copied `output.files`, or the whole workspace when
   `output.includeWorkspace` is set) plus the judge folder, and runs the single
   `judge.command` — which builds/runs the agent's output AND grades it — in one
-  container.
+  container. After `judge.command` finishes, that container's `/workspace` is
+  copied to `<repeat>/judge/` before the container is removed.
 
 The agent-stage image is passed to `adapter.describe()` via
 `DescribeContext.agentImage`; composition happens there, once, outside the timed
@@ -266,6 +271,43 @@ at combo 0), progress prints `[k/N]` per combo, `--model` is rejected with
 multiple harnesses, `--report-out` redirects the report (default
 `<results>/report`), and SIGINT/SIGTERM stops after the in-flight repeat (a
 second signal forces exit).
+
+## Cloud fleet
+
+`metabench cloud run` fans a matrix across one Linux VM per benchmark. A
+provider only creates and destroys a machine with rootful Docker and Node. That
+VM then runs the existing `metabench run`, which builds the benchmark image and
+grades it. Image tags are global on a daemon, so each machine runs one
+benchmark and walks its harnesses serially. Harness order rotates by shard
+index (shard 0 keeps the caller's order) so the fleet does not start every
+machine on the same harness.
+
+`resources.class` in the benchmark manifest is `standard` (default when
+`resources` is omitted) or `heavy`. `clouds/<provider>.json` maps the class to
+a machine size. Heavy is `coingen/cn0`, `coingen/cn1`, `mining/randomx`,
+`deepswe/anko-default-function-arguments`, `kingdomslashers/pathways`, and
+`terminal-bench/swe-bench-astropy-separability`.
+
+DigitalOcean is the first provider (`--provider digitalocean`). Every `doctl`
+invocation passes `--context` from the profile, `blubblub-sandbox` unless
+`DIGITALOCEAN_CONTEXT` overrides it. Workers cannot clone the private repo, so
+the coordinator rsyncs the checkout (excluding `.git`, `node_modules`, `dist`,
+`results`, `benchmarks/personal`, and `.env`). User-data installs the toolchain
+only. `.env` is copied over SSH, mode 0600, after a firewall allows TCP 22
+from the operator's public IPv4 `/32`. A missing public IP fails before any
+machine is created. `cloud run --dry-run` prints the plan and does not call
+`doctl`. `cloud destroy <run-id>` deletes that run's droplets, firewall, and
+tag. Results are written under `results/cloud/<run-id>/` and merged with the
+normal report writer. The first SIGINT/SIGTERM stops the fleet and deletes the
+machines; a second signal exits immediately, and `cloud destroy` is the
+backstop.
+
+`--judge cloud` (the default) grades on the VM. `--judge local` starts that VM
+with `metabench run --skip-judge` and grades the fetched repeats in Docker on
+this machine. `metabench grade [results-dir]` grades those saved repeats again
+when local grading did not finish. `run --skip-judge` cannot be combined with
+`--verify-judge`. Harness files are `<repeat>/output/`. The judge workspace is
+`<repeat>/judge/`, next to `judge.json`. Machine size stays on `resources.class`.
 
 ## Isolation
 

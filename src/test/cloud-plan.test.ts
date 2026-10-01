@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import { resolveBenchmark } from "../benchmarks/discovery.js";
+import {
+  createCloudRunId,
+  fleetDeadlineMs,
+  isCloudRunId,
+  parsePublicIpv4,
+  parseSshCidr,
+  planShards,
+  rotate,
+} from "../cloud/plan.js";
+import { loadDigitalOceanProfile } from "../cloud/digitalocean.js";
+import { parseSystemctlShow, remoteWorkerCommand, shellQuote, workerCloudInit } from "../cloud/worker.js";
+
+const execFileAsync = promisify(execFile);
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const benchmarksRoot = join(repoRoot, "benchmarks");
+const cliPath = join(repoRoot, "bin", "metabench.js");
+
+test("shard plan rotates harness order and sorts benchmarks", () => {
+  const shards = planShards(
+    [
+      { slug: "mining/randomx", class: "heavy" },
+      { slug: "examples/sha256-node", class: "standard" },
+    ],
+    ["claude-code", "codex", "grok"],
+  );
+  assert.deepEqual(shards.map((shard) => shard.benchmark), ["examples/sha256-node", "mining/randomx"]);
+  assert.deepEqual(shards[0]?.harnesses, ["claude-code", "codex", "grok"]);
+  assert.deepEqual(shards[1]?.harnesses, ["codex", "grok", "claude-code"]);
+  assert.equal(shards[1]?.class, "heavy");
+});
+
+test("rotate keeps a single shard's harness order", () => {
+  assert.deepEqual(rotate(["codex", "grok"], 0), ["codex", "grok"]);
+});
+
+test("fleet deadline covers every serial repeat plus setup", () => {
+  assert.equal(fleetDeadlineMs({
+    repeats: 2,
+    harnessCount: 3,
+    agentTimeoutMs: 1_000,
+    judgeTimeoutMs: 500,
+    setupMs: 100,
+  }), 2 * 3 * 1_500 + 100);
+});
+
+test("run ids are tag-safe", () => {
+  const id = createCloudRunId(1_700_000_000_000, "ab12");
+  assert.equal(isCloudRunId(id), true);
+  assert.equal(isCloudRunId("run/1"), false);
+  assert.equal(isCloudRunId(""), false);
+});
+
+test("public IPv4 parsing rejects private and local addresses", () => {
+  assert.equal(parsePublicIpv4("203.0.113.5\n"), "203.0.113.5");
+  assert.equal(parsePublicIpv4("10.1.1.1"), undefined);
+  assert.equal(parsePublicIpv4("192.168.1.1"), undefined);
+  assert.equal(parsePublicIpv4("127.0.0.1"), undefined);
+  assert.equal(parsePublicIpv4("172.16.0.1"), undefined);
+  assert.equal(parseSshCidr("203.0.113.5/32"), "203.0.113.5/32");
+  assert.equal(parseSshCidr("203.0.113.5/24"), undefined);
+  assert.equal(parseSshCidr("10.0.0.1/32"), undefined);
+});
+
+test("worker bootstrap installs docker, git, and node and carries no secrets", () => {
+  const script = workerCloudInit();
+  assert.match(script, /docker\.io/);
+  assert.match(script, /\bgit\b/);
+  assert.match(script, /setup_24\.x/);
+  assert.doesNotMatch(script, /API_KEY|BEGIN OPENSSH|identityFile/);
+});
+
+function remoteScript(command: string): string {
+  const marker = "bash -lc ";
+  const at = command.indexOf(marker);
+  assert.ok(at >= 0);
+  const quoted = command.slice(at + marker.length);
+  assert.equal(quoted.startsWith("'") && quoted.endsWith("'"), true);
+  return quoted.slice(1, -1).replaceAll("'\\''", "'");
+}
+
+test("remote command quotes arguments and cleans up images", () => {
+  const command = remoteWorkerCommand({
+    benchmark: "examples/sha256-node",
+    harnesses: ["codex", "o'grok"],
+    repeats: 2,
+  });
+  const script = remoteScript(command);
+  assert.match(script, /--benchmark 'examples\/sha256-node'/);
+  assert.match(script, /--harness 'o'\\''grok'/);
+  assert.match(script, /--repeats 2/);
+  assert.match(script, /--cleanup full/);
+  assert.doesNotMatch(script, /--skip-judge/);
+  assert.doesNotMatch(command, /METABENCH_TEST_ECHO_ADAPTER/);
+  assert.match(shellQuote("a b"), /'a b'/);
+});
+
+test("remote command skips the judge only when grading stays local", () => {
+  const local = remoteWorkerCommand({
+    benchmark: "examples/sha256-node",
+    harnesses: ["codex"],
+    repeats: 1,
+    skipJudge: true,
+  });
+  assert.match(remoteScript(local), /--skip-judge --results-dir/);
+});
+
+test("remote command enables the echo adapter only when it is scheduled", () => {
+  const command = remoteWorkerCommand({
+    benchmark: "examples/sha256-node",
+    harnesses: ["echo"],
+    repeats: 1,
+  });
+  assert.match(command, /METABENCH_TEST_ECHO_ADAPTER=1/);
+});
+
+test("systemctl show distinguishes a missing unit from a finished one", () => {
+  assert.equal(parseSystemctlShow("LoadState=not-found\nActiveState=\nResult=\nExecMainStatus=\n").state, "pending");
+  assert.equal(parseSystemctlShow("LoadState=loaded\nActiveState=active\nResult=\nExecMainStatus=0\n").state, "running");
+  const done = parseSystemctlShow("LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStatus=0\n");
+  assert.equal(done.state, "done");
+  assert.equal(done.ok, true);
+  const failed = parseSystemctlShow("LoadState=loaded\nActiveState=failed\nResult=exit-code\nExecMainStatus=1\n");
+  assert.equal(failed.ok, false);
+});
+
+test("compile-heavy benchmarks request the larger machine", async () => {
+  for (const slug of [
+    "coingen/cn0",
+    "coingen/cn1",
+    "mining/randomx",
+    "deepswe/anko-default-function-arguments",
+    "kingdomslashers/pathways",
+    "terminal-bench/swe-bench-astropy-separability",
+  ]) {
+    const loaded = await resolveBenchmark(benchmarksRoot, slug);
+    assert.equal(loaded.manifest.resources?.class, "heavy", slug);
+  }
+  const light = await resolveBenchmark(benchmarksRoot, "examples/sha256-node");
+  assert.equal(light.manifest.resources, undefined);
+});
+
+test("profile overlays and env overrides replace built-in account fields", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cloud-profile-"));
+  try {
+    const builtIn = join(root, "built-in.json");
+    await writeFile(builtIn, JSON.stringify({
+      name: "digitalocean",
+      context: "built-in",
+      region: "nyc3",
+      image: "ubuntu-24-04-x64",
+      sshKey: "aa:bb",
+      identityFile: "~/keys/id",
+      sizes: { standard: "small", heavy: "large" },
+    }), "utf8");
+    const home = join(root, "home");
+    await mkdir(join(home, "clouds"), { recursive: true });
+    await writeFile(join(home, "clouds", "digitalocean.json"), JSON.stringify({
+      region: "fra1",
+      sizes: { standard: "overlaid" },
+    }), "utf8");
+    const profile = await loadDigitalOceanProfile({
+      builtInPath: builtIn,
+      cwd: root,
+      env: {
+        HOME: home,
+        METABENCH_HOME: home,
+        DIGITALOCEAN_CONTEXT: "from-env",
+        METABENCH_CLOUD_SSH_KEY: "cc:dd",
+      },
+    });
+    assert.equal(profile.context, "from-env");
+    assert.equal(profile.region, "fra1");
+    assert.equal(profile.sshKey, "cc:dd");
+    assert.equal(profile.sizes.standard, "overlaid");
+    assert.equal(profile.sizes.heavy, "large");
+    assert.equal(profile.identityFile, join(home, "keys", "id"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("cloud run --dry-run prints sizes and does not call doctl", async () => {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("METABENCH_") && key !== "METABENCH_TEST_ECHO_ADAPTER") delete env[key];
+    if (key === "DIGITALOCEAN_CONTEXT" || key === "DIGITALOCEAN_TOKEN") delete env[key];
+  }
+  const result = await execFileAsync(process.execPath, [
+    cliPath, "cloud", "run", "--dry-run",
+    "--benchmark", "examples/sha256-node",
+    "--benchmark", "mining/randomx",
+    "--harness", "codex",
+    "--harness", "grok",
+  ], { cwd: repoRoot, env, timeout: 20_000 });
+  assert.match(result.stderr, /examples\/sha256-node/);
+  assert.match(result.stderr, /s-2vcpu-4gb/);
+  assert.match(result.stderr, /mining\/randomx/);
+  assert.match(result.stderr, /s-4vcpu-8gb/);
+  assert.match(result.stderr, /no droplets created/);
+  assert.match(result.stderr, /judge=cloud/);
+  assert.match(result.stderr, /codex, grok/);
+  assert.match(result.stderr, /grok, codex/);
+});
+
+test("cloud run --judge local is in the plan and drops the remote judge timeout", async () => {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("METABENCH_") && key !== "METABENCH_TEST_ECHO_ADAPTER") delete env[key];
+    if (key === "DIGITALOCEAN_CONTEXT" || key === "DIGITALOCEAN_TOKEN") delete env[key];
+  }
+  delete env.FORCE_COLOR;
+  delete env.CLICOLOR;
+  delete env.CLICOLOR_FORCE;
+  const result = await execFileAsync(process.execPath, [
+    cliPath, "--json", "cloud", "run", "--dry-run", "--judge", "local",
+    "--benchmark", "examples/sha256-node",
+    "--harness", "codex",
+  ], { cwd: repoRoot, env, timeout: 20_000 });
+  const plan = JSON.parse(result.stdout) as {
+    judge: string;
+    dry_run: boolean;
+    shards: Array<{ deadline_seconds: number }>;
+  };
+  assert.equal(plan.dry_run, true);
+  assert.equal(plan.judge, "local");
+  // 30 min agent + 45 min setup. The local judge does not extend the VM deadline.
+  assert.equal(plan.shards[0]?.deadline_seconds, 75 * 60);
+});
+
+test("cloud run rejects an unknown judge location", async () => {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.FORCE_COLOR;
+  delete env.CLICOLOR;
+  delete env.CLICOLOR_FORCE;
+  await assert.rejects(execFileAsync(process.execPath, [
+    cliPath, "cloud", "run", "--dry-run", "--judge", "remote",
+    "--benchmark", "examples/sha256-node",
+    "--harness", "codex",
+  ], { cwd: repoRoot, env, timeout: 20_000 }), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.match(String((error as { stderr?: string }).stderr ?? ""), /--judge must be cloud or local/);
+    return true;
+  });
+});

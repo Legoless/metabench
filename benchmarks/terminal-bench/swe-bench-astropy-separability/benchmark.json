@@ -19,5 +19,8 @@
   },
   "network": {
     "mode": "model-apis"
+  },
+  "resources": {
+    "class": "heavy"
   }
 }

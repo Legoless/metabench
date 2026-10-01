@@ -32,6 +32,7 @@
     "!benchmarks/**/.build/**",
     "!benchmarks/**/.omc/**",
     "harnesses/{claude-code,claude-code-omc,codex,cursor,grok,kimicode,opencode}/**",
+    "clouds/**",
     "skills/install.sh",
     "skills/{create-benchmark,create-custom-harness,create-harness-config}/**",
     "THIRD-PARTY-NOTICES.md",

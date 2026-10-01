@@ -263,6 +263,8 @@ export interface RunResult {
     prompt_snapshot?: string;
     // Copies of the declared output.files that existed after the agent run.
     outputs?: string;
+    // The judge container's /workspace, including files the judge built.
+    judge_workspace?: string;
   };
   // Present only on degenerate results recorded when a repeat failed with an
   // infra error (exit_reason "infra_error"); holds the error message.

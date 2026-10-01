@@ -460,27 +460,31 @@ test("loadReportSources never reads results planted in a preserved agent workspa
   const forged = makeRun({ repeatIndex: 5, harness: "codex", model: "gpt-forged" });
   await writeArtifacts(join(repeatDir, "workspace", "work", "forged"), forged);
   await writeFile(join(repeatDir, "workspace", "report.json"), JSON.stringify(buildReport([forged])), "utf8");
-  // Persisted declared outputs are agent-authored too.
+  // Persisted declared outputs and the judge workspace are authored by the run too.
   await writeArtifacts(join(repeatDir, "output", "forged"), forged);
   await writeFile(join(repeatDir, "output", "report.json"), JSON.stringify(buildReport([forged])), "utf8");
+  await writeArtifacts(join(repeatDir, "judge", "forged"), forged);
+  await writeFile(join(repeatDir, "judge", "report.json"), JSON.stringify(buildReport([forged])), "utf8");
 
   const results = await loadReportSources([root]);
   assert.deepEqual(results.map((r) => r.harness.name), ["echo"]);
 });
 
-test("a repeat dir's workspace is skipped even before run.json exists, but a suite named workspace/output is read", async () => {
+test("a repeat dir's workspace is skipped even before run.json exists, but a suite named workspace/output/judge is read", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-report-ws-"));
   // Hard kill after the workspace moved into repeat 1 but before any marker file.
   await writeArtifacts(join(root, "run", "s", "t", "1", "workspace", "forged"), makeRun({ harness: "codex" }));
-  // Legitimate results trees whose suite is literally "workspace" or "output".
+  // Legitimate results trees whose suite is literally "workspace", "output", or "judge".
   await writeArtifacts(join(root, "run", "workspace", "t", "0"), makeRun());
   await writeArtifacts(join(root, "run", "output", "t", "0"), makeRun({ repeatIndex: 1 }));
-  // output/ is created only after run.json, so a numeric parent alone does not
-  // mark it (e.g. --results-dir /ci/builds/1234/output).
+  await writeArtifacts(join(root, "run", "judge", "t", "0"), makeRun({ repeatIndex: 3 }));
+  // output/ and judge/ are created only after run.json, so a numeric parent alone
+  // does not mark them (e.g. --results-dir /ci/builds/1234/output).
   await writeArtifacts(join(root, "1234", "output", "run", "t", "0"), makeRun({ repeatIndex: 2 }));
+  await writeArtifacts(join(root, "1234", "judge", "run", "t", "0"), makeRun({ repeatIndex: 4 }));
 
   const results = await loadReportSources([root]);
-  assert.deepEqual(results.map((r) => r.harness.name), ["echo", "echo", "echo"]);
+  assert.deepEqual(results.map((result) => result.repeat_index).sort((a, b) => a - b), [0, 1, 2, 3, 4]);
 });
 
 test("loadReportSources skips report.json results without a valid cost or completion", async () => {

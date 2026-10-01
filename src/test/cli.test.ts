@@ -100,6 +100,26 @@ test("CLI loads .env from the invocation directory", async () => {
   }
 });
 
+test("run --skip-judge and grade are documented, and the two judge modes cannot combine", async () => {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.FORCE_COLOR;
+  delete env.CLICOLOR;
+  delete env.CLICOLOR_FORCE;
+  const run = await runCli(["run", "--help"], env);
+  const grade = await runCli(["grade", "--help"], env);
+  const rejected = await runCli([
+    "run", "--skip-judge", "--verify-judge",
+    "--harness", "echo",
+    "--benchmark", "examples/sha256-node",
+  ], env);
+  assert.equal(run.exitCode, 0, run.stderr);
+  assert.match(run.stdout, /--skip-judge/);
+  assert.equal(grade.exitCode, 0, grade.stderr);
+  assert.match(grade.stdout, /results-dir/);
+  assert.equal(rejected.exitCode, 1);
+  assert.match(rejected.stderr, /--skip-judge cannot be combined with --verify-judge/);
+});
+
 test("top-level help omits redundant and internal commands", async () => {
   const res = await runCli(["--help"], { ...process.env });
 

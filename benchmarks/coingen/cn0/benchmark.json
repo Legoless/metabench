@@ -11,6 +11,9 @@
   "network": {
     "mode": "model-apis"
   },
+  "resources": {
+    "class": "heavy"
+  },
   "output": {
     "files": [
       "Sources/Solution/CryptoNightV0.swift"

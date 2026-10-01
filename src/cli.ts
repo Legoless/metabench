@@ -60,7 +60,8 @@ import type { RunSummary } from "./results/aggregate.js";
 import { loadPricingTable } from "./results/pricing-file.js";
 import { cleanupMode, releaseTrackedImages, removeOwnContainersSync, removeTrackedImages } from "./runner/cleanup.js";
 import { ensureDockerAvailable, recoverStaleDockerArtifacts, removeImage } from "./runner/docker.js";
-import { RunAbortedError, assertResultsOutsideBenchmark, runBenchmark } from "./runner/orchestrator.js";
+import { RunAbortedError, assertResultsOutsideBenchmark, gradeDeferredResults, runBenchmark } from "./runner/orchestrator.js";
+import { registerCloudCommands } from "./cloud/cli.js";
 import { killDetachedChildrenSync } from "./util/exec.js";
 import {
   heading,
@@ -842,6 +843,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--all", "Run every selected harness against every selected benchmark")
     .option("--repeats <n>", "Repeats per harness x benchmark cell. Agents are stochastic and most judges are pass/fail, so a single repeat cannot separate two harnesses.", "1")
     .option("--verify-judge", "Grade every repeat twice and fail if the two verdicts differ. Proves the judge is a pure function of the agent's output plus the committed fixtures. Doubles grading cost; run it when authoring or changing a judge.")
+    .option("--skip-judge", "Save the harness output and do not grade. Grade later with `metabench grade`.")
     .option("--model <model>", "Model alias to pass to the adapter (single-harness runs only)")
     .option("--dry-run", "Print the harness × benchmark expansion, write plan.json, and exit without running")
     .option("--history <path>", "Prior results or report.json used to estimate planned per-repeat rates (repeatable)", collectOption, [])
@@ -851,6 +853,10 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .option("--results-dir <path>", "Results output directory", "results")
     .option("--cleanup <mode>", "Docker cleanup after the run: none, container, or full (default: container)")
     .action(async (opts) => {
+      if (opts.skipJudge === true && opts.verifyJudge === true) {
+        failCommand("--skip-judge cannot be combined with --verify-judge", isJson(), "run");
+        return;
+      }
       if (typeof opts.cleanup === "string") process.env.METABENCH_CLEANUP = opts.cleanup.trim();
       if (opts.verifyJudge === true) process.env.METABENCH_VERIFY_JUDGE = "1";
       try {
@@ -997,6 +1003,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             metabenchVersion: VERSION,
             repeat,
             shouldStop: () => abortSignal !== undefined,
+            ...(opts.skipJudge === true ? { skipJudge: true } : {}),
             onHarnessComplete: harnessCompleteSnapshot({
               snapshotDir,
               roots: [resultsRoot, outDir],
@@ -1013,6 +1020,21 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             logMessage(error, "error");
           }
           process.exitCode = abortSignal === "SIGINT" ? 130 : 143;
+          return;
+        }
+        if (run.judgeDeferred || !run.summary) {
+          if (abortSignal) {
+            const error = `run aborted by ${abortSignal}`;
+            if (isJson()) printJson({ ok: false, error });
+            else logMessage(error, "error");
+            process.exitCode = abortSignal === "SIGINT" ? 130 : 143;
+            return;
+          }
+          if (isJson()) {
+            printJson({ ok: true, judge_deferred: true, results: run.resultDir });
+          } else {
+            logMessage(`judge deferred — results in ${run.resultDir}`, "success");
+          }
           return;
         }
         const { summary, resultDir } = run;
@@ -1130,6 +1152,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
 
       const results: RunResult[] = [];
       const failures: MatrixRunFailure[] = [];
+      let deferred = 0;
       const snapshotDir = await resolveSnapshotDir(undefined, [resultsRoot, planDir]);
       const onHarnessComplete = harnessCompleteSnapshot({
         snapshotDir,
@@ -1151,17 +1174,19 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             );
           }
           try {
-            const { summary, runs } = await runBenchmark({
+            const run = await runBenchmark({
               loaded,
               adapter,
               resultsRoot,
               metabenchVersion: VERSION,
               repeat,
               shouldStop: () => abortSignal !== undefined,
+              ...(opts.skipJudge === true ? { skipJudge: true } : {}),
               onHarnessComplete,
             });
-            results.push(...runs);
-            if (!isJson()) logSummary(summary);
+            results.push(...run.runs);
+            if (run.judgeDeferred) deferred += 1;
+            else if (run.summary && !isJson()) logSummary(run.summary);
           } catch (err) {
             const error = err instanceof Error ? err.message : String(err);
             failures.push({ harness, benchmark, error });
@@ -1173,6 +1198,12 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         logMessage(`${abortSignal} received — matrix stopped gracefully`, "error");
       }
       if (results.length === 0) {
+        if (!abortSignal && failures.length === 0 && deferred > 0) {
+          const message = "judge deferred";
+          if (isJson()) printJson({ ok: true, judge_deferred: true, results: resultsRoot });
+          else logMessage(`${message} — results in ${resultsRoot}`, "success");
+          return;
+        }
         const message = abortSignal
           ? "aborted before any combination completed — no report written"
           : "no results to report";
@@ -1219,6 +1250,35 @@ export async function main(argv: string[] = process.argv): Promise<void> {
       } finally {
         process.off("SIGINT", onAbortSignal);
         process.off("SIGTERM", onAbortSignal);
+      }
+    });
+
+  program
+    .command("grade")
+    .description("Grade repeats saved by --skip-judge and write a report")
+    .argument("[results-dir]", "Results directory to scan", "results")
+    .action(async (resultsDir: string) => {
+      const root = resolve(resultsDir);
+      try {
+        const graded = await gradeDeferredResults(root);
+        if (graded.length === 0) {
+          if (isJson()) printJson({ ok: true, graded: 0 });
+          else logMessage("no deferred repeats to grade", "success");
+          return;
+        }
+        const results = await loadReportSources([root]);
+        const report = buildReport(results);
+        const outDir = join(root, "report");
+        await writeReport(outDir, report);
+        if (isJson()) {
+          printJson({ ok: true, graded: graded.length, report: outDir, results: report });
+        } else {
+          logMessage(`graded ${graded.length} repeat(s)`, "success");
+          logMessage(`report written to ${outDir}/report.json`, "success");
+          console.log(renderReportText(report));
+        }
+      } catch (err) {
+        failCommand(err instanceof Error ? err.message : String(err), isJson(), "grade");
       }
     });
 
@@ -1612,6 +1672,12 @@ export async function main(argv: string[] = process.argv): Promise<void> {
     .action(async (opts) => {
       await installSkillCommand([BENCHMARK_SKILL], "benchmark install-skill", opts, isJson());
     });
+
+  registerCloudCommands(program, {
+    isJson,
+    fail: (message, command) => failCommand(message, isJson(), command),
+    log: logMessage,
+  });
 
   try {
     await program.parseAsync(argv);

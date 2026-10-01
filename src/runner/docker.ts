@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { exec, type ExecResult } from "../util/exec.js";
@@ -26,6 +26,9 @@ export interface DockerRunRequest {
   workdir?: string;                     // container cwd (default /benchmark)
   runArgs?: string[];                   // extra `docker run` flags from manifest
   timeoutMs?: number;
+  // Copy the container's /workspace here before the container is removed.
+  // Used for the judge image, whose build products otherwise disappear with it.
+  captureWorkspaceTo?: string;
 }
 
 // Memoize built images per process so the toolchain is identical across grading
@@ -465,6 +468,11 @@ export async function runInContainer(
   const containerArtifact = journalRunContainer(name);
   const argv = stageRunArgv(req, image.ref, name);
   const result = await run("docker", argv, { cwd: req.benchmarkDir, timeoutMs: req.timeoutMs });
+  // Copy before reap on every outcome. A failed copy is logged and ignored so
+  // a judge score is not discarded because the workspace could not be saved.
+  if (req.captureWorkspaceTo) {
+    await captureContainerWorkspace(name, req.captureWorkspaceTo, run);
+  }
   const reapContainer = async (): Promise<void> => {
     if (containerArtifact.action === "stop") {
       await stopDockerContainer(name, run, sleep);
@@ -504,6 +512,30 @@ export async function runInContainer(
   if (cleanupError) throw cleanupError;
   if (infrastructureError) throw infrastructureError;
   return result;
+}
+
+async function captureContainerWorkspace(
+  name: string,
+  dest: string,
+  run: typeof exec,
+): Promise<void> {
+  try {
+    await mkdir(dest, { recursive: true });
+    const copied = await run("docker", ["cp", `${name}:/workspace/.`, dest], { timeoutMs: 10 * 60_000 });
+    if (copied.exitCode !== 0 || copied.timedOut) {
+      const detail = copied.stderr.trim() || copied.stdout.trim() || "docker cp failed";
+      process.stderr.write(`[metabench] judge workspace copy failed: ${detail}\n`);
+      return;
+    }
+    const mode = await run("chmod", ["-R", "u+rwX", dest], { timeoutMs: 60_000 });
+    if (mode.exitCode !== 0 || mode.timedOut) {
+      const detail = mode.stderr.trim() || mode.stdout.trim() || "chmod failed";
+      process.stderr.write(`[metabench] judge workspace chmod failed: ${detail}\n`);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    process.stderr.write(`[metabench] judge workspace copy failed: ${message}\n`);
+  }
 }
 
 async function assertContainerCommandCompleted(

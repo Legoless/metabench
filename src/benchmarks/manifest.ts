@@ -199,6 +199,15 @@ const JudgeSchema = z.object({
   timeout: TimeoutSecondsSchema.optional(),
 });
 
+// Cloud fleets map this onto a VM size. "heavy" is for judges that compile
+// (Swift, Go) or otherwise need more RAM and disk than a short script task.
+export const MachineClassSchema = z.enum(["standard", "heavy"]);
+export type MachineClass = z.infer<typeof MachineClassSchema>;
+
+const ResourcesSchema = z.object({
+  class: MachineClassSchema.default("standard"),
+});
+
 export const BenchmarkManifestSchema = z
   .object({
     suite: z.string().min(1),
@@ -218,6 +227,7 @@ export const BenchmarkManifestSchema = z
     judge: JudgeSchema.default({ command: DEFAULT_JUDGE_COMMAND, sandbox: true }),
     docker: DockerConfigSchema.optional(),
     network: NetworkPolicySchema.optional(),
+    resources: ResourcesSchema.optional(),
   })
   .refine((m) => !(m.prompt && m.prompt_source), {
     message: "manifest must not define both prompt and prompt_source",

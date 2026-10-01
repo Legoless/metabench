@@ -6,6 +6,7 @@ import { composeHarnessPrompt, completionContractExample } from "../adapters/com
 import { LaunchCleanupError } from "../adapters/launch.js";
 import { SecretRegistry, sanitizeDirectory } from "../adapters/secrets.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
+import { findBenchmarkRoots, resolveBenchmark } from "../benchmarks/discovery.js";
 import {
   findInstruction,
   resolveDockerConfig,
@@ -17,6 +18,7 @@ import {
 } from "../benchmarks/manifest.js";
 import { writePromptSnapshot } from "../benchmarks/prompt.js";
 import { summarize, type RunSummary } from "../results/aggregate.js";
+import { isPreservedWorkspace } from "../results/report.js";
 import {
   TestResultSchema,
   type AgentClaim,
@@ -88,12 +90,16 @@ export interface OrchestratorOptions {
   // Fires after run.json is written with harness spend, before the judge
   // starts, so weekly usage can snapshot without waiting on grading.
   onHarnessComplete?: (run: RunArtifact) => Promise<void>;
+  // Save the harness output and leave grading to a later `metabench grade`.
+  skipJudge?: boolean;
 }
 
 export interface RepeatedResult {
-  summary: RunSummary;
+  summary?: RunSummary;
   runs: RunResult[];
   resultDir: string;
+  // Every repeat finished the harness and grading was left for later.
+  judgeDeferred?: boolean;
 }
 
 export class RunAbortedError extends Error {
@@ -118,6 +124,7 @@ interface RunCtx {
   gateway: EgressGateway | undefined;
   networkDns: string | undefined; // optional black-hole DNS for the agent container
   pricing: PricingTable; // for the independently-computed cost
+  skipJudge: boolean;
 }
 
 // Results (and the proxy audit log) written inside the fingerprinted benchmark
@@ -135,34 +142,16 @@ export function assertResultsOutsideBenchmark(benchmarkDir: string, resultsDir: 
   }
 }
 
-export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedResult> {
-  const { loaded, adapter } = opts;
+// One answer-free benchmark image serves both roles: the base the agent image
+// snaps its CLI onto (Room A), and the image grading runs in (Room B, this same
+// image, no CLI). It is named metabench-benchmark-<benchmark> (unless the
+// manifest pins an explicit docker.image tag). Build time is paid once.
+async function openBenchmarkImage(
+  loaded: LoadedManifest,
+  instruction: Instruction,
+): Promise<{ dockerCfg: DockerConfig; image: DockerImageIdentity; benchmarkSlug: string }> {
   const { manifest } = loaded;
-  const instruction = findInstruction(manifest, opts.instructionId);
-  const resolvedAgentTimeoutMs = agentTimeoutMs(instruction);
-  const runId = generateRunId();
-
-  assertResultsOutsideBenchmark(loaded.dir, opts.resultsRoot);
-
-  const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.id);
-  await mkdir(resultDir, { recursive: true });
-
-  // Determine docker state once and build the image up front (memoized in
-  // docker.ts), so the same toolchain serves every repeat's grading stages and
-  // build time is not charged to any stage timeout.
   const dockerCfg = resolveDockerConfig(manifest, instruction);
-
-  // Agent-phase network policy. Real harnesses are containerized even for open
-  // egress; restricted modes add the hostname-allowlisting egress gateway on top.
-  const netPolicy = resolveNetworkPolicy(manifest, instruction);
-  const containerize = !adapter.trusted;
-  const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
-  // One answer-free benchmark image serves both roles: the base the agent image
-  // snaps its CLI onto (Room A), and the image grading runs in (Room B, this same
-  // image, no CLI — the judge folder and the agent's output are added at grade
-  // time). It is named metabench-benchmark-<benchmark> (unless the manifest pins an
-  // explicit docker.image tag) so a matrix reuses ONE benchmark image across every
-  // harness. An optional multi-stage `target` still picks which stage to build.
   await ensureDockerAvailable();
   const benchmarkSlug = `${manifest.suite}-${manifest.id}`;
   const finalImageRef = benchmarkImageTag(dockerCfg.image, benchmarkSlug);
@@ -185,6 +174,27 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
       dockerCfg.prepare,
     );
   }
+  return { dockerCfg, image, benchmarkSlug };
+}
+
+export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedResult> {
+  const { loaded, adapter } = opts;
+  const { manifest } = loaded;
+  const instruction = findInstruction(manifest, opts.instructionId);
+  const resolvedAgentTimeoutMs = agentTimeoutMs(instruction);
+  const runId = generateRunId();
+
+  assertResultsOutsideBenchmark(loaded.dir, opts.resultsRoot);
+
+  const resultDir = join(opts.resultsRoot, runId, manifest.suite, manifest.id);
+  await mkdir(resultDir, { recursive: true });
+
+  // Agent-phase network policy. Real harnesses are containerized even for open
+  // egress; restricted modes add the hostname-allowlisting egress gateway on top.
+  const netPolicy = resolveNetworkPolicy(manifest, instruction);
+  const containerize = !adapter.trusted;
+  const networkDns = process.env.METABENCH_NETWORK_DNS?.trim() || undefined;
+  const { dockerCfg, image, benchmarkSlug } = await openBenchmarkImage(loaded, instruction);
 
   const ctx: RunCtx = {
     loaded,
@@ -197,6 +207,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
     gateway: undefined,
     networkDns,
     pricing: loadPricingTable(process.env),
+    skipJudge: opts.skipJudge === true,
   };
 
   // Provenance, computed once per run: Metabench's own commit (best effort), a
@@ -242,6 +253,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   let materializedRepo: MaterializedRepo | undefined;
   let repoCacheDir: string | undefined;
   const runs: RunResult[] = [];
+  let deferredCount = 0;
   let executionError: unknown;
   const cleanupErrors: unknown[] = [];
   try {
@@ -309,6 +321,11 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
         await sanitizeDirectory(repeatDir, secrets, {
           preserveFiles: repeatCanonicalArtifacts(repeatDir),
         });
+        if (!result) {
+          deferredCount += 1;
+          process.stderr.write(`[metabench] repeat ${i + 1}/${opts.repeat}: judge deferred\n`);
+          continue;
+        }
         runs.push(result);
         const denied = result.execution.network?.proxy_denied ?? 0;
         process.stderr.write(
@@ -454,6 +471,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
   }
 
   if (runs.length === 0) {
+    if (deferredCount > 0) return { runs, resultDir, judgeDeferred: true };
     throw new RunAbortedError();
   }
   const summary = secrets.redactValue(summarize(runs, ctx.pricing.rules));
@@ -501,7 +519,7 @@ interface RunOnceOptions {
   onHarnessComplete?: (run: RunArtifact) => Promise<void>;
 }
 
-async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
+async function runOnce(opts: RunOnceOptions): Promise<RunResult | undefined> {
   const { ctx, adapter, repeatDir } = opts;
   const { loaded, instruction } = ctx;
   const { manifest, prompt } = loaded;
@@ -517,6 +535,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
   );
 
   let succeeded = false;
+  let workspaceKept = false;
   try {
     const preSnapshot = await snapshotDirectory(workspace.workDir);
     await writePromptSnapshot(join(repeatDir, "prompt-snapshot.json"), loaded.promptArtifact);
@@ -686,6 +705,17 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
       }
     }
 
+    if (ctx.skipJudge) {
+      // The full tree is only on disk when Room B would have graded it. Declared
+      // output.files are already in <repeat>/output and are enough otherwise.
+      if (instruction.output.includeWorkspace) {
+        await preserveFailedWorkspace(workspace, repeatDir, opts.secrets, "deferred");
+        workspaceKept = true;
+      }
+      succeeded = true;
+      return undefined;
+    }
+
     const judgePath = join(repeatDir, "judge.json");
 
     // Only a "no outputs at all" guard when specific files are required; with
@@ -714,19 +744,13 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
         materializedRepo: opts.materializedRepo,
         gradeId: `${opts.runId}-${opts.repeatIndex}-grade`,
         secrets: opts.secrets,
+        captureWorkspaceTo: join(repeatDir, "judge"),
       });
     }
     judge = opts.secrets.redactValue(judge);
-
-    const measurementSkip = skipReason ?? judge.skipped_reason;
-
-    // Grade surviving artifacts, but keep invalid/failed agent claims distinct
-    // from cleanly completed runs in cost and exit-status reporting.
-    if (
-      runCost.exit_reason === "success" &&
-      (!agentClaim.contract_valid || !agentClaim.success || measurementSkip)
-    ) {
-      runCost.exit_reason = "agent_error";
+    finalizeExitReason(run, judge);
+    if (await directoryHasEntries(join(repeatDir, "judge"))) {
+      run.artifacts.judge_workspace = "judge";
     }
 
     const safeRun = opts.secrets.redactValue(run);
@@ -736,17 +760,20 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult> {
     succeeded = true;
     return result;
   } finally {
-    if (process.env.METABENCH_KEEP_WORKSPACE === "1") {
-      // Explicit keep leaves the workspace in the tmpdir for debugging, but it
-      // is still a persisted artifact and must not retain known credentials.
-      await sanitizeWorkspaceOrRemove(workspace, opts.secrets);
-    } else if (succeeded) {
-      // Sanitize before deletion so a failed rm cannot strand raw credentials.
-      await sanitizeAndRemoveWorkspace(workspace, opts.secrets);
-    } else {
-      // A failing repeat's workspace is the primary debugging artifact — move it
-      // into the repeat dir instead of deleting it.
-      await preserveFailedWorkspace(workspace, repeatDir, opts.secrets);
+    // A deferred includeWorkspace repeat already moved this tree into the repeat dir.
+    if (!workspaceKept) {
+      if (process.env.METABENCH_KEEP_WORKSPACE === "1") {
+        // Explicit keep leaves the workspace in the tmpdir for debugging, but it
+        // is still a persisted artifact and must not retain known credentials.
+        await sanitizeWorkspaceOrRemove(workspace, opts.secrets);
+      } else if (succeeded) {
+        // Sanitize before deletion so a failed rm cannot strand raw credentials.
+        await sanitizeAndRemoveWorkspace(workspace, opts.secrets);
+      } else {
+        // A failing repeat's workspace is the primary debugging artifact — move it
+        // into the repeat dir instead of deleting it.
+        await preserveFailedWorkspace(workspace, repeatDir, opts.secrets, "failing");
+      }
     }
   }
 }
@@ -1090,6 +1117,7 @@ interface StageExecOptions {
   timeoutMs: number;
   isolation?: StageIsolation;
   inputsFile?: string;                    // host path; exposed as METABENCH_INPUTS
+  captureWorkspaceTo?: string;            // host dir for the container /workspace
 }
 
 // Single execution seam shared by every stage. All benchmark stages run in
@@ -1116,6 +1144,7 @@ async function execStage(ctx: RunCtx, opts: StageExecOptions): Promise<ExecResul
       workdir: plan.workdir,
       runArgs: plan.runArgs,
       timeoutMs: opts.timeoutMs,
+      ...(opts.captureWorkspaceTo ? { captureWorkspaceTo: opts.captureWorkspaceTo } : {}),
     },
     opts.image,
   );
@@ -1130,6 +1159,7 @@ interface GradeOptions {
   materializedRepo: MaterializedRepo | undefined;
   gradeId: string;
   secrets: SecretRegistry;
+  captureWorkspaceTo?: string;
 }
 
 // Grade in Room B — the benchmark image with NO CLI. Assemble a fresh grading
@@ -1227,6 +1257,7 @@ async function runJudge(ctx: RunCtx, opts: GradeOptions): Promise<TestResultJson
             networkNone: instruction.judge.sandbox,
           },
           ...(maskedInputsPath ? { inputsFile: maskedInputsPath } : {}),
+          ...(opts.captureWorkspaceTo ? { captureWorkspaceTo: opts.captureWorkspaceTo } : {}),
         });
       } catch (err) {
         if (!(err instanceof StageError)) throw err;
@@ -1350,10 +1381,230 @@ async function writeSkippedJudge(
   return judge;
 }
 
+function finalizeExitReason(run: RunArtifact, judge: TestResultJson): void {
+  if (
+    run.run_cost.exit_reason === "success" &&
+    (!run.agent_claim.contract_valid || !run.agent_claim.success || judge.skipped_reason)
+  ) {
+    run.run_cost.exit_reason = "agent_error";
+  }
+}
+
+async function directoryHasEntries(dir: string): Promise<boolean> {
+  try {
+    return (await readdir(dir)).length > 0;
+  } catch {
+    return false;
+  }
+}
+
+// Grade repeats that have run.json and no judge.json. An empty tree returns
+// before Docker is touched, so a cloud fetch that saved nothing can call this
+// on a machine whose daemon is not the one under test.
+export async function gradeDeferredResults(
+  resultsRoot: string,
+  benchmarkRoots?: string[],
+): Promise<RunResult[]> {
+  const repeatDirs = await findDeferredRepeatDirs(resultsRoot);
+  if (repeatDirs.length === 0) return [];
+  const groups = new Map<string, string[]>();
+  for (const repeatDir of repeatDirs) {
+    const run = await readRunArtifact(join(repeatDir, "run.json"));
+    if (!run) continue;
+    const key = `${run.benchmark.suite}/${run.benchmark.task}\0${run.benchmark.instruction}`;
+    const list = groups.get(key) ?? [];
+    list.push(repeatDir);
+    groups.set(key, list);
+  }
+  if (groups.size === 0) return [];
+
+  const roots = benchmarkRoots ?? await findBenchmarkRoots(process.cwd());
+  const secrets = new SecretRegistry();
+  const graded: RunResult[] = [];
+  for (const [key, dirs] of groups) {
+    const slug = key.split("\0")[0]!;
+    const loaded = await resolveBenchmark(roots, slug);
+    graded.push(...await gradeLoadedRepeats(loaded, dirs, secrets));
+  }
+  return graded;
+}
+
+async function gradeLoadedRepeats(
+  loaded: LoadedManifest,
+  repeatDirs: string[],
+  secrets: SecretRegistry,
+): Promise<RunResult[]> {
+  const first = await readRunArtifact(join(repeatDirs[0]!, "run.json"));
+  if (!first) return [];
+  const instruction = findInstruction(loaded.manifest, first.benchmark.instruction);
+  const { dockerCfg, image } = await openBenchmarkImage(loaded, instruction);
+  const ctx: RunCtx = {
+    loaded,
+    instruction,
+    agentTimeoutMs: agentTimeoutMs(instruction),
+    dockerCfg,
+    image,
+    netPolicy: resolveNetworkPolicy(loaded.manifest, instruction),
+    containerize: false,
+    gateway: undefined,
+    networkDns: undefined,
+    pricing: loadPricingTable(process.env),
+    skipJudge: false,
+  };
+  let materializedRepo: MaterializedRepo | undefined;
+  let repoCacheDir: string | undefined;
+  const results: RunResult[] = [];
+  try {
+    if (instruction.workspace.type === "git") {
+      const gradeId = generateRunId();
+      repoCacheDir = join(tmpdir(), `metabench-${gradeId}-repo-src`);
+      journalCleanupArtifact({ kind: "path", ref: repoCacheDir, action: "remove" });
+      if (instruction.workspace.history === "keep") {
+        process.stderr.write(
+          "[metabench] WARNING: workspace.history=keep — full git history is exposed to the " +
+            "agent, which can mine prior commits for the answer; this defeats the anti-cheat " +
+            'guarantee. Results are flagged execution.workspace_repo.history="keep".\n',
+        );
+      }
+      materializedRepo = await materializeRepo({
+        source: instruction.workspace.source,
+        ...(instruction.workspace.ref ? { ref: instruction.workspace.ref } : {}),
+        history: instruction.workspace.history,
+        destDir: repoCacheDir,
+        benchmarkDir: loaded.dir,
+      });
+    }
+    for (const repeatDir of repeatDirs) {
+      results.push(await gradeOneDeferred(ctx, repeatDir, materializedRepo, secrets));
+    }
+  } finally {
+    if (repoCacheDir) {
+      try {
+        if (process.env.METABENCH_KEEP_WORKSPACE !== "1" || !materializedRepo) {
+          await rm(repoCacheDir, { recursive: true, force: true });
+        }
+        forgetCleanupArtifact({ kind: "path", ref: repoCacheDir, action: "remove" });
+      } catch (err) {
+        process.stderr.write(
+          `[metabench] WARNING: workspace source cleanup failed: ${secrets.redact((err as Error).message)}\n`,
+        );
+      }
+    }
+  }
+  return results;
+}
+
+async function gradeOneDeferred(
+  ctx: RunCtx,
+  repeatDir: string,
+  materializedRepo: MaterializedRepo | undefined,
+  secrets: SecretRegistry,
+): Promise<RunResult> {
+  const run = await readRunArtifact(join(repeatDir, "run.json"));
+  if (!run) throw new Error(`deferred repeat is missing a readable run.json: ${repeatDir}`);
+  const { instruction } = ctx;
+  const skipReason = deferredSkipReason(instruction, run, await readWorkspaceDiff(repeatDir));
+  const judgePath = join(repeatDir, "judge.json");
+  let judge: TestResultJson;
+  if (skipReason) {
+    judge = await writeSkippedJudge(judgePath, skipReason, secrets);
+  } else {
+    const agentWorkspaceDir = instruction.output.includeWorkspace
+      ? join(repeatDir, "workspace", "work")
+      : join(repeatDir, "output");
+    if (instruction.output.includeWorkspace) {
+      const info = await stat(agentWorkspaceDir).catch(() => undefined);
+      if (!info?.isDirectory()) {
+        throw new Error(`deferred grading needs the agent workspace at ${agentWorkspaceDir}`);
+      }
+    }
+    judge = await runJudge(ctx, {
+      agentWorkspaceDir,
+      judgeOutPath: judgePath,
+      materializedRepo,
+      gradeId: `${run.run_id}-${run.repeat_index}-grade`,
+      secrets,
+      captureWorkspaceTo: join(repeatDir, "judge"),
+    });
+  }
+  if (await directoryHasEntries(join(repeatDir, "judge"))) {
+    run.artifacts.judge_workspace = "judge";
+  }
+  finalizeExitReason(run, judge);
+  const safeRun = secrets.redactValue(run);
+  await writeRunArtifact(join(repeatDir, "run.json"), safeRun);
+  await writeJudgeArtifact(judgePath, judge);
+  await sanitizeDirectory(repeatDir, secrets, {
+    preserveFiles: repeatCanonicalArtifacts(repeatDir),
+  });
+  return secrets.redactValue(joinRunAndJudge(safeRun, judge));
+}
+
+function deferredSkipReason(
+  instruction: Instruction,
+  run: RunArtifact,
+  diff: WorkspaceDiff | undefined,
+): string | undefined {
+  if (run.execution.benchmark_fingerprint_ok === false) {
+    return "benchmark directory modified during the agent run (tamper check failed)";
+  }
+  const missing = run.missing_required_files;
+  const allMissing = instruction.output.files.length > 0 && missing.length === instruction.output.files.length;
+  if (allMissing) return "no output.files exist after run";
+  const changed = new Set([...(diff?.added ?? []), ...(diff?.modified ?? [])]);
+  const hasChangedGradableOutput = instruction.output.includeWorkspace
+    ? changed.size > 0
+    : instruction.output.files.some((file) => changed.has(file));
+  const needsArtifactSalvage = !run.agent_claim.contract_valid || !run.agent_claim.success;
+  if (needsArtifactSalvage && !hasChangedGradableOutput) {
+    return "no gradable output was added or modified by the agent";
+  }
+  return undefined;
+}
+
+async function readWorkspaceDiff(repeatDir: string): Promise<WorkspaceDiff | undefined> {
+  try {
+    const parsed = JSON.parse(await readFile(join(repeatDir, "workspace-diff.json"), "utf8")) as Partial<WorkspaceDiff>;
+    if (!Array.isArray(parsed.added) || !Array.isArray(parsed.modified)) return undefined;
+    return {
+      added: parsed.added.filter((file): file is string => typeof file === "string"),
+      modified: parsed.modified.filter((file): file is string => typeof file === "string"),
+      removed: Array.isArray(parsed.removed)
+        ? parsed.removed.filter((file): file is string => typeof file === "string")
+        : [],
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+async function findDeferredRepeatDirs(root: string): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    const hasRun = entries.some((entry) => entry.isFile() && entry.name === "run.json");
+    const hasJudge = entries.some((entry) => entry.isFile() && entry.name === "judge.json");
+    if (hasRun && !hasJudge) out.push(dir);
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      if (isPreservedWorkspace(dir, entries, entry.name)) continue;
+      await walk(join(dir, entry.name));
+    }
+  };
+  await walk(root);
+  return out;
+}
+
 async function preserveFailedWorkspace(
   workspace: ProvisionedWorkspace,
   repeatDir: string,
   secrets: SecretRegistry,
+  reason: "failing" | "deferred",
 ): Promise<void> {
   await sanitizeWorkspaceOrRemove(workspace, secrets);
   const dest = join(repeatDir, "workspace");
@@ -1388,7 +1639,10 @@ async function preserveFailedWorkspace(
       );
     }
   }
-  process.stderr.write(`[metabench] failing workspace preserved at ${dest}\n`);
+  const label = reason === "deferred"
+    ? "agent workspace preserved for deferred grading"
+    : "failing workspace preserved";
+  process.stderr.write(`[metabench] ${label} at ${dest}\n`);
 }
 
 async function sanitizeWorkspaceOrRemove(

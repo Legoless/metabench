@@ -48,6 +48,7 @@ try {
     "tarball must contain bundled benchmarks",
   );
   assert.ok(paths.has("harnesses/codex/harness.json"), "tarball must contain bundled harnesses");
+  assert.ok(paths.has("clouds/digitalocean.json"), "tarball must contain the DigitalOcean cloud profile");
   assert.ok(paths.has("skills/create-benchmark/SKILL.md"), "tarball must contain bundled skills");
   assert.ok(![...paths].some((path) => path.startsWith("src/")), "tarball must not contain source files");
   assert.ok(![...paths].some((path) => path.startsWith("docs/")), "tarball must not contain the documentation app");

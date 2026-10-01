@@ -116,15 +116,16 @@ async function collectSummaries(root: string, out: ReportEntry[]): Promise<void>
   }
 }
 
-// A failed repeat's preserved workspace (<repeat>/workspace) and the persisted
-// declared outputs (<repeat>/output) are agent-authored: a run.json, report.json
-// or plan.json planted there must never be read as Metabench output. A repeat dir is named by its numeric index and holds
-// run.json or error.json once written; the index alone covers a hard kill that
-// lands after the workspace moved but before either file exists. output/ is only
-// created after run.json, so it needs the marker file. A suite or task
-// that is merely named "workspace" or "output" is still read.
+// A failed repeat's preserved workspace (<repeat>/workspace), the persisted
+// declared outputs (<repeat>/output), and the copied judge workspace
+// (<repeat>/judge) are not Metabench results: a run.json planted there must
+// never be read. A repeat dir is named by its numeric index and holds run.json
+// or error.json once written; the index alone covers a hard kill that lands
+// after the workspace moved but before either file exists. output/ and judge/
+// are only created after run.json, so they need the marker file. A suite or
+// task that is merely named "workspace", "output", or "judge" is still read.
 export function isPreservedWorkspace(dir: string, entries: readonly Dirent[], name: string): boolean {
-  if (name !== "workspace" && name !== "output") return false;
+  if (name !== "workspace" && name !== "output" && name !== "judge") return false;
   const hasMarker = entries.some((e) => e.isFile() && (e.name === "run.json" || e.name === "error.json"));
   return hasMarker || (name === "workspace" && /^\d+$/.test(basename(dir)));
 }

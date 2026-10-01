@@ -1,0 +1,13 @@
+{
+  "name": "digitalocean",
+  "context": "blubblub-sandbox",
+  "region": "nyc3",
+  "image": "ubuntu-24-04-x64",
+  "sshKey": "98:7b:c3:40:36:c1:80:2b:3b:c8:92:f6:90:ab:84:a7",
+  "identityFile": "~/.ssh/digitalocean_rsa",
+  "project": "metabench",
+  "sizes": {
+    "standard": "s-2vcpu-4gb",
+    "heavy": "s-4vcpu-8gb"
+  }
+}
