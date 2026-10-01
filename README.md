@@ -70,7 +70,43 @@ expands to every harness × every benchmark. Preview the matrix with
 
 Results are written under `results/`. Each repeat produces a `run.json` with
 provenance and cost, plus a `judge.json` with completion and any optional score
-or duration.
+or duration. Declared harness files are copied to `<repeat>/output/`. The judge
+container's workspace is copied to `<repeat>/judge/`.
+
+## Run on cloud VMs
+
+`metabench cloud run` creates one DigitalOcean Droplet per benchmark, copies
+this checkout onto it, and runs Metabench there. The shipped profile
+(`clouds/digitalocean.json`) sets the region, image, project, and machine
+sizes. Put your account settings in `.metabench/clouds/digitalocean.json`
+(gitignored), or in `~/.metabench/clouds/digitalocean.json`:
+
+```json
+{
+  "context": "your-doctl-context",
+  "sshKey": "your-ssh-key-fingerprint",
+  "identityFile": "~/.ssh/your_key"
+}
+```
+
+`context` is the `doctl` context. `sshKey` is the fingerprint of a key already
+on that account. `identityFile` is the matching private key on this machine.
+The same values can come from `DIGITALOCEAN_CONTEXT`, `METABENCH_CLOUD_SSH_KEY`,
+and `METABENCH_SSH_IDENTITY`.
+
+```sh
+metabench cloud run --dry-run --benchmark examples/sha256-node --harness codex
+metabench cloud run --benchmark examples/sha256-node --harness codex
+metabench cloud run --all --judge local
+metabench grade results
+metabench cloud destroy mb...
+```
+
+`--dry-run` prints the plan and does not create machines. `--judge cloud` (the
+default) grades on the Droplet. `--judge local` saves the harness output and
+grades it in Docker on this machine; `metabench grade` finishes that later.
+`resources.class: "heavy"` selects the larger size. A benchmark without
+`resources` uses the standard size.
 
 ## Compare results
 

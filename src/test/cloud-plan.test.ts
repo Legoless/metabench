@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -16,7 +16,7 @@ import {
   planShards,
   rotate,
 } from "../cloud/plan.js";
-import { loadDigitalOceanProfile } from "../cloud/digitalocean.js";
+import { loadDigitalOceanProfile, requireDigitalOceanAccount } from "../cloud/digitalocean.js";
 import { parseSystemctlShow, remoteWorkerCommand, shellQuote, workerCloudInit } from "../cloud/worker.js";
 
 const execFileAsync = promisify(execFile);
@@ -146,6 +146,25 @@ test("compile-heavy benchmarks request the larger machine", async () => {
   }
   const light = await resolveBenchmark(benchmarksRoot, "examples/sha256-node");
   assert.equal(light.manifest.resources, undefined);
+});
+
+test("shipped DigitalOcean profile omits account settings", async () => {
+  const raw = await readFile(join(repoRoot, "clouds", "digitalocean.json"), "utf8");
+  assert.doesNotMatch(raw, /blubblub|identityFile|sshKey|98:7b:c3/);
+  const root = await mkdtemp(join(tmpdir(), "metabench-cloud-shipped-"));
+  try {
+    const profile = await loadDigitalOceanProfile({ cwd: root, env: { HOME: root } });
+    assert.equal(profile.region, "nyc3");
+    assert.equal(profile.sizes.standard, "s-2vcpu-4gb");
+    assert.equal(profile.sizes.heavy, "s-4vcpu-8gb");
+    assert.equal(profile.context, undefined);
+    assert.throws(
+      () => requireDigitalOceanAccount(profile),
+      /context, sshKey, identityFile/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("profile overlays and env overrides replace built-in account fields", async () => {

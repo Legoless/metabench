@@ -858,9 +858,9 @@ function CommandsPage() {
       <section id="commands" className="doc-section">
         <h2>Commands</h2>
         <p>
-          <code>metabench</code> has four command groups — <code>run</code>, <code>report</code>,{" "}
-          <code>benchmark</code>, and <code>harness</code>. The global options apply to every command; add{" "}
-          <code>--help</code> to any command for its own usage.
+          <code>metabench</code> groups commands as <code>run</code>, <code>grade</code>, <code>report</code>,{" "}
+          <code>benchmark</code>, <code>harness</code>, and <code>cloud</code>. The global options apply to every
+          command; add <code>--help</code> to any command for its own usage.
         </p>
 
         <h3>Common invocations</h3>
@@ -879,6 +879,10 @@ function CommandsPage() {
           <div>
             <b>Preview a matrix</b>
             <code>metabench run --all --dry-run</code>
+          </div>
+          <div>
+            <b>Preview a cloud fleet</b>
+            <code>metabench cloud run --dry-run --benchmark suite/task --harness codex</code>
           </div>
           <div>
             <b>Reports</b>
@@ -925,6 +929,58 @@ function CommandsPage() {
                 { field: "--report-out <path>", need: "optional", defaultValue: "<results-dir>/report", children: <>Matrix report output directory.</> },
                 { field: "--results-dir <path>", need: "optional", defaultValue: "results", children: <>Results output directory.</> },
                 { field: "--cleanup <mode>", need: "optional", defaultValue: "container", children: <>Docker cleanup after the run. <code>container</code> removes per-run containers and scratch images but keeps the cached benchmark/agent images; <code>full</code> also removes those images once the whole run finishes; <code>none</code> keeps per-run containers and images for debugging.</> },
+                { field: "--skip-judge", need: "optional", defaultValue: "off", children: <>Save the harness output and do not grade. Grade later with <code>metabench grade</code>. Cannot be combined with <code>--verify-judge</code>.</> },
+              ],
+            },
+          ]}
+        />
+
+        <h3>metabench grade</h3>
+        <CommandCards
+          cards={[
+            {
+              usage: "metabench grade [results-dir]",
+              children: <>Grade repeats saved by <code>run --skip-judge</code> or <code>cloud run --judge local</code>. Declared harness files are in <code>&lt;repeat&gt;/output/</code>. The judge workspace is copied to <code>&lt;repeat&gt;/judge/</code>.</>,
+              rows: [
+                { field: "[results-dir]", need: "optional", defaultValue: "results", children: <>Directory to scan for repeats that have <code>run.json</code> and no <code>judge.json</code>.</> },
+              ],
+            },
+          ]}
+        />
+
+        <h3>metabench cloud</h3>
+        <p>
+          <code>cloud run</code> creates one DigitalOcean Droplet per benchmark, copies this checkout onto it, and
+          runs Metabench there. <code>clouds/digitalocean.json</code> ships the region, image, project, and sizes.
+          Account settings (<code>context</code>, <code>sshKey</code>, <code>identityFile</code>) belong in{" "}
+          <code>.metabench/clouds/digitalocean.json</code> or <code>~/.metabench/clouds/digitalocean.json</code>.
+          The project file wins. <code>DIGITALOCEAN_CONTEXT</code>, <code>METABENCH_CLOUD_SSH_KEY</code>, and{" "}
+          <code>METABENCH_SSH_IDENTITY</code> override the files. <code>--dry-run</code> does not need them and does
+          not call <code>doctl</code>.
+        </p>
+        <CommandCards
+          cards={[
+            {
+              usage: "metabench cloud run --benchmark examples/sha256-node --harness codex",
+              children: <>Fan a matrix across one VM per benchmark, then delete the machines.</>,
+              rows: [
+                { field: "--provider <name>", need: "optional", defaultValue: "digitalocean", children: <>Cloud provider. DigitalOcean is the built-in provider.</> },
+                { field: "--harness <name>", need: "optional", defaultValue: "every harness with --all", children: <>Harness adapter name. Repeatable.</> },
+                { field: "--benchmark <slug>", need: "optional", defaultValue: "every benchmark with --all", children: <>Benchmark slug as <code>suite/task</code>. Repeatable. One machine runs every selected harness for that benchmark.</> },
+                { field: "--all", need: "optional", defaultValue: "off", children: <>Run every selected harness against every selected benchmark.</> },
+                { field: "--repeats <n>", need: "optional", defaultValue: "1", children: <>Repeats per harness on each machine, from 1 to 100.</> },
+                { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Model alias. Valid only when one harness is selected.</> },
+                { field: "--judge <cloud|local>", need: "optional", defaultValue: "cloud", children: <><code>cloud</code> grades on the VM. <code>local</code> runs <code>--skip-judge</code> there and grades the fetched repeats in Docker on this machine. Machine size stays on <code>resources.class</code>.</> },
+                { field: "--dry-run", need: "optional", defaultValue: "off", children: <>Print the machine plan and exit without calling <code>doctl</code>.</> },
+                { field: "--results-dir <path>", need: "optional", defaultValue: "results/cloud/<run-id>", children: <>Local directory for fetched shard results and <code>fleet.json</code>.</> },
+                { field: "--env-file <path>", need: "optional", defaultValue: "./.env", children: <>Env file copied to each VM over SSH, mode 0600, after the firewall allows this machine.</> },
+              ],
+            },
+            {
+              usage: "metabench cloud destroy <run-id>",
+              children: <>Delete any Droplets, firewall, and run tag still left for a cloud run.</>,
+              rows: [
+                { field: "<run-id>", need: "required", defaultValue: "—", children: <>Run id printed by <code>cloud run</code>, shaped <code>mb…</code>.</> },
               ],
             },
           ]}

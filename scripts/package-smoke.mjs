@@ -49,6 +49,12 @@ try {
   );
   assert.ok(paths.has("harnesses/codex/harness.json"), "tarball must contain bundled harnesses");
   assert.ok(paths.has("clouds/digitalocean.json"), "tarball must contain the DigitalOcean cloud profile");
+  const shippedCloud = JSON.parse(await readFile(join(root, "clouds", "digitalocean.json"), "utf8"));
+  assert.equal(shippedCloud.context, undefined, "shipped cloud profile must not set a doctl context");
+  assert.equal(shippedCloud.sshKey, undefined, "shipped cloud profile must not set an SSH key");
+  assert.equal(shippedCloud.identityFile, undefined, "shipped cloud profile must not set an identity file");
+  assert.equal(shippedCloud.sizes.standard, "s-2vcpu-4gb");
+  assert.equal(shippedCloud.sizes.heavy, "s-4vcpu-8gb");
   assert.ok(paths.has("skills/create-benchmark/SKILL.md"), "tarball must contain bundled skills");
   assert.ok(![...paths].some((path) => path.startsWith("src/")), "tarball must not contain source files");
   assert.ok(![...paths].some((path) => path.startsWith("docs/")), "tarball must not contain the documentation app");

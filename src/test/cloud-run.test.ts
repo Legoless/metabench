@@ -11,7 +11,7 @@ import {
   firewallName,
   parseDroplets,
   runTag,
-  type DigitalOceanProfile,
+  type DigitalOceanAccount,
 } from "../cloud/digitalocean.js";
 import type { CloudProvider, CloudMachine } from "../cloud/provider.js";
 import { CloudRunAborted, runFleet } from "../cloud/run.js";
@@ -19,7 +19,7 @@ import { gradeDeferredResults } from "../runner/orchestrator.js";
 import type { CloudShard } from "../cloud/plan.js";
 import type { FleetTransport } from "../cloud/worker.js";
 
-const profile: DigitalOceanProfile = {
+const profile: DigitalOceanAccount = {
   name: "digitalocean",
   context: "blubblub-sandbox",
   region: "nyc3",

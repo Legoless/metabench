@@ -1,5 +1,3 @@
-> Maintenance note: `AGENTS.md` and `CLAUDE.md` must stay 1:1 copies of each other. When editing either file, update the other with the exact same change.
-
 # Metabench — agent guidance
 
 Benchmark framework for AI agent harnesses and models. Runs a harness against a
@@ -288,19 +286,26 @@ a machine size. Heavy is `coingen/cn0`, `coingen/cn1`, `mining/randomx`,
 `deepswe/anko-default-function-arguments`, `kingdomslashers/pathways`, and
 `terminal-bench/swe-bench-astropy-separability`.
 
-DigitalOcean is the first provider (`--provider digitalocean`). Every `doctl`
-invocation passes `--context` from the profile, `blubblub-sandbox` unless
-`DIGITALOCEAN_CONTEXT` overrides it. Workers cannot clone the private repo, so
-the coordinator rsyncs the checkout (excluding `.git`, `node_modules`, `dist`,
-`results`, `benchmarks/personal`, and `.env`). User-data installs the toolchain
-only. `.env` is copied over SSH, mode 0600, after a firewall allows TCP 22
-from the operator's public IPv4 `/32`. A missing public IP fails before any
-machine is created. `cloud run --dry-run` prints the plan and does not call
-`doctl`. `cloud destroy <run-id>` deletes that run's droplets, firewall, and
-tag. Results are written under `results/cloud/<run-id>/` and merged with the
-normal report writer. The first SIGINT/SIGTERM stops the fleet and deletes the
-machines; a second signal exits immediately, and `cloud destroy` is the
-backstop.
+DigitalOcean is the first provider (`--provider digitalocean`). The shipped
+`clouds/digitalocean.json` has region, image, project, and sizes only. Account
+settings (`context`, `sshKey`, `identityFile`) come from
+`.metabench/clouds/digitalocean.json` or `~/.metabench/clouds/digitalocean.json`
+(project wins), then from `DIGITALOCEAN_CONTEXT`, `METABENCH_CLOUD_SSH_KEY`,
+and `METABENCH_SSH_IDENTITY`. `cloud run --dry-run` prints the plan without
+those fields and does not call `doctl`. A real run and `cloud destroy` fail
+before any API call when they are still unset. Every `doctl` invocation passes
+`--context` from the merged profile.
+
+Workers rsync the checkout instead of cloning it (excluding `.git`,
+`node_modules`, `dist`, `results`, `benchmarks/personal`, and `.env`), so a
+private checkout needs no GitHub token on the VM. User-data installs the
+toolchain only. `.env` is copied over SSH, mode 0600, after a firewall allows
+TCP 22 from the operator's public IPv4 `/32`. A missing public IP fails before
+any machine is created. `cloud destroy <run-id>` deletes that run's droplets,
+firewall, and tag. Results are written under `results/cloud/<run-id>/` and
+merged with the normal report writer. The first SIGINT/SIGTERM stops the fleet
+and deletes the machines; a second signal exits immediately, and `cloud destroy`
+is the backstop.
 
 `--judge cloud` (the default) grades on the VM. `--judge local` starts that VM
 with `metabench run --skip-judge` and grades the fetched repeats in Docker on

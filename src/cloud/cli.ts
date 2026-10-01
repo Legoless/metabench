@@ -7,7 +7,12 @@ import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "../ben
 import { findInstruction, type MachineClass } from "../benchmarks/manifest.js";
 import { agentTimeoutMs, stageTimeoutMs } from "../runner/stage.js";
 import { killDetachedChildrenSync } from "../util/exec.js";
-import { assertIdentityFile, createDigitalOceanProvider, loadDigitalOceanProfile } from "./digitalocean.js";
+import {
+  assertIdentityFile,
+  createDigitalOceanProvider,
+  loadDigitalOceanProfile,
+  requireDigitalOceanAccount,
+} from "./digitalocean.js";
 import {
   createCloudRunId,
   fleetDeadlineMs,
@@ -133,7 +138,8 @@ async function runCloud(opts: {
       emitPlan(deps, { runId, profile, shards, repeats, judge });
       return;
     }
-    await assertIdentityFile(profile.identityFile);
+    const account = requireDigitalOceanAccount(profile);
+    await assertIdentityFile(account.identityFile);
     const repoDir = resolve(opts.repo ?? process.cwd());
     await access(join(repoDir, "package.json"));
     const envFile = await resolveEnvFile(opts.envFile, selectedHarnesses);
@@ -152,18 +158,18 @@ async function runCloud(opts: {
     };
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
-    deps.log(`cloud run ${runId}: ${shards.length} machine(s) on ${providerName} ${profile.region}`, "info");
+    deps.log(`cloud run ${runId}: ${shards.length} machine(s) on ${providerName} ${account.region}`, "info");
     try {
       const fleet = await runFleet({
         runId,
-        provider: createDigitalOceanProvider(profile),
+        provider: createDigitalOceanProvider(account),
         shards,
         repeats,
         repoDir,
         ...(envFile ? { envFile } : {}),
         resultsDir,
         sshCidr,
-        sizeOf: (shard) => profile.sizes[shard.class],
+        sizeOf: (shard) => account.sizes[shard.class],
         ...(opts.model ? { model: opts.model } : {}),
         judge,
         knownHostsFile: join(knownHosts, "known_hosts"),
@@ -200,8 +206,8 @@ async function destroyCloud(runId: string, providerName: string, deps: CloudCliD
     return;
   }
   try {
-    const profile = await loadDigitalOceanProfile();
-    await createDigitalOceanProvider(profile).destroyRun(runId);
+    const account = requireDigitalOceanAccount(await loadDigitalOceanProfile());
+    await createDigitalOceanProvider(account).destroyRun(runId);
     if (deps.isJson()) {
       console.log(JSON.stringify({ ok: true, run_id: runId, provider: providerName }, null, 2));
     } else {

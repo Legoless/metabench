@@ -11,11 +11,11 @@ import type { CloudProvider } from "./provider.js";
 
 const DigitalOceanProfileSchema = z.object({
   name: z.literal("digitalocean"),
-  context: z.string().min(1),
+  context: z.string().min(1).optional(),
   region: z.string().min(1),
   image: z.string().min(1),
-  sshKey: z.string().min(1),
-  identityFile: z.string().min(1),
+  sshKey: z.string().min(1).optional(),
+  identityFile: z.string().min(1).optional(),
   sizes: z.object({
     standard: z.string().min(1),
     heavy: z.string().min(1),
@@ -24,6 +24,27 @@ const DigitalOceanProfileSchema = z.object({
 });
 
 export type DigitalOceanProfile = z.infer<typeof DigitalOceanProfileSchema>;
+
+export type DigitalOceanAccount = DigitalOceanProfile & {
+  context: string;
+  sshKey: string;
+  identityFile: string;
+};
+
+const ACCOUNT_FIELDS = ["context", "sshKey", "identityFile"] as const;
+
+export function requireDigitalOceanAccount(profile: DigitalOceanProfile): DigitalOceanAccount {
+  const missing = ACCOUNT_FIELDS.filter((field) => !profile[field]);
+  if (missing.length > 0) {
+    throw new Error(
+      `DigitalOcean account settings are unset (${missing.join(", ")}). ` +
+        "Set context, sshKey, and identityFile in .metabench/clouds/digitalocean.json " +
+        "or ~/.metabench/clouds/digitalocean.json, or with DIGITALOCEAN_CONTEXT, " +
+        "METABENCH_CLOUD_SSH_KEY, and METABENCH_SSH_IDENTITY.",
+    );
+  }
+  return profile as DigitalOceanAccount;
+}
 
 type CommandRunner = (command: string, args: string[], opts?: ExecOptions) => Promise<ExecResult>;
 
@@ -71,11 +92,14 @@ export async function loadDigitalOceanProfile(options: {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join(".") || "<root>"}: ${issue.message}`).join("; ");
     throw new Error(`Invalid DigitalOcean profile: ${issues}`);
   }
-  return { ...parsed.data, identityFile: expandHome(parsed.data.identityFile, env) };
+  return {
+    ...parsed.data,
+    ...(parsed.data.identityFile ? { identityFile: expandHome(parsed.data.identityFile, env) } : {}),
+  };
 }
 
 export function dropletCreateArgs(input: {
-  profile: DigitalOceanProfile;
+  profile: DigitalOceanAccount;
   runId: string;
   benchmark: string;
   class: MachineClass;
@@ -139,7 +163,7 @@ export function parseNamedIds(stdout: string): Array<{ id: string; name: string 
 }
 
 export function createDigitalOceanProvider(
-  profile: DigitalOceanProfile,
+  profile: DigitalOceanAccount,
   run: CommandRunner = exec,
 ): CloudProvider {
   let userDataFile: string | undefined;
@@ -217,7 +241,7 @@ export async function assertIdentityFile(path: string): Promise<void> {
   }
 }
 
-async function waitForIpv4(profile: DigitalOceanProfile, run: CommandRunner, id: string): Promise<string> {
+async function waitForIpv4(profile: DigitalOceanAccount, run: CommandRunner, id: string): Promise<string> {
   for (let attempt = 1; attempt <= 12; attempt += 1) {
     const got = await doctl(
       profile,
@@ -233,7 +257,7 @@ async function waitForIpv4(profile: DigitalOceanProfile, run: CommandRunner, id:
   throw new Error(`droplet ${id} has no public IPv4`);
 }
 
-async function ensureTag(profile: DigitalOceanProfile, run: CommandRunner, tag: string): Promise<void> {
+async function ensureTag(profile: DigitalOceanAccount, run: CommandRunner, tag: string): Promise<void> {
   const created = await run("doctl", [...["compute", "tag", "create", tag], "--context", profile.context], {
     timeoutMs: 30_000,
   });
@@ -242,7 +266,7 @@ async function ensureTag(profile: DigitalOceanProfile, run: CommandRunner, tag: 
   throw commandError(`tag create ${tag}`, created);
 }
 
-async function ensureProject(profile: DigitalOceanProfile, run: CommandRunner, name: string): Promise<string> {
+async function ensureProject(profile: DigitalOceanAccount, run: CommandRunner, name: string): Promise<string> {
   const listed = await doctl(profile, ["projects", "list", "--output", "json"], run, 60_000, "projects list");
   const existing = parseNamedIds(listed.stdout).find((project) => project.name === name);
   if (existing) return existing.id;
@@ -259,7 +283,7 @@ async function ensureProject(profile: DigitalOceanProfile, run: CommandRunner, n
 }
 
 async function doctl(
-  profile: DigitalOceanProfile,
+  profile: DigitalOceanAccount,
   args: string[],
   run: CommandRunner,
   timeoutMs: number,
@@ -271,7 +295,7 @@ async function doctl(
 }
 
 async function deleteRunResources(
-  profile: DigitalOceanProfile,
+  profile: DigitalOceanAccount,
   run: CommandRunner,
   runId: string,
   userDataFile: () => string | undefined,
