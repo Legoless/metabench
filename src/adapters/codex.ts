@@ -484,7 +484,9 @@ export class CodexAdapter implements HarnessAdapter {
         if (typeof usage.totalInputTokens === "number") totalInputTokens = usage.totalInputTokens;
       }
 
-      if (event.type === "error" || event.type === "turn.failed") isError = true;
+      // A completed turn confirms that earlier reconnect errors recovered.
+      if (event.type === "turn.completed") isError = false;
+      else if (event.type === "error" || event.type === "turn.failed") isError = true;
 
       // An unrecognized model id makes codex fall back to default metadata, which
       // can make it under-perform or spuriously decline. The notice arrives as an

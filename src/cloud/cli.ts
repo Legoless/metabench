@@ -8,10 +8,13 @@ import { findInstruction, type MachineClass } from "../benchmarks/manifest.js";
 import { agentTimeoutMs, stageTimeoutMs } from "../runner/stage.js";
 import { killDetachedChildrenSync } from "../util/exec.js";
 import {
+  allowSshCidr,
   assertIdentityFile,
   createDigitalOceanProvider,
+  listMetabenchDroplets,
   loadDigitalOceanProfile,
   requireDigitalOceanAccount,
+  runTag,
 } from "./digitalocean.js";
 import {
   createCloudRunId,
@@ -22,7 +25,8 @@ import {
   planShards,
   type CloudShard,
 } from "./plan.js";
-import { CloudRunAborted, runFleet, type ShardOutcome } from "./run.js";
+import { CloudRunAborted, probeUnit, reattachFleet, runFleet, type ShardOutcome } from "./run.js";
+import { createSshTransport } from "./worker.js";
 
 export interface CloudCliDeps {
   isJson: () => boolean;
@@ -50,9 +54,35 @@ export function registerCloudCommands(program: Command, deps: CloudCliDeps): voi
     .option("--env-file <path>", "Env file copied to each VM (default: ./.env or METABENCH_ENV_FILE)")
     .option("--results-dir <path>", "Local directory for shard results and fleet.json")
     .option("--repo <path>", "Checkout to copy onto each VM", process.cwd())
+    .option("--bench-repo <path>", "Second checkout synced to /var/metabench/bench; the benchmark run starts there, so its benchmarks/ and .metabench/ are discovered")
+    .option("--bench-setup <cmd>", "Shell command run on each VM before the benchmark run (e.g. build a base image)")
+    .option("--bench-exclude <pattern>", "Extra root-anchored rsync exclude for the bench repo (repeatable)", collect, [])
     .option("--judge <where>", "Grade on the VM (cloud) or in local Docker after fetch (local)", "cloud")
     .action(async (opts) => {
       await runCloud(opts, deps);
+    });
+
+  cloud
+    .command("list")
+    .description("List metabench cloud machines, optionally probing one run's unit state")
+    .argument("[run-id]", "Run id printed by cloud run (mb...)")
+    .option("--provider <name>", "Cloud provider", "digitalocean")
+    .action(async (runId: string | undefined, opts: { provider?: string }) => {
+      await listCloud(runId, opts.provider ?? "digitalocean", deps);
+    });
+
+  cloud
+    .command("fetch")
+    .description("Reattach to a cloud run whose coordinator went away: fetch finished shards, then optionally grade and destroy")
+    .argument("<run-id>", "Run id printed by cloud run (mb...)")
+    .option("--provider <name>", "Cloud provider", "digitalocean")
+    .option("--results-dir <path>", "Local directory for shard results (default: results/cloud/<run-id>)")
+    .option("--wait <minutes>", "Poll still-running shards up to this many minutes before fetching", "0")
+    .option("--destroy", "Delete the run's VMs, firewall, and tag once nothing is running")
+    .option("--judge <where>", "Grade fetched repeats locally after fetch (local)", "cloud")
+    .option("--allow-my-ip", "Append this machine's current public IPv4 to the run's SSH firewall")
+    .action(async (runId: string, opts) => {
+      await fetchCloud(runId, opts, deps);
     });
 
   cloud
@@ -76,6 +106,9 @@ async function runCloud(opts: {
   envFile?: string;
   resultsDir?: string;
   repo?: string;
+  benchRepo?: string;
+  benchSetup?: string;
+  benchExclude?: string[];
   judge?: string;
 }, deps: CloudCliDeps): Promise<void> {
   const providerName = opts.provider ?? "digitalocean";
@@ -142,6 +175,15 @@ async function runCloud(opts: {
     await assertIdentityFile(account.identityFile);
     const repoDir = resolve(opts.repo ?? process.cwd());
     await access(join(repoDir, "package.json"));
+    let benchRepoDir: string | undefined;
+    if (opts.benchRepo) {
+      benchRepoDir = resolve(opts.benchRepo);
+      await access(join(benchRepoDir, "benchmarks")).catch(() => {
+        throw new Error(`--bench-repo ${benchRepoDir} has no benchmarks directory`);
+      });
+    } else if (opts.benchSetup) {
+      throw new Error("--bench-setup requires --bench-repo");
+    }
     const envFile = await resolveEnvFile(opts.envFile, selectedHarnesses);
     const sshCidr = await resolveSshCidr(process.env);
     const resultsDir = resolve(opts.resultsDir ?? join(process.cwd(), "results", "cloud", runId));
@@ -166,6 +208,9 @@ async function runCloud(opts: {
         shards,
         repeats,
         repoDir,
+        ...(benchRepoDir ? { benchRepoDir } : {}),
+        ...(opts.benchSetup ? { benchSetup: opts.benchSetup } : {}),
+        ...(opts.benchExclude?.length ? { benchExcludes: opts.benchExclude } : {}),
         ...(envFile ? { envFile } : {}),
         resultsDir,
         sshCidr,
@@ -215,6 +260,176 @@ async function destroyCloud(runId: string, providerName: string, deps: CloudCliD
     }
   } catch (err) {
     deps.fail(err instanceof Error ? err.message : String(err), "cloud destroy");
+  }
+}
+
+async function listCloud(runId: string | undefined, providerName: string, deps: CloudCliDeps): Promise<void> {
+  if (providerName !== "digitalocean") {
+    deps.fail(`Unknown cloud provider "${providerName}". Available: digitalocean`, "cloud list");
+    return;
+  }
+  if (runId !== undefined && !isCloudRunId(runId)) {
+    deps.fail(`Not a cloud run id: ${runId}`, "cloud list");
+    return;
+  }
+  try {
+    const account = requireDigitalOceanAccount(await loadDigitalOceanProfile());
+    if (runId === undefined) {
+      const droplets = await listMetabenchDroplets(account);
+      const prefix = runTag("");
+      const runs = new Map<string, typeof droplets>();
+      for (const droplet of droplets) {
+        const tag = (droplet.tags ?? []).find((item) => item.startsWith(prefix));
+        const key = tag ? tag.slice(prefix.length) : "-";
+        runs.set(key, [...(runs.get(key) ?? []), droplet]);
+      }
+      if (deps.isJson()) {
+        console.log(JSON.stringify({
+          ok: true,
+          context: account.context,
+          runs: [...runs.entries()].map(([id, machines]) => ({ run_id: id, machines })),
+        }, null, 2));
+        return;
+      }
+      if (runs.size === 0) {
+        deps.log(`no metabench machines on digitalocean context ${account.context}`, "info");
+        return;
+      }
+      for (const [run, machines] of [...runs.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+        deps.log(`${run}:`, "info");
+        for (const machine of machines) {
+          deps.log(`  ${machine.name}  ${machine.publicIpv4 ?? "-"}  ${machine.sizeSlug ?? "-"}  ${machine.status ?? "-"}  created ${machine.createdAt ?? "-"}`);
+        }
+      }
+      return;
+    }
+    const provider = createDigitalOceanProvider(account);
+    const machines = await provider.list(runId);
+    const resultsDir = join(process.cwd(), "results", "cloud", runId);
+    const localResults = await access(resultsDir).then(() => true, () => false);
+    if (machines.length === 0 && !deps.isJson()) {
+      deps.log(`no machines for ${runId} on digitalocean context ${account.context}`, "info");
+      if (localResults) deps.log(`local results: ${resultsDir}`, "info");
+      return;
+    }
+    if (machines.length > 0) await assertIdentityFile(account.identityFile);
+    const knownHosts = await mkdtemp(join(tmpdir(), "metabench-cloud-hosts-"));
+    try {
+      const transport = createSshTransport(join(knownHosts, "known_hosts"));
+      const listed: Array<{ id: string; name: string; publicIpv4: string; unit: Awaited<ReturnType<typeof probeUnit>> }> = [];
+      for (const machine of machines) {
+        const probe = await probeUnit(transport, machine)
+          .catch((err: unknown) => ({ state: "unknown" as const, ok: false, detail: err instanceof Error ? err.message : String(err) }));
+        listed.push({ id: machine.id, name: machine.name, publicIpv4: machine.host, unit: probe });
+        if (!deps.isJson()) deps.log(`${machine.name}  ${machine.host}  ${probe.state}  ${probe.detail}`);
+      }
+      if (deps.isJson()) {
+        console.log(JSON.stringify({
+          ok: true,
+          context: account.context,
+          runs: [{ run_id: runId, machines: listed }],
+          local_results: localResults ? resultsDir : null,
+        }, null, 2));
+      } else {
+        deps.log(localResults ? `local results: ${resultsDir}` : "no local results yet", "info");
+      }
+    } finally {
+      await rm(knownHosts, { recursive: true, force: true });
+    }
+  } catch (err) {
+    deps.fail(err instanceof Error ? err.message : String(err), "cloud list");
+  }
+}
+
+async function fetchCloud(runId: string, opts: {
+  provider?: string;
+  resultsDir?: string;
+  wait?: string;
+  destroy?: boolean;
+  judge?: string;
+  allowMyIp?: boolean;
+}, deps: CloudCliDeps): Promise<void> {
+  const providerName = opts.provider ?? "digitalocean";
+  if (providerName !== "digitalocean") {
+    deps.fail(`Unknown cloud provider "${providerName}". Available: digitalocean`, "cloud fetch");
+    return;
+  }
+  if (!isCloudRunId(runId)) {
+    deps.fail(`Not a cloud run id: ${runId}`, "cloud fetch");
+    return;
+  }
+  const judge = opts.judge ?? "cloud";
+  if (judge !== "cloud" && judge !== "local") {
+    deps.fail("--judge must be cloud or local", "cloud fetch");
+    return;
+  }
+  const waitMinutes = Number(String(opts.wait ?? "0").trim());
+  if (!Number.isFinite(waitMinutes) || waitMinutes < 0 || waitMinutes > 720) {
+    deps.fail("--wait must be between 0 and 720 minutes", "cloud fetch");
+    return;
+  }
+  try {
+    const account = requireDigitalOceanAccount(await loadDigitalOceanProfile());
+    await assertIdentityFile(account.identityFile);
+    if (opts.allowMyIp) {
+      const cidr = await resolveSshCidr(process.env);
+      await allowSshCidr(account, runId, cidr);
+      deps.log(`allowed ssh from ${cidr} for ${runId}`, "info");
+    }
+    const resultsDir = resolve(opts.resultsDir ?? join(process.cwd(), "results", "cloud", runId));
+    const knownHosts = await mkdtemp(join(tmpdir(), "metabench-cloud-hosts-"));
+    let stop = false;
+    const onSignal = (): void => {
+      if (stop) process.exit(130);
+      stop = true;
+      deps.log("interrupt — stopping the wait; VMs are left running", "warning");
+    };
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+    try {
+      const result = await reattachFleet({
+        runId,
+        provider: createDigitalOceanProvider(account),
+        resultsDir,
+        waitMs: waitMinutes * 60_000,
+        judge,
+        destroy: opts.destroy === true,
+        knownHostsFile: join(knownHosts, "known_hosts"),
+        log: (message) => deps.log(message),
+        shouldStop: () => stop,
+      });
+      if (deps.isJson()) {
+        console.log(JSON.stringify({
+          ok: result.outcomes.every((outcome) => outcome.state === "fetched" && outcome.ok !== false),
+          run_id: runId,
+          results: resultsDir,
+          ...(result.reportDir ? { report: result.reportDir } : {}),
+          destroyed: result.destroyed,
+          outcomes: result.outcomes,
+        }, null, 2));
+      } else {
+        if (result.outcomes.length === 0) deps.log(`no machines for ${runId} on digitalocean context ${account.context}`, "info");
+        for (const outcome of result.outcomes) {
+          const label = outcome.state === "fetched" ? (outcome.ok === false ? "fetched (unit failed)" : "fetched") : outcome.state;
+          const tone = outcome.state === "fetched" ? (outcome.ok === false ? "error" : "success") : outcome.state === "running" ? "warning" : "error";
+          deps.log(`${outcome.benchmark} ${label}: ${outcome.detail}`, tone);
+        }
+        if (result.outcomes.some((outcome) => outcome.state === "running")) {
+          deps.log("some shards are still running — re-run fetch later or with --wait", "warning");
+        }
+        if (result.reportDir) deps.log(`report in ${result.reportDir}`, "success");
+        if (result.destroyed) deps.log(`deleted digitalocean resources for ${runId}`, "success");
+      }
+      if (result.outcomes.some((outcome) => outcome.state === "unknown" || (outcome.state === "fetched" && outcome.ok === false))) {
+        process.exitCode = 1;
+      }
+    } finally {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
+      await rm(knownHosts, { recursive: true, force: true });
+    }
+  } catch (err) {
+    deps.fail(err instanceof Error ? err.message : String(err), "cloud fetch");
   }
 }
 

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import type { ExecResult } from "../util/exec.js";
 import {
+  allowSshCidr,
   createDigitalOceanProvider,
   dropletCreateArgs,
   firewallCreateArgs,
@@ -14,10 +15,10 @@ import {
   type DigitalOceanAccount,
 } from "../cloud/digitalocean.js";
 import type { CloudProvider, CloudMachine } from "../cloud/provider.js";
-import { CloudRunAborted, runFleet } from "../cloud/run.js";
+import { CloudRunAborted, reattachFleet, runFleet } from "../cloud/run.js";
 import { gradeDeferredResults } from "../runner/orchestrator.js";
 import type { CloudShard } from "../cloud/plan.js";
-import type { FleetTransport } from "../cloud/worker.js";
+import { remoteWorkerCommand, REMOTE_EXIT_CODE_FILE, type FleetTransport } from "../cloud/worker.js";
 
 const profile: DigitalOceanAccount = {
   name: "digitalocean",
@@ -88,6 +89,7 @@ test("provider open, create, and destroy talk to doctl and then remove the run",
     if (text.includes("projects list")) return ok(JSON.stringify([{ id: "proj-1", name: "metabench" }]));
     if (text.includes("firewall list")) return ok(JSON.stringify([{ id: "fw-1", name: firewallName("mbtest") }]));
     if (text.includes("droplet delete")) return fail("No Droplets found");
+    if (text.includes("firewall delete")) return fail("404 Firewall not found");
     if (text.includes("tag delete")) return fail("404 tag not found");
     return ok(text.includes("firewall create") ? JSON.stringify([{ id: "fw-1", name: firewallName("mbtest") }]) : "");
   };
@@ -298,4 +300,353 @@ test("abort deletes machines that were already created", async () => {
     CloudRunAborted,
   );
   assert.equal(destroyed, true);
+});
+
+test("worker command records the exit code and honors benchDir and setupCmd", () => {
+  const command = remoteWorkerCommand({
+    benchmark: "lego-pdf/76917-nissan-skyline-gt-r-r34",
+    harnesses: ["claude-code"],
+    repeats: 1,
+    model: "claude-opus-5-5",
+    benchDir: "/var/metabench/bench",
+    setupCmd: "sh /var/metabench/bench/base/build.sh",
+  });
+  // Discovery comes from the bench repo's cwd (benchmarks/ + .metabench/), not
+  // METABENCH_HOME, which would never read the repo's .metabench/harnesses/.
+  assert.ok(!command.includes("METABENCH_HOME"));
+  assert.ok(command.includes("cd '\\''/var/metabench/bench'\\'' && METABENCH_ENV_FILE=/var/metabench/app/.env node /var/metabench/app/bin/metabench.js run"));
+  assert.ok(command.indexOf("base/build.sh") < command.indexOf("bin/metabench.js run"));
+  assert.ok(command.includes(`echo "$rc" > ${REMOTE_EXIT_CODE_FILE}`));
+  assert.ok(command.includes("trap '"));
+  assert.ok(command.includes("EXIT"));
+  const plain = remoteWorkerCommand({ benchmark: "examples/sha256-node", harnesses: ["codex"], repeats: 2 });
+  assert.ok(plain.includes("node bin/metabench.js run"));
+  assert.ok(!plain.includes("METABENCH_ENV_FILE"));
+  assert.ok(!plain.includes("build.sh"));
+  assert.ok(plain.includes("--repeats 2"));
+});
+
+test("parseDroplets carries tags, status, and size when present", () => {
+  const rows = parseDroplets(JSON.stringify([{
+    id: 9,
+    name: "mbx-lego-pdf-77239",
+    status: "active",
+    created_at: "2026-10-02T10:00:00Z",
+    size_slug: "c-4",
+    tags: ["metabench", "metabench-run-mbx"],
+    networks: { v4: [{ ip_address: "203.0.113.20", type: "public" }] },
+  }]));
+  assert.deepEqual(rows, [{
+    id: "9",
+    name: "mbx-lego-pdf-77239",
+    publicIpv4: "203.0.113.20",
+    tags: ["metabench", "metabench-run-mbx"],
+    status: "active",
+    createdAt: "2026-10-02T10:00:00Z",
+    sizeSlug: "c-4",
+  }]);
+});
+
+test("allowSshCidr finds the run firewall and appends an ssh rule", async () => {
+  const calls: string[][] = [];
+  const run = async (_command: string, args: string[]): Promise<ExecResult> => {
+    calls.push(args);
+    const text = args.join(" ");
+    if (text.includes("firewall list")) return ok(JSON.stringify([{ id: "fw-9", name: firewallName("mbx") }]));
+    return ok("");
+  };
+  await allowSshCidr(profile, "mbx", "198.51.100.7/32", run);
+  const add = calls.find((args) => args.includes("add-rules"));
+  assert.ok(add, "expected a firewall add-rules call");
+  assert.ok(add.includes("fw-9"));
+  assert.ok(add.includes("protocol:tcp,ports:22,address:198.51.100.7/32"));
+  await assert.rejects(allowSshCidr(profile, "mbmissing", "198.51.100.7/32", run), /No firewall named/);
+});
+
+test("fleet syncs the bench repo and runs the benchmark from it after setup", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-fleet-bench-"));
+  const syncs: Array<{ local: string; remote: string; extra?: string[] }> = [];
+  const commands: string[] = [];
+  try {
+    const fleet = await runFleet({
+      runId: "mbbench",
+      provider: {
+        name: "digitalocean",
+        async open() {},
+        async create() {
+          return { id: "1", name: "one", host: "203.0.113.10", user: "root", identityFile: "/key" };
+        },
+        async destroyRun() {},
+        async list() { return []; },
+      },
+      shards: [shard("lego-pdf/76917-nissan-skyline-gt-r-r34", ["claude-code"], "standard")],
+      repeats: 1,
+      repoDir: root,
+      benchRepoDir: "/legobench",
+      benchSetup: "sh /var/metabench/bench/base/build.sh",
+      benchExcludes: ["/base/cache"],
+      resultsDir: join(root, "results"),
+      sshCidr: "203.0.113.5/32",
+      sizeOf: () => "c-4",
+      transport: {
+        async exec(_machine, command) {
+          commands.push(command);
+          if (command.startsWith("systemctl")) {
+            return ok("LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStatus=0\n");
+          }
+          return ok("");
+        },
+        async syncRepo(_machine, local, remote, extra) { syncs.push({ local, remote, ...(extra ? { extra } : {}) }); },
+        async putFile() {},
+        async fetchDir() {},
+      },
+      sleep: async () => {},
+      pollMs: 0,
+    });
+    assert.equal(fleet.outcomes[0]?.ok, true);
+    const benchSync = syncs.find((sync) => sync.remote === "/var/metabench/bench");
+    assert.ok(benchSync, "expected a bench repo sync");
+    assert.equal(benchSync.local, "/legobench");
+    assert.ok(benchSync.extra?.includes("/.next") && benchSync.extra?.includes("/data"));
+    assert.ok(benchSync.extra?.includes("/base/cache"));
+    const appSync = syncs.find((sync) => sync.remote === "/var/metabench/app");
+    assert.ok(appSync?.extra?.includes("/benchmarks") && appSync.extra?.includes("/docs"));
+    const unit = commands.find((command) => command.includes("systemd-run"));
+    assert.ok(unit?.includes("/var/metabench/app/bin/metabench.js run"));
+    assert.ok(!unit?.includes("METABENCH_HOME"));
+    assert.ok(unit?.includes("base/build.sh"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reattach fetches finished shards, writes an audit file, and destroys on request", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-reattach-"));
+  const fetched: string[] = [];
+  let destroyed = false;
+  try {
+    await writeFile(join(root, "fleet.json"), JSON.stringify({
+      schema: "metabench/fleet/v1",
+      run_id: "mbx",
+      provider: "digitalocean",
+      created_at: "2026-10-02T10:00:00Z",
+      ssh_cidr: "203.0.113.5/32",
+      machines: [{
+        id: "9",
+        name: "mbx-lego-pdf-77239",
+        host: "203.0.113.20",
+        benchmark: "lego-pdf/77239-porsche-911-gt3-rs",
+        harnesses: ["claude-code"],
+        class: "standard",
+        size: "c-4",
+      }],
+    }), "utf8");
+    const result = await reattachFleet({
+      runId: "mbx",
+      provider: {
+        name: "digitalocean",
+        async open() {},
+        async create() { throw new Error("not used"); },
+        async destroyRun() { destroyed = true; },
+        async list() {
+          return [{ id: "9", name: "mbx-lego-pdf-77239", host: "203.0.113.20", user: "root", identityFile: "/key" }];
+        },
+      },
+      resultsDir: root,
+      destroy: true,
+      transport: {
+        async exec(_machine, command) {
+          if (command.startsWith("systemctl")) {
+            return ok("LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStatus=0\n");
+          }
+          return ok("");
+        },
+        async syncRepo() {},
+        async putFile() {},
+        async fetchDir(_machine, _remote, local) { fetched.push(local); },
+      },
+      sleep: async () => {},
+      pollMs: 0,
+    });
+    assert.deepEqual(result.outcomes.map((outcome) => [outcome.benchmark, outcome.state, outcome.ok]), [
+      ["lego-pdf/77239-porsche-911-gt3-rs", "fetched", true],
+    ]);
+    assert.ok(fetched.some((local) => local.endsWith(join("lego-pdf", "77239-porsche-911-gt3-rs"))));
+    assert.equal(result.destroyed, true);
+    assert.equal(destroyed, true);
+    const audit = JSON.parse(await readFile(join(root, "fleet-fetch.json"), "utf8")) as { run_id: string; destroyed: boolean };
+    assert.equal(audit.run_id, "mbx");
+    assert.equal(audit.destroyed, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reattach treats a collected unit as done via the exit-code marker", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-reattach-gc-"));
+  const fetched: string[] = [];
+  try {
+    const result = await reattachFleet({
+      runId: "mbgc",
+      provider: {
+        name: "digitalocean",
+        async open() {},
+        async create() { throw new Error("not used"); },
+        async destroyRun() {},
+        async list() {
+          return [{ id: "9", name: "mbgc-examples-sha256-node", host: "203.0.113.20", user: "root", identityFile: "/key" }];
+        },
+      },
+      resultsDir: root,
+      transport: {
+        async exec(_machine, command) {
+          if (command.startsWith("systemctl")) return ok("LoadState=not-found\nActiveState=\nResult=\nExecMainStatus=\n");
+          if (command.includes(REMOTE_EXIT_CODE_FILE)) return ok("1\n");
+          return ok("");
+        },
+        async syncRepo() {},
+        async putFile() {},
+        async fetchDir(_machine, _remote, local) { fetched.push(local); },
+      },
+      sleep: async () => {},
+      pollMs: 0,
+    });
+    assert.equal(result.outcomes[0]?.state, "fetched");
+    assert.equal(result.outcomes[0]?.ok, false);
+    assert.equal(result.outcomes[0]?.benchmark, "examples-sha256-node");
+    assert.equal(fetched.length, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reattach refuses to destroy running, unknown, pending, or unfetched shards", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-reattach-run-"));
+  try {
+    const cases = [
+      { name: "running", shown: ok("LoadState=loaded\nActiveState=active\nResult=\nExecMainStatus=\n"), state: "running" },
+      { name: "unknown", shown: fail("SSH connection timed out"), state: "unknown" },
+      { name: "pending", shown: ok("LoadState=not-found\nActiveState=\nResult=\nExecMainStatus=\n"), state: "unknown" },
+      { name: "unfetched", shown: ok("LoadState=loaded\nActiveState=inactive\nResult=success\nExecMainStatus=0\n"), fetchFails: true },
+    ];
+    for (const scenario of cases) {
+      let destroyed = false;
+      let fetches = 0;
+      const run = reattachFleet({
+        runId: "mbrun",
+        provider: {
+          name: "digitalocean",
+          async open() {},
+          async create() { throw new Error("not used"); },
+          async destroyRun() { destroyed = true; },
+          async list() {
+            return [{ id: "9", name: "mbrun-examples-sha256-node", host: "203.0.113.20", user: "root", identityFile: "/key" }];
+          },
+        },
+        resultsDir: root,
+        destroy: true,
+        transport: {
+          async exec(_machine, command) {
+            return command.startsWith("systemctl") ? scenario.shown : ok("");
+          },
+          async syncRepo() {},
+          async putFile() {},
+          async fetchDir() {
+            fetches += 1;
+            if (scenario.fetchFails) throw new Error("rsync failed");
+          },
+        },
+        sleep: async () => {},
+        pollMs: 0,
+      });
+      if (scenario.fetchFails) {
+        await assert.rejects(run, /rsync failed/, scenario.name);
+        assert.equal(fetches, 1, scenario.name);
+      } else {
+        const result = await run;
+        assert.equal(result.outcomes[0]?.state, scenario.state, scenario.name);
+        assert.equal(fetches, 0, scenario.name);
+        assert.equal(result.destroyed, false, scenario.name);
+      }
+      assert.equal(destroyed, false, scenario.name);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("reattach on an empty run still honors --destroy as a cleanup backstop", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-reattach-empty-"));
+  let destroyed = false;
+  try {
+    const result = await reattachFleet({
+      runId: "mbgone",
+      provider: {
+        name: "digitalocean",
+        async open() {},
+        async create() { throw new Error("not used"); },
+        async destroyRun() { destroyed = true; },
+        async list() { return []; },
+      },
+      resultsDir: root,
+      destroy: true,
+      transport: {
+        async exec() { return ok(""); },
+        async syncRepo() {},
+        async putFile() {},
+        async fetchDir() {},
+      },
+      sleep: async () => {},
+      pollMs: 0,
+    });
+    assert.deepEqual(result.outcomes, []);
+    assert.equal(result.destroyed, true);
+    assert.equal(destroyed, true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("fleet finishes when the unit was collected before the first poll", async () => {
+  // systemd-run --collect unloads the unit on exit; a fast failure can leave
+  // LoadState=not-found at the first poll. The exit-code marker must save it.
+  const root = await mkdtemp(join(tmpdir(), "metabench-fleet-gc-"));
+  let fetches = 0;
+  try {
+    const fleet = await runFleet({
+      runId: "mbfastfail",
+      provider: {
+        name: "digitalocean",
+        async open() {},
+        async create() {
+          return { id: "1", name: "one", host: "203.0.113.10", user: "root", identityFile: "/key" };
+        },
+        async destroyRun() {},
+        async list() { return []; },
+      },
+      shards: [shard("examples/sha256-node", ["codex"], "standard")],
+      repeats: 1,
+      repoDir: root,
+      resultsDir: join(root, "results"),
+      sshCidr: "203.0.113.5/32",
+      sizeOf: () => "s-2vcpu-4gb",
+      transport: {
+        async exec(_machine, command) {
+          if (command.startsWith("systemctl")) return ok("LoadState=not-found\nActiveState=inactive\nResult=success\nExecMainStatus=0\n");
+          if (command.includes(REMOTE_EXIT_CODE_FILE)) return ok("2\n");
+          return ok("");
+        },
+        async syncRepo() {},
+        async putFile() {},
+        async fetchDir() { fetches += 1; },
+      },
+      sleep: async () => {},
+      pollMs: 0,
+    });
+    assert.equal(fleet.outcomes[0]?.ok, false);
+    assert.match(fleet.outcomes[0]?.error ?? "", /exit-code=2/);
+    assert.equal(fetches, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

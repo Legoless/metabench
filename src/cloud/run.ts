@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { gradeDeferredResults } from "../runner/orchestrator.js";
 import { buildReport, loadReportSources, writeReport } from "../results/report.js";
@@ -9,6 +9,9 @@ import {
   createSshTransport,
   parseSystemctlShow,
   remoteWorkerCommand,
+  REMOTE_APP,
+  REMOTE_EXIT_CODE_FILE,
+  REMOTE_RESULTS,
   SYSTEMCTL_SHOW,
   type FleetTransport,
 } from "./worker.js";
@@ -59,6 +62,14 @@ export interface RunFleetOptions {
   sshCidr: string;
   sizeOf: (shard: CloudShard) => string;
   model?: string;
+  // Second checkout synced to REMOTE_BENCH; the benchmark run starts from it on the VM,
+  // so benchmarks living outside the metabench repo are discoverable there.
+  benchRepoDir?: string;
+  // Extra root-anchored rsync excludes for the bench repo.
+  benchExcludes?: string[];
+  // Shell command run inside the unit before the benchmark run (e.g. building a
+  // base image the benchmark Dockerfile is FROM).
+  benchSetup?: string;
   // cloud grades on the VM. local fetches harness output and grades here.
   judge?: "cloud" | "local";
   transport?: FleetTransport;
@@ -75,8 +86,14 @@ export interface RunFleetResult {
   reportDir?: string;
 }
 
-const REMOTE_APP = "/var/metabench/app";
-const REMOTE_RESULTS = "/var/metabench/results";
+const REMOTE_BENCH = "/var/metabench/bench";
+// The bench repo is usually a working checkout: exclude build output and
+// artifact stores that dwarf the actual benchmark definitions. Root-anchored
+// so nested directories named the same (e.g. a task's data/) survive.
+const BENCH_REPO_EXCLUDES = ["/.next", "/data"];
+// With a bench repo providing discovery, the metabench
+// checkout's own suites and docs site are dead weight on the VM.
+const APP_REPO_EXCLUDES_WITH_BENCH_REPO = ["/benchmarks", "/docs"];
 
 export async function runFleet(opts: RunFleetOptions): Promise<RunFleetResult> {
   const log = opts.log ?? (() => {});
@@ -211,7 +228,20 @@ async function prepareMachine(
     const detail = init.stderr.trim() || init.stdout.trim();
     throw new Error(`cloud-init failed on ${machine.host}${detail ? `: ${detail}` : ""}`);
   }
-  await transport.syncRepo(machine, opts.repoDir, REMOTE_APP);
+  await transport.syncRepo(
+    machine,
+    opts.repoDir,
+    REMOTE_APP,
+    opts.benchRepoDir ? APP_REPO_EXCLUDES_WITH_BENCH_REPO : undefined,
+  );
+  if (opts.benchRepoDir) {
+    await transport.syncRepo(
+      machine,
+      opts.benchRepoDir,
+      REMOTE_BENCH,
+      [...BENCH_REPO_EXCLUDES, ...(opts.benchExcludes ?? [])],
+    );
+  }
   if (opts.envFile) {
     await transport.putFile(machine, opts.envFile, `${REMOTE_APP}/.env`);
   }
@@ -221,6 +251,8 @@ async function prepareMachine(
     repeats: opts.repeats,
     ...(opts.model ? { model: opts.model } : {}),
     ...(opts.judge === "local" ? { skipJudge: true } : {}),
+    ...(opts.benchRepoDir ? { benchDir: REMOTE_BENCH } : {}),
+    ...(opts.benchSetup ? { setupCmd: opts.benchSetup } : {}),
   }), 60_000);
   if (started.exitCode !== 0 || started.timedOut) {
     const detail = started.stderr.trim() || started.stdout.trim();
@@ -257,18 +289,17 @@ async function waitForUnit(
   let last = "unit has not reported yet";
   while (Date.now() - started < deadlineMs) {
     if (shouldStop()) throw new CloudRunAborted();
-    const shown = await transport.exec(machine, SYSTEMCTL_SHOW, 30_000);
-    if (shown.exitCode === 0 && !shown.timedOut) {
-      const status = parseSystemctlShow(shown.stdout);
-      last = status.detail;
-      if (status.state === "done") return status;
-    }
+    // probeUnit consults the exit-code marker, so a unit that failed early and
+    // was unloaded by --collect still resolves to done instead of pending.
+    const status = await probeUnit(transport, machine);
+    last = status.detail;
+    if (status.state === "done") return { ok: status.ok, detail: status.detail };
     await sleep(pollMs);
   }
   throw new Error(`timed out waiting for ${machine.name}: ${last}`);
 }
 
-async function fetchShard(
+export async function fetchShard(
   transport: FleetTransport,
   machine: CloudMachine,
   shard: CloudShard,
@@ -281,10 +312,149 @@ async function fetchShard(
   if (log.stdout) await writeFile(join(local, "runner.log"), log.stdout, "utf8");
 }
 
-async function writeFleetReport(resultsDir: string): Promise<string | undefined> {
+export async function writeFleetReport(resultsDir: string): Promise<string | undefined> {
   const results = await loadReportSources([resultsDir]);
   if (results.length === 0) return undefined;
   const reportDir = join(resultsDir, "report");
   await writeReport(reportDir, buildReport(results));
   return reportDir;
+}
+
+export const FLEET_FETCH_SCHEMA = "metabench/fleet-fetch/v1" as const;
+
+export interface ReattachOptions {
+  runId: string;
+  provider: CloudProvider;
+  resultsDir: string;
+  // 0 (default) probes once; >0 polls a still-running unit up to this fresh deadline.
+  waitMs?: number;
+  judge?: "cloud" | "local";
+  destroy?: boolean;
+  transport?: FleetTransport;
+  knownHostsFile?: string;
+  pollMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+  log?: (message: string) => void;
+  shouldStop?: () => boolean;
+}
+
+export interface ReattachShardOutcome {
+  benchmark: string;
+  host: string;
+  state: "fetched" | "running" | "unknown";
+  ok?: boolean;
+  detail: string;
+}
+
+export interface ReattachResult {
+  outcomes: ReattachShardOutcome[];
+  reportDir?: string;
+  destroyed: boolean;
+}
+
+// Reattach to a fleet whose coordinator went away: discover the run's machines
+// by tag, fetch whatever each finished shard produced, grade/report locally as
+// requested, and optionally destroy the run. Read-only towards the VMs unless
+// destroy is set; rsync fetches are idempotent, so re-running fetch is safe.
+export async function reattachFleet(opts: ReattachOptions): Promise<ReattachResult> {
+  const log = opts.log ?? (() => {});
+  const sleep = opts.sleep ?? ((ms: number) => new Promise((resolveWait) => setTimeout(resolveWait, ms)));
+  const shouldStop = opts.shouldStop ?? (() => false);
+  const transport = opts.transport ?? createSshTransport(opts.knownHostsFile ?? join(opts.resultsDir, "known_hosts"));
+  const pollMs = opts.pollMs ?? 15_000;
+  const waitMs = opts.waitMs ?? 0;
+  await mkdir(opts.resultsDir, { recursive: true });
+
+  const machines = await opts.provider.list(opts.runId);
+  // fleet.json, when present, maps the slugified droplet name back to the real
+  // suite/task slug; without it the slugified form is used as the directory name.
+  const journalNames = await readFleetJournalNames(opts.resultsDir, opts.runId);
+
+  const outcomes: ReattachShardOutcome[] = await Promise.all(machines.map(async (machine) => {
+    const fallback = machine.name.startsWith(`${opts.runId}-`)
+      ? machine.name.slice(opts.runId.length + 1)
+      : machine.name;
+    const benchmark = journalNames.get(machine.name) ?? fallback;
+    const shard: CloudShard = { benchmark, class: "standard", harnesses: [], agentTimeoutMs: 0, judgeTimeoutMs: 0 };
+    const base = { benchmark, host: machine.host };
+    if (shouldStop()) return { ...base, state: "unknown" as const, detail: "aborted" };
+
+    let status = await probeUnit(transport, machine);
+    if (status.state === "running" && waitMs > 0) {
+      try {
+        status = { state: "done" as const, ...(await waitForUnit(transport, machine, waitMs, pollMs, sleep, shouldStop)) };
+      } catch (err) {
+        return { ...base, state: "running" as const, detail: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    if (status.state === "running") {
+      return { ...base, state: "running" as const, detail: status.detail };
+    }
+    if (status.state !== "done") {
+      return { ...base, state: "unknown" as const, detail: status.detail };
+    }
+    await fetchShard(transport, machine, shard, opts.resultsDir);
+    log(`${benchmark} fetched from ${machine.host}`);
+    return { ...base, state: "fetched" as const, ok: status.ok, detail: status.detail };
+  }));
+
+  let reportDir: string | undefined;
+  if (outcomes.some((outcome) => outcome.state === "fetched")) {
+    if (opts.judge === "local") await gradeDeferredResults(opts.resultsDir);
+    reportDir = await writeFleetReport(opts.resultsDir);
+  }
+
+  let destroyed = false;
+  if (opts.destroy && !shouldStop()) {
+    const unfinished = outcomes.filter((outcome) => outcome.state !== "fetched");
+    if (unfinished.length > 0) {
+      log(`not destroying ${opts.runId}: ${unfinished.length} shard(s) not fetched`);
+    } else {
+      await opts.provider.destroyRun(opts.runId);
+      destroyed = true;
+    }
+  }
+
+  await writeJsonAtomic(join(opts.resultsDir, "fleet-fetch.json"), {
+    schema: FLEET_FETCH_SCHEMA,
+    run_id: opts.runId,
+    fetched_at: new Date().toISOString(),
+    outcomes,
+    destroyed,
+  });
+  return { outcomes, ...(reportDir ? { reportDir } : {}), destroyed };
+}
+
+// `systemctl show` cannot distinguish "unit never started" from "unit finished
+// and was collected" (`--collect` unloads it). The exit-code marker written by
+// the worker script is the tie-breaker for the collected case.
+export async function probeUnit(
+  transport: FleetTransport,
+  machine: CloudMachine,
+): Promise<{ state: "pending" | "running" | "done" | "unknown"; ok: boolean; detail: string }> {
+  const shown = await transport.exec(machine, SYSTEMCTL_SHOW, 30_000);
+  if (shown.exitCode !== 0 || shown.timedOut) {
+    const detail = shown.stderr.trim() || shown.stdout.trim() || "ssh probe failed";
+    return { state: "unknown", ok: false, detail };
+  }
+  const status = parseSystemctlShow(shown.stdout);
+  if (status.state !== "pending") return status;
+  const marker = await transport.exec(machine, `cat ${REMOTE_EXIT_CODE_FILE} 2>/dev/null || true`, 30_000);
+  const code = marker.stdout.trim();
+  if (/^\d+$/.test(code)) {
+    return { state: "done", ok: code === "0", detail: `${status.detail} exit-code=${code} (unit collected)` };
+  }
+  return status;
+}
+
+async function readFleetJournalNames(resultsDir: string, runId: string): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  try {
+    const journal = JSON.parse(await readFile(join(resultsDir, "fleet.json"), "utf8")) as FleetJournal;
+    if (journal.schema !== FLEET_SCHEMA || journal.run_id !== runId) return names;
+    for (const machine of journal.machines) names.set(machine.name, machine.benchmark);
+  } catch {
+    // No journal (or unreadable): fall back to droplet-name-derived slugs.
+  }
+  return names;
 }

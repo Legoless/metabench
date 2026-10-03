@@ -50,7 +50,14 @@ test("CodexAdapter rejects secret-bearing config before any launch can expose ar
 });
 
 function fakeCodexBinScript(
-  opts: { failOnLogin?: boolean; crashStream?: boolean; malformedUsage?: boolean } = {},
+  opts: {
+    failOnLogin?: boolean;
+    crashStream?: boolean;
+    malformedUsage?: boolean;
+    events?: Record<string, unknown>[];
+    exitCode?: number;
+    hang?: boolean;
+  } = {},
 ): string {
   const loginBranch = opts.failOnLogin
     ? [
@@ -68,7 +75,9 @@ function fakeCodexBinScript(
         "fi",
       ];
   // A crashStream run dies before the terminal turn.completed usage event.
-  const streamBranch = opts.crashStream
+  const streamBranch = opts.events
+    ? opts.events.map((event) => `printf '%s\\n' '${JSON.stringify(event)}'`)
+    : opts.crashStream
     ? ["exit 1"]
     : opts.malformedUsage
       ? [
@@ -90,8 +99,10 @@ function fakeCodexBinScript(
     '  if [ "$prev" = "--output-last-message" ]; then out="$a"; fi',
     '  prev="$a"',
     "done",
-    'if [ -n "$out" ]; then printf \'done\\n\' > "$out"; fi',
+    'if [ -n "$out" ]; then printf \'{"success":true,"outputs":["answer.txt"]}\\n\' > "$out"; fi',
     ...streamBranch,
+    ...(opts.hang ? ["exec sleep 5"] : []),
+    ...(opts.exitCode === undefined ? [] : [`exit ${opts.exitCode}`]),
     "",
   ].join("\n");
 }
@@ -261,6 +272,64 @@ test("CodexAdapter flags missing or relationally invalid terminal usage", async 
     assert.equal(malformed.cacheReadTokens, 150);
     assert.equal(malformed.extra?.reasoning_output_tokens, 1);
     assert.equal(malformed.usageComplete, false);
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    if (priorHome === undefined) delete process.env.METABENCH_CODEX_HOME;
+    else process.env.METABENCH_CODEX_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CodexAdapter recovers stream errors only when a later turn completes cleanly", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-codex-reconnect-"));
+  const workspace = join(root, "workspace");
+  const emptyHome = join(root, "empty-codex-home");
+  const bin = join(root, "fake-codex");
+  const priorKey = process.env.OPENAI_API_KEY;
+  const priorHome = process.env.METABENCH_CODEX_HOME;
+  process.env.OPENAI_API_KEY = "fake-openai-api-key";
+  process.env.METABENCH_CODEX_HOME = emptyHome;
+  await mkdir(workspace);
+  await mkdir(emptyHome);
+  await writeFile(bin, fakeCodexBinScript(), "utf8");
+  await chmod(bin, 0o755);
+
+  const completed = {
+    type: "turn.completed",
+    usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 3 },
+  };
+  const error = { type: "error", message: "Reconnecting... websocket closed before response.completed" };
+  const failed = { type: "turn.failed", error: { message: "request failed" } };
+  const cases = [
+    { name: "recovered reconnect", events: [error, error, completed], expected: "success" },
+    { name: "recovered failed turn", events: [failed, completed], expected: "success" },
+    { name: "completion without usage", events: [error, { type: "turn.completed" }], expected: "success", incomplete: true },
+    { name: "trailing error", events: [completed, error], expected: "agent_error" },
+    { name: "trailing failed turn", events: [completed, failed], expected: "agent_error" },
+    { name: "unrecovered error", events: [error], expected: "agent_error", incomplete: true },
+    { name: "nonzero exit", events: [error, completed], exitCode: 1, expected: "agent_error" },
+    { name: "timeout", events: [error, completed], hang: true, expected: "agent_error", incomplete: true },
+  ];
+  const adapter = new CodexAdapter({ binPath: bin, model: "gpt-6-astra" });
+
+  try {
+    await adapter.describe();
+    for (const [index, scenario] of cases.entries()) {
+      const logDir = join(root, `logs-${index}`);
+      await mkdir(logDir);
+      await writeFile(bin, fakeCodexBinScript(scenario), "utf8");
+      const input = adapterRunInput(workspace, logDir);
+      const result = await adapter.run({
+        ...input,
+        env: { ...input.env, ...(scenario.hang ? { agentTimeoutMs: 2000 } : {}) },
+      });
+      assert.equal(result.exitReason, scenario.expected, scenario.name);
+      assert.equal(result.usageComplete, scenario.incomplete ? false : undefined, scenario.name);
+      assert.equal(result.completion?.success, true, scenario.name);
+      if (scenario.hang) assert.match(result.completionErrors?.[0] ?? "", /timed out/);
+    }
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.OPENAI_API_KEY;

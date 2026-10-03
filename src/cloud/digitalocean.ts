@@ -138,6 +138,10 @@ export interface ParsedDroplet {
   id: string;
   name: string;
   publicIpv4?: string;
+  tags?: string[];
+  status?: string;
+  createdAt?: string;
+  sizeSlug?: string;
 }
 
 export function parseDroplets(stdout: string): ParsedDroplet[] {
@@ -149,7 +153,19 @@ export function parseDroplets(stdout: string): ParsedDroplet[] {
       throw new Error("doctl returned a droplet without an id and name");
     }
     const ipv4 = publicIpv4(row);
-    return { id: String(id), name, ...(ipv4 ? { publicIpv4: ipv4 } : {}) };
+    const tags = Array.isArray(row.tags) ? row.tags.filter((tag): tag is string => typeof tag === "string") : [];
+    const status = typeof row.status === "string" ? row.status : undefined;
+    const createdAt = typeof row.created_at === "string" ? row.created_at : undefined;
+    const sizeSlug = typeof row.size_slug === "string" ? row.size_slug : undefined;
+    return {
+      id: String(id),
+      name,
+      ...(ipv4 ? { publicIpv4: ipv4 } : {}),
+      ...(tags.length > 0 ? { tags } : {}),
+      ...(status ? { status } : {}),
+      ...(createdAt ? { createdAt } : {}),
+      ...(sizeSlug ? { sizeSlug } : {}),
+    };
   });
 }
 
@@ -241,6 +257,52 @@ export async function assertIdentityFile(path: string): Promise<void> {
   }
 }
 
+// Every droplet metabench created, across runs (the shared tag), with tags so
+// callers can group by run.
+export async function listMetabenchDroplets(
+  profile: DigitalOceanAccount,
+  run: CommandRunner = exec,
+): Promise<ParsedDroplet[]> {
+  const listed = await doctl(
+    profile,
+    ["compute", "droplet", "list", "--tag-name", SHARED_TAG, "--output", "json"],
+    run,
+    60_000,
+    "droplet list",
+  );
+  return parseDroplets(listed.stdout);
+}
+
+// The per-run firewall pins SSH to the creator's /32; a reattach from a
+// different public IP needs its own inbound rule appended.
+export async function allowSshCidr(
+  profile: DigitalOceanAccount,
+  runId: string,
+  sshCidr: string,
+  run: CommandRunner = exec,
+): Promise<void> {
+  const listed = await doctl(
+    profile,
+    ["compute", "firewall", "list", "--output", "json"],
+    run,
+    60_000,
+    "firewall list",
+  );
+  const firewall = parseNamedIds(listed.stdout).find((item) => item.name === firewallName(runId));
+  if (!firewall) throw new Error(`No firewall named ${firewallName(runId)} for ${runId}`);
+  await doctl(
+    profile,
+    [
+      "compute", "firewall", "add-rules", firewall.id,
+      "--inbound-rules", `protocol:tcp,ports:22,address:${sshCidr}`,
+      "--output", "json",
+    ],
+    run,
+    60_000,
+    "firewall add-rules",
+  );
+}
+
 async function waitForIpv4(profile: DigitalOceanAccount, run: CommandRunner, id: string): Promise<string> {
   for (let attempt = 1; attempt <= 12; attempt += 1) {
     const got = await doctl(
@@ -322,12 +384,17 @@ async function deleteRunResources(
     );
     const firewall = parseNamedIds(listed.stdout).find((item) => item.name === firewallName(runId));
     if (firewall) {
-      await doctl(
-        profile,
-        ["compute", "firewall", "delete", firewall.id, "--force"],
-        run,
-        60_000,
-        "firewall delete",
+      // Deleting the run's last droplet can make DO remove the firewall first;
+      // an already-gone firewall is the desired end state.
+      await ignoreMissing(
+        doctl(
+          profile,
+          ["compute", "firewall", "delete", firewall.id, "--force"],
+          run,
+          60_000,
+          "firewall delete",
+        ),
+        errors,
       );
     }
   } catch (err) {

@@ -43,6 +43,22 @@ function restrictedSpec(overrides: Partial<LaunchSpec> = {}): LaunchSpec {
   };
 }
 
+test("buildDockerRunArgs marks a root container as sandboxed for claude-code", () => {
+  const { getuid, getgid } = process;
+  process.getuid = () => 0;
+  process.getgid = () => 0;
+  try {
+    const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-root", "/tmp/metabench-secrets.env");
+    assert.ok(!argv.includes("--user"), "root keeps the image user");
+    const eVals = flagValues(argv, "-e");
+    assert.ok(eVals.includes("IS_SANDBOX=1"));
+    assert.ok(!eVals.includes("HOME=/tmp"));
+  } finally {
+    process.getuid = getuid;
+    process.getgid = getgid;
+  }
+});
+
 test("buildDockerRunArgs emits the isolated docker run flags", () => {
   const argv = buildDockerRunArgs(restrictedSpec(), "metabench-harness-fixed", "/tmp/metabench-secrets.env");
 
@@ -74,6 +90,7 @@ test("buildDockerRunArgs emits the isolated docker run flags", () => {
   );
   assert.ok(!argv.some((v) => v.includes("sk-test")), "secret value must not appear in docker argv");
   assert.equal(eVals.includes("HOME=/tmp"), user !== undefined, "only non-root containers need a writable HOME");
+  assert.equal(eVals.includes("IS_SANDBOX=1"), user === undefined, "only root containers need the sandbox marker");
 
   const vVals = flagValues(argv, "-v");
   assert.ok(!vVals.some((v) => v.includes(":/workspace")), "workspace must be baked into the runtime image");

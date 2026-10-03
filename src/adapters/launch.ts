@@ -264,6 +264,9 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile
     args.push("-e", "NO_PROXY=", "-e", "no_proxy=", "-e", "NODE_USE_ENV_PROXY=1");
   }
   if (user) args.push("-e", "HOME=/tmp");
+  // A root host (e.g. a cloud VM unit) keeps the image's root user; claude-code
+  // refuses --dangerously-skip-permissions as root unless told it is sandboxed.
+  else args.push("-e", "IS_SANDBOX=1");
   for (const m of spec.configMounts ?? []) args.push("-v", `${m.hostDir}:${m.containerDir}`);
   args.push("-w", "/workspace");
   for (const [k, v] of Object.entries(spec.env)) args.push("-e", `${k}=${v}`);

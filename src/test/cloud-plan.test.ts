@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -73,6 +73,7 @@ test("public IPv4 parsing rejects private and local addresses", () => {
 test("worker bootstrap installs docker, git, and node and carries no secrets", () => {
   const script = workerCloudInit();
   assert.match(script, /docker\.io/);
+  assert.match(script, /docker-buildx/);
   assert.match(script, /\bgit\b/);
   assert.match(script, /setup_24\.x/);
   assert.doesNotMatch(script, /API_KEY|BEGIN OPENSSH|identityFile/);
@@ -213,21 +214,27 @@ test("cloud run --dry-run prints sizes and does not call doctl", async () => {
     if (key.startsWith("METABENCH_") && key !== "METABENCH_TEST_ECHO_ADAPTER") delete env[key];
     if (key === "DIGITALOCEAN_CONTEXT" || key === "DIGITALOCEAN_TOKEN") delete env[key];
   }
-  const result = await execFileAsync(process.execPath, [
-    cliPath, "cloud", "run", "--dry-run",
-    "--benchmark", "examples/sha256-node",
-    "--benchmark", "mining/randomx",
-    "--harness", "codex",
-    "--harness", "grok",
-  ], { cwd: repoRoot, env, timeout: 20_000 });
-  assert.match(result.stderr, /examples\/sha256-node/);
-  assert.match(result.stderr, /s-2vcpu-4gb/);
-  assert.match(result.stderr, /mining\/randomx/);
-  assert.match(result.stderr, /s-4vcpu-8gb/);
-  assert.match(result.stderr, /no droplets created/);
-  assert.match(result.stderr, /judge=cloud/);
-  assert.match(result.stderr, /codex, grok/);
-  assert.match(result.stderr, /grok, codex/);
+  // Isolate from ~/.metabench/clouds overlays: this test asserts the shipped defaults.
+  env.METABENCH_HOME = await mkdtemp(join(tmpdir(), "metabench-cloud-plan-"));
+  try {
+    const result = await execFileAsync(process.execPath, [
+      cliPath, "cloud", "run", "--dry-run",
+      "--benchmark", "examples/sha256-node",
+      "--benchmark", "mining/randomx",
+      "--harness", "codex",
+      "--harness", "grok",
+    ], { cwd: repoRoot, env, timeout: 20_000 });
+    assert.match(result.stderr, /examples\/sha256-node/);
+    assert.match(result.stderr, /s-2vcpu-4gb/);
+    assert.match(result.stderr, /mining\/randomx/);
+    assert.match(result.stderr, /s-4vcpu-8gb/);
+    assert.match(result.stderr, /no droplets created/);
+    assert.match(result.stderr, /judge=cloud/);
+    assert.match(result.stderr, /codex, grok/);
+    assert.match(result.stderr, /grok, codex/);
+  } finally {
+    await rm(env.METABENCH_HOME, { recursive: true, force: true });
+  }
 });
 
 test("cloud run --judge local is in the plan and drops the remote judge timeout", async () => {
@@ -239,20 +246,26 @@ test("cloud run --judge local is in the plan and drops the remote judge timeout"
   delete env.FORCE_COLOR;
   delete env.CLICOLOR;
   delete env.CLICOLOR_FORCE;
-  const result = await execFileAsync(process.execPath, [
-    cliPath, "--json", "cloud", "run", "--dry-run", "--judge", "local",
-    "--benchmark", "examples/sha256-node",
-    "--harness", "codex",
-  ], { cwd: repoRoot, env, timeout: 20_000 });
-  const plan = JSON.parse(result.stdout) as {
-    judge: string;
-    dry_run: boolean;
-    shards: Array<{ deadline_seconds: number }>;
-  };
-  assert.equal(plan.dry_run, true);
-  assert.equal(plan.judge, "local");
-  // 30 min agent + 45 min setup. The local judge does not extend the VM deadline.
-  assert.equal(plan.shards[0]?.deadline_seconds, 75 * 60);
+  // Isolate from ~/.metabench/clouds overlays (see the sizes test above).
+  env.METABENCH_HOME = await mkdtemp(join(tmpdir(), "metabench-cloud-plan-"));
+  try {
+    const result = await execFileAsync(process.execPath, [
+      cliPath, "--json", "cloud", "run", "--dry-run", "--judge", "local",
+      "--benchmark", "examples/sha256-node",
+      "--harness", "codex",
+    ], { cwd: repoRoot, env, timeout: 20_000 });
+    const plan = JSON.parse(result.stdout) as {
+      judge: string;
+      dry_run: boolean;
+      shards: Array<{ deadline_seconds: number }>;
+    };
+    assert.equal(plan.dry_run, true);
+    assert.equal(plan.judge, "local");
+    // 30 min agent + 45 min setup. The local judge does not extend the VM deadline.
+    assert.equal(plan.shards[0]?.deadline_seconds, 75 * 60);
+  } finally {
+    await rm(env.METABENCH_HOME, { recursive: true, force: true });
+  }
 });
 
 test("cloud run rejects an unknown judge location", async () => {
@@ -269,4 +282,51 @@ test("cloud run rejects an unknown judge location", async () => {
     assert.match(String((error as { stderr?: string }).stderr ?? ""), /--judge must be cloud or local/);
     return true;
   });
+});
+
+test("cloud list one run emits JSON for populated and empty fleets", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cloud-list-"));
+  const bin = join(root, "bin");
+  const key = join(root, "identity");
+  try {
+    await mkdir(bin);
+    await mkdir(join(root, "clouds"));
+    await writeFile(key, "fixture", { mode: 0o600 });
+    await writeFile(join(root, "clouds", "digitalocean.json"), JSON.stringify({
+      context: "cloud-list-test", sshKey: "fixture", identityFile: key,
+    }));
+    await writeFile(join(bin, "doctl"), '#!/bin/sh\nprintf \'%s\\n\' "$METABENCH_TEST_DROPLETS"\n');
+    await writeFile(join(bin, "ssh"), '#!/bin/sh\nprintf \'LoadState=loaded\\nActiveState=active\\nResult=\\nExecMainStatus=\\n\'\n');
+    await chmod(join(bin, "doctl"), 0o755);
+    await chmod(join(bin, "ssh"), 0o755);
+    const droplet = {
+      id: 7, name: "mbjsonlist-examples-sha256-node",
+      networks: { v4: [{ ip_address: "203.0.113.20", type: "public" }] },
+    };
+    for (const machines of [[droplet], []]) {
+      const result = await execFileAsync(process.execPath, [
+        cliPath, "--json", "cloud", "list", "mbjsonlist",
+      ], {
+        cwd: repoRoot,
+        env: {
+          ...process.env, METABENCH_HOME: root, METABENCH_ENV_FILE: join(root, "absent.env"),
+          DIGITALOCEAN_CONTEXT: "cloud-list-test", METABENCH_CLOUD_SSH_KEY: "fixture", METABENCH_SSH_IDENTITY: key,
+          PATH: `${bin}:${process.env.PATH ?? ""}`, METABENCH_TEST_DROPLETS: JSON.stringify(machines),
+        },
+        timeout: 20_000,
+      });
+      const listed = JSON.parse(result.stdout);
+      assert.equal(listed.ok, true);
+      assert.equal(listed.context, "cloud-list-test");
+      assert.equal(listed.runs[0].run_id, "mbjsonlist");
+      assert.equal(listed.runs[0].machines.length, machines.length);
+      if (machines.length > 0) {
+        assert.equal(listed.runs[0].machines[0].publicIpv4, "203.0.113.20");
+        assert.equal(listed.runs[0].machines[0].unit.state, "running");
+      }
+      assert.equal(result.stderr, "");
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

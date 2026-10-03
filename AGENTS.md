@@ -297,8 +297,9 @@ before any API call when they are still unset. Every `doctl` invocation passes
 `--context` from the merged profile.
 
 Workers rsync the checkout instead of cloning it (excluding `.git`,
-`node_modules`, `dist`, `results`, `benchmarks/personal`, and `.env`), so a
-private checkout needs no GitHub token on the VM. User-data installs the
+`node_modules`, and the top-level `dist`, `results`, `benchmarks/personal`, and
+`.env`; path-shaped patterns are root-anchored so source directories like
+`src/results/` survive), so a private checkout needs no GitHub token on the VM. User-data installs the
 toolchain only. `.env` is copied over SSH, mode 0600, after a firewall allows
 TCP 22 from the operator's public IPv4 `/32`. A missing public IP fails before
 any machine is created. `cloud destroy <run-id>` deletes that run's droplets,
@@ -313,6 +314,35 @@ this machine. `metabench grade [results-dir]` grades those saved repeats again
 when local grading did not finish. `run --skip-judge` cannot be combined with
 `--verify-judge`. Harness files are `<repeat>/output/`. The judge workspace is
 `<repeat>/judge/`, next to `judge.json`. Machine size stays on `resources.class`.
+
+`cloud run --bench-repo <path>` rsyncs a second checkout to
+`/var/metabench/bench` (skipping build output and artifact stores) and starts
+the benchmark run from there (env file still read from the app checkout via
+`METABENCH_ENV_FILE`), so discovery matches a local run in that repo: its
+`benchmarks/` plus harness profiles in its `.metabench/harnesses/`. Do not use
+`METABENCH_HOME` for this — a configured home looks for `<home>/harnesses/` and
+never reads the repo's `.metabench/`. With a bench repo, the metabench checkout's own `benchmarks/` and
+`docs/` are not synced (discovery comes from the bench repo). Extra
+root-anchored rsync excludes for the bench repo go through repeatable
+`--bench-exclude <pattern>`; never exclude a cache that pins a sha256 the
+upstream may have moved on from. `--bench-setup <cmd>` runs a shell command inside the unit
+between the toolchain build and the benchmark run — e.g. building a base image
+the task Dockerfile is `FROM`.
+
+If the coordinator dies, the fleet keeps going: the on-VM `metabench run`
+enforces the stage timeouts itself, results stay under
+`/var/metabench/results`, and machines idle until destroyed. `cloud list`
+shows every metabench machine grouped by run; `cloud list <run-id>` also
+probes each machine's unit state over SSH. `cloud fetch <run-id>` reattaches:
+it discovers the run's machines by tag (fleet.json only supplies display
+names), polls still-running units with `--wait <minutes>`, rsyncs finished
+shards (idempotent — re-fetching is safe), grades locally with `--judge
+local`, and with `--destroy` deletes the run's resources once nothing is
+running. `--allow-my-ip` appends this machine's current public IPv4 to the
+run's SSH firewall when reattaching from a new address. The worker writes its
+exit code to `/var/metabench/results/.exit-code` because `systemd-run
+--collect` unloads finished units, making them indistinguishable from
+never-started ones; fetch uses the marker as the completion signal.
 
 ## Isolation
 
