@@ -19,6 +19,10 @@
           "deepseek/deepseek-v4.1-flash": {
             "name": "DeepSeek V4.1 Flash",
             "options": { "reasoning": { "effort": "max" } }
+          },
+          "z-ai/glm-5.3-flash": {
+            "name": "GLM 5.3 Flash",
+            "options": { "reasoning": { "effort": "max" } }
           }
         }
       }
