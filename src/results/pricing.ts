@@ -50,6 +50,9 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-sonnet-4", price: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 } },
   { match: "claude-haiku-4-5", price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
   // --- OpenAI (input / cached input / output) ---
+  // Sol Standard short-context rates verified 2026-10-03:
+  // https://developers.openai.com/api/docs/pricing (totals cannot infer long-context/Fast rates).
+  { match: "gpt-6.1-sol", price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
   // Astra must precede any future gpt-6 prefix.
   { match: "gpt-6-astra", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
   { match: "gpt-5.6-sol", price: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 } },

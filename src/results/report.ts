@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { summarize, type RunSummary } from "./aggregate.js";
 import { joinRunAndJudge, readJudgeArtifact, readRunArtifact, writeJsonAtomic } from "./writer.js";
 import type { PriceRule } from "./pricing.js";
-import { HarnessPluginProvenanceSchema, RunCostSchema, type RunResult } from "./schema.js";
+import { HarnessExecutionSettingsSchema, HarnessPluginProvenanceSchema, RunCostSchema, type RunResult } from "./schema.js";
 import {
   buildReport as buildReportFromViewer,
   renderViewerHtml,
@@ -211,6 +211,8 @@ function hasValidReportResultProvenance(value: unknown): value is RunResult {
   }
   const plugins = (result.harness as Record<string, unknown>).plugins;
   if (plugins !== undefined && !HarnessPluginProvenanceSchema.safeParse(plugins).success) return false;
+  const settings = (result.harness as Record<string, unknown>).settings;
+  if (settings !== undefined && !HarnessExecutionSettingsSchema.safeParse(settings).success) return false;
   // The bar readRunArtifact sets for run.json: a result whose cost or
   // completion does not parse would render NaN or crash the whole report.
   const correctness = result.correctness as Record<string, unknown> | undefined;

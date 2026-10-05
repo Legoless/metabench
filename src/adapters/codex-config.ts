@@ -12,6 +12,7 @@
 import { planSkillInstalls, parseSkillsEnv, type ClaudeCodeSkill } from "./claude-code-plugins.js";
 import {
   HARNESS_EXTENSION_PROVENANCE_SCHEMA,
+  HARNESS_EFFORT_LEVELS,
   harnessConfigProvenance,
   type HarnessPluginProvenance,
 } from "../results/schema.js";
@@ -204,6 +205,61 @@ export function codexConfigArgs(config: Record<string, string> | undefined): str
   return args;
 }
 
+// Codex 0.155.1 applies ordered config overrides, then enables, then disables.
+// Never persist raw values or infer defaults; unsupported overrides stay unknown.
+export function codexSettings(
+  config: Record<string, string> | undefined,
+  extraArgs: readonly string[] = [],
+): HarnessPluginProvenance["settings"] {
+  const settings: NonNullable<HarnessPluginProvenance["settings"]> = {};
+  let enabled = false;
+  let disabled = false;
+  const applyConfig = (entry: string): void => {
+    const separator = entry.indexOf("=");
+    if (separator < 0) return;
+    const key = entry.slice(0, separator).trim();
+    const value = entry.slice(separator + 1).trim();
+    if (key === "model_reasoning_effort") {
+      delete settings.effort;
+      let effort: unknown = value;
+      if (value.startsWith('"')) {
+        try { effort = JSON.parse(value); } catch { return; }
+      } else if (value.startsWith("'") && value.endsWith("'")) {
+        effort = value.slice(1, -1);
+      }
+      const known = HARNESS_EFFORT_LEVELS.find((level) => level === effort);
+      if (known) settings.effort = known;
+    } else if (key === "features.ultracode") {
+      delete settings.ultracode;
+      if (value === "true" || value === "false") settings.ultracode = value === "true";
+    }
+  };
+  for (const [key, value] of Object.entries(config ?? {})) applyConfig(`${key}=${value}`);
+  for (let index = 0; index < extraArgs.length; index++) {
+    let flag = extraArgs[index]!;
+    if (flag === "--") break;
+    let value: string | undefined;
+    if (["-c", "--config", "--enable", "--disable"].includes(flag)) value = extraArgs[++index];
+    else if (/^--(?:config|enable|disable)=/.test(flag)) {
+      const separator = flag.indexOf("=");
+      value = flag.slice(separator + 1);
+      flag = flag.slice(0, separator);
+    } else if (flag.startsWith("-c") && flag.length > 2) {
+      value = flag.slice(2).replace(/^=/, "");
+      flag = "-c";
+    }
+    if (value === undefined) continue;
+    if (flag === "-c" || flag === "--config") applyConfig(value);
+    else if (value === "ultracode") {
+      if (flag === "--enable") enabled = true;
+      else if (flag === "--disable") disabled = true;
+    }
+  }
+  if (enabled) settings.ultracode = true;
+  if (disabled) settings.ultracode = false;
+  return Object.keys(settings).length ? settings : undefined;
+}
+
 function compositeContainsSecret(value: string): boolean {
   const trimmed = value.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return false;
@@ -254,8 +310,8 @@ export function parseCodexConfigEnv(raw: string | undefined): Record<string, str
   let parsed: unknown;
   try {
     parsed = JSON.parse(s);
-  } catch (e) {
-    throw new Error(`[codex] METABENCH_CODEX_CONFIG is not valid JSON: ${(e as Error).message}`);
+  } catch {
+    throw new Error("[codex] METABENCH_CODEX_CONFIG must contain valid configuration JSON");
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new Error("[codex] METABENCH_CODEX_CONFIG must be a JSON object of TOML key=value overrides");
@@ -348,7 +404,9 @@ export function buildCodexProvenance(args: {
   pluginListJson: string;
   skills: HarnessPluginProvenance["skills"];
   marketplaces?: HarnessPluginProvenance["marketplaces"];
+  extraArgs?: readonly string[];
 }): HarnessPluginProvenance {
+  const settings = codexSettings(args.spec.config, args.extraArgs);
   const prov: HarnessPluginProvenance = {
     schema: HARNESS_EXTENSION_PROVENANCE_SCHEMA,
     // Codex marketplaces are recorded from the spec (what we configured) rather
@@ -359,6 +417,7 @@ export function buildCodexProvenance(args: {
     mcp_servers: (args.spec.mcpServers ?? []).map((m) => m.name),
     skills: args.skills,
     ...harnessConfigProvenance(args.spec.config),
+    ...(settings ? { settings } : {}),
   };
   return prov;
 }

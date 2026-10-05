@@ -12,7 +12,14 @@
     "provider": {
       "openrouter": {
         "models": {
-          "moonshotai/kimi-k3": { "name": "Kimi K3" }
+          "moonshotai/kimi-k3": {
+            "name": "Kimi K3",
+            "options": { "reasoning": { "effort": "high" } }
+          },
+          "deepseek/deepseek-v4.1-flash": {
+            "name": "DeepSeek V4.1 Flash",
+            "options": { "reasoning": { "effort": "max" } }
+          }
         }
       }
     }

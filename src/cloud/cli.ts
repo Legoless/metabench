@@ -1,5 +1,5 @@
 import type { Command } from "commander";
-import { access, mkdtemp, rm } from "node:fs/promises";
+import { access, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
@@ -7,6 +7,7 @@ import { discoverBenchmarks, findBenchmarkRoots, resolveBenchmark } from "../ben
 import { findInstruction, type MachineClass } from "../benchmarks/manifest.js";
 import { agentTimeoutMs, stageTimeoutMs } from "../runner/stage.js";
 import { killDetachedChildrenSync } from "../util/exec.js";
+import { parseDotenv } from "../util/dotenv.js";
 import {
   allowSshCidr,
   assertIdentityFile,
@@ -147,7 +148,10 @@ async function runCloud(opts: {
     if (opts.model && selectedHarnesses.length > 1) {
       throw new Error("--model cannot be used with multiple harnesses");
     }
-    for (const harness of selectedHarnesses) getAdapter(harness, { model: opts.model });
+    const envFile = await resolveEnvFile(opts.envFile, selectedHarnesses);
+    const workerEnv: NodeJS.ProcessEnv = envFile ? parseDotenv(await readFile(envFile, "utf8")) : {};
+    if (selectedHarnesses.includes("echo")) workerEnv.METABENCH_TEST_ECHO_ADAPTER = "1";
+    for (const harness of selectedHarnesses) getAdapter(harness, { model: opts.model, env: workerEnv });
     const resolved = new Map<string, { class: MachineClass; agentTimeoutMs: number; judgeTimeoutMs: number }>();
     for (const slug of selectedBenchmarks) {
       const loaded = await resolveBenchmark(roots, slug);
@@ -184,7 +188,6 @@ async function runCloud(opts: {
     } else if (opts.benchSetup) {
       throw new Error("--bench-setup requires --bench-repo");
     }
-    const envFile = await resolveEnvFile(opts.envFile, selectedHarnesses);
     const sshCidr = await resolveSshCidr(process.env);
     const resultsDir = resolve(opts.resultsDir ?? join(process.cwd(), "results", "cloud", runId));
     const knownHosts = await mkdtemp(join(tmpdir(), "metabench-cloud-hosts-"));

@@ -2,7 +2,9 @@ import { createWriteStream } from "node:fs";
 import { appendFile, mkdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { DockerImageIdentity } from "../runner/docker.js";
+import type { HarnessExecutionSettings } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
+import { readCliOption, requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import {
   cloneCredentialHome,
@@ -29,11 +31,14 @@ import type {
 // Where the host-built GROK_HOME is mounted inside the agent container.
 const CONTAINER_GROK_HOME = "/harness-grok-home";
 const DEFAULT_MODEL = "grok-4.6";
+// https://docs.x.ai/developers/model-capabilities/text/reasoning
+const GROK_EFFORT_LEVELS = ["low", "medium", "high", "xhigh"] as const;
 
 export interface GrokAdapterOptions {
   model?: string;
   binPath?: string;
   extraArgs?: string[];
+  env?: NodeJS.ProcessEnv;
   // Reusable operator-managed GROK_HOME (file-backed auth.json only).
   homeDir?: string;
   // Overrides the harness name in results (e.g. a configured variant).
@@ -254,17 +259,32 @@ export class GrokAdapter implements HarnessAdapter {
 
   constructor(private readonly opts: GrokAdapterOptions = {}) {
     this.name = opts.name ?? "grok";
+    void this.settings;
+  }
+
+  get settings(): HarnessExecutionSettings {
+    if (this.opts.extraArgs?.some((arg) => /^(?:--config|--settings)(?:=|$)/.test(arg))) {
+      throw new Error(`[${this.name}] effort cannot be resolved with config overrides`);
+    }
+    return {
+      effort: requireEffort(readCliOption(this.opts.extraArgs, "--effort", this.name), GROK_EFFORT_LEVELS, this.name),
+    };
+  }
+
+  private sourceEnv(): NodeJS.ProcessEnv {
+    return this.opts.env ?? process.env;
   }
 
   private bin(): string {
-    return this.opts.binPath ?? process.env.METABENCH_GROK_BIN ?? "grok";
+    return this.opts.binPath ?? this.sourceEnv().METABENCH_GROK_BIN ?? "grok";
   }
 
   private configuredModel(): string {
-    return this.opts.model ?? process.env.METABENCH_GROK_MODEL ?? DEFAULT_MODEL;
+    return this.opts.model ?? this.sourceEnv().METABENCH_GROK_MODEL ?? DEFAULT_MODEL;
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    void this.settings;
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     if (containerize && !this.harnessImage) {
       if (!ctx?.agentImage) {
@@ -276,11 +296,11 @@ export class GrokAdapter implements HarnessAdapter {
       this.harnessImage = await ensureComposedAgentImage(
         this.name,
         ctx.agentImage,
-        process.env,
+        this.sourceEnv(),
         ctx.benchmarkSlug ?? "",
       );
     }
-    this.version ??= resolveHarnessCliVersion(this.name, process.env);
+    this.version ??= resolveHarnessCliVersion(this.name, this.sourceEnv());
     await this.ensureSetup(containerize);
     return { version: this.version };
   }
@@ -295,17 +315,18 @@ export class GrokAdapter implements HarnessAdapter {
   }
 
   private async prepareHome(containerize: boolean): Promise<void> {
-    const operatorDir = this.opts.homeDir ?? process.env.METABENCH_GROK_HOME;
+    const operatorDir = this.opts.homeDir ?? this.sourceEnv().METABENCH_GROK_HOME;
     // Prefer file-backed login (subscription/OIDC ~/.grok/auth.json). Explicit
     // API keys are only a fallback when no auth.json is available — otherwise a
     // shell-exported XAI_API_KEY would silently override SuperGrok credentials.
     const seed = await createHarnessHomeSeed("grok", {
       ...(operatorDir ? { sourceHome: operatorDir } : {}),
+      env: this.sourceEnv(),
       copyAuth: true,
     });
     try {
       const hasConfigAuth = await hasGrokHomeAuth(seed.path);
-      const explicitAuth = hasGrokExplicitAuth(process.env);
+      const explicitAuth = hasGrokExplicitAuth(this.sourceEnv());
       this.usingFileAuth = hasConfigAuth;
       if (hasConfigAuth) {
         process.stderr.write("[grok] setup: credentials from file-backed login\n");
@@ -329,6 +350,7 @@ export class GrokAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    void this.settings;
     const containerize = !!input.network?.containerize;
     await this.ensureSetup(containerize);
 
@@ -357,12 +379,12 @@ export class GrokAdapter implements HarnessAdapter {
     // secrets via secretEnv / --env-file, so omitting them is enough there.
     const secretEnv = this.usingFileAuth
       ? {}
-      : collectAuthEnv(this.name, process.env, this.opts.authEnv);
+      : collectAuthEnv(this.name, this.sourceEnv(), this.opts.authEnv);
     if (this.usingFileAuth) {
       env.XAI_API_KEY = "";
       env.GROK_CODE_XAI_API_KEY = "";
     } else {
-      input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));
+      input.secrets.addMany(collectSecretValues(this.name, this.sourceEnv(), this.opts.authEnv));
     }
     const configMounts: ConfigMount[] = [];
     const runHome = this.grokHome

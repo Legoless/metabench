@@ -6,6 +6,7 @@ import { composeHarnessPrompt, completionContractExample } from "../adapters/com
 import { LaunchCleanupError } from "../adapters/launch.js";
 import { SecretRegistry, sanitizeDirectory } from "../adapters/secrets.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
+import { requireAdapterSettings } from "../adapters/effort.js";
 import { findBenchmarkRoots, resolveBenchmark } from "../benchmarks/discovery.js";
 import {
   findInstruction,
@@ -23,6 +24,7 @@ import {
   TestResultSchema,
   type AgentClaim,
   type HarnessPluginProvenance,
+  type HarnessExecutionSettings,
   type RunArtifact,
   type TestResultJson,
   type RunResult,
@@ -179,6 +181,7 @@ async function openBenchmarkImage(
 
 export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedResult> {
   const { loaded, adapter } = opts;
+  requireAdapterSettings(adapter);
   const { manifest } = loaded;
   const instruction = findInstruction(manifest, opts.instructionId);
   const resolvedAgentTimeoutMs = agentTimeoutMs(instruction);
@@ -381,6 +384,7 @@ export async function runBenchmark(opts: OrchestratorOptions): Promise<RepeatedR
           : infraErrorRunArtifact({
               ctx,
               adapterName: adapter.name,
+              settings: requireAdapterSettings(adapter),
               pluginProvenance: secrets.redactValue(adapter.plugins),
               runId,
               repeatIndex: i,
@@ -544,6 +548,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult | undefined> {
       completionContractExample(instruction.output.files),
     );
 
+    const settings = requireAdapterSettings(adapter);
     const adapterStart = process.hrtime.bigint();
     const adapterResult = opts.secrets.redactValue(await adapter.run({
       prompt: harnessPrompt,
@@ -627,6 +632,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult | undefined> {
       },
       harness: {
         name: adapter.name,
+        settings,
         version: opts.harnessVersion,
         ...(adapterResult.modelId ? { model: adapterResult.modelId } : {}),
         ...(adapterResult.extra?.model_unrecognized === true ? { model_unrecognized: true } : {}),
@@ -950,6 +956,7 @@ function infraErrorRunArtifact(params: {
   ctx: RunCtx;
   adapterName: string;
   pluginProvenance: HarnessPluginProvenance | undefined;
+  settings: HarnessExecutionSettings;
   runId: string;
   repeatIndex: number;
   metabenchVersion: string;
@@ -986,6 +993,7 @@ function infraErrorRunArtifact(params: {
     },
     harness: {
       name: params.adapterName,
+      settings: params.settings,
       version: params.harnessVersion,
       ...(params.pluginProvenance ? { plugins: params.pluginProvenance } : {}),
     },

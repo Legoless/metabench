@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,7 +44,7 @@ test("normalizeCodexUsage ignores negative and non-finite counters", () => {
 test("CodexAdapter rejects secret-bearing config before any launch can expose argv", () => {
   assert.throws(
     () => new CodexAdapter({
-      extensions: { config: { api_key: "fake-literal-secret" } },
+      extensions: { config: { api_key: "fake-literal-secret", model_reasoning_effort: "high" } },
     }),
     /environment-variable reference/,
   );
@@ -89,6 +90,10 @@ function fakeCodexBinScript(
   return [
     "#!/bin/sh",
     ...loginBranch,
+    'if [ "$1" = "plugin" ] && [ "$2" = "list" ]; then',
+    '  printf \'{"installed":[]}\\n\'',
+    "  exit 0",
+    "fi",
     'printf \'%s\\n\' "$@" > "$PWD/argv.txt"',
     // Trailing END marker so empty OPENAI_API_KEY lines survive .trim() in asserts.
     'printf \'%s\\n\' "$CODEX_HOME" "$OPENAI_API_KEY" "$CODEX_ACCESS_TOKEN" "END" > "$PWD/env.txt"',
@@ -148,6 +153,7 @@ test("CodexAdapter falls back to OPENAI_API_KEY when no file-backed login exists
   await chmod(bin, 0o755);
 
   const adapter = new CodexAdapter({
+    extensions: { config: { model_reasoning_effort: "high" } },
     binPath: bin,
     model: "gpt-5.6-sol",
   });
@@ -170,6 +176,44 @@ test("CodexAdapter falls back to OPENAI_API_KEY when no file-backed login exists
     assert.equal(result.costUsd, 0);
     assert.equal(result.costUsdAvailable, false);
     assert.equal(result.usageComplete, undefined, "terminal usage remains priceable");
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    if (priorHome === undefined) delete process.env.METABENCH_CODEX_HOME;
+    else process.env.METABENCH_CODEX_HOME = priorHome;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("CodexAdapter retains explicit extra-argument settings from describe through run", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-codex-settings-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const emptyHome = join(root, "empty-home");
+  const bin = join(root, "fake-codex");
+  const priorKey = process.env.OPENAI_API_KEY;
+  const priorHome = process.env.METABENCH_CODEX_HOME;
+  process.env.OPENAI_API_KEY = "fake-openai-api-key";
+  process.env.METABENCH_CODEX_HOME = emptyHome;
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await mkdir(emptyHome);
+  await writeFile(bin, fakeCodexBinScript(), "utf8");
+  await chmod(bin, 0o755);
+  const adapter = new CodexAdapter({
+    extensions: { config: { model_reasoning_effort: "high" } },
+    binPath: bin, model: "gpt-6-astra",
+    extraArgs: ["--config", 'model_reasoning_effort="ultra"', "--enable", "ultracode", "--disable", "ultracode"],
+  });
+  try {
+    await adapter.describe();
+    assert.deepEqual(adapter.plugins?.settings, { effort: "ultra", ultracode: false });
+    const result = await adapter.run(adapterRunInput(workspace, logDir));
+    assert.deepEqual(result.plugins?.settings, adapter.plugins?.settings);
+    const configDigest = createHash("sha256").update(JSON.stringify({ model_reasoning_effort: "high" })).digest("hex");
+    assert.equal(result.plugins?.config_sha256, configDigest, "Extra arguments do not change the original config digest");
+    assert.equal(result.exitReason, "success");
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
@@ -209,6 +253,7 @@ test("CodexAdapter prefers file-backed login over OPENAI_API_KEY", async () => {
   await chmod(bin, 0o755);
 
   const adapter = new CodexAdapter({
+    extensions: { config: { model_reasoning_effort: "high" } },
     binPath: bin,
     model: "gpt-5.6-sol",
   });
@@ -249,7 +294,11 @@ test("CodexAdapter flags missing or relationally invalid terminal usage", async 
   await writeFile(bin, fakeCodexBinScript({ crashStream: true }), "utf8");
   await chmod(bin, 0o755);
 
-  const adapter = new CodexAdapter({ binPath: bin, model: "gpt-5.6-sol" });
+  const adapter = new CodexAdapter({
+    binPath: bin,
+    model: "gpt-5.6-sol",
+    extensions: { config: { model_reasoning_effort: "high" } },
+  });
 
   try {
     await adapter.describe();
@@ -312,7 +361,11 @@ test("CodexAdapter recovers stream errors only when a later turn completes clean
     { name: "nonzero exit", events: [error, completed], exitCode: 1, expected: "agent_error" },
     { name: "timeout", events: [error, completed], hang: true, expected: "agent_error", incomplete: true },
   ];
-  const adapter = new CodexAdapter({ binPath: bin, model: "gpt-6-astra" });
+  const adapter = new CodexAdapter({
+    binPath: bin,
+    model: "gpt-6-astra",
+    extensions: { config: { model_reasoning_effort: "high" } },
+  });
 
   try {
     await adapter.describe();

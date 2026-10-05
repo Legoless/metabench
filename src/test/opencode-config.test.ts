@@ -12,6 +12,7 @@ import {
   hasOpencodeError,
   hasOpencodeWork,
   opencodeSetupPlan,
+  opencodeSettings,
   parseOpencodeEvents,
   planOpencodePlugins,
 } from "../adapters/opencode-config.js";
@@ -19,6 +20,32 @@ import { OpencodeAdapter } from "../adapters/opencode.js";
 import { SecretRegistry } from "../adapters/secrets.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
 import { loadBuiltInHarnessSync } from "../adapters/user-harness.js";
+
+test("OpenCode effort comes from explicit options and configured variants, never variant names", () => {
+  const model = "openrouter/moonshotai/kimi-k3";
+  const spec = { config: { provider: { openrouter: { models: {
+    "moonshotai/kimi-k3": { options: { reasoning: { effort: "high" } },
+      variants: { thoughtful: { reasoning: { effort: "low" } } } },
+  } } }, agent: { build: { reasoning: { effort: "medium" } } } } };
+  assert.deepEqual(opencodeSettings(spec, model, [], "opencode"), { effort: "medium" });
+  assert.deepEqual(opencodeSettings(spec, model, ["--variant", "thoughtful"], "opencode"), { effort: "low" });
+  assert.throws(() => opencodeSettings(spec, model, ["--variant", "high"], "opencode"), /configure the selected variant explicitly/);
+  assert.throws(() => opencodeSettings({}, model, [], "opencode"), /Missing or invalid effort setting/);
+  assert.throws(() => opencodeSettings({ config: { provider: { openrouter: { options: { reasoning: { effort: "high" } } } } } }, model, [], "opencode"), /Missing or invalid effort setting/);
+  const configuredAgent = { config: { ...spec.config, agent: { build: {
+    model, variant: "thoughtful", options: { reasoning: { effort: "medium" } },
+  } } } };
+  assert.deepEqual(opencodeSettings(configuredAgent, undefined, [], "opencode"), { effort: "low" });
+  assert.deepEqual(opencodeSettings({ config: { ...spec.config, agent: { build: {
+    options: { reasoning: { effort: "medium" } }, reasoning: { effort: "high" },
+  } } } }, model, [], "opencode"), { effort: "high" });
+  assert.throws(() => opencodeSettings(spec, model, ["--agent", "missing"], "opencode"), /configure a primary agent explicitly/);
+  assert.throws(() => opencodeSettings(spec, model, ["--attach", "http://local.invalid"], "opencode"), /use the managed model and agent configuration/);
+  assert.throws(() => opencodeSettings(spec, model, ["-mother/model"], "opencode"), /use the managed model and agent configuration/);
+  assert.throws(() => opencodeSettings({ config: { provider: { openrouter: { models: {
+    "moonshotai/kimi-k3": { options: { reasoning: { effort: "high" }, reasoningEffort: "low" } },
+  } } } } }, model, [], "opencode"), /conflicting reasoning options/);
+});
 
 test("hasOpencodeWork: false for empty, true when any surface is set", () => {
   assert.equal(hasOpencodeWork(undefined), false);
@@ -385,7 +412,17 @@ async function runFakeOpencode(
   await writeFile(bin, fakeOpencodeBinScript(opts), "utf8");
   await chmod(bin, 0o755);
 
-  const adapter = new OpencodeAdapter({ binPath: bin, model: "openai/gpt-5.5" });
+  const adapter = new OpencodeAdapter({
+    binPath: bin,
+    model: "openai/gpt-5.5",
+    spec: {
+      config: {
+        provider: {
+          openai: { models: { "gpt-5.5": { options: { reasoningEffort: "high" } } } },
+        },
+      },
+    },
+  });
   try {
     await adapter.describe();
     return await adapter.run({

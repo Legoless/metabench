@@ -67,6 +67,7 @@ async function withCustomBundle(
       JSON.stringify({
         name: "smoke-cli",
         type: "custom",
+        effort: "not_applicable",
         version: "0.0.0",
         dockerfile: "Dockerfile",
         command,
@@ -143,7 +144,7 @@ test("claude-code runs the image's claude in a container, not a host METABENCH_C
   const root = await mkdtemp(join(tmpdir(), "metabench-claude-bin-e2e-"));
   const ref = `metabench-test-claude-bin:${randomBytes(4).toString("hex")}`;
   const prior = { bin: process.env.METABENCH_CLAUDE_BIN, key: process.env.ANTHROPIC_API_KEY };
-  const adapter = new ClaudeCodeAdapter();
+  const adapter = new ClaudeCodeAdapter({ extraArgs: ["--effort", "max"] });
   try {
     const context = join(root, "image");
     await mkdir(context);

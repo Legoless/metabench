@@ -50,6 +50,16 @@ copied to `<repeat>/judge/` (`artifacts.judge_workspace`) before that container
 is removed, including files the judge builds. Like a preserved `<repeat>/workspace`,
 `output/` and `judge/` are redacted and never read by report collection.
 
+Every new execution must resolve a valid `harness.settings.effort` before image
+composition or model activity. Native adapters use the setting actually passed
+through their config, arguments or environment; custom profiles must declare it.
+Use `not_applicable` only for an explicitly declared lack of an effort control,
+distinct from native `none` (zero reasoning). Cloud preflight validates the
+selected worker env file, not the operator's ambient effort settings. Historical
+records without settings remain readable; do not invent a level for them.
+Record known Ultracode state as an explicit boolean, retaining unknown as absent.
+Never include raw arguments, configuration values or credentials in settings.
+
 `cost_usd_available: false` means the dollar figure is unknown, not zero —
 codex never reports USD, a custom harness may omit `cost_usd` (optional in its
 usage payload), and a harness whose stream ends before its terminal cost event

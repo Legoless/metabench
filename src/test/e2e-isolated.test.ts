@@ -669,6 +669,7 @@ test("e2e: the next run reaps artifacts left by a real SIGKILL", { timeout: 180_
     JSON.stringify({
       name: harnessName,
       type: "custom",
+      effort: "not_applicable",
       model: "recovery-probe",
       version: "test",
       dockerfile: "Dockerfile",

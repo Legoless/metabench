@@ -275,10 +275,10 @@ test("user harness profiles use root settings for every CLI type", async () => {
       name: "shared-claude",
       type: "claude-code",
       plugins: ["reviewer@marketplace"],
-      extraArgs: ["--verbose"],
+      extraArgs: ["--effort", "max", "--verbose"],
     });
     assert.deepEqual(claude.manifest.plugins, ["reviewer@marketplace"]);
-    assert.deepEqual(claude.manifest.extraArgs, ["--verbose"]);
+    assert.deepEqual(claude.manifest.extraArgs, ["--effort", "max", "--verbose"]);
     assert.deepEqual(
       (getAdapter("shared-claude") as unknown as { opts: { plugins?: { install?: string[] } } }).opts.plugins?.install,
       ["reviewer@marketplace"],
@@ -297,21 +297,23 @@ test("user harness profiles use root settings for every CLI type", async () => {
       ["reviewer@marketplace"],
     );
 
+    const opencodeConfig = { permission: "allow", provider: { openai: { models: { "gpt-5.5": { options: { reasoningEffort: "high" } } } } } };
     const opencode = await createUserHarnessProfile({
       name: "shared-opencode",
       type: "opencode",
       plugins: ["reviewer"],
-      config: { permission: "allow" },
+      model: "openai/gpt-5.5",
+      config: opencodeConfig,
       agent: "build",
     });
     assert.deepEqual(opencode.manifest.plugins, ["reviewer"]);
-    assert.deepEqual(opencode.manifest.config, { permission: "allow" });
+    assert.deepEqual(opencode.manifest.config, opencodeConfig);
     assert.equal(opencode.manifest.agent, "build");
     const opencodeSpec = (getAdapter("shared-opencode") as unknown as {
       opts: { spec?: { plugins?: string[]; config?: Record<string, unknown>; agent?: string } };
     }).opts.spec;
     assert.deepEqual(opencodeSpec?.plugins, ["reviewer"]);
-    assert.deepEqual(opencodeSpec?.config, { permission: "allow" });
+    assert.deepEqual(opencodeSpec?.config, opencodeConfig);
     assert.equal(opencodeSpec?.agent, "build");
   } finally {
     if (priorHome === undefined) delete process.env.METABENCH_HOME;
@@ -694,6 +696,7 @@ test("CLI harness validate reports valid user profiles", async () => {
       env: process.env,
       name: "valid-codex",
       type: "codex",
+      config: { model_reasoning_effort: "high" },
     });
     await main(["node", "metabench", "harness", "validate"]);
     const stdout = captured.join("\n");
@@ -722,6 +725,7 @@ test("CLI harness validate emits parseable JSON with --json", async () => {
       env: process.env,
       name: "valid-codex",
       type: "codex",
+      config: { model_reasoning_effort: "high" },
     });
     await main(["node", "metabench", "--json", "harness", "validate"]);
     assert.equal(captured.length, 1);
@@ -890,6 +894,7 @@ test("user harness profile: relative local marketplaces are copied into the prof
     const profile = await createUserHarnessProfile({
       name: "codex-marketplaces",
       type: "codex",
+      config: { model_reasoning_effort: "high" },
       marketplaces: ["./marketplace", "foo/bar"],
     });
     assert.deepEqual(profile.manifest.marketplaces, [

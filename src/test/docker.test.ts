@@ -768,7 +768,12 @@ test("a git workspace clone dir is journaled during the clone and forgotten afte
       workspace: { type: "git", source: `http://127.0.0.1:${(server.address() as AddressInfo).port}/repo.git` },
     }),
   );
-  const adapter = { name: "journal-fixture", trusted: true, describe: async () => ({ version: "test" }) };
+  const adapter = {
+    name: "journal-fixture",
+    settings: { effort: "not_applicable" as const },
+    trusted: true,
+    describe: async () => ({ version: "test" }),
+  };
   await assert.rejects(
     runBenchmark({
       loaded: await loadManifest(join(dir, "benchmark.json")),

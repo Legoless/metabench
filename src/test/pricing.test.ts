@@ -7,6 +7,7 @@ import {
   BUILTIN_AS_OF,
   BUILTIN_PRICES,
   computeCost,
+  computedCostFor,
   normalizeModelId,
   priceFor,
 } from "../results/pricing.js";
@@ -63,6 +64,16 @@ test("priceFor matches most-specific prefix and tolerates date suffixes", () => 
 test("priceFor returns undefined for an unknown or missing model", () => {
   assert.equal(priceFor("some-unlisted-model", BUILTIN_PRICES), undefined);
   assert.equal(priceFor(undefined, BUILTIN_PRICES), undefined);
+});
+
+test("Sol 6.1 aliases and snapshots use Standard input, output, and cache rates", () => {
+  const price = { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const model of ["gpt-6.1-sol", "openai/gpt-6.1-sol", "openrouter/OpenAI/GPT-6.1-Sol-20261003"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price);
+    assert.equal(computedCostFor(model, usage, BUILTIN_PRICES), 0.575);
+  }
+  assert.equal(computedCostFor("gpt-6.2-sol", usage, BUILTIN_PRICES), undefined);
 });
 
 test("computeCost charges input/output/cache at their rates", () => {

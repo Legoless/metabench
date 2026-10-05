@@ -7,6 +7,7 @@ import { codexConfigArgs, type CodexExtensionSpec } from "./codex-config.js";
 import type { OpencodeSpec } from "./opencode-config.js";
 import { credentialBearingUrlValues } from "./secrets.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
+import { HarnessExecutionSettingsSchema, type HarnessEffort } from "../results/schema.js";
 
 export type UserHarnessType = "claude-code" | "codex" | "grok" | "kimicode" | "opencode" | "custom";
 
@@ -46,6 +47,8 @@ export interface UserHarnessManifest {
   name: string;
   type: UserHarnessType;
   model?: string;
+  // Explicit declaration for custom wrappers; native adapters resolve their controls.
+  effort?: HarnessEffort;
   // Kimi env-model endpoint defaults. Caller KIMI_MODEL_* values override them.
   baseUrl?: string;
   providerType?: "kimi" | "openai" | "anthropic";
@@ -381,6 +384,9 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   validateHarnessName(parsed.name);
   if (!isHarnessType(parsed.type)) {
     throw new Error(`[metabench] user harness manifest ${path} has unsupported type "${String(parsed.type)}"`);
+  }
+  if (parsed.effort !== undefined && !HarnessExecutionSettingsSchema.shape.effort.safeParse(parsed.effort).success) {
+    throw new Error(`[metabench] harness manifest ${path} has an invalid effort declaration`);
   }
   if (
     parsed.allowHosts !== undefined &&

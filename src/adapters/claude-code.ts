@@ -1,7 +1,7 @@
 import { createWriteStream } from "node:fs";
 import { appendFile, cp, mkdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { HarnessPluginProvenance } from "../results/schema.js";
+import type { HarnessExecutionSettings, HarnessPluginProvenance } from "../results/schema.js";
 import {
   buildPluginProvenance,
   claudeMcpEnvReferences,
@@ -12,6 +12,7 @@ import {
   type ClaudeCodePluginSpec,
 } from "./claude-code-plugins.js";
 import { parseCompletionFromText } from "./completion.js";
+import { readCliOption, requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { extensionContentSha256, marketplaceProvenance } from "./extension-provenance.js";
 import {
@@ -41,11 +42,15 @@ import { runSetupCommand, stageLocalMarketplaces } from "./setup-command.js";
 
 // Where the host-built CLAUDE_CONFIG_DIR is mounted inside the agent container.
 const CONTAINER_CLAUDE_CONFIG_DIR = "/harness-config";
+// Native Claude Code levels; ultracode is a workflow toggle at xhigh effort.
+// https://code.claude.com/docs/en/model-config
+const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 export interface ClaudeCodeAdapterOptions {
   model?: string;
   binPath?: string;
   extraArgs?: string[];
+  env?: NodeJS.ProcessEnv;
   // Reusable operator-managed CLAUDE_CONFIG_DIR.
   configDir?: string;
   // Overrides the harness name in results (e.g. "claude-code-omc"), so a
@@ -150,6 +155,25 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
 
   constructor(private readonly opts: ClaudeCodeAdapterOptions = {}) {
     this.name = opts.name ?? "claude-code";
+    void this.settings;
+  }
+
+  get settings(): HarnessExecutionSettings {
+    if (this.opts.extraArgs?.some((arg) => /^(?:--settings|--setting-sources)(?:=|$)/.test(arg))) {
+      throw new Error(`[${this.name}] effort cannot be resolved with settings overrides`);
+    }
+    // Claude Code 2.1.287 uses the last value of a repeated effort flag.
+    const cliEffort = readCliOption(this.opts.extraArgs, "--effort", this.name, true, [...CLAUDE_EFFORT_LEVELS, "ultracode"]);
+    const ultracode = cliEffort === "ultracode";
+    const configuredEffort = requireEffort(ultracode ? "xhigh" : cliEffort, CLAUDE_EFFORT_LEVELS, this.name);
+    const sourceEnv = this.sourceEnv();
+    if (sourceEnv.MAX_THINKING_TOKENS?.trim() || sourceEnv.CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING?.trim()) {
+      throw new Error(`[${this.name}] effort cannot be resolved with thinking overrides`);
+    }
+    const effort = sourceEnv.CLAUDE_CODE_EFFORT_LEVEL === undefined
+      ? configuredEffort
+      : requireEffort(sourceEnv.CLAUDE_CODE_EFFORT_LEVEL.trim(), CLAUDE_EFFORT_LEVELS, this.name);
+    return { effort, ...(ultracode ? { ultracode: true } : {}) };
   }
 
   // Captured in describe() (before the repeat loop), so it is available even on
@@ -158,11 +182,16 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     return this.pluginProvenance;
   }
 
+  private sourceEnv(): NodeJS.ProcessEnv {
+    return this.opts.env ?? process.env;
+  }
+
   private bin(): string {
-    return this.opts.binPath ?? process.env.METABENCH_CLAUDE_BIN ?? "claude";
+    return this.opts.binPath ?? this.sourceEnv().METABENCH_CLAUDE_BIN ?? "claude";
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    void this.settings;
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     // Compose the agent image first — the benchmark's agent-stage image with the
     // Linux `claude` CLI layered on (the host has no Linux `claude` to probe in
@@ -177,14 +206,14 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       this.harnessImage = await ensureComposedAgentImage(
         this.name,
         ctx.agentImage,
-        process.env,
+        this.sourceEnv(),
         ctx.benchmarkSlug ?? "",
       );
     }
     // The CLI version is locked (baked into the composed image), so it is known
     // without a `claude --version` probe container.
     if (!this.version) {
-      this.version = resolveHarnessCliVersion(this.name, process.env);
+      this.version = resolveHarnessCliVersion(this.name, this.sourceEnv());
     }
     // The orchestrator times adapter.run externally and calls describe() once
     // before the repeat loop — so the slow plugin install (and, in containerize
@@ -217,10 +246,11 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   // Synthesize the isolated config dir + onboarding marker. Explicit env auth
   // wins; otherwise copy only the standard credential file from the host login.
   private async prepareConfigDir(containerize: boolean): Promise<void> {
-    const operatorDir = this.opts.configDir ?? process.env.METABENCH_CLAUDE_CONFIG_DIR;
-    const explicitAuth = hasExplicitAuth(process.env, this.opts.authEnv);
+    const operatorDir = this.opts.configDir ?? this.sourceEnv().METABENCH_CLAUDE_CONFIG_DIR;
+    const explicitAuth = hasExplicitAuth(this.sourceEnv(), this.opts.authEnv);
     const seed = await createHarnessHomeSeed("claude-code", {
       ...(operatorDir ? { sourceHome: operatorDir } : {}),
+      env: this.sourceEnv(),
       copyAuth: !explicitAuth,
     });
     const configDir = seed.path;
@@ -266,7 +296,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     };
     const secretEnv = collectAuthEnv(
       this.name,
-      process.env,
+      this.sourceEnv(),
       [...(this.opts.authEnv ?? []), ...claudeMcpEnvReferences(spec)],
     );
 
@@ -358,6 +388,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    const settings = this.settings;
     const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op here because describe() already ran setup
     // (and the orchestrator always calls describe() first), so this does not add
@@ -367,7 +398,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // In container mode run the image's `claude`: a host METABENCH_CLAUDE_BIN
     // path would not exist inside the container.
     const bin = containerize ? "claude" : this.bin();
-    const model = this.opts.model ?? process.env.METABENCH_CLAUDE_MODEL;
+    const model = this.opts.model ?? this.sourceEnv().METABENCH_CLAUDE_MODEL;
     const args = [
       "-p",
       "--output-format", "stream-json",
@@ -411,11 +442,16 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // (user-scope installs load automatically); absent for bare unaugmented runs.
     // In containerize mode the config dir is mounted into the agent container and
     // auth is forwarded via the launcher's docker env-file (the container has no host login).
-    const env = claudeRunEnvironment();
+    const env: Record<string, string> = {
+      ...claudeRunEnvironment(),
+      CLAUDE_CODE_EFFORT_LEVEL: settings.effort,
+      MAX_THINKING_TOKENS: "",
+      CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING: "",
+    };
     const configMounts: ConfigMount[] = [];
     const envReferences = [...(this.opts.authEnv ?? []), ...claudeMcpEnvReferences(this.opts.plugins)];
-    const secretEnv = collectAuthEnv(this.name, process.env, envReferences);
-    input.secrets.addMany(collectSecretValues(this.name, process.env, envReferences));
+    const secretEnv = collectAuthEnv(this.name, this.sourceEnv(), envReferences);
+    input.secrets.addMany(collectSecretValues(this.name, this.sourceEnv(), envReferences));
     const runHome = this.pluginConfigDir
       ? await cloneCredentialHome(this.pluginConfigDir, "claude", "claude-code", input.secrets)
       : undefined;

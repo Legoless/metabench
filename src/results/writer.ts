@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   HarnessPluginProvenanceSchema,
+  HarnessExecutionSettingsSchema,
   RunCostSchema,
   TestResultSchema,
   type RunArtifact,
@@ -30,6 +31,7 @@ export async function readRunArtifact(path: string): Promise<RunArtifact | undef
   ) return undefined;
   if (!isRecord(parsed.benchmark) || typeof parsed.benchmark.suite !== "string") return undefined;
   if (!isRecord(parsed.harness) || typeof parsed.harness.name !== "string") return undefined;
+  if (parsed.harness.settings !== undefined && !HarnessExecutionSettingsSchema.safeParse(parsed.harness.settings).success) return undefined;
   if (
     parsed.harness.plugins !== undefined &&
     !HarnessPluginProvenanceSchema.safeParse(parsed.harness.plugins).success
@@ -101,7 +103,12 @@ function assertRunArtifact(run: RunArtifact): void {
     throw new Error("invalid run artifact identity");
   }
   RunCostSchema.parse(run.run_cost);
-  if (run.harness.plugins !== undefined) HarnessPluginProvenanceSchema.parse(run.harness.plugins);
+  if (run.harness.plugins !== undefined && !HarnessPluginProvenanceSchema.safeParse(run.harness.plugins).success) {
+    throw new Error("invalid harness plugin provenance");
+  }
+  if (run.harness.settings !== undefined && !HarnessExecutionSettingsSchema.safeParse(run.harness.settings).success) {
+    throw new Error("invalid harness execution settings");
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

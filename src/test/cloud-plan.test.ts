@@ -217,8 +217,11 @@ test("cloud run --dry-run prints sizes and does not call doctl", async () => {
   // Isolate from ~/.metabench/clouds overlays: this test asserts the shipped defaults.
   env.METABENCH_HOME = await mkdtemp(join(tmpdir(), "metabench-cloud-plan-"));
   try {
+    const envFile = join(env.METABENCH_HOME, "worker.env");
+    await writeFile(envFile, 'METABENCH_CODEX_CONFIG=\'{"model_reasoning_effort":"ultra"}\'\n');
     const result = await execFileAsync(process.execPath, [
       cliPath, "cloud", "run", "--dry-run",
+      "--env-file", envFile,
       "--benchmark", "examples/sha256-node",
       "--benchmark", "mining/randomx",
       "--harness", "codex",
@@ -249,8 +252,11 @@ test("cloud run --judge local is in the plan and drops the remote judge timeout"
   // Isolate from ~/.metabench/clouds overlays (see the sizes test above).
   env.METABENCH_HOME = await mkdtemp(join(tmpdir(), "metabench-cloud-plan-"));
   try {
+    const envFile = join(env.METABENCH_HOME, "worker.env");
+    await writeFile(envFile, 'METABENCH_CODEX_CONFIG=\'{"model_reasoning_effort":"ultra"}\'\n');
     const result = await execFileAsync(process.execPath, [
       cliPath, "--json", "cloud", "run", "--dry-run", "--judge", "local",
+      "--env-file", envFile,
       "--benchmark", "examples/sha256-node",
       "--harness", "codex",
     ], { cwd: repoRoot, env, timeout: 20_000 });
@@ -265,6 +271,46 @@ test("cloud run --judge local is in the plan and drops the remote judge timeout"
     assert.equal(plan.shards[0]?.deadline_seconds, 75 * 60);
   } finally {
     await rm(env.METABENCH_HOME, { recursive: true, force: true });
+  }
+});
+
+test("cloud effort preflight validates the selected worker env without operator overrides", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-cloud-effort-"));
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.startsWith("METABENCH_") || key.startsWith("DIGITALOCEAN_")) delete env[key];
+  }
+  env.METABENCH_HOME = root;
+  env.METABENCH_ENV_FILE = join(root, "no-host-env");
+  env.METABENCH_CODEX_CONFIG = JSON.stringify({ model_reasoning_effort: "high" });
+  const envFile = join(root, "worker.env");
+  const args = [cliPath, "cloud", "run", "--dry-run", "--benchmark", "examples/sha256-node", "--env-file", envFile];
+  const rejectedEffort = (error: unknown): boolean => {
+    assert.ok(error instanceof Error);
+    const stderr = String((error as { stderr?: string }).stderr ?? "");
+    assert.match(stderr, /Missing or invalid effort setting/);
+    assert.doesNotMatch(stderr, /private-invalid-effort|context, sshKey|identityFile/);
+    return true;
+  };
+  try {
+    await writeFile(envFile, 'METABENCH_CODEX_CONFIG=\'{"model_reasoning_effort":"private-invalid-effort"}\'\n');
+    await assert.rejects(execFileAsync(process.execPath, [...args, "--harness", "codex"], { cwd: repoRoot, env, timeout: 20_000 }), rejectedEffort);
+
+    env.METABENCH_CODEX_CONFIG = JSON.stringify({ model_reasoning_effort: "private-invalid-effort" });
+    await writeFile(envFile, 'export METABENCH_CODEX_CONFIG=\'{"model_reasoning_effort":"high"}\' # worker effort\n');
+    const valid = await execFileAsync(process.execPath, [...args, "--harness", "codex"], { cwd: repoRoot, env, timeout: 20_000 });
+    assert.match(valid.stderr, /no droplets created/);
+    await writeFile(envFile, "");
+    const pinned = await execFileAsync(process.execPath, [...args, "--harness", "codex"], { cwd: repoRoot, env, timeout: 20_000 });
+    assert.match(pinned.stderr, /no droplets created/, "The explicit built-in pin must survive an absent worker override");
+
+    const profileDir = join(root, "harnesses", "cloud-missing-effort");
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(join(profileDir, "harness.json"), JSON.stringify({ name: "cloud-missing-effort", type: "codex" }));
+    env.METABENCH_CODEX_CONFIG = JSON.stringify({ model_reasoning_effort: "high" });
+    await assert.rejects(execFileAsync(process.execPath, [...args, "--harness", "cloud-missing-effort"], { cwd: repoRoot, env, timeout: 20_000 }), rejectedEffort);
+  } finally {
+    await rm(root, { recursive: true, force: true });
   }
 });
 

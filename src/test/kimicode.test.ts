@@ -131,11 +131,13 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
   const priorBase = process.env.KIMI_MODEL_BASE_URL;
   const priorProvider = process.env.KIMI_MODEL_PROVIDER_TYPE;
   const priorMaxContext = process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
+  const priorEffort = process.env.KIMI_MODEL_THINKING_EFFORT;
   process.env.KIMI_MODEL_API_KEY = "fake-kimi-api-key";
   delete process.env.KIMI_MODEL_NAME;
   delete process.env.KIMI_MODEL_BASE_URL;
   delete process.env.KIMI_MODEL_PROVIDER_TYPE;
   delete process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
+  delete process.env.KIMI_MODEL_THINKING_EFFORT;
   await mkdir(workspace);
 
   await writeFile(
@@ -168,6 +170,7 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     extraArgs: ["--verbose"],
   });
   try {
+    assert.deepEqual(adapter.settings, { effort: "max" });
     await adapter.describe();
     const result = await adapter.run({
       prompt: "solve it",
@@ -214,6 +217,7 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     assert.equal(result.usageComplete, undefined, "journal usage remains priceable");
 
     process.env.KIMI_MODEL_PROVIDER_TYPE = "anthropic";
+    process.env.KIMI_MODEL_THINKING_EFFORT = "high";
     await writeFile(join(workspace, "no-usage"), "", "utf8");
     const noUsage = await adapter.run({
       prompt: "solve it again",
@@ -226,8 +230,11 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     assert.equal(noUsage.usageComplete, false, "a missing usage journal is not a zero-token run");
     assert.equal(
       await readFile(join(workspace, "model-env.txt"), "utf8"),
-      "kimi-k3\nmax\n1000000\n\nanthropic\n",
+      "kimi-k3\nhigh\n1000000\n\nanthropic\n",
     );
+
+    assert.deepEqual(adapter.settings, { effort: "high" });
+    assert.match(await readFile(join(workspace, "kimi-config.toml"), "utf8"), /effort = "high"/);
 
     await rm(join(workspace, "no-usage"));
     await writeFile(join(workspace, "malformed-usage"), "", "utf8");
@@ -271,6 +278,8 @@ test("KimicodeAdapter uses the isolated env-model channel and reports unknown US
     else process.env.KIMI_MODEL_PROVIDER_TYPE = priorProvider;
     if (priorMaxContext === undefined) delete process.env.KIMI_MODEL_MAX_CONTEXT_SIZE;
     else process.env.KIMI_MODEL_MAX_CONTEXT_SIZE = priorMaxContext;
+    if (priorEffort === undefined) delete process.env.KIMI_MODEL_THINKING_EFFORT;
+    else process.env.KIMI_MODEL_THINKING_EFFORT = priorEffort;
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -290,4 +299,30 @@ test("KimicodeAdapter refuses subscription-backed automation", async () => {
     if (priorBase === undefined) delete process.env.KIMI_MODEL_BASE_URL;
     else process.env.KIMI_MODEL_BASE_URL = priorBase;
   }
+});
+
+
+test("KimicodeAdapter records explicit max thinking or a validated environment override", async () => {
+  assert.deepEqual(new KimicodeAdapter({ env: {} }).settings, { effort: "max" });
+  for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+    assert.deepEqual(new KimicodeAdapter({ env: { KIMI_MODEL_THINKING_EFFORT: effort } }).settings, { effort });
+  }
+  for (const effort of ["", " ", "auto", "off", "none", "ultra", "private-env-token"]) {
+    assert.throws(() => new KimicodeAdapter({ env: { KIMI_MODEL_THINKING_EFFORT: effort } }), (error: Error) => {
+      assert.match(error.message, /effort/i);
+      assert.doesNotMatch(error.message, /private-env-token/);
+      return true;
+    });
+  }
+  for (const extraArgs of [["--config", "private-config-token"], ["--no-thinking"], ["--effort", "high"]]) {
+    assert.throws(() => new KimicodeAdapter({ env: {}, extraArgs }), /effort/i);
+  }
+  const sourceEnv: NodeJS.ProcessEnv = {};
+  const adapter = new KimicodeAdapter({ env: sourceEnv });
+  sourceEnv.KIMI_MODEL_THINKING_EFFORT = "private-env-token";
+  await assert.rejects(() => adapter.describe({ network: { mode: "none" } }), (error: Error) => {
+    assert.match(error.message, /effort/i);
+    assert.doesNotMatch(error.message, /private-env-token/);
+    return true;
+  });
 });

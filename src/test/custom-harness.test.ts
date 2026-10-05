@@ -33,6 +33,7 @@ function manifest(overrides: Record<string, unknown> = {}): string {
   return JSON.stringify({
     name: "mycli",
     type: "custom",
+    effort: "not_applicable",
     model: "my-model-1",
     version: "1.2.3",
     dockerfile: "Dockerfile",
@@ -218,6 +219,7 @@ test("custom harness profile resolves to a CustomAdapter and keys to no CLI imag
 
     const raw = getAdapter("mycli");
     assert.ok(raw instanceof CustomAdapter);
+    assert.deepEqual(raw.settings, { effort: "not_applicable" });
     const adapter = raw as unknown as {
       name: string;
       opts: { model?: string; command: string[]; authEnv?: string[] };
@@ -328,6 +330,7 @@ async function runCustomWithScript(script: string, options: { authEnv?: string[]
   const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-ws-"));
   const logDir = await mkdtemp(join(tmpdir(), "metabench-custom-log-"));
   const adapter = new CustomAdapter({
+    effort: "not_applicable",
     name: "mycli",
     command: ["sh", "-c", script],
     model: "my-model-1",
@@ -419,11 +422,12 @@ test("custom adapter preserves stdout and stderr when the agent times out", asyn
   const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-ws-"));
   const logDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-log-"));
   const adapter = new CustomAdapter({
+    effort: "not_applicable",
     name: "mycli",
     command: [
-      process.execPath,
-      "-e",
-      "process.stdout.write('before timeout\\n'); process.stderr.write('timeout diagnostics\\n'); setInterval(() => {}, 1000)",
+      "sh",
+      "-c",
+      "printf 'before timeout\\n'; printf 'timeout diagnostics\\n' >&2; sleep 60",
     ],
   });
   try {
@@ -513,6 +517,7 @@ test("a timed-out custom run reports its usage as incomplete and its cost as unk
   const workspaceDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-usage-ws-"));
   const logDir = await mkdtemp(join(tmpdir(), "metabench-custom-timeout-usage-log-"));
   const adapter = new CustomAdapter({
+    effort: "not_applicable",
     name: "mycli",
     command: [
       // Flush a complete-looking usage report, then hang past the deadline.

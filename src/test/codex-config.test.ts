@@ -8,6 +8,7 @@ import {
   codexMcpEnvConfigArgs,
   codexMcpEnvironment,
   codexSetupPlan,
+  codexSettings,
   hasCodexAuth,
   hasCodexWork,
   isCodexMetadataFallback,
@@ -16,6 +17,7 @@ import {
   type CodexExtensionSpec,
 } from "../adapters/codex-config.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
+import { HarnessPluginProvenanceSchema } from "../results/schema.js";
 
 test("hasCodexWork: false for empty, true when any surface is set", () => {
   assert.equal(hasCodexWork(undefined), false);
@@ -56,7 +58,7 @@ test("parseCodexConfigEnv: JSON object -> TOML override map; coerces, validates"
     codexConfigArgs(parseCodexConfigEnv('{"model_reasoning_effort":"high"}')),
     ["-c", "model_reasoning_effort=high"],
   );
-  assert.throws(() => parseCodexConfigEnv("not json"), /not valid JSON/);
+  assert.throws(() => parseCodexConfigEnv("not json"), /valid configuration JSON/);
   assert.throws(() => parseCodexConfigEnv("[1,2]"), /must be a JSON object/);
 });
 
@@ -162,6 +164,41 @@ test("codexConfigArgs: emits -c key=value per entry", () => {
   );
 });
 
+test("codexSettings records only explicit allowlisted values with Codex CLI precedence", () => {
+  assert.equal(codexSettings(undefined), undefined);
+  assert.equal(codexSettings({ unrelated: "private-value" }, ["--enable", "other-feature"]), undefined);
+  assert.equal(codexSettings(undefined, ["--enable", "foo,ultracode", "--disable=ultracode,foo"]), undefined);
+  assert.deepEqual(codexSettings({ model_reasoning_effort: '"ultra"', "features.ultracode": "true" }), {
+    effort: "ultra", ultracode: true,
+  });
+  assert.deepEqual(codexSettings({ model_reasoning_effort: "high", "features.ultracode": "true" }, [
+    "-c", "model_reasoning_effort='max'", "--enable", "ultracode", "--config", "features.ultracode=false",
+  ]), { effort: "max", ultracode: true });
+  assert.deepEqual(codexSettings(undefined, [
+    "--config=model_reasoning_effort=low", "-cmodel_reasoning_effort=medium", "-c=model_reasoning_effort=xhigh",
+    "--enable=ultracode", "--disable=ultracode", "--config=features.ultracode=true",
+  ]), { effort: "xhigh", ultracode: false });
+  const featureCases: [string[], boolean][] = [
+    [["--enable", "ultracode", "--disable", "ultracode"], false],
+    [["--disable", "ultracode", "--enable", "ultracode"], false],
+    [["--enable", "ultracode", "--config", "features.ultracode=false"], true],
+    [["--config", "features.ultracode=false", "--enable", "ultracode"], true],
+    [["--disable", "ultracode", "--config", "features.ultracode=true"], false],
+    [["--config", "features.ultracode=true", "--disable", "ultracode"], false],
+  ];
+  for (const [args, ultracode] of featureCases) {
+    assert.deepEqual(codexSettings(undefined, args), { ultracode }, args.join(" "));
+  }
+  assert.deepEqual(codexSettings(undefined, ["--disable", "ultracode"]), { ultracode: false });
+  assert.equal(codexSettings({ model_reasoning_effort: "high", "features.ultracode": "true" }, [
+    "--config", "model_reasoning_effort=unsupported-private-value", "--config", 'features.ultracode="false"',
+  ]), undefined, "Unsupported overrides must not leave earlier values looking effective");
+  assert.deepEqual(codexSettings({ "features.ultracode": "true" }, [
+    "--disable", "ultracode", "--", "--enable", "ultracode",
+  ]), { ultracode: false });
+  assert.equal(codexSettings(undefined, ["--config", "irrelevant=private-value", "--enable"]), undefined);
+});
+
 test("codexConfigArgs: rejects secret-bearing literal overrides before argv construction", () => {
   const literal = "fake-literal-secret";
   assert.throws(
@@ -226,7 +263,7 @@ test("hasCodexAuth / codexLoginPlan: env token only, api key preferred over acce
   });
 });
 
-test("buildCodexProvenance: records installed extensions and only a deterministic config digest", () => {
+test("buildCodexProvenance: records installed extensions, safe settings and an unchanged config digest", () => {
   const prov = buildCodexProvenance({
     configDir: "/tmp/codex-home",
     spec: {
@@ -259,6 +296,7 @@ test("buildCodexProvenance: records installed extensions and only a deterministi
   assert.deepEqual(prov.skills, [{ name: "probe", content_sha256: "b".repeat(64) }]);
   assert.deepEqual(prov.config_keys, ["model_reasoning_effort", "sandbox_mode"]);
   assert.equal(prov.config_sha256, "5b54e3344975010d2b1b85977f6d2e456f3f310cf470439702ec8784884d54db");
+  assert.deepEqual(prov.settings, { effort: "high" });
 
   const reordered = buildCodexProvenance({
     configDir: "/another/host/path",
@@ -279,6 +317,23 @@ test("buildCodexProvenance: records installed extensions and only a deterministi
   assert.deepEqual(empty.marketplaces, []);
   assert.equal(empty.config_keys, undefined);
   assert.equal(empty.config_sha256, undefined);
+  assert.equal(empty.settings, undefined);
+});
+
+test("Codex settings provenance roundtrips strictly without raw configuration or arguments", () => {
+  const prov = buildCodexProvenance({
+    configDir: "/tmp/private-config-path", spec: { config: { model_reasoning_effort: "high" } },
+    pluginListJson: "[]", skills: [],
+    extraArgs: ["--config", "model_reasoning_effort=ultra", "--disable", "ultracode", "--config", "unrelated=private-extra-value"],
+  });
+  assert.deepEqual(HarnessPluginProvenanceSchema.parse(JSON.parse(JSON.stringify(prov))).settings, {
+    effort: "ultra", ultracode: false,
+  });
+  assert.equal(JSON.stringify(prov).includes("private-extra-value"), false);
+  assert.equal(JSON.stringify(prov).includes("private-config-path"), false);
+  for (const settings of [{ effort: "unknown" }, { ultracode: "true" }, { arbitrary: "private-value" }, ["ultra"]]) {
+    assert.equal(HarnessPluginProvenanceSchema.safeParse({ ...prov, settings }).success, false);
+  }
 });
 
 test("registry: codex is registered as a harness named 'codex'", () => {

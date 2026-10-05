@@ -34,6 +34,8 @@ function runWrapper(
 }
 
 test("cursor profile Dockerfile layers onto the benchmark image", async () => {
+  const profile = JSON.parse(await readFile(join(repoRoot, "harnesses", "cursor", "harness.json"), "utf8")) as { effort?: string };
+  assert.equal(profile.effort, "not_applicable");
   const dockerfile = await readFile(join(repoRoot, "harnesses", "cursor", "Dockerfile"), "utf8");
   assert.equal(customDockerfileLayersOnBaseImage(dockerfile), true);
   assert.match(dockerfile, /CLI_VERSION/);

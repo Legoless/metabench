@@ -10,6 +10,7 @@ import {
   codexMcpEnvConfigArgs,
   codexMcpEnvironment,
   codexSetupPlan,
+  codexSettings,
   isCodexMetadataFallback,
   planCodexSetup,
   planSkillInstalls,
@@ -42,6 +43,8 @@ import {
 } from "./harness-home.js";
 import { registerSensitiveConfigValues } from "./secrets.js";
 import { runSetupCommand, stageLocalMarketplaces } from "./setup-command.js";
+import { requireEffort } from "./effort.js";
+import { HARNESS_EFFORT_LEVELS, type HarnessExecutionSettings } from "../results/schema.js";
 
 // Where the host-built CODEX_HOME (incl. seeded auth.json) is mounted in the
 // agent container, and where the codex last-message lands (under the copied
@@ -50,6 +53,7 @@ const CONTAINER_CODEX_HOME = "/harness-codex-home";
 const CONTAINER_LAST_MESSAGE = "/workspace/.codex-last-message.txt";
 
 export interface CodexAdapterOptions {
+  env?: NodeJS.ProcessEnv;
   model?: string;
   binPath?: string;
   extraArgs?: string[];
@@ -116,6 +120,12 @@ export class CodexAdapter implements HarnessAdapter {
   constructor(private readonly opts: CodexAdapterOptions = {}) {
     codexConfigArgs(opts.extensions?.config);
     this.name = opts.name ?? "codex";
+    void this.settings;
+  }
+
+  get settings(): HarnessExecutionSettings {
+    const settings = codexSettings(this.opts.extensions?.config, this.opts.extraArgs);
+    return { ...settings, effort: requireEffort(settings?.effort, HARNESS_EFFORT_LEVELS, this.name) };
   }
 
   // Captured in describe() (before the repeat loop), so it is available even on
@@ -129,6 +139,7 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    void this.settings;
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     if (containerize && !this.harnessImage) {
       if (!ctx?.agentImage) {
@@ -172,7 +183,9 @@ export class CodexAdapter implements HarnessAdapter {
     // optional auth.json-only copy. See codexSetupPlan.
     const plan = codexSetupPlan(this.opts.extensions);
     if (plan.prepareHome) await this.prepareCodexHome(containerize);
-    if (plan.installExtensions) await this.installExtensions(this.opts.extensions!, containerize);
+    if (plan.installExtensions || codexSettings(this.opts.extensions?.config, this.opts.extraArgs)) {
+      await this.installExtensions(this.opts.extensions ?? {}, containerize);
+    }
   }
 
   // Build the isolated CODEX_HOME and seed auth.json from the standard host
@@ -325,11 +338,13 @@ export class CodexAdapter implements HarnessAdapter {
       spec,
       pluginListJson: pluginList.stdout,
       skills: skillProvenance,
+      extraArgs: this.opts.extraArgs,
       ...(configuredMarketplaces.length ? { marketplaces: configuredMarketplaceProvenance } : {}),
     });
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    void this.settings;
     const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op (describe() already ran setup before the timed
     // loop), so this does not add setup time to the measured run.

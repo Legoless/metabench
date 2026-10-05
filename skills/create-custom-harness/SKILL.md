@@ -55,6 +55,7 @@ bundled harness such as `claude-code-omc` or `cursor`).
   "name": "my-harness",
   "type": "custom",
   "model": "my-provider/my-model",
+  "effort": "not_applicable",
   "version": "1.0.0",
   "dockerfile": "Dockerfile",
   "command": ["my-agent", "run", "--prompt", "{{PROMPT}}"],
@@ -65,6 +66,10 @@ bundled harness such as `claude-code-omc` or `cursor`).
 ```
 
 - `type` — must be `"custom"`.
+- `effort` — required; declare the effort actually configured by your command or
+  CLI settings. Use `"not_applicable"` only when the CLI has no effort control;
+  `"none"` means an explicit zero-reasoning setting. This declaration records the
+  setting; it does not configure an arbitrary CLI.
 - `model` — optional; recorded as the report's model label. A generic CLI has no
   standard machine-readable token stream, so token and USD usage are unavailable
   unless the bundle reports them via the usage file (see "Reporting token usage" below).
@@ -186,7 +191,7 @@ It appears in reports alongside every other harness, compared on the same benchm
 
 ## Checklist
 
-- [ ] `<name>/harness.json` (under a root from §1) with `type: "custom"`, a `command`, matching `name`.
+- [ ] `<name>/harness.json` (under a root from §1) with `type: "custom"`, a `command`, matching `name`, and the required `effort`.
 - [ ] `<name>/Dockerfile` declaring `ARG BASE_IMAGE` + final `FROM ${BASE_IMAGE}`.
 - [ ] The CLI prints the completion JSON block to stdout.
 - [ ] `metabench harness validate <name>` passes (static + hello).

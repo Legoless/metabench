@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,7 +14,9 @@ import {
 import type { RunSummary, StatBlock } from "../results/aggregate.js";
 import { preferredCost } from "../results/cost.js";
 import { BUILTIN_PRICES } from "../results/pricing.js";
-import type { RunResult } from "../results/schema.js";
+import type { RunArtifact, RunResult } from "../results/schema.js";
+import { buildCodexProvenance } from "../adapters/codex-config.js";
+import { readRunArtifact, writeRunArtifact } from "../results/writer.js";
 
 function stat(mean: number, stddev = 0, n = 1): StatBlock {
   return {
@@ -307,6 +309,60 @@ test("loadReportSources rejects malformed extension provenance in direct report.
 
   const results = await loadReportSources([path]);
   assert.deepEqual(results.map((result) => result.repeat_index), [0]);
+});
+
+test("run artifacts and reports retain explicit allowlisted harness settings", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-report-settings-"));
+  try {
+    const result = makeRun({ harness: "codex" });
+    result.harness.settings = { effort: "ultra", ultracode: false };
+    result.harness.plugins = buildCodexProvenance({
+      configDir: "/private/config-path", spec: { config: { model_reasoning_effort: "ultra" } },
+      pluginListJson: "[]", skills: [], extraArgs: ["--disable", "ultracode"],
+    });
+    await writeArtifacts(dir, result);
+    assert.deepEqual((await readRunArtifact(join(dir, "run.json")))?.harness.plugins?.settings, {
+      effort: "ultra", ultracode: false,
+    });
+    const loaded = await loadReportSources([dir]);
+    assert.deepEqual(loaded[0]?.harness.settings, { effort: "ultra", ultracode: false });
+    assert.deepEqual(loaded[0]?.harness.plugins, result.harness.plugins);
+    const report = join(dir, "report.json");
+    await writeFile(report, JSON.stringify(buildReport(loaded)));
+    assert.deepEqual((await loadReportSources([report]))[0]?.harness.plugins?.settings, {
+      effort: "ultra", ultracode: false,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("common settings require effort while historical feature-only plugin settings remain readable", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-report-legacy-settings-"));
+  try {
+    const legacy = makeRun({ repeatIndex: 0 });
+    legacy.harness.plugins = {
+      schema: "metabench/harness-extensions/v2", marketplaces: [], installed: [], mcp_servers: [], skills: [],
+      settings: { ultracode: true },
+    };
+    const invalid = makeRun({ repeatIndex: 1 });
+    invalid.harness.settings = { ultracode: true } as never;
+    const valid = makeRun({ repeatIndex: 2 });
+    valid.harness.settings = { effort: "not_applicable" };
+    const path = join(dir, "report.json");
+    await writeFile(path, JSON.stringify(buildReport([legacy, invalid, valid])));
+    const loaded = await loadReportSources([path]);
+    assert.deepEqual(loaded.map((run) => run.repeat_index), [0, 2]);
+    assert.deepEqual(loaded[0]?.harness.plugins?.settings, { ultracode: true });
+    invalid.harness.settings = { effort: "invalid-private-value" } as never;
+    const { correctness, ...run } = invalid;
+    const artifact = { ...run, schema: "metabench/run/v1", missing_required_files: correctness.missing_required_files } as RunArtifact;
+    await assert.rejects(writeRunArtifact(join(dir, "invalid.json"), artifact), {
+      message: "invalid harness execution settings",
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("loadReportSources returns raw repeats that deriveEntries groups into a report entry", async () => {

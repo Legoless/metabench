@@ -597,6 +597,11 @@ async function validateHarnessCommand(name: string | undefined, json: boolean): 
 
 async function validateHarnessProfile(profile: LoadedUserHarness): Promise<string[]> {
   const issues: string[] = [];
+  try {
+    getAdapter(profile.manifest.name);
+  } catch {
+    issues.push("Missing or invalid effort setting; configure an explicit supported effort or declaration.");
+  }
   if (profile.manifest.type === "custom") {
     const dockerfileRel = profile.manifest.dockerfile ?? "Dockerfile";
     const abs = resolveProfilePath(profile.profileDir, dockerfileRel);

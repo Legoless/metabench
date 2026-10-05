@@ -92,7 +92,7 @@ test("runBenchmark refuses a results dir inside the fingerprinted benchmark dir"
       await assert.rejects(
         runBenchmark({
           loaded,
-          adapter: {} as HarnessAdapter,
+          adapter: { name: "content-sha-fixture", settings: { effort: "not_applicable" } } as HarnessAdapter,
           resultsRoot,
           metabenchVersion: "test",
           repeat: 1,

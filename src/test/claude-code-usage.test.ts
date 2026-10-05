@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -123,6 +123,8 @@ function fakeClaudeBinScript(
   };
   return [
     "#!/bin/sh",
+    "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
+    "printf '%s\\n' \"$CLAUDE_CODE_EFFORT_LEVEL\" > \"$PWD/effort.txt\"",
     "printf '%s\\n' '{\"type\":\"system\",\"subtype\":\"init\",\"model\":\"claude-fable-5\"}'",
     "printf '%s\\n' '{\"type\":\"assistant\",\"message\":{\"usage\":{\"input_tokens\":8,\"output_tokens\":2,\"cache_read_input_tokens\":4,\"cache_creation_input_tokens\":1}}}'",
     ...(opts.crashStream
@@ -141,6 +143,9 @@ async function runFakeClaude(
     malformedUsage?: boolean;
     malformedCacheUsage?: boolean;
     errorResult?: boolean;
+    effort?: string;
+    extraArgs?: string[];
+    expectedEffort?: string;
   } = {},
 ) {
   const root = await mkdtemp(join(tmpdir(), "metabench-claude-usage-"));
@@ -156,10 +161,20 @@ async function runFakeClaude(
   await writeFile(bin, fakeClaudeBinScript(opts), "utf8");
   await chmod(bin, 0o755);
 
-  const adapter = new ClaudeCodeAdapter({ binPath: bin, model: "claude-fable-5" });
+  const adapter = new ClaudeCodeAdapter({
+    binPath: bin,
+    model: "claude-fable-5",
+    extraArgs: opts.extraArgs ?? ["--effort", "max"],
+    env: {
+      ...process.env,
+      CLAUDE_CODE_EFFORT_LEVEL: opts.effort,
+      MAX_THINKING_TOKENS: undefined,
+      CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING: undefined,
+    },
+  });
   try {
     await adapter.describe();
-    return await adapter.run({
+    const result = await adapter.run({
       prompt: "solve the task",
       workspaceDir: workspace,
       manifest: {} as never,
@@ -167,6 +182,14 @@ async function runFakeClaude(
       env: { runId: "test", logDir },
       secrets: new SecretRegistry(),
     });
+    const expectedEffort = opts.expectedEffort ?? opts.effort ?? "max";
+    assert.deepEqual(adapter.settings, { effort: expectedEffort });
+    assert.equal((await readFile(join(workspace, "effort.txt"), "utf8")).trim(), expectedEffort);
+    const argv = (await readFile(join(workspace, "argv.txt"), "utf8")).trim().split("\n");
+    assert.ok(argv.join("\n").includes("--effort\nmax"));
+    const expectedExtraArgs = opts.extraArgs ?? ["--effort", "max"];
+    assert.deepEqual(argv.slice(-expectedExtraArgs.length), expectedExtraArgs);
+    return result;
   } finally {
     await adapter.dispose();
     if (priorHome === undefined) delete process.env.METABENCH_CLAUDE_CONFIG_DIR;
@@ -248,4 +271,44 @@ test("both refusal subtypes are detected, including the no-fallback one runs act
   assert.equal(isClaudeRefusalEvent({ type: "assistant", subtype: "model_refusal_no_fallback" }), false);
   // The fallback-specific detector stays narrow: it drives a different message.
   assert.equal(isClaudeRefusalFallbackEvent({ type: "system", subtype: "model_refusal_no_fallback" }), false);
+});
+
+
+test("ClaudeCodeAdapter requires explicit native effort before initialization", async () => {
+  for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+    assert.deepEqual(new ClaudeCodeAdapter({ extraArgs: [`--effort=${effort}`], env: {} }).settings, { effort });
+  }
+  assert.deepEqual(new ClaudeCodeAdapter({ extraArgs: ["--effort", "ultracode"], env: {} }).settings, { effort: "xhigh", ultracode: true });
+  assert.deepEqual(new ClaudeCodeAdapter({ extraArgs: ["--effort", "max"], env: { CLAUDE_CODE_EFFORT_LEVEL: "high" } }).settings, { effort: "high" });
+  for (const extraArgs of [undefined, ["--effort"], ["--effort="], ["--effort", "auto"], ["--effort", "none"], ["--effort", "ultra"], ["--effort", "max", "--effort", "invalid"], ["--effort", "max", "--settings", "private-settings-token"]]) {
+    assert.throws(() => new ClaudeCodeAdapter({ extraArgs, env: {} }), /effort/i);
+  }
+  assert.throws(() => new ClaudeCodeAdapter({ extraArgs: ["--effort", "private-effort-token", "--effort", "high"], env: {} }), (error: Error) => {
+    assert.match(error.message, /effort/i);
+    assert.doesNotMatch(error.message, /private-effort-token/);
+    return true;
+  });
+  assert.throws(() => new ClaudeCodeAdapter({ extraArgs: ["--effort", "max"], env: { CLAUDE_CODE_EFFORT_LEVEL: "auto" } }), /effort/i);
+  const sourceEnv: NodeJS.ProcessEnv = {};
+  const adapter = new ClaudeCodeAdapter({ extraArgs: ["--effort", "max"], env: sourceEnv });
+  sourceEnv.CLAUDE_CODE_EFFORT_LEVEL = "private-env-token";
+  await assert.rejects(() => adapter.describe({ network: { mode: "none" } }), (error: Error) => {
+    assert.match(error.message, /effort/i);
+    assert.doesNotMatch(error.message, /private-env-token/);
+    return true;
+  });
+});
+
+test("ClaudeCodeAdapter launches with its validated environment effort override", async () => {
+  assert.equal((await runFakeClaude({ effort: "high" })).exitReason, "success");
+});
+
+
+test("ClaudeCodeAdapter preserves the native last effort override after the profile effort", async () => {
+  for (const [profileEffort, overrideEffort] of [["max", "high"], ["high", "max"]]) {
+    const extraArgs = ["--effort", profileEffort!, "--effort", overrideEffort!];
+    assert.deepEqual(new ClaudeCodeAdapter({ extraArgs, env: {} }).settings, { effort: overrideEffort });
+    assert.equal((await runFakeClaude({ extraArgs, expectedEffort: overrideEffort })).exitReason, "success");
+  }
+  assert.deepEqual(new ClaudeCodeAdapter({ extraArgs: ["--effort", "ultracode", "--effort", "high"], env: {} }).settings, { effort: "high" });
 });

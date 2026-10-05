@@ -1,5 +1,5 @@
 import type { BenchmarkManifest, Instruction, NetworkMode } from "../benchmarks/manifest.js";
-import type { HarnessPluginProvenance } from "../results/schema.js";
+import type { HarnessExecutionSettings, HarnessPluginProvenance } from "../results/schema.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
 import type { CompletionContract } from "./completion.js";
 import type { SecretRegistry } from "./secrets.js";
@@ -115,6 +115,7 @@ export interface AdapterRunResult {
 }
 
 export interface HarnessAdapter {
+  readonly settings: HarnessExecutionSettings;
   readonly name: string;
   // Trusted adapters receive benchmarkDir in AdapterRunInput. Never set this on
   // an adapter that drives a real agent.

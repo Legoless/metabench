@@ -9,7 +9,10 @@ import {
   HARNESS_EXTENSION_PROVENANCE_SCHEMA,
   harnessConfigProvenance,
   type HarnessPluginProvenance,
+  type HarnessExecutionSettings,
+  HARNESS_EFFORT_LEVELS,
 } from "../results/schema.js";
+import { readCliOption, requireEffort } from "./effort.js";
 
 // opencode skills are the same SKILL.md-directory shape as claude/codex skills.
 export type OpencodeSkill = ClaudeCodeSkill;
@@ -26,6 +29,56 @@ export interface OpencodeSpec {
   plugins?: string[];
   // Default agent passed as `--agent` (also settable inside `config`).
   agent?: string;
+}
+
+export function opencodeSettings(
+  spec: OpencodeSpec | undefined,
+  model: string | undefined,
+  extraArgs: readonly string[] | undefined,
+  harness: string,
+): HarnessExecutionSettings {
+  const object = (value: unknown): Record<string, unknown> =>
+    value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const config = spec?.config ?? {};
+  const optionArgs = extraArgs?.slice(0, extraArgs.indexOf("--") < 0 ? undefined : extraArgs.indexOf("--"));
+  if (config.mode !== undefined || optionArgs?.some((arg) => /^(?:--attach|--command)(?:=|$)/.test(arg) || /^-m[^=]/.test(arg))) {
+    throw new Error(`Missing or invalid effort setting for ${harness}; use the managed model and agent configuration.`);
+  }
+  const agentName = readCliOption(extraArgs, "--agent", harness) ?? spec?.agent ?? config.default_agent ?? "build";
+  const agents = object(config.agent);
+  const agent = typeof agentName === "string" ? object(agents[agentName]) : {};
+  if (typeof agentName !== "string" || (!Object.hasOwn(agents, agentName) && !["build", "plan"].includes(agentName)) || agent.disable === true || agent.mode === "subagent") {
+    throw new Error(`Missing or invalid effort setting for ${harness}; configure a primary agent explicitly.`);
+  }
+  const longModel = readCliOption(extraArgs, "--model", harness);
+  const shortModel = readCliOption(extraArgs, "-m", harness);
+  if (longModel && shortModel && longModel !== shortModel) throw new Error(`Missing or invalid effort setting for ${harness}; ambiguous model override.`);
+  const selected = longModel ?? shortModel ?? model ?? agent.model ?? config.model;
+  if (typeof selected !== "string" || !selected.includes("/")) requireEffort(undefined, HARNESS_EFFORT_LEVELS, harness);
+  const [providerId, ...modelParts] = (selected as string).split("/");
+  const provider = object(object(config.provider)[providerId!]);
+  const modelConfig = object(object(provider.models)[modelParts.join("/")]);
+  const variantName = readCliOption(extraArgs, "--variant", harness) ?? (agent.model === selected ? agent.variant : undefined);
+  const variants = object(modelConfig.variants);
+  if (variantName !== undefined && (typeof variantName !== "string" || !Object.hasOwn(variants, variantName) || object(variants[variantName]).disabled === true)) {
+    throw new Error(`Missing or invalid effort setting for ${harness}; configure the selected variant explicitly.`);
+  }
+  // Provider options configure the SDK client, not per-request reasoning.
+  // Native agent normalization adds unknown top-level fields over agent.options.
+  const layers = [object(modelConfig.options), object(agent.options), agent,
+    typeof variantName === "string" ? object(variants[variantName]) : {}];
+  let direct: unknown;
+  let nested: unknown;
+  for (const layer of layers) {
+    if (Object.hasOwn(layer, "reasoningEffort")) direct = layer.reasoningEffort;
+    if (Object.hasOwn(layer, "reasoning") && (!layer.reasoning || typeof layer.reasoning !== "object" || Array.isArray(layer.reasoning))) nested = undefined;
+    const reasoning = object(layer.reasoning);
+    if (Object.hasOwn(reasoning, "effort")) nested = reasoning.effort;
+  }
+  if (direct !== undefined && nested !== undefined && direct !== nested) {
+    throw new Error(`Missing or invalid effort setting for ${harness}; conflicting reasoning options.`);
+  }
+  return { effort: requireEffort(nested ?? direct, HARNESS_EFFORT_LEVELS, harness) };
 }
 
 export function hasOpencodeWork(spec: OpencodeSpec | undefined): boolean {

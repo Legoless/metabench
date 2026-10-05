@@ -7,6 +7,8 @@ import { launchHarness, waitForLaunchExit } from "./launch.js";
 import { customHarnessEnv, customHarnessSecretValues, planCustomInvocation } from "./custom.js";
 import { SecretRegistry } from "./secrets.js";
 import { resolveProfilePath, type LoadedUserHarness } from "./user-harness.js";
+import { requireEffort } from "./effort.js";
+import { HarnessExecutionSettingsSchema } from "../results/schema.js";
 
 // The prompt sent during a smoke test: a trivial "hello" that asks the harness to
 // launch, respond briefly, and stop — enough to prove the composed image builds
@@ -48,6 +50,11 @@ export async function smokeTestCustomHarness(
   const manifest = profile.manifest;
   if (manifest.type !== "custom" || !manifest.command) {
     return { ok: false, detail: "not a custom harness (no command)" };
+  }
+  try {
+    requireEffort(manifest.effort, HarnessExecutionSettingsSchema.shape.effort.options, manifest.name);
+  } catch {
+    return { ok: false, detail: "Missing or invalid effort setting for the custom harness." };
   }
 
   try {

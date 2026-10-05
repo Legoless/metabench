@@ -37,6 +37,13 @@ export interface AgentClaim {
 export const HARNESS_EXTENSION_PROVENANCE_SCHEMA = "metabench/harness-extensions/v2" as const;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+export const HARNESS_EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export const HarnessExecutionSettingsSchema = z.object({
+  effort: z.enum([...HARNESS_EFFORT_LEVELS, "not_applicable"]),
+  ultracode: z.boolean().optional(),
+}).strict();
+export type HarnessExecutionSettings = z.infer<typeof HarnessExecutionSettingsSchema>;
+export type HarnessEffort = HarnessExecutionSettings["effort"];
 export const HarnessPluginProvenanceSchema = z.object({
   // Version the nested extension shape independently from run/result records.
   schema: z.literal(HARNESS_EXTENSION_PROVENANCE_SCHEMA),
@@ -67,6 +74,11 @@ export const HarnessPluginProvenanceSchema = z.object({
   // key-sorted JSON representation so equivalent objects hash identically.
   config_keys: z.array(z.string()).optional(),
   config_sha256: Sha256Schema.optional(),
+  // Only explicit, allowlisted settings. An omitted feature has unknown status.
+  settings: z.object({
+    effort: z.enum(HARNESS_EFFORT_LEVELS).optional(),
+    ultracode: z.boolean().optional(),
+  }).strict().optional(),
 }).strict();
 
 export type HarnessPluginProvenance = z.infer<typeof HarnessPluginProvenanceSchema>;
@@ -174,6 +186,8 @@ export interface RunResult {
     // to default metadata (codex) — a strong signal the run may be degraded.
     model_unrecognized?: boolean;
     plugins?: HarnessPluginProvenance;
+    // Required for newly executed runs; absent in historical artifacts.
+    settings?: HarnessExecutionSettings;
   };
   // How this run actually executed — consumers must not compare runs with
   // different isolation/network guarantees as if they were equivalent.

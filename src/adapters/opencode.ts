@@ -1,6 +1,6 @@
 import { appendFile, cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import type { HarnessPluginProvenance } from "../results/schema.js";
+import type { HarnessExecutionSettings, HarnessPluginProvenance } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
 import {
   accumulateOpencodeUsage,
@@ -10,6 +10,7 @@ import {
   hasOpencodeAuth,
   hasOpencodeError,
   opencodeSetupPlan,
+  opencodeSettings,
   OPENCODE_PROVIDER_ENV,
   parseOpencodeEvents,
   planOpencodePlugins,
@@ -48,6 +49,7 @@ import { runSetupCommand } from "./setup-command.js";
 const CONTAINER_OPENCODE_HOME = "/harness-opencode";
 
 export interface OpencodeAdapterOptions {
+  env?: NodeJS.ProcessEnv;
   // opencode model in "provider/model" form.
   model?: string;
   binPath?: string;
@@ -80,6 +82,15 @@ export class OpencodeAdapter implements HarnessAdapter {
 
   constructor(private readonly opts: OpencodeAdapterOptions = {}) {
     this.name = opts.name ?? "opencode";
+    void this.settings;
+  }
+
+  get settings(): HarnessExecutionSettings {
+    const env = this.opts.env ?? process.env;
+    if (env.OPENCODE_CONFIG_CONTENT || env.OPENCODE_CONFIG) {
+      throw new Error(`Missing or invalid effort setting for ${this.name}; use the managed harness configuration.`);
+    }
+    return opencodeSettings(this.opts.spec, this.opts.model ?? env.METABENCH_OPENCODE_MODEL, this.opts.extraArgs, this.name);
   }
 
   get plugins(): HarnessPluginProvenance | undefined {
@@ -91,6 +102,7 @@ export class OpencodeAdapter implements HarnessAdapter {
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    void this.settings;
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     if (containerize && !this.harnessImage) {
       if (!ctx?.agentImage) {
@@ -172,6 +184,7 @@ export class OpencodeAdapter implements HarnessAdapter {
       this.homeSeed = seed;
       this.opencodeHome = home;
       this.ocEnv = {
+        OPENCODE_CONFIG_CONTENT: "",
         OPENCODE_CONFIG: configFile,
         XDG_CONFIG_HOME: configHome,
         XDG_DATA_HOME: dataHome,
@@ -190,6 +203,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     const setupHome = { hostDir: home, containerDir: CONTAINER_OPENCODE_HOME };
     const env = containerize
       ? {
+          OPENCODE_CONFIG_CONTENT: "",
           OPENCODE_CONFIG: `${CONTAINER_OPENCODE_HOME}/opencode.json`,
           XDG_CONFIG_HOME: `${CONTAINER_OPENCODE_HOME}/config`,
           XDG_DATA_HOME: `${CONTAINER_OPENCODE_HOME}/data`,
@@ -244,12 +258,13 @@ export class OpencodeAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    void this.settings;
     const containerize = !!input.network?.containerize;
     // Defensive: normally a no-op (describe() already ran setup before the timed loop).
     await this.ensureSetup(containerize);
 
     const launchBin = containerize ? "opencode" : this.bin();
-    const model = this.opts.model ?? process.env.METABENCH_OPENCODE_MODEL;
+    const model = this.opts.model ?? (this.opts.env ?? process.env).METABENCH_OPENCODE_MODEL;
     const agent = this.opts.spec?.agent;
     const dirArg = containerize ? "/workspace" : input.workspaceDir;
     const prompt = input.prompt;
@@ -274,7 +289,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     // with the spec's config/skills/plugins — never the host ~/.config/opencode. In
     // containerize mode the home is mounted into the container and the XDG/config
     // env points at the mounted path; provider auth is forwarded via the launcher's docker env-file.
-    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1" };
+    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1", OPENCODE_CONFIG_CONTENT: "" };
     const configMounts: ConfigMount[] = [];
     const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
     input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));

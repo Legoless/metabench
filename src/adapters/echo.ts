@@ -11,6 +11,7 @@ import type { AdapterRunInput, AdapterRunResult, HarnessAdapter } from "./types.
  */
 export class EchoAdapter implements HarnessAdapter {
   readonly name = "echo";
+  readonly settings = { effort: "not_applicable" as const };
   // Needs benchmarkDir to read trusted benchmark-side fixtures. Safe because no
   // agent code runs in this adapter.
   readonly trusted = true;

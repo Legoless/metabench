@@ -9,6 +9,7 @@ import { KimicodeAdapter, type KimicodeAdapterOptions } from "./kimicode.js";
 import { OpencodeAdapter, type OpencodeAdapterOptions } from "./opencode.js";
 import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec } from "./opencode-config.js";
 import type { HarnessAdapter } from "./types.js";
+import { requireAdapterSettings } from "./effort.js";
 import {
   listHarnessProfilesSync,
   loadBuiltInHarnessSync,
@@ -25,8 +26,8 @@ import {
 const envList = (v: string | undefined): string[] =>
   (v ?? "").split(":").map((s) => s.trim()).filter(Boolean);
 
-function envJsonStringArray(name: string): string[] {
-  const value = process.env[name]?.trim();
+function envJsonStringArray(name: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  const value = env[name]?.trim();
   if (!value) return [];
   let parsed: unknown;
   try {
@@ -61,6 +62,7 @@ export function modelFromEnv(type: UserHarnessType, env: NodeJS.ProcessEnv = pro
 
 export interface AdapterOptions {
   model?: string;
+  env?: NodeJS.ProcessEnv;
 }
 
 export type AdapterFactory = (opts: AdapterOptions) => HarnessAdapter;
@@ -68,18 +70,18 @@ export type AdapterFactory = (opts: AdapterOptions) => HarnessAdapter;
 const registry = new Map<string, AdapterFactory>();
 // Skills configured for ANY claude-code harness via env (a ':'-separated list of
 // SKILL.md directories) — so the bare harness supports skills, not just plugins.
-const envSkills = () => parseSkillsEnv(process.env.METABENCH_CLAUDE_SKILLS);
 registry.set("claude-code", (opts: AdapterOptions) => {
+  const env = opts.env ?? process.env;
   const profile = loadBuiltInHarnessSync("claude-code");
-  const ccOpts: ClaudeCodeAdapterOptions = {};
-  const model = opts.model ?? modelFromEnv("claude-code") ?? profile?.manifest.model;
+  const ccOpts: ClaudeCodeAdapterOptions = { env };
+  const model = opts.model ?? modelFromEnv("claude-code", env) ?? profile?.manifest.model;
   if (model) ccOpts.model = model;
-  const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS");
+  const extraArgs = envJsonStringArray("METABENCH_CLAUDE_EXTRA_ARGS", env);
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length || extraArgs.length) ccOpts.extraArgs = [...profileExtraArgs, ...extraArgs];
   if (profile?.manifest.authEnv?.length) ccOpts.authEnv = profile.manifest.authEnv;
   const profilePlugins = profile ? resolveClaudePluginSpec(profile.manifest, profile.profileDir) : undefined;
-  const plugins = mergeClaudePluginSpec(profilePlugins, { skills: envSkills() });
+  const plugins = mergeClaudePluginSpec(profilePlugins, { skills: parseSkillsEnv(env.METABENCH_CLAUDE_SKILLS) });
   if (hasClaudePluginSpec(plugins)) ccOpts.plugins = plugins;
   return new ClaudeCodeAdapter(ccOpts);
 });
@@ -92,19 +94,20 @@ registry.set("claude-code", (opts: AdapterOptions) => {
 // only falls back to OPENAI_API_KEY / CODEX_ACCESS_TOKEN via `codex login`.
 // Extensions install only when set.
 registry.set("codex", (opts: AdapterOptions) => {
+  const env = opts.env ?? process.env;
   const profile = loadBuiltInHarnessSync("codex");
-  const cOpts: CodexAdapterOptions = {};
-  const model = opts.model ?? modelFromEnv("codex") ?? profile?.manifest.model;
+  const cOpts: CodexAdapterOptions = { env };
+  const model = opts.model ?? modelFromEnv("codex", env) ?? profile?.manifest.model;
   if (model) cOpts.model = model;
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
   if (profile?.manifest.authEnv?.length) cOpts.authEnv = profile.manifest.authEnv;
   const envExt: CodexExtensionSpec = {
-    skills: parseSkillsEnv(process.env.METABENCH_CODEX_SKILLS),
-    marketplaces: envList(process.env.METABENCH_CODEX_MARKETPLACES),
-    plugins: envList(process.env.METABENCH_CODEX_PLUGINS),
+    skills: parseSkillsEnv(env.METABENCH_CODEX_SKILLS),
+    marketplaces: envList(env.METABENCH_CODEX_MARKETPLACES),
+    plugins: envList(env.METABENCH_CODEX_PLUGINS),
   };
-  const codexConfig = parseCodexConfigEnv(process.env.METABENCH_CODEX_CONFIG);
+  const codexConfig = parseCodexConfigEnv(env.METABENCH_CODEX_CONFIG);
   if (codexConfig) envExt.config = codexConfig;
   const profileExt = profile ? resolveCodexExtensionSpec(profile.manifest, profile.profileDir) : undefined;
   const ext = mergeCodexExtensionSpec(profileExt, envExt);
@@ -113,9 +116,10 @@ registry.set("codex", (opts: AdapterOptions) => {
 });
 
 registry.set("kimicode", (opts: AdapterOptions) => {
+  const env = opts.env ?? process.env;
   const profile = loadBuiltInHarnessSync("kimicode");
-  const kOpts: KimicodeAdapterOptions = {};
-  const model = opts.model ?? modelFromEnv("kimicode") ?? profile?.manifest.model;
+  const kOpts: KimicodeAdapterOptions = { env };
+  const model = opts.model ?? modelFromEnv("kimicode", env) ?? profile?.manifest.model;
   if (model) kOpts.model = model;
   if (profile?.manifest.baseUrl) kOpts.baseUrl = profile.manifest.baseUrl;
   if (profile?.manifest.providerType) kOpts.providerType = profile.manifest.providerType;
@@ -126,9 +130,10 @@ registry.set("kimicode", (opts: AdapterOptions) => {
 });
 
 registry.set("grok", (opts: AdapterOptions) => {
+  const env = opts.env ?? process.env;
   const profile = loadBuiltInHarnessSync("grok");
-  const gOpts: GrokAdapterOptions = {};
-  const model = opts.model ?? modelFromEnv("grok") ?? profile?.manifest.model;
+  const gOpts: GrokAdapterOptions = { env };
+  const model = opts.model ?? modelFromEnv("grok", env) ?? profile?.manifest.model;
   if (model) gOpts.model = model;
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) gOpts.extraArgs = profileExtraArgs;
@@ -143,19 +148,20 @@ registry.set("grok", (opts: AdapterOptions) => {
 // otherwise copies only standard auth.json. Register a named variant in code for
 // a fuller OpencodeSpec.
 registry.set("opencode", (opts: AdapterOptions) => {
+  const env = opts.env ?? process.env;
   const profile = loadBuiltInHarnessSync("opencode");
-  const cOpts: OpencodeAdapterOptions = {};
-  const model = opts.model ?? modelFromEnv("opencode") ?? profile?.manifest.model;
+  const cOpts: OpencodeAdapterOptions = { env };
+  const model = opts.model ?? modelFromEnv("opencode", env) ?? profile?.manifest.model;
   if (model) cOpts.model = model;
   const profileExtraArgs = profile?.manifest.extraArgs ?? [];
   if (profileExtraArgs.length) cOpts.extraArgs = profileExtraArgs;
   if (profile?.manifest.authEnv?.length) cOpts.authEnv = profile.manifest.authEnv;
-  const envSpec: OpencodeSpec = { skills: parseOcSkillsEnv(process.env.METABENCH_OPENCODE_SKILLS) };
-  const cfg = loadOpencodeConfigEnv(process.env.METABENCH_OPENCODE_CONFIG);
+  const envSpec: OpencodeSpec = { skills: parseOcSkillsEnv(env.METABENCH_OPENCODE_SKILLS) };
+  const cfg = loadOpencodeConfigEnv(env.METABENCH_OPENCODE_CONFIG);
   if (cfg) envSpec.config = cfg;
-  const agent = process.env.METABENCH_OPENCODE_AGENT?.trim();
+  const agent = env.METABENCH_OPENCODE_AGENT?.trim();
   if (agent) envSpec.agent = agent;
-  const plugins = envList(process.env.METABENCH_OPENCODE_PLUGINS);
+  const plugins = envList(env.METABENCH_OPENCODE_PLUGINS);
   if (plugins.length) envSpec.plugins = plugins;
   const profileSpec = profile ? resolveOpencodeSpec(profile.manifest, profile.profileDir) : undefined;
   const spec = mergeOpencodeSpec(profileSpec, envSpec);
@@ -173,7 +179,7 @@ function loadOpencodeConfigEnv(value: string | undefined): Record<string, unknow
     const parsed = JSON.parse(text);
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : undefined;
   } catch {
-    throw new Error(`[opencode] METABENCH_OPENCODE_CONFIG is not valid JSON (path or inline): ${v}`);
+    throw new Error("[opencode] METABENCH_OPENCODE_CONFIG must contain valid configuration JSON");
   }
 }
 
@@ -181,7 +187,7 @@ function readFileSyncSafe(path: string): string | undefined {
   try {
     return readFileSync(path, "utf8");
   } catch {
-    throw new Error(`[opencode] METABENCH_OPENCODE_CONFIG file not readable: ${path}`);
+    throw new Error("[opencode] METABENCH_OPENCODE_CONFIG file is not readable");
   }
 }
 
@@ -191,9 +197,12 @@ export function registerAdapter(name: string, factory: AdapterFactory): void {
 
 export function getAdapter(name: string, opts: AdapterOptions = {}): HarnessAdapter {
   const factory = registry.get(name);
-  if (factory) return factory(opts);
-  const userHarness = loadHarnessProfileSync(name);
-  if (userHarness) return adapterFromUserHarness(userHarness, opts);
+  const userHarness = factory ? undefined : loadHarnessProfileSync(name);
+  if (factory || userHarness) {
+    const adapter = factory ? factory(opts) : adapterFromUserHarness(userHarness!, opts);
+    requireAdapterSettings(adapter);
+    return adapter;
+  }
   const available = listAdapters().join(", ");
   throw new Error(`Unknown harness "${name}". Available: ${available}`);
 }
@@ -253,9 +262,10 @@ function mergeOpencodeSpec(base: OpencodeSpec | undefined, overlay: OpencodeSpec
 
 function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions): HarnessAdapter {
   const { manifest, profileDir } = profile;
-  const model = opts.model ?? modelFromEnv(manifest.type) ?? manifest.model;
+  const env = opts.env ?? process.env;
+  const model = opts.model ?? modelFromEnv(manifest.type, env) ?? manifest.model;
   if (manifest.type === "claude-code") {
-    const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name };
+    const ccOpts: ClaudeCodeAdapterOptions = { name: manifest.name, env };
     if (model) ccOpts.model = model;
     if (manifest.extraArgs?.length) ccOpts.extraArgs = manifest.extraArgs;
     if (manifest.authEnv?.length) ccOpts.authEnv = manifest.authEnv;
@@ -264,7 +274,7 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     return new ClaudeCodeAdapter(ccOpts);
   }
   if (manifest.type === "codex") {
-    const cOpts: CodexAdapterOptions = { name: manifest.name };
+    const cOpts: CodexAdapterOptions = { name: manifest.name, env };
     if (model) cOpts.model = model;
     if (manifest.extraArgs?.length) cOpts.extraArgs = manifest.extraArgs;
     if (manifest.authEnv?.length) cOpts.authEnv = manifest.authEnv;
@@ -273,7 +283,7 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     return new CodexAdapter(cOpts);
   }
   if (manifest.type === "kimicode") {
-    const kOpts: KimicodeAdapterOptions = { name: manifest.name };
+    const kOpts: KimicodeAdapterOptions = { name: manifest.name, env };
     if (model) kOpts.model = model;
     if (manifest.baseUrl) kOpts.baseUrl = manifest.baseUrl;
     if (manifest.providerType) kOpts.providerType = manifest.providerType;
@@ -282,7 +292,7 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     return new KimicodeAdapter(kOpts);
   }
   if (manifest.type === "grok") {
-    const gOpts: GrokAdapterOptions = { name: manifest.name };
+    const gOpts: GrokAdapterOptions = { name: manifest.name, env };
     if (model) gOpts.model = model;
     if (manifest.extraArgs?.length) gOpts.extraArgs = manifest.extraArgs;
     if (manifest.authEnv?.length) gOpts.authEnv = manifest.authEnv;
@@ -290,13 +300,13 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
   }
   if (manifest.type === "custom") {
     // The manifest loader guarantees a validated root command.
-    const cOpts: CustomAdapterOptions = { name: manifest.name, command: manifest.command! };
+    const cOpts: CustomAdapterOptions = { name: manifest.name, command: manifest.command!, effort: manifest.effort };
     if (model) cOpts.model = model;
     if (manifest.authEnv?.length) cOpts.authEnv = manifest.authEnv;
     if (manifest.envFile) cOpts.envFile = resolveProfilePath(profileDir, manifest.envFile);
     return new CustomAdapter(cOpts);
   }
-  const oOpts: OpencodeAdapterOptions = { name: manifest.name };
+  const oOpts: OpencodeAdapterOptions = { name: manifest.name, env };
   if (model) oOpts.model = model;
   if (manifest.extraArgs?.length) oOpts.extraArgs = manifest.extraArgs;
   if (manifest.authEnv?.length) oOpts.authEnv = manifest.authEnv;

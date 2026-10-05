@@ -1,6 +1,7 @@
 {
   "name": "cursor",
   "type": "custom",
+  "effort": "not_applicable",
   "model": "grok-4.7-xhigh",
   "version": "2026.09.18-9a7762b",
   "dockerfile": "Dockerfile",

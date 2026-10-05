@@ -22,6 +22,7 @@ async function mkdtemp(prefix: string): Promise<string> {
 after(() => Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true }))));
 
 class CompletionAdapter implements HarnessAdapter {
+  readonly settings = { effort: "not_applicable" as const };
   readonly name = "completion-fixture";
   readonly trusted = true;
 
@@ -68,6 +69,7 @@ class DisposalFailureAdapter extends CompletionAdapter {
 }
 
 class LeakyAdapter implements HarnessAdapter {
+  readonly settings = { effort: "not_applicable" as const };
   readonly name = "leaky-fixture";
   readonly trusted = true;
   workspaceDir: string | undefined;
@@ -106,6 +108,7 @@ class LeakyAdapter implements HarnessAdapter {
 }
 
 class DeniedThenThrowAdapter implements HarnessAdapter {
+  readonly settings = { effort: "not_applicable" as const };
   readonly name = "denied-then-throw-fixture";
 
   async describe(): Promise<{ version: string }> {
@@ -262,6 +265,7 @@ test("invalid agent timeout rejects before harness setup or result creation", as
   let setupCalled = false;
   const adapter: HarnessAdapter = {
     name: "timeout-fixture",
+    settings: { effort: "not_applicable" },
     trusted: true,
     async describe() {
       setupCalled = true;
@@ -309,6 +313,8 @@ test("static-output benchmarks do not require fixtures", async () => {
   const runJson = JSON.parse(await readFile(join(repeatDir, "run.json"), "utf8")) as Record<string, unknown>;
   const judgeJson = JSON.parse(await readFile(join(repeatDir, "judge.json"), "utf8")) as Record<string, unknown>;
   assert.equal(runJson.schema, "metabench/run/v1");
+  assert.deepEqual((runJson.harness as { settings: unknown }).settings, { effort: "not_applicable" });
+  assert.deepEqual(runs[0]!.harness.settings, { effort: "not_applicable" });
   assert.equal("correctness" in runJson, false, "judge output must not be copied into run.json");
   assert.deepEqual(judgeJson, { duration: 0, completion: 1 });
   assert.equal((await readdir(repeatDir)).includes("test-result.json"), false);
@@ -519,8 +525,9 @@ test("adapter failure preserves proxy denials in its infra artifact and progress
   assert.ok(runId);
   const run = JSON.parse(
     await readFile(join(resultsRoot, runId, "contract", "isolated", "0", "run.json"), "utf8"),
-  ) as { execution: { network: { proxy_denied: number } } };
+  ) as { execution: { network: { proxy_denied: number } }; harness: { settings: unknown } };
   assert.equal(run.execution.network.proxy_denied, 1);
+  assert.deepEqual(run.harness.settings, { effort: "not_applicable" });
   const progress = stderrWrite.mock.calls.map((call) => String(call.arguments[0])).join("");
   assert.match(progress, /failed \(infra_error\).*WARNING proxy_denied=1/);
 });

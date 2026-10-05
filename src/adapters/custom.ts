@@ -11,7 +11,8 @@ import type {
   HarnessAdapter,
 } from "./types.js";
 import type { DockerImageIdentity } from "../runner/docker.js";
-import { RunMetricsSchema } from "../results/schema.js";
+import { HarnessExecutionSettingsSchema, RunMetricsSchema, type HarnessEffort, type HarnessExecutionSettings } from "../results/schema.js";
+import { requireEffort } from "./effort.js";
 import { parseDotenv } from "../util/dotenv.js";
 import { isSafeRawSecret, isSensitiveName } from "./secrets.js";
 
@@ -30,6 +31,7 @@ export interface CustomAdapterOptions {
   // argv run inside the composed agent container (working dir /workspace).
   command: string[];
   model?: string;
+  effort?: HarnessEffort;
   // Env var names forwarded to the harness without exposing values in argv.
   authEnv?: string[];
   // Dotenv values forwarded to the harness. Resolved before adapter construction.
@@ -102,9 +104,15 @@ export class CustomAdapter implements HarnessAdapter {
 
   constructor(private readonly opts: CustomAdapterOptions) {
     this.name = opts.name;
+    void this.settings;
+  }
+
+  get settings(): HarnessExecutionSettings {
+    return { effort: requireEffort(this.opts.effort, HarnessExecutionSettingsSchema.shape.effort.options, this.name) };
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    void this.settings;
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     if (containerize && !this.harnessImage) {
       if (!ctx?.agentImage) {
@@ -125,6 +133,7 @@ export class CustomAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    void this.settings;
     const containerize = !!input.network?.containerize;
     const { bin, args, promptInArgv } = planCustomInvocation(this.opts.command, input.prompt);
 

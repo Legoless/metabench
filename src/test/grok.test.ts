@@ -246,11 +246,12 @@ test("GrokAdapter falls back to XAI_API_KEY when no file-backed login exists", a
   const adapter = new GrokAdapter({
     binPath: bin,
     model: "grok-4.5",
-    extraArgs: ["--effort", "max"],
+    extraArgs: ["--effort", "high"],
     homeDir: emptyHome,
   });
 
   try {
+    assert.deepEqual(adapter.settings, { effort: "high" });
     await adapter.describe();
     const result = await adapter.run(adapterRunInput(workspace, logDir));
 
@@ -263,7 +264,7 @@ test("GrokAdapter falls back to XAI_API_KEY when no file-backed login exists", a
     assert.ok(argv.includes("-m"));
     assert.ok(argv.includes("grok-4.5"));
     assert.ok(argv.includes("--effort"));
-    assert.ok(argv.includes("max"));
+    assert.ok(argv.includes("high"));
 
     const envLines = (await readFile(join(workspace, "env.txt"), "utf8")).trim().split("\n");
     assert.ok(envLines[0] && envLines[0].length > 0, "GROK_HOME set");
@@ -318,6 +319,7 @@ test("GrokAdapter prefers file-backed login over XAI_API_KEY", async () => {
     binPath: bin,
     model: "grok-4.5",
     homeDir: fileHome,
+    extraArgs: ["--effort", "high"],
   });
 
   try {
@@ -336,4 +338,26 @@ test("GrokAdapter prefers file-backed login over XAI_API_KEY", async () => {
     else process.env.XAI_API_KEY = priorKey;
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test("GrokAdapter requires explicit supported effort before initialization", async () => {
+  for (const effort of ["low", "medium", "high", "xhigh"]) {
+    assert.deepEqual(new GrokAdapter({ extraArgs: [`--effort=${effort}`], env: {} }).settings, { effort });
+  }
+  for (const extraArgs of [undefined, ["--effort"], ["--effort="], ["--effort", "auto"], ["--effort", "max"], ["--effort", "high", "--effort", "low"], ["--effort", "high", "--config", "private-config-token"]]) {
+    assert.throws(() => new GrokAdapter({ extraArgs, env: {} }), (error: Error) => {
+      assert.match(error.message, /effort/i);
+      assert.doesNotMatch(error.message, /private-config-token/);
+      return true;
+    });
+  }
+  const extraArgs = ["--effort", "high"];
+  const adapter = new GrokAdapter({ extraArgs, env: {} });
+  extraArgs[1] = "private-args-token";
+  await assert.rejects(() => adapter.describe({ network: { mode: "none" } }), (error: Error) => {
+    assert.match(error.message, /effort/i);
+    assert.doesNotMatch(error.message, /private-args-token/);
+    return true;
+  });
 });

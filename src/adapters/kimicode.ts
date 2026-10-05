@@ -1,7 +1,9 @@
 import { appendFile, glob, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { DockerImageIdentity } from "../runner/docker.js";
+import type { HarnessExecutionSettings } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
+import { requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import {
   cloneHarnessHome,
@@ -30,11 +32,16 @@ const DEFAULT_MODEL = "kimi-k3";
 const ENV_MODEL_ALIAS = "__kimi_env_model__";
 const K3_MAX_CONTEXT_SIZE = "1000000";
 
-const ENV_MODEL_CONFIG = `
+// https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/env-vars
+const KIMI_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+function envModelConfig(effort: string): string {
+  return `
 [thinking]
 enabled = true
-effort = "max"
+effort = "${effort}"
 `;
+}
 
 export interface KimicodeAdapterOptions {
   model?: string;
@@ -42,6 +49,7 @@ export interface KimicodeAdapterOptions {
   providerType?: "kimi" | "openai" | "anthropic";
   binPath?: string;
   extraArgs?: string[];
+  env?: NodeJS.ProcessEnv;
   name?: string;
   authEnv?: string[];
 }
@@ -172,30 +180,44 @@ export class KimicodeAdapter implements HarnessAdapter {
 
   constructor(private readonly opts: KimicodeAdapterOptions = {}) {
     this.name = opts.name ?? "kimicode";
+    void this.settings;
+  }
+
+  get settings(): HarnessExecutionSettings {
+    if (this.opts.extraArgs?.some((arg) => /^(?:--config|--config-file|--settings|--set|--effort|--thinking|--no-thinking)(?:=|$)/.test(arg))) {
+      throw new Error(`[${this.name}] effort cannot be resolved with config or thinking overrides`);
+    }
+    const override = this.sourceEnv().KIMI_MODEL_THINKING_EFFORT;
+    return { effort: requireEffort(override === undefined ? "max" : override.trim(), KIMI_EFFORT_LEVELS, this.name) };
+  }
+
+  private sourceEnv(): NodeJS.ProcessEnv {
+    return this.opts.env ?? process.env;
   }
 
   private bin(): string {
-    return this.opts.binPath ?? process.env.METABENCH_KIMICODE_BIN ?? "kimi";
+    return this.opts.binPath ?? this.sourceEnv().METABENCH_KIMICODE_BIN ?? "kimi";
   }
 
   private configuredModel(): string {
-    return this.opts.model ?? process.env.METABENCH_KIMICODE_MODEL ?? process.env.KIMI_MODEL_NAME ?? DEFAULT_MODEL;
+    return this.opts.model ?? this.sourceEnv().METABENCH_KIMICODE_MODEL ?? this.sourceEnv().KIMI_MODEL_NAME ?? DEFAULT_MODEL;
   }
 
   private configuredBaseUrl(): string | undefined {
-    const envBaseUrl = process.env.KIMI_MODEL_BASE_URL?.trim();
+    const envBaseUrl = this.sourceEnv().KIMI_MODEL_BASE_URL?.trim();
     if (envBaseUrl) return envBaseUrl;
     // A provider-only env override selects that provider's own default base;
     // retaining the profile base would create a mismatched protocol/endpoint.
-    if (process.env.KIMI_MODEL_PROVIDER_TYPE?.trim()) return undefined;
+    if (this.sourceEnv().KIMI_MODEL_PROVIDER_TYPE?.trim()) return undefined;
     return this.opts.baseUrl?.trim() || undefined;
   }
 
   private configuredProviderType(): string | undefined {
-    return process.env.KIMI_MODEL_PROVIDER_TYPE?.trim() || this.opts.providerType?.trim() || undefined;
+    return this.sourceEnv().KIMI_MODEL_PROVIDER_TYPE?.trim() || this.opts.providerType?.trim() || undefined;
   }
 
   async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    void this.settings;
     const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
     if (containerize && !this.harnessImage) {
       if (!ctx?.agentImage) {
@@ -207,11 +229,11 @@ export class KimicodeAdapter implements HarnessAdapter {
       this.harnessImage = await ensureComposedAgentImage(
         this.name,
         ctx.agentImage,
-        process.env,
+        this.sourceEnv(),
         ctx.benchmarkSlug ?? "",
       );
     }
-    this.version ??= resolveHarnessCliVersion(this.name, process.env);
+    this.version ??= resolveHarnessCliVersion(this.name, this.sourceEnv());
     await this.ensureSetup(containerize);
     return { version: this.version };
   }
@@ -228,9 +250,10 @@ export class KimicodeAdapter implements HarnessAdapter {
   private async prepareHome(): Promise<void> {
     const seed = await createHarnessHomeSeed("kimicode", {
       copyAuth: false,
+      env: this.sourceEnv(),
     });
     try {
-      if (!process.env.KIMI_MODEL_API_KEY?.trim()) {
+      if (!this.sourceEnv().KIMI_MODEL_API_KEY?.trim()) {
         throw new Error(
           "[kimicode] KIMI_MODEL_API_KEY is required. Kimi Code subscription/OAuth credentials " +
             "are not forwarded because Kimi's subscription terms prohibit non-interactive batch use.",
@@ -255,8 +278,8 @@ export class KimicodeAdapter implements HarnessAdapter {
           );
         }
       }
-      process.stderr.write("[kimicode] setup: isolated env-model API configuration (max thinking)\n");
-      await writeFile(join(seed.path, "config.toml"), ENV_MODEL_CONFIG, { encoding: "utf8", mode: 0o600 });
+      process.stderr.write(`[kimicode] setup: isolated env-model API configuration (${this.settings.effort} thinking)\n`);
+      await writeFile(join(seed.path, "config.toml"), envModelConfig(this.settings.effort), { encoding: "utf8", mode: 0o600 });
       this.homeSeed = seed;
       this.kimiHome = seed.path;
     } catch (error) {
@@ -266,6 +289,7 @@ export class KimicodeAdapter implements HarnessAdapter {
   }
 
   async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    const settings = this.settings;
     const containerize = !!input.network?.containerize;
     await this.ensureSetup(containerize);
 
@@ -284,22 +308,29 @@ export class KimicodeAdapter implements HarnessAdapter {
     const stderrPath = join(input.env.logDir, "kimicode.stderr.log");
     await mkdir(dirname(transcriptPath), { recursive: true });
 
-    const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
+    const secretEnv = collectAuthEnv(this.name, this.sourceEnv(), this.opts.authEnv);
     secretEnv.KIMI_MODEL_NAME = modelId;
     const baseUrl = this.configuredBaseUrl();
     if (baseUrl) secretEnv.KIMI_MODEL_BASE_URL = baseUrl;
     const providerType = this.configuredProviderType();
     if (providerType) secretEnv.KIMI_MODEL_PROVIDER_TYPE = providerType;
-    secretEnv.KIMI_MODEL_THINKING_EFFORT =
-      process.env.KIMI_MODEL_THINKING_EFFORT?.trim() || "max";
+    secretEnv.KIMI_MODEL_THINKING_EFFORT = settings.effort;
     if (!secretEnv.KIMI_MODEL_MAX_CONTEXT_SIZE && modelId.toLowerCase() === DEFAULT_MODEL) {
       secretEnv.KIMI_MODEL_MAX_CONTEXT_SIZE = K3_MAX_CONTEXT_SIZE;
     }
-    input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));
+    input.secrets.addMany(collectSecretValues(this.name, this.sourceEnv(), this.opts.authEnv));
     const runHome = this.kimiHome
       ? await cloneHarnessHome(this.kimiHome, "kimicode")
       : undefined;
-    if (runHome) input.secrets.add(runHome.path);
+    if (runHome) {
+      input.secrets.add(runHome.path);
+      try {
+        await writeFile(join(runHome.path, "config.toml"), envModelConfig(settings.effort), { encoding: "utf8", mode: 0o600 });
+      } catch (error) {
+        await runHome.cleanup();
+        throw error;
+      }
+    }
     let usage: KimiUsageSummary = {
       tokensIn: 0,
       tokensOut: 0,
