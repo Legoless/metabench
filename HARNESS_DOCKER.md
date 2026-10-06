@@ -204,7 +204,7 @@ setup and run arguments with its config home.
 | | `claude-code` | `codex` | `grok` | `kimicode` | `opencode` |
 |---|---|---|---|---|---|
 | CLI package | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | `opencode-ai` |
-| locked version | `2.1.207` | `0.155.1` | `0.2.106` | `0.27.0` | `1.17.12` |
+| locked version | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.18.34` |
 | in-container bin | `claude` | `codex` | `grok` | `kimi` | `opencode` |
 | subcommand | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `run` |
 | config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-opencode` |
@@ -245,7 +245,7 @@ manifest's `docker` block sets one, which no built-in benchmark does.
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-claude-code-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=2.1.207 <tmp>             # Dockerfile: npm i -g @anthropic-ai/claude-code@2.1.207
+  --build-arg CLI_VERSION=2.1.291 <tmp>             # Dockerfile: npm i -g @anthropic-ai/claude-code@2.1.291
 ```
 
 **Step 5 — Room A**
@@ -272,7 +272,7 @@ Refs: `claude-code.ts`, `launch.ts`.
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-codex-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=0.155.1 <tmp>             # Dockerfile: npm i -g @openai/codex@0.155.1
+  --build-arg CLI_VERSION=0.160.1 <tmp>             # Dockerfile: npm i -g @openai/codex@0.160.1
 ```
 
 **Step 5 — Room A**
@@ -302,7 +302,7 @@ Refs: `codex.ts`, `codex-config.ts`.
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-opencode-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=1.17.12 <tmp>             # Dockerfile: npm i -g opencode-ai@1.17.12
+  --build-arg CLI_VERSION=1.18.34 <tmp>             # Dockerfile: npm i -g opencode-ai@1.18.34
 ```
 
 **Step 5 — Room A**
@@ -330,7 +330,7 @@ Gemini, Groq, xAI, Mistral, DeepSeek, Cerebras, Together, Fireworks) + `OPENAI_B
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-kimicode-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=0.27.0 <tmp>              # Node >=22.19, npm CLI + ripgrep
+  --build-arg CLI_VERSION=2.1.1 <tmp>              # Node >=22.19, npm CLI + ripgrep
 ```
 
 **Step 5 — Room A**

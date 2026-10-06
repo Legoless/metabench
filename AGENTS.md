@@ -497,7 +497,7 @@ policy.
   the completion contract parses, and writes token usage to `$METABENCH_RUN`.
   Cursor reports no dollar figure, so cost stays unavailable. Override the
   model with `--model` (forwarded as `METABENCH_HARNESS_MODEL`).
-- `kimicode` installs `@moonshot-ai/kimi-code` 0.27.0 plus `ripgrep`, requires
+- `kimicode` installs `@moonshot-ai/kimi-code` 2.1.1 plus `ripgrep`, requires
   Node 22.19+, creates an isolated `KIMI_CODE_HOME`, and runs the configured
   `KIMI_MODEL_*` API model through Kimi's in-memory env alias at maximum
   thinking. Subscription/OAuth credentials and `api.kimi.com` are rejected
