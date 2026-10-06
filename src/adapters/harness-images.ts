@@ -149,11 +149,11 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 // CLI_VERSION) AND recorded as the harness version in run provenance — so the
 // version is known without ever running a `<cli> --version` probe container.
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
-  "claude-code": "2.1.289",
-  codex: "0.155.1",
-  grok: "0.2.106",
-  kimicode: "0.27.0",
-  opencode: "1.17.12",
+  "claude-code": "2.1.291",
+  codex: "0.160.1",
+  grok: "1.0.46",
+  kimicode: "2.1.1",
+  opencode: "1.18.34",
 };
 
 // The CLI version the composed image is built with and recorded for provenance,

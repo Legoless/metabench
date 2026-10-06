@@ -3,7 +3,7 @@
   "type": "codex",
   "model": "gpt-6-astra",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  "version": "0.155.1",
+  "version": "0.160.1",
   "config": {
     "model_reasoning_effort": "ultra"
   }

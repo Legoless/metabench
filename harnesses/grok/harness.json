@@ -3,6 +3,6 @@
   "type": "grok",
   "model": "grok-4.6",
   "allowHosts": ["api.x.ai", "auth.x.ai", "cli-chat-proxy.grok.com"],
-  "version": "0.2.106",
+  "version": "1.0.46",
   "extraArgs": ["--effort", "high"]
 }
