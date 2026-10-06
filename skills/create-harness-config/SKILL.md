@@ -115,7 +115,7 @@ Other useful flags: `--agent <name>` (opencode default agent) and
   "type": "claude-code",
   "model": "claude-fable-5-1",
   "allowHosts": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
-  "version": "2.1.207",
+  "version": "2.1.291",
   "extraArgs": ["--effort", "max"],
   "marketplaces": ["https://github.com/Yeachan-Heo/oh-my-claudecode.git#v5.2.0"],
   "plugins": ["oh-my-claudecode@omc"]
@@ -128,7 +128,7 @@ Other useful flags: `--agent <name>` (opencode default agent) and
   "name": "codex",
   "type": "codex",
   "model": "gpt-6-astra",
-  "version": "0.155.1",
+  "version": "0.160.1",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
   "config": { "model_reasoning_effort": "ultra" }
 }
