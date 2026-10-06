@@ -34,12 +34,12 @@ function runWrapper(
 }
 
 test("cursor profile Dockerfile layers onto the benchmark image", async () => {
-  const profile = JSON.parse(await readFile(join(repoRoot, "harnesses", "cursor", "harness.json"), "utf8")) as { effort?: string };
+  const profile = JSON.parse(await readFile(join(repoRoot, "harnesses", "cursor", "harness.json"), "utf8")) as { effort?: string; version?: string };
   assert.equal(profile.effort, "not_applicable");
   const dockerfile = await readFile(join(repoRoot, "harnesses", "cursor", "Dockerfile"), "utf8");
   assert.equal(customDockerfileLayersOnBaseImage(dockerfile), true);
   assert.match(dockerfile, /CLI_VERSION/);
-  assert.match(dockerfile, /2026\.09\.18-9a7762b/);
+  assert.ok(profile.version && dockerfile.includes(`ARG CLI_VERSION=${profile.version}`), "Dockerfile default must match the harness.json pin");
 });
 
 test("cursor wrapper prints the assistant result and records token usage", async () => {

@@ -3,7 +3,7 @@
   "type": "custom",
   "effort": "not_applicable",
   "model": "grok-4.7-xhigh",
-  "version": "2026.09.18-9a7762b",
+  "version": "2026.10.01-e373342",
   "dockerfile": "Dockerfile",
   "command": ["/usr/local/bin/metabench-cursor"],
   "authEnv": ["CURSOR_API_KEY"],

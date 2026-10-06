@@ -4,7 +4,7 @@ FROM ${BASE_IMAGE}
 
 # Pinned Cursor Agent package. Metabench passes CLI_VERSION from harness.json;
 # the default matches that pin when the build-arg is absent.
-ARG CLI_VERSION=2026.09.18-9a7762b
+ARG CLI_VERSION=2026.10.01-e373342
 
 RUN set -eux; \
     need_pkgs=""; \
