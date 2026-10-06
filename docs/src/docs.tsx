@@ -1263,7 +1263,7 @@ function ReferencePage() {
   "type": "codex",
   "model": "gpt-6-astra",
   "allowHosts": ["api.openai.com", "chatgpt.com", "auth.openai.com"],
-  "version": "0.155.1"
+  "version": "0.160.1"
 }`}</CodeBlock>
         <FieldTable
           rows={[
@@ -1419,7 +1419,7 @@ function ReferencePage() {
           <div>
             <b><code>kimicode</code></b>
             <p>
-              A stored profile for Kimi Code CLI v0.27.0. It defaults to <code>kimi-k3</code> at max effort with its
+              A stored profile for Kimi Code CLI v2.1.1. It defaults to <code>kimi-k3</code> at max effort with its
               1M-token context, creates an isolated <code>KIMI_CODE_HOME</code>, and maps the selected model to Kimi's explicit
               <code>KIMI_MODEL_*</code> API channel. The composed image guarantees Node 22.19+ and
               <code>ripgrep</code>. Subscription/OAuth credentials and <code>api.kimi.com</code> are rejected.
@@ -1574,7 +1574,7 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
   "name": "cursor",
   "type": "custom",
   "model": "grok-4.7-xhigh",
-  "version": "2026.09.18-9a7762b",
+  "version": "2026.10.01-e373342",
   "dockerfile": "Dockerfile",
   "command": ["/usr/local/bin/metabench-cursor"],
   "authEnv": ["CURSOR_API_KEY"],
@@ -1661,7 +1661,7 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
   "run_id": "20260710-...",
   "repeat_index": 0,
   "benchmark": { "suite": "examples", "task": "sha256-node", "instruction": "default", "...": "..." },
-  "harness": { "name": "codex", "version": "0.155.1", "model": "gpt-6-astra" },
+  "harness": { "name": "codex", "type": "codex", "version": "0.160.1", "model": "gpt-6-astra" },
   "run_cost": {
     "wall_clock_seconds": 41.2,
     "adapter_reported_wall_clock_seconds": 40.9,

@@ -137,7 +137,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     tags: [
       { label: "grok", kind: "lang" },
       { label: "GROK 4.6 - HIGH" },
-      { label: `v${bundleCliVersion("grok") ?? "0.2.106"}` },
+      { label: `v${bundleCliVersion("grok") ?? "1.0.46"}` },
     ],
     slug: "built-in harness / grok",
     title: "Grok harness",
@@ -150,7 +150,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     facts: [
       ["model", "grok-4.6"],
       ["effort", "high"],
-      ["cli version", bundleCliVersion("grok") ?? "0.2.106"],
+      ["cli version", bundleCliVersion("grok") ?? "1.0.46"],
       ["authentication", "~/.grok/auth.json, else XAI_API_KEY"],
       ["allowed hosts", "api.x.ai, auth.x.ai, cli-chat-proxy.grok.com"],
       ["CLI type", "Grok CLI (native binary)"],
@@ -192,13 +192,13 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     tags: [
       { label: "kimi-code", kind: "lang" },
       { label: "KIMI K3 - MAX" },
-      { label: `v${bundleCliVersion("kimicode") ?? "0.27.0"}` },
+      { label: `v${bundleCliVersion("kimicode") ?? "2.1.1"}` },
     ],
     slug: "built-in harness / kimicode",
     title: "Kimi Code harness",
     chips: [["lang", "kimi-code"], ["", "kimi-k3"], ["", "max effort"], ["", "KIMI_MODEL_*"]],
     summary:
-      "Use this built-in harness for Kimi K3 through the pinned Kimi Code CLI v0.27.0 and an automation-permitted API or local deployment. Metabench creates an isolated KIMI_CODE_HOME, uses Kimi's explicit KIMI_MODEL_* channel at max effort with K3's 1M-token context, installs ripgrep, derives the network allowlist from the configured endpoint, and computes comparable cost from Kimi's published K3 API rates. Subscription OAuth is rejected because Kimi subscriptions prohibit non-interactive batch use.",
+      "Use this built-in harness for Kimi K3 through the pinned Kimi Code CLI v2.1.1 and an automation-permitted API or local deployment. Metabench creates an isolated KIMI_CODE_HOME, uses Kimi's explicit KIMI_MODEL_* channel at max effort with K3's 1M-token context, installs ripgrep, derives the network allowlist from the configured endpoint, and computes comparable cost from Kimi's published K3 API rates. Subscription OAuth is rejected because Kimi subscriptions prohibit non-interactive batch use.",
     commands: "metabench run --harness kimicode --benchmark examples/sha256-node",
     bundleRoot: "harnesses/kimicode",
     files: bundleWithDockerfile("kimicode"),
@@ -208,7 +208,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["provider", "OpenAI-compatible"],
       ["effort", "max"],
       ["context", "1M tokens"],
-      ["cli version", bundleCliVersion("kimicode") ?? "0.27.0"],
+      ["cli version", bundleCliVersion("kimicode") ?? "2.1.1"],
       ["authentication", "KIMI_MODEL_API_KEY (env-file)"],
       ["allowed hosts", "api.moonshot.cn (profile default)"],
       ["CLI type", "Kimi Code CLI"],
