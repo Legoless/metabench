@@ -180,6 +180,9 @@ export interface RunResult {
   };
   harness: {
     name: string;
+    // The CLI the harness runs (a profile resolves to its type, custom bundles
+    // are "custom"); absent in historical artifacts and for trusted adapters.
+    type?: string;
     version: string;
     model?: string;
     // Set when the harness CLI did not recognize the pinned model id and fell back

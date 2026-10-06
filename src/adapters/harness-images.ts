@@ -212,6 +212,13 @@ export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefin
   return undefined;
 }
 
+// The CLI behind a harness name, recorded in run.json as harness.type so consumers
+// group runs by CLI, not by profile name (claude-code-xhigh is claude-code).
+export function harnessCliType(harness: string): HarnessImageKey | "custom" | undefined {
+  if (loadHarnessProfileSync(harness)?.manifest.type === "custom") return "custom";
+  return harnessImageKeyMaybe(harness);
+}
+
 // Build the composed agent image — the benchmark's answer-free agent-stage image
 // (`baseImage`) with the harness CLI layered on top (Docker layer cache makes
 // repeats cheap). Returns the resolved identity for provenance.

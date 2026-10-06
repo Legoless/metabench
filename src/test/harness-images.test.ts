@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   composedAgentDockerfile,
   HARNESS_CLI_VERSION,
   HARNESS_DOCKERFILES,
+  harnessCliType,
   harnessImageKeyMaybe,
   resolveHarnessCliVersion,
   type HarnessImageKey,
@@ -73,6 +77,26 @@ test("harnessImageKeyMaybe maps harness names and variants to an image key", () 
   assert.equal(harnessImageKeyMaybe("opencode"), "opencode");
   assert.equal(harnessImageKeyMaybe("echo"), undefined);
   assert.equal(harnessImageKeyMaybe("nope"), undefined);
+});
+
+test("harnessCliType records the CLI behind a profile name, not the profile name", async () => {
+  const home = await mkdtemp(join(tmpdir(), "metabench-cli-type-"));
+  const prior = process.env.METABENCH_HOME;
+  process.env.METABENCH_HOME = home;
+  try {
+    await mkdir(join(home, "harnesses", "lb-opus"), { recursive: true });
+    await writeFile(join(home, "harnesses", "lb-opus", "harness.json"), JSON.stringify({
+      name: "lb-opus", type: "claude-code", model: "claude-opus-5-5", extraArgs: ["--effort", "xhigh"],
+    }));
+    assert.equal(harnessCliType("lb-opus"), "claude-code");
+    assert.equal(harnessCliType("codex"), "codex");
+    assert.equal(harnessCliType("cursor"), "custom");
+    assert.equal(harnessCliType("echo"), undefined);
+  } finally {
+    if (prior === undefined) delete process.env.METABENCH_HOME;
+    else process.env.METABENCH_HOME = prior;
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test("HARNESS_CLI_VERSION locks a concrete semver for every built-in harness", () => {

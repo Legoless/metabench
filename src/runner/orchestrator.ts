@@ -7,6 +7,7 @@ import { LaunchCleanupError } from "../adapters/launch.js";
 import { SecretRegistry, sanitizeDirectory } from "../adapters/secrets.js";
 import type { HarnessAdapter, AdapterRunResult } from "../adapters/types.js";
 import { requireAdapterSettings } from "../adapters/effort.js";
+import { harnessCliType } from "../adapters/harness-images.js";
 import { findBenchmarkRoots, resolveBenchmark } from "../benchmarks/discovery.js";
 import {
   findInstruction,
@@ -78,6 +79,11 @@ import { buildAllowlist } from "./network-allowlist.js";
 import { countDenied, startEgressGateway, type EgressGateway } from "./docker-network.js";
 import { type PricingTable } from "../results/pricing.js";
 import { loadPricingTable } from "../results/pricing-file.js";
+
+const cliType = (name: string): { type?: string } => {
+  const type = harnessCliType(name);
+  return type ? { type } : {};
+};
 
 export interface OrchestratorOptions {
   loaded: LoadedManifest;
@@ -632,6 +638,7 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult | undefined> {
       },
       harness: {
         name: adapter.name,
+        ...cliType(adapter.name),
         settings,
         version: opts.harnessVersion,
         ...(adapterResult.modelId ? { model: adapterResult.modelId } : {}),
@@ -993,6 +1000,7 @@ function infraErrorRunArtifact(params: {
     },
     harness: {
       name: params.adapterName,
+      ...cliType(params.adapterName),
       settings: params.settings,
       version: params.harnessVersion,
       ...(params.pluginProvenance ? { plugins: params.pluginProvenance } : {}),
