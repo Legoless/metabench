@@ -18,7 +18,19 @@ import type { CloudProvider, CloudMachine } from "../cloud/provider.js";
 import { CloudRunAborted, reattachFleet, runFleet } from "../cloud/run.js";
 import { gradeDeferredResults } from "../runner/orchestrator.js";
 import type { CloudShard } from "../cloud/plan.js";
-import { remoteWorkerCommand, REMOTE_EXIT_CODE_FILE, type FleetTransport } from "../cloud/worker.js";
+import { createSshTransport, remoteWorkerCommand, REMOTE_EXIT_CODE_FILE, type FleetTransport } from "../cloud/worker.js";
+
+test("repo sync never copies root .env files, including per-provider .env.<name> files", async () => {
+  const calls: string[][] = [];
+  const transport = createSshTransport("/tmp/known_hosts", async (_command, args): Promise<ExecResult> => {
+    calls.push(args);
+    return { exitCode: 0, signal: null, stdout: "", stderr: "", timedOut: false, wallClockMs: 0 };
+  });
+  const machine: CloudMachine = { id: "1", name: "m", host: "203.0.113.5", user: "root", identityFile: "/tmp/id" };
+  await transport.syncRepo(machine, "/repo", "/var/metabench/bench");
+  const excludes = calls[0]!.flatMap((arg, i, all) => (all[i - 1] === "--exclude" ? [arg] : []));
+  assert.ok(excludes.includes("/.env*"), `excludes: ${excludes.join(" ")}`);
+});
 
 const profile: DigitalOceanAccount = {
   name: "digitalocean",

@@ -129,7 +129,8 @@ export function sshBaseArgs(machine: CloudMachine, knownHostsFile: string): stri
 // Root-anchored (leading slash) where a source path could legitimately share
 // the name — src/results/ must survive the sync. `.git` and `node_modules`
 // stay basename patterns so nested copies (e.g. docs/node_modules) are pruned.
-const RSYNC_EXCLUDES = [".git", "node_modules", "/dist", "/docs/dist", "/results", "/benchmarks/personal", "/.env"];
+// Every root .env* file may hold credentials; the env file reaches the VM separately.
+const RSYNC_EXCLUDES = [".git", "node_modules", "/dist", "/docs/dist", "/results", "/benchmarks/personal", "/.env*"];
 
 function rsyncRsh(machine: CloudMachine, knownHostsFile: string): string {
   return `ssh ${sshBaseArgs(machine, knownHostsFile).map(shellQuote).join(" ")}`;
