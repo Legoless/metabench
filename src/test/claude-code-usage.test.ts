@@ -17,6 +17,7 @@ test("Claude runs disable refusal fallback to preserve the pinned primary model"
     FORCE_COLOR: "0",
     NO_COLOR: "1",
     CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
   });
   assert.equal(isClaudeRefusalFallbackEvent({ type: "system", subtype: "model_refusal_fallback" }), true);
   assert.equal(isClaudeRefusalFallbackEvent({ type: "system", subtype: "init" }), false);

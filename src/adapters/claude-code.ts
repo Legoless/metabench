@@ -121,6 +121,10 @@ export function claudeRunEnvironment(): Record<string, string> {
     // A benchmark pinned to one primary model must never silently become a
     // different-model run when Claude Code's safety fallback is triggered.
     CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK: "1",
+    // Print mode otherwise kills background agents 600s after the main turn
+    // ends, so the agent never integrates their work. The run's own agent time
+    // limit still bounds the wait.
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
   };
 }
 
