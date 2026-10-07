@@ -688,7 +688,7 @@ rm -rf "$tmp"`}</CodeBlock>
             <code>METABENCH_ENV_FILE</code> to load another file. For CLIs with portable file auth, Metabench copies only
             the standard credential file into a disposable per-repeat home when explicit auth is absent. Codex and Grok
             reverse this: they prefer <code>~/.codex/auth.json</code> or <code>~/.grok/auth.json</code> and use the
-            key only when that file is missing. Kimi Code and Cursor are env-only. Do not commit credential files.
+            key only when that file is missing. Kimi Code, Cursor, and the shipped DeepSeek bundle are env-only. Do not commit credential files.
           </p>
           <CodeBlock>{`# .env — keep this out of version control
 # Codex: used only without ~/.codex/auth.json; choose one
@@ -700,6 +700,9 @@ OPENAI_API_KEY=...
 
 # Cursor: a Cursor dashboard API key
 # CURSOR_API_KEY=...
+
+# DeepSeek Harness: DeepSeek Flash V4.1 through OpenRouter
+# OPENROUTER_API_KEY=...
 
 # Claude Code: choose one
 ANTHROPIC_API_KEY=...
@@ -1447,7 +1450,9 @@ function ReferencePage() {
               <code>openrouter/moonshotai/kimi-k3</code> through OpenRouter, and its <code>allowHosts</code> admit only
               OpenRouter, <code>models.dev</code>, and the npm registry. It creates isolated config and data directories,
               copies standard stored auth when provider env is absent, and applies the supplied{" "}
-              <code>opencode.json</code>, skills, plugins, and agent.
+              <code>opencode.json</code>, skills, plugins, and agent. Select{" "}
+              <code>openrouter/deepseek/deepseek-v4.1-flash</code> with <code>--model</code> for the shipped
+              DeepSeek Flash V4.1 configuration at max reasoning effort.
             </p>
           </div>
           <div>
@@ -1458,7 +1463,25 @@ function ReferencePage() {
               tokens but no dollar figure, so cost stays unavailable.
             </p>
           </div>
+          <div>
+            <b><code>deepseek</code></b>
+            <p>
+              A shipped custom bundle for DeepSeek Harness (<code>dsh</code>). It installs the pinned developer
+              preview, runs the headless JSON profile in an isolated <code>DSH_HOME</code>, and defaults to{" "}
+              <code>openrouter/deepseek/deepseek-v4.1-flash</code> at max reasoning effort. It needs{" "}
+              <code>OPENROUTER_API_KEY</code>; <code>--model</code> selects another OpenRouter model and retains
+              max effort. A wrapper records journal usage across parent and subagent calls. The CLI does not report
+              raw USD cost; complete token capture enables comparable cost from the versioned DeepSeek off-peak
+              reference prices, separately from the actual OpenRouter bill.
+            </p>
+          </div>
         </div>
+        <CodeBlock>{`# DeepSeek's own dsh harness (OPENROUTER_API_KEY)
+metabench run --harness deepseek --benchmark examples/sha256-node
+
+# The same DeepSeek Flash V4.1 model through OpenCode, at max effort
+metabench run --harness opencode --benchmark examples/sha256-node \\
+  --model openrouter/deepseek/deepseek-v4.1-flash`}</CodeBlock>
         <p>
           <code>metabench harness list</code> shows these profiles. A run that selects all adapters includes every one
           of them.
@@ -1498,6 +1521,15 @@ function ReferencePage() {
             <p>
               Set <code>CURSOR_API_KEY</code> to a Cursor dashboard API key. A host browser login is not copied into the
               container.
+            </p>
+          </div>
+          <div>
+            <b>DeepSeek Harness</b>
+            <p>
+              Set <code>OPENROUTER_API_KEY</code> for the shipped <code>deepseek</code> bundle, whose default model
+              is DeepSeek Flash V4.1 through OpenRouter. The wrapper creates an isolated <code>DSH_HOME</code> for
+              every run; a host dsh login or configuration is not copied into the container. This bundle uses the
+              OpenRouter route and does not forward <code>DEEPSEEK_API_KEY</code>.
             </p>
           </div>
           <div>
@@ -1641,6 +1673,12 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
               need: "optional",
               defaultValue: "omitted",
               children: <>Per-model breakdown using the same token fields. Each entry may omit <code>cost_usd</code>.</>,
+            },
+            {
+              field: "usage_complete",
+              need: "optional",
+              defaultValue: "true",
+              children: <>Set to <code>false</code> when capture is missing or partial. Counters remain diagnostic; token, model, and derived-cost statistics exclude the repeat. Raw USD availability depends independently on whether <code>cost_usd</code> was reported.</>,
             },
           ]}
         />

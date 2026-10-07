@@ -3,7 +3,7 @@
 What `docker` commands Metabench actually runs for each built-in harness
 (`claude-code`, `codex`, `grok`, `kimicode`, `opencode`), from building the
 benchmark image through grading. This is a derived reference; the source of truth
-is the files linked at the end. Custom bundles such as `cursor` use the same
+is the files linked at the end. Custom bundles such as `cursor` and `deepseek` use the same
 seams, but step 2 builds their own `Dockerfile` and step 5 runs their `command`.
 Trusted `echo` runs no CLI and is not containerized, so it is not covered.
 
@@ -454,5 +454,5 @@ not receive harness credentials.
 | `grok` bin/args/auth/usage | `src/adapters/grok.ts` |
 | `kimicode` bin/args/config/auth/usage | `src/adapters/kimicode.ts` |
 | `opencode` bin/args/config/auth | `src/adapters/opencode.ts`, `opencode-config.ts` |
-| `custom` bundles (e.g. `cursor`) | `src/adapters/custom.ts`, `harnesses/<name>/` |
+| `custom` bundles (e.g. `cursor`, `deepseek`) | `src/adapters/custom.ts`, `harnesses/<name>/` |
 | Egress gateway (restricted network) | `src/runner/docker-network.ts` |

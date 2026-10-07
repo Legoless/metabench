@@ -1,0 +1,11 @@
+{
+  "name": "deepseek",
+  "type": "custom",
+  "effort": "max",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash",
+  "version": "0.2.0-rc.2",
+  "dockerfile": "Dockerfile",
+  "command": ["/usr/local/bin/metabench-deepseek"],
+  "authEnv": ["OPENROUTER_API_KEY"],
+  "allowHosts": ["openrouter.ai"]
+}

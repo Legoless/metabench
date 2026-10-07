@@ -264,6 +264,7 @@ export class CustomAdapter implements HarnessAdapter {
     };
     if (usage?.cost_usd === undefined) result.costUsdAvailable = false;
     if (!usage) result.usageComplete = false;
+    else if (usage.usage_complete !== undefined) result.usageComplete = usage.usage_complete;
     // A killed run's usage file is whatever the CLI had flushed before the
     // deadline, so it is partial by construction — never a genuine total. (This
     // only became reachable once a timeout stopped throwing.)

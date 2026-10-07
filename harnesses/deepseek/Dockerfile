@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+ARG CLI_VERSION=0.2.0-rc.2
+
+# dsh imports Node's Zstandard API even with plaintext session journals.
+# Node 22.15+ supplies that API; older apt-based images are upgraded to Node 24.
+RUN set -eux; \
+    need_pkgs=""; \
+    command -v python3 >/dev/null 2>&1 || need_pkgs="$need_pkgs python3"; \
+    command -v bash >/dev/null 2>&1 || need_pkgs="$need_pkgs bash"; \
+    command -v curl >/dev/null 2>&1 || need_pkgs="$need_pkgs curl"; \
+    if [ -n "$need_pkgs" ]; then \
+      command -v apt-get >/dev/null 2>&1 || { \
+        echo "metabench: deepseek harness needs${need_pkgs}; install them in a non-apt benchmark base image" >&2; \
+        exit 1; \
+      }; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends ca-certificates $need_pkgs; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1 || ! node -e "const [major, minor] = process.versions.node.split('.').map(Number); if (major < 22 || (major === 22 && minor < 15)) process.exit(1)"; then \
+      command -v apt-get >/dev/null 2>&1 || { \
+        echo 'metabench: deepseek harness needs Node 22.15+ and npm; preinstall them in a non-apt benchmark base image' >&2; \
+        exit 1; \
+      }; \
+      curl -fsSL https://deb.nodesource.com/setup_24.x | bash -; \
+      apt-get install -y --no-install-recommends nodejs; \
+      ln -sf /usr/bin/node /usr/local/bin/node; \
+      ln -sf /usr/bin/npm /usr/local/bin/npm; \
+      ln -sf /usr/bin/npx /usr/local/bin/npx; \
+      rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    npm install -g "@deepseek-ai/dsh@${CLI_VERSION}"; \
+    dsh --version
+
+COPY run.py /usr/local/bin/metabench-deepseek
+RUN chmod 0755 /usr/local/bin/metabench-deepseek

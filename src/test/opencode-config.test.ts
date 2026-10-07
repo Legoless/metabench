@@ -20,6 +20,25 @@ import { OpencodeAdapter } from "../adapters/opencode.js";
 import { SecretRegistry } from "../adapters/secrets.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
 import { loadBuiltInHarnessSync } from "../adapters/user-harness.js";
+import { defaultAllowFor } from "../runner/network-allowlist.js";
+
+test("OpenCode supports OpenRouter DeepSeek V4.1 Flash with maximum reasoning effort", () => {
+  const model = "openrouter/deepseek/deepseek-v4.1-flash";
+  const profile = loadBuiltInHarnessSync("opencode");
+  assert.ok(profile);
+  const spec = { config: profile.manifest.config };
+  assert.deepEqual(opencodeSettings(spec, model, [], "opencode"), { effort: "max" });
+  const adapter = getAdapter("opencode", { model, env: {} }) as OpencodeAdapter;
+  assert.deepEqual(adapter.settings, { effort: "max" });
+  assert.equal(hasOpencodeAuth({}, spec), false, "a configured model is not a credential");
+  assert.equal(hasOpencodeAuth({ OPENROUTER_API_KEY: "fake-openrouter-key" }, spec), true);
+  assert.ok(defaultAllowFor("opencode", { OPENROUTER_API_KEY: "fake-openrouter-key" }).includes("openrouter.ai"));
+  assert.throws(
+    () => getAdapter("opencode", { model: "deepseek/deepseek-v4.1-flash", env: {} }),
+    /Missing or invalid effort setting/,
+    "OpenRouter model identifiers must retain their provider prefix",
+  );
+});
 
 test("OpenCode effort comes from explicit options and configured variants, never variant names", () => {
   const model = "openrouter/moonshotai/kimi-k3";

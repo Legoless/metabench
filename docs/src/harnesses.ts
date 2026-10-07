@@ -185,6 +185,35 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     source: "harnesses/cursor · src/adapters/custom.ts",
   },
   {
+    key: "deepseek",
+    name: "deepseek",
+    desc:
+      "DeepSeek's dsh harness with DeepSeek Flash V4.1 through OpenRouter at max effort.",
+    tags: [
+      { label: "deepseek", kind: "lang" },
+      { label: "DEEPSEEK FLASH V4.1 - MAX" },
+      { label: `v${bundleCliVersion("deepseek") ?? "?"}` },
+    ],
+    slug: "built-in harness / deepseek",
+    title: "DeepSeek Harness",
+    chips: [["lang", "dsh"], ["", "openrouter/deepseek/deepseek-v4.1-flash"], ["", "max effort"], ["", "OPENROUTER_API_KEY"]],
+    summary:
+      "Use this harness for DeepSeek's own dsh coding agent. The custom bundle installs a pinned @deepseek-ai/dsh developer preview and runs its headless JSON profile through a wrapper in the benchmark container. The default model is DeepSeek Flash V4.1 through OpenRouter at max reasoning effort; authenticate with OPENROUTER_API_KEY. --model selects another OpenRouter model and retains max effort. Each repeat uses an isolated DSH_HOME. The wrapper prints the final assistant text for the completion contract and records journal usage across parent and subagent model calls, including retries. The CLI does not report raw USD cost. Complete token capture enables comparable cost from the versioned DeepSeek off-peak reference prices, separately from the actual OpenRouter bill.",
+    commands: "metabench run --harness deepseek --benchmark examples/sha256-node",
+    bundleRoot: "harnesses/deepseek",
+    files: bundleFiles["deepseek"] ?? [],
+    facts: [
+      ["model", "openrouter/deepseek/deepseek-v4.1-flash"],
+      ["effort", "max"],
+      ["cli version", bundleCliVersion("deepseek") ?? "pinned"],
+      ["authentication", "OPENROUTER_API_KEY"],
+      ["raw USD cost", "unavailable (CLI does not report it)"],
+      ["allowed hosts", "openrouter.ai"],
+      ["CLI type", "DeepSeek Harness (dsh developer preview)"],
+    ],
+    source: "harnesses/deepseek · src/adapters/custom.ts",
+  },
+  {
     key: "kimicode",
     name: "kimicode",
     desc:
@@ -291,13 +320,14 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     title: "opencode harness",
     chips: [["lang", "opencode"], ["", "openrouter/moonshotai/kimi-k3"], ["", "OPENROUTER_API_KEY"], ["", "XDG homes"]],
     summary:
-      "Use this built-in harness when you want the baseline opencode CLI behavior. The shipped profile pins openrouter/moonshotai/kimi-k3 through OpenRouter (OPENROUTER_API_KEY), and its egress allowlist admits only OpenRouter, models.dev, and the npm registry — to use another provider under the default model-apis network, create a profile whose allowHosts include that provider. --model (provider/model form) or METABENCH_OPENCODE_MODEL overrides the model. Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
+      "Use this built-in harness when you want the baseline opencode CLI behavior. The shipped profile pins openrouter/moonshotai/kimi-k3 through OpenRouter (OPENROUTER_API_KEY). It also configures openrouter/deepseek/deepseek-v4.1-flash at max reasoning effort; select it with --model to benchmark DeepSeek Flash V4.1 through OpenCode. The egress allowlist admits only OpenRouter, models.dev, and the npm registry — to use another provider under the default model-apis network, create a profile whose allowHosts include that provider. --model (provider/model form) or METABENCH_OPENCODE_MODEL overrides the model. Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
     commands:
-      "metabench run --harness opencode --benchmark examples/sha256-node --model openrouter/moonshotai/kimi-k3",
+      "metabench run --harness opencode --benchmark examples/sha256-node --model openrouter/moonshotai/kimi-k3\n\n# DeepSeek Flash V4.1 at max reasoning effort\nmetabench run --harness opencode --benchmark examples/sha256-node --model openrouter/deepseek/deepseek-v4.1-flash",
     bundleRoot: "harnesses/opencode",
     files: bundleWithDockerfile("opencode"),
     facts: [
       ["model", "openrouter/moonshotai/kimi-k3"],
+      ["DeepSeek model", "openrouter/deepseek/deepseek-v4.1-flash (max effort)"],
       ["cli version", bundleCliVersion("opencode") ?? "locked"],
       ["authentication", "OPENROUTER_API_KEY, else opencode auth.json"],
       ["allowed hosts", "openrouter.ai, models.dev, registry.npmjs.org"],

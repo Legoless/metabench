@@ -75,6 +75,7 @@ test("harnessImageKeyMaybe maps harness names and variants to an image key", () 
   assert.equal(harnessImageKeyMaybe("grok"), "grok");
   assert.equal(harnessImageKeyMaybe("kimicode"), "kimicode");
   assert.equal(harnessImageKeyMaybe("opencode"), "opencode");
+  assert.equal(harnessImageKeyMaybe("deepseek"), undefined, "the DeepSeek bundle supplies its own Dockerfile");
   assert.equal(harnessImageKeyMaybe("echo"), undefined);
   assert.equal(harnessImageKeyMaybe("nope"), undefined);
 });
@@ -91,6 +92,7 @@ test("harnessCliType records the CLI behind a profile name, not the profile name
     assert.equal(harnessCliType("lb-opus"), "claude-code");
     assert.equal(harnessCliType("codex"), "codex");
     assert.equal(harnessCliType("cursor"), "custom");
+    assert.equal(harnessCliType("deepseek"), "custom");
     assert.equal(harnessCliType("echo"), undefined);
   } finally {
     if (prior === undefined) delete process.env.METABENCH_HOME;
@@ -165,6 +167,12 @@ test("resolveHarnessCliVersion: env override > profile version > locked pin", ()
     resolveHarnessCliVersion("opencode", { METABENCH_OPENCODE_HARNESS_VERSION: "   " }),
     HARNESS_CLI_VERSION.opencode,
   );
+});
+
+test("DeepSeek records its bundle version without borrowing a native adapter's CLI pin", () => {
+  const profile = loadHarnessProfileSync("deepseek");
+  assert.ok(profile?.manifest.version, "the bundled DeepSeek CLI must have a concrete version pin");
+  assert.equal(resolveHarnessCliVersion("deepseek", {}), profile.manifest.version);
 });
 
 // A profile with marketplaces makes the CLI run `git clone` during plugin setup,

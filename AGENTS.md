@@ -497,6 +497,17 @@ policy.
   the completion contract parses, and writes token usage to `$METABENCH_RUN`.
   Cursor reports no dollar figure, so cost stays unavailable. Override the
   model with `--model` (forwarded as `METABENCH_HARNESS_MODEL`).
+- `deepseek` is a shipped custom bundle (`harnesses/deepseek`) for DeepSeek's
+  own `dsh` CLI (`@deepseek-ai/dsh`, pinned developer preview). It runs the
+  headless JSON profile in an isolated `DSH_HOME`, defaults to
+  `openrouter/deepseek/deepseek-v4.1-flash` at max effort, and authenticates with
+  `OPENROUTER_API_KEY`. The wrapper prints the final assistant text for the
+  completion contract and writes journal usage for parent/subagent calls and
+  retries to `$METABENCH_RUN`. The CLI does not report raw USD cost;
+  complete token capture enables comparable cost from the versioned DeepSeek
+  off-peak reference prices, separately from the actual OpenRouter bill.
+  `--model` selects another OpenRouter model while retaining max effort;
+  this bundle does not forward `DEEPSEEK_API_KEY`.
 - `kimicode` installs `@moonshot-ai/kimi-code` 2.1.1 plus `ripgrep`, requires
   Node 22.19+, creates an isolated `KIMI_CODE_HOME`, and runs the configured
   `KIMI_MODEL_*` API model through Kimi's in-memory env alias at maximum
@@ -511,7 +522,9 @@ policy.
 - `opencode` builds isolated config/data homes, using provider env first and
   otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
   The built-in profile routes through OpenRouter (`OPENROUTER_API_KEY`) and pins
-  `openrouter/moonshotai/kimi-k3`.
+  `openrouter/moonshotai/kimi-k3`. Selecting
+  `--model openrouter/deepseek/deepseek-v4.1-flash` uses the shipped DeepSeek
+  Flash V4.1 configuration at max reasoning effort through OpenCode.
 - `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
   composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
   profile's root `command` (prompt piped to stdin, or substituted for a
@@ -522,6 +535,9 @@ policy.
   path under the agent workspace) and a script in the harness image may write
   canonical flat `tokens_in`, `tokens_out`, and cache-token fields, plus an
   optional `cost_usd` and an optional `models` breakdown using the same names.
+  Set optional `usage_complete: false` when capture is partial: counters remain
+  diagnostic, token/model/derived-cost stats exclude that repeat. Raw USD
+  availability depends independently on whether `cost_usd` was reported.
   Omit `cost_usd` when the CLI has no machine-readable dollar figure: the run
   then records the dollar cost as unavailable, not zero. Metabench validates
   that payload with `RunMetricsSchema` and removes the reserved file before

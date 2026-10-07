@@ -46,7 +46,7 @@ mkdir -p .metabench/harnesses/my-harness
 
 The `<name>` must match `harness.json`'s `name` and cannot collide with a reserved
 name (`echo`, `claude-code`, `codex`, `grok`, `kimicode`, `opencode`, or another
-bundled harness such as `claude-code-omc` or `cursor`).
+bundled harness such as `claude-code-omc`, `cursor`, or `deepseek`).
 
 ## 2. Write `harness.json`
 
@@ -158,6 +158,11 @@ agent can plant a fake, free usage record:
 - `models` is optional. When present, use the same field names for one entry per
   model the CLI invoked; each entry requires the four token/cache fields and may omit
   `cost_usd`.
+- `usage_complete` is an optional boolean. Set it to `false` when token capture is
+  missing or partial, including when some model calls or retries lack usage.
+  Captured counters remain diagnostic, but token, model, and derived-cost statistics
+  exclude the repeat. Raw USD availability depends independently on whether
+  `cost_usd` was reported.
 - There is **no timing field**: wall-clock time is measured by Metabench itself, outside
   the harness, around the whole agent run.
 

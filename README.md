@@ -10,9 +10,9 @@ container, and records:
 
 ![Cost versus completion and score charts](.github/readme/cost-tradeoffs.jpg)
 
-Built-in profiles support Claude Code, Codex, Cursor, Grok, Kimi Code, and
-OpenCode (through OpenRouter). `claude-code-omc` is Claude Code with the
-oh-my-claudecode plugin. Custom harness bundles are supported too.
+Built-in profiles support Claude Code, Codex, Cursor, DeepSeek Harness (`dsh`),
+Grok, Kimi Code, and OpenCode (through OpenRouter). `claude-code-omc` is Claude
+Code with the oh-my-claudecode plugin. Custom harness bundles are supported too.
 
 ## Requirements
 
@@ -23,7 +23,8 @@ oh-my-claudecode plugin. Custom harness bundles are supported too.
 Codex and Grok prefer their standard credential file (`~/.codex/auth.json`,
 `~/.grok/auth.json`) over API-key environment variables. Other harnesses check
 exported environment variables, then `.env` in the current directory, then the
-harness CLI's standard credential file. Cursor needs `CURSOR_API_KEY`. See
+harness CLI's standard credential file. Cursor needs `CURSOR_API_KEY`.
+DeepSeek Harness and the built-in OpenCode profile use `OPENROUTER_API_KEY`. See
 [.env.example](.env.example).
 
 ## Install
@@ -62,6 +63,24 @@ Browse tasks interactively with `metabench benchmark view`.
 ![Interactive benchmark browser](.github/readme/benchmark-browser.jpg)
 
 Profiles may supply a default model; use `--model <model>` to override it.
+
+DeepSeek Harness is shipped as the `deepseek` custom bundle, with the pinned
+`@deepseek-ai/dsh` developer preview. It defaults to DeepSeek Flash V4.1 through
+OpenRouter at max reasoning effort. Run the same model through either harness:
+
+```sh
+# DeepSeek's own dsh harness
+metabench run --harness deepseek --benchmark examples/sha256-node
+
+# OpenCode with DeepSeek Flash V4.1 at max reasoning effort
+metabench run --harness opencode --benchmark examples/sha256-node \
+  --model openrouter/deepseek/deepseek-v4.1-flash
+```
+
+The `deepseek` bundle accepts OpenRouter models through `--model`; it does not
+use `DEEPSEEK_API_KEY`. Its CLI does not report USD cost. With complete token
+capture, reports calculate comparable cost using the versioned DeepSeek
+off-peak reference prices, separately from the actual OpenRouter bill.
 
 **Real harness runs spend paid model tokens.** The built-in profiles use high
 reasoning effort (`max` for Claude Code, `ultra` for Codex), and `run --all`

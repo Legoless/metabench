@@ -135,6 +135,8 @@ const ModelUsageSchema = z.object({
 // cost_usd is optional here: a harness that knows tokens but has no
 // machine-readable dollar figure omits it, and the run records the dollar cost
 // as unavailable — not as a real zero.
+// usage_complete:false retains diagnostic counters when a custom harness can
+// only capture part of the run, excluding them from token and cost statistics.
 export const RunMetricsSchema = z.object({
   tokens_in: z.number().finite().nonnegative(),
   tokens_out: z.number().finite().nonnegative(),
@@ -142,6 +144,7 @@ export const RunMetricsSchema = z.object({
   cache_creation_tokens: z.number().finite().nonnegative(),
   cost_usd: z.number().finite().nonnegative().optional(),
   models: z.array(ModelUsageSchema).optional(),
+  usage_complete: z.boolean().optional(),
 });
 
 // The persisted run_cost always carries the canonical numeric cost_usd (zero
@@ -152,7 +155,6 @@ export const RunCostSchema = RunMetricsSchema.extend({
   wall_clock_seconds: z.number().finite().nonnegative(),
   adapter_reported_wall_clock_seconds: z.number().finite().nonnegative(),
   cost_usd_available: z.boolean().optional(),
-  usage_complete: z.boolean().optional(),
   exit_reason: z.string(),
 });
 

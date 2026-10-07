@@ -23,9 +23,9 @@ export interface PriceRule {
   price: ModelPrice;
 }
 
-// Verified against provider pricing pages on this date. UPDATE or override via
-// METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-09-23";
+// Last table update; newer per-model verification dates are noted below.
+// UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
+export const BUILTIN_AS_OF = "2026-10-07";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -76,6 +76,11 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // --- Kimi (cache-miss input / cache-hit input / output) ---
   { match: "kimi-k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   { match: "k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
+  // --- DeepSeek (reference off-peak rates verified 2026-10-07) ---
+  // https://api-docs.deepseek.com/quick_start/pricing
+  // Comparable cost uses one rate across harnesses; it does not reconstruct
+  // DeepSeek peak hours or OpenRouter's varying upstream-provider charges.
+  { match: "deepseek-v4.1-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
   // --- Google Gemini (input / output) ---
   { match: "gemini-3.1-pro", price: { input: 2, output: 12 } },
   { match: "gemini-3-pro", price: { input: 2, output: 12 } },

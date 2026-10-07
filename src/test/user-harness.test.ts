@@ -22,7 +22,7 @@ process.env.METABENCH_ENV_FILE = join(tmpdir(), `metabench-no-dotenv-${process.p
 
 test("built-in harness profiles load from root harnesses by default", async () => {
   const names = listHarnessProfilesSync().map((p) => p.manifest.name);
-  for (const name of ["codex", "claude-code", "cursor", "grok", "kimicode"]) {
+  for (const name of ["codex", "claude-code", "cursor", "deepseek", "grok", "kimicode"]) {
     assert.ok(names.includes(name), `expected built-in profile ${name}`);
   }
 
@@ -53,6 +53,19 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.equal(cursor.manifest.model, "grok-4.7-xhigh");
   assert.equal(cursor.manifest.command?.[0], "/usr/local/bin/metabench-cursor");
   assert.ok(cursor.manifest.allowHosts?.includes("*.cursor.sh"));
+
+  const deepseek = loadBuiltInHarnessSync("deepseek");
+  assert.ok(deepseek);
+  assert.equal(deepseek.profileDir, join(process.cwd(), "harnesses", "deepseek"));
+  assert.equal(deepseek.manifest.type, "custom");
+  assert.equal(deepseek.manifest.effort, "max");
+  assert.equal(deepseek.manifest.command?.[0], "/usr/local/bin/metabench-deepseek");
+  assert.ok(deepseek.manifest.allowHosts?.includes("openrouter.ai"));
+  assert.ok(deepseek.manifest.authEnv?.includes("OPENROUTER_API_KEY"));
+  assert.ok(listAdapters().includes("deepseek"));
+  assert.equal(getAdapter("deepseek").name, "deepseek");
+  assert.deepEqual(getAdapter("deepseek").settings, { effort: "max" });
+  assert.deepEqual(defaultAllowFor("deepseek", {}), deepseek.manifest.allowHosts);
 
   const kimi = loadHarnessProfileSync("kimicode");
   assert.ok(kimi);

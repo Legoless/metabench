@@ -409,6 +409,39 @@ test("custom adapter ignores malformed run.json without failing the run", async 
   assert.ok(runJsonGone, "a malformed run.json must still be removed");
 });
 
+test("custom adapter retains partial token counters independently of reported dollars", async () => {
+  const { result, runJsonGone } = await runCustomWithScript(
+    `printf '%s' '{"tokens_in":120,"tokens_out":30,"cache_read_tokens":5,"cache_creation_tokens":2,"cost_usd":0.25,"usage_complete":false,"models":[{"model":"my-model-1","tokens_in":120,"tokens_out":30,"cache_read_tokens":5,"cache_creation_tokens":2}]}' > "$METABENCH_RUN"`,
+  );
+  assert.equal(result.exitReason, "success");
+  assert.equal(result.tokensIn, 120);
+  assert.equal(result.tokensOut, 30);
+  assert.equal(result.cacheReadTokens, 5);
+  assert.equal(result.cacheCreationTokens, 2);
+  assert.equal(result.costUsd, 0.25);
+  assert.equal(result.usageComplete, false);
+  assert.equal(result.costUsdAvailable, undefined, "reported dollars are independent of token capture");
+  assert.equal(result.models?.[0]?.tokensIn, 120);
+  assert.ok(runJsonGone);
+});
+
+test("custom adapter accepts explicitly complete usage and rejects a non-boolean flag", async () => {
+  const { result: complete } = await runCustomWithScript(
+    `printf '%s' '{"tokens_in":120,"tokens_out":30,"cache_read_tokens":0,"cache_creation_tokens":0,"usage_complete":true}' > "$METABENCH_RUN"`,
+  );
+  assert.equal(complete.tokensIn, 120);
+  assert.equal(complete.usageComplete, true);
+  assert.equal(complete.costUsdAvailable, false, "complete tokens do not imply a reported dollar cost");
+
+  const { result: invalid, runJsonGone } = await runCustomWithScript(
+    `printf '%s' '{"tokens_in":120,"tokens_out":30,"cache_read_tokens":0,"cache_creation_tokens":0,"usage_complete":"false"}' > "$METABENCH_RUN"`,
+  );
+  assert.equal(invalid.tokensIn, 0);
+  assert.equal(invalid.usageComplete, false);
+  assert.equal(invalid.costUsdAvailable, false);
+  assert.ok(runJsonGone);
+});
+
 test("custom adapter reports zero usage when no run.json is written", async () => {
   const { result } = await runCustomWithScript("true");
   assert.equal(result.tokensIn, 0);

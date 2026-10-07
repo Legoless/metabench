@@ -90,6 +90,16 @@ test("computeCost charges input/output/cache at their rates", () => {
   );
 });
 
+test("DeepSeek V4.1 Flash uses the same reference prices through OpenRouter", () => {
+  const price = { input: 0.15, output: 0.6, cacheRead: 0.003 };
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const model of ["deepseek-v4.1-flash", "deepseek/deepseek-v4.1-flash", "openrouter/deepseek/deepseek-v4.1-flash"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price);
+    assert.equal(computedCostFor(model, usage, BUILTIN_PRICES), 0.036);
+  }
+  assert.equal(computedCostFor("deepseek-v4.2-flash", usage, BUILTIN_PRICES), undefined);
+});
+
 test("computeCost falls back cache rates to the input rate when unpriced", () => {
   const price = { input: 2, output: 8 }; // no cache rates
   assert.equal(
