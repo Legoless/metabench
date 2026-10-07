@@ -441,6 +441,12 @@ test("benchmark view serves discovered benchmarks", async () => {
 
     heldAsset = await fetch(new URL("/asset/0", output.url));
     assert.equal(heldAsset.status, 200);
+    assert.equal(heldAsset.headers.get("content-length"), String(8 * 1024 * 1024));
+    assert.equal(heldAsset.headers.get("accept-ranges"), "bytes");
+    const ranged = await fetch(new URL("/asset/0", output.url), { headers: { range: "bytes=0-3" } });
+    assert.equal(ranged.status, 206);
+    assert.equal(ranged.headers.get("content-range"), `bytes 0-3/${8 * 1024 * 1024}`);
+    assert.equal((await ranged.arrayBuffer()).byteLength, 4);
     const exited = once(child, "exit", { signal: AbortSignal.timeout(2_000) });
     child.kill("SIGTERM");
     await exited;

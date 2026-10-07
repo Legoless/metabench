@@ -1,6 +1,6 @@
 import { Command } from "commander";
 import { spawn } from "node:child_process";
-import { createReadStream, existsSync } from "node:fs";
+import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { cp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
@@ -26,7 +26,7 @@ import {
   resolveBenchmark,
   type DiscoveredBenchmark,
 } from "./benchmarks/discovery.js";
-import { buildBenchmarkViewer } from "./benchmarks/viewer.js";
+import { buildBenchmarkViewer, planViewerAssetResponse } from "./benchmarks/viewer.js";
 import { buildAuditReport, validateBenchmark, type BenchmarkAudit } from "./benchmarks/validate.js";
 import {
   compareConsumption,
@@ -1602,7 +1602,7 @@ export async function main(argv: string[] = process.argv): Promise<void> {
             "content-type": "text/html; charset=utf-8",
             "cache-control": "no-store",
             "content-security-policy":
-              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'",
+              "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; frame-src 'self'; object-src 'self'; base-uri 'none'; frame-ancestors 'none'",
             "x-content-type-options": "nosniff",
           });
           res.end(viewer.html);
@@ -1610,13 +1610,30 @@ export async function main(argv: string[] = process.argv): Promise<void> {
         }
         const asset = viewer.assets.get(path);
         if (asset) {
-          const stream = createReadStream(asset.path);
+          let size: number;
+          try {
+            size = statSync(asset.path).size;
+          } catch {
+            res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+            res.end("not found\n");
+            return;
+          }
+          const plan = planViewerAssetResponse({
+            range: typeof req.headers.range === "string" ? req.headers.range : undefined,
+            size,
+            mediaType: asset.mediaType,
+          });
+          if (req.method === "HEAD" || plan.status === 416) {
+            res.writeHead(plan.status, plan.headers);
+            res.end();
+            return;
+          }
+          const stream = createReadStream(
+            asset.path,
+            plan.start === undefined ? undefined : { start: plan.start, end: plan.end },
+          );
           stream.once("open", () => {
-            res.writeHead(200, {
-              "content-type": asset.mediaType,
-              "cache-control": "no-store",
-              "x-content-type-options": "nosniff",
-            });
+            res.writeHead(plan.status, plan.headers);
             stream.pipe(res);
           });
           stream.once("error", () => {

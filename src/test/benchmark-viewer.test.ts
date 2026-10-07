@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createContext, Script } from "node:vm";
-import { buildBenchmarkViewer } from "../benchmarks/viewer.js";
+import { buildBenchmarkViewer, planViewerAssetResponse } from "../benchmarks/viewer.js";
 
 class ViewerNode {
   readonly children: ViewerNode[] = [];
@@ -157,6 +157,60 @@ test("benchmark viewer renders safe interactive details and maps image assets", 
 
     const deeplyQuoted = runMarkdownRenderer(viewer.html, ">".repeat(5_000) + " deep");
     assert.ok(deeplyQuoted.children.length > 0, "deep blockquotes must not overflow the call stack");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("benchmark viewer serves PDFs as preview assets instead of embedding them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-viewer-pdf-"));
+  const dir = join(root, "suite", "task");
+  const pdf = Buffer.from("%PDF-1.1\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n");
+  try {
+    await mkdir(join(dir, "workspace", "instructions"), { recursive: true });
+    await writeFile(
+      join(dir, "benchmark.json"),
+      JSON.stringify({ id: "task", title: "PDF task", output: { files: ["model.ldr"] } }),
+      "utf8",
+    );
+    await writeFile(join(dir, "workspace", "instructions", "book.pdf"), pdf);
+    const viewer = await buildBenchmarkViewer([
+      { suite: "suite", task: "task", root, manifestPath: join(dir, "benchmark.json") },
+    ]);
+    const asset = [...viewer.assets.entries()].find(([, value]) => value.mediaType === "application/pdf");
+    assert.ok(asset, "a PDF must be a streamed preview asset");
+    assert.equal(asset[1].path, join(dir, "workspace", "instructions", "book.pdf"));
+    assert.match(viewer.html, new RegExp(asset[0].replaceAll("/", "\\/")));
+    assert.match(viewer.html, /id="file-pdf"/);
+    assert.match(viewer.html, /\.fpdf\{position:relative;flex:1/);
+    assert.match(viewer.html, /\.fimage\[hidden\],\.fpdf\[hidden\],\.fnote\[hidden\]\{display:none !important\}/);
+    assert.doesNotMatch(viewer.html, /\.fpdf\{height:70vh/);
+    assert.match(viewer.html, /language\(file\.path\)==='pdf'/);
+    assert.doesNotMatch(viewer.html, /%PDF-1\.1/);
+
+    const size = pdf.length;
+    const full = planViewerAssetResponse({ size, mediaType: "application/pdf" });
+    assert.equal(full.status, 200);
+    assert.equal(full.headers["content-length"], size);
+    assert.equal(full.headers["accept-ranges"], "bytes");
+    assert.equal(full.headers["content-disposition"], "inline");
+    const head = planViewerAssetResponse({ range: "bytes=0-7", size, mediaType: "application/pdf" });
+    assert.equal(head.status, 206);
+    assert.equal(head.start, 0);
+    assert.equal(head.end, 7);
+    assert.equal(head.headers["content-range"], `bytes 0-7/${size}`);
+    const tail = planViewerAssetResponse({ range: "bytes=-5", size, mediaType: "application/pdf" });
+    assert.equal(tail.status, 206);
+    assert.equal(tail.start, size - 5);
+    assert.equal(tail.end, size - 1);
+    const openEnded = planViewerAssetResponse({ range: `bytes=${size - 4}-`, size, mediaType: "application/pdf" });
+    assert.equal(openEnded.status, 206);
+    assert.equal(openEnded.headers["content-length"], 4);
+    const multi = planViewerAssetResponse({ range: "bytes=0-1,2-3", size, mediaType: "application/pdf" });
+    assert.equal(multi.status, 200);
+    const missing = planViewerAssetResponse({ range: "bytes=999-1000", size, mediaType: "application/pdf" });
+    assert.equal(missing.status, 416);
+    assert.equal(missing.headers["content-range"], `bytes */${size}`);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
