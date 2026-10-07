@@ -9,6 +9,35 @@ import {
 
 const WINDOWS_DRIVE_PATH_RE = /^[A-Za-z]:[\\/]/;
 
+// Additional Docker build contexts may point at a sibling directory (the shared
+// image recipe lives outside the task). They stay relative so a checkout builds
+// the same way on another machine. They are not benchmark content paths.
+export function normalizeBuildContextPath(path: string): string {
+  if (
+    path.includes("\0") ||
+    path.includes("\\") ||
+    WINDOWS_DRIVE_PATH_RE.test(path) ||
+    posix.isAbsolute(path)
+  ) {
+    throw new Error(`docker.build_contexts path must be relative: ${path}`);
+  }
+  const normalized = posix.normalize(path);
+  if (normalized === "" || posix.isAbsolute(normalized)) {
+    throw new Error(`docker.build_contexts path must be relative: ${path}`);
+  }
+  return normalized;
+}
+
+export function resolveDockerBuildContexts(
+  benchmarkDir: string,
+  contexts: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!contexts || Object.keys(contexts).length === 0) return undefined;
+  return Object.fromEntries(
+    Object.entries(contexts).map(([name, rel]) => [name, resolve(benchmarkDir, rel)]),
+  );
+}
+
 export function normalizeBenchmarkRelativePath(path: string): string {
   if (path.includes("\0") || path.includes("\\") || WINDOWS_DRIVE_PATH_RE.test(path)) {
     throw new Error(`path must be relative and inside the benchmark: ${path}`);
@@ -132,6 +161,31 @@ const DockerConfigSchema = z.object({
     .refine((image) => image.startsWith("metabench-"), "docker.image must start with 'metabench-'")
     .optional(),
   build_args: z.record(z.string()).optional(),
+  // Named BuildKit contexts (--build-context name=dir), relative to the benchmark
+  // directory. A task Dockerfile can COPY --from=name without a published base image.
+  build_contexts: z
+    .record(
+      z.string().min(1).transform((path, ctx) => {
+        try {
+          return normalizeBuildContextPath(path);
+        } catch (err) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, message: (err as Error).message });
+          return z.NEVER;
+        }
+      }),
+    )
+    .optional()
+    .superRefine((contexts, ctx) => {
+      if (!contexts) return;
+      for (const name of Object.keys(contexts)) {
+        if (!/^[A-Za-z][A-Za-z0-9_.-]*$/.test(name)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: `docker.build_contexts name must be a Docker context name: ${name}`,
+          });
+        }
+      }
+    }),
   // Optional build-time dependency warmup. Metabench mounts the filesystem
   // workspace read-only at /workspace and runs this command from there in a
   // cached layer on top of the benchmark image. It must be idempotent: on a

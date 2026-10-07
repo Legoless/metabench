@@ -4,6 +4,7 @@ import {
   findInstruction,
   loadManifest,
   normalizeBenchmarkRelativePath,
+  resolveDockerBuildContexts,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type LoadedManifest,
@@ -893,6 +894,7 @@ async function checkDockerBuild(loaded: LoadedManifest, dcfg: DockerConfig): Pro
       dcfg.prepare ? benchmarkImageTag(undefined, `${slug}-base`) : finalImageRef,
       dcfg.build_args,
       dcfg.target,
+      resolveDockerBuildContexts(loaded.dir, dcfg.build_contexts),
     );
     if (dcfg.prepare) {
       if (instruction.workspace.type !== "filesystem") {

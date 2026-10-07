@@ -11,6 +11,7 @@ import { harnessCliType } from "../adapters/harness-images.js";
 import { findBenchmarkRoots, resolveBenchmark } from "../benchmarks/discovery.js";
 import {
   findInstruction,
+  resolveDockerBuildContexts,
   resolveDockerConfig,
   resolveNetworkPolicy,
   type DockerConfig,
@@ -169,6 +170,7 @@ async function openBenchmarkImage(
     dockerCfg.prepare ? benchmarkImageTag(undefined, `${benchmarkSlug}-base`) : finalImageRef,
     dockerCfg.build_args,
     dockerCfg.target,
+    resolveDockerBuildContexts(loaded.dir, dockerCfg.build_contexts),
   );
   let image: DockerImageIdentity = baseImage;
   if (dockerCfg.prepare) {

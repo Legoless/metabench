@@ -96,6 +96,25 @@ test("buildGeneratedImage builds from a private context it removes, once per Doc
   await assert.rejects(stat(contexts[0]!), "the build context is removed afterwards");
 });
 
+test("buildImage passes named build contexts to docker", async () => {
+  const calls: string[][] = [];
+  await buildImage(
+    "/bench",
+    "Dockerfile",
+    "metabench-build-context:latest",
+    undefined,
+    undefined,
+    { base: "/repo/base" },
+    async (_command, args) => {
+      calls.push(args);
+      return args[0] === "build" ? dockerResult() : { ...dockerResult(), stdout: "sha256:context\n" };
+    },
+  );
+  assert.deepEqual(calls[0]?.filter((_, index, args) => args[index - 1] === "--build-context"), [
+    "base=/repo/base",
+  ]);
+});
+
 test("buildImage retries a transient network failure once and surfaces its diagnostic", async (t) => {
   let builds = 0;
   const delays: number[] = [];

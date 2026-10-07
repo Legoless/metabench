@@ -272,6 +272,18 @@ test("manifest normalizes every benchmark-relative path", () => {
   assert.equal(issueManifest.prompt_source?.snapshot_file, "snapshots/issue.json");
 });
 
+test("manifest accepts a relative docker build context and rejects an absolute one", () => {
+  const parsed = BenchmarkManifestSchema.parse(
+    makeManifest({ docker: { build_contexts: { base: "../../../base" } } }),
+  );
+  assert.equal(parsed.docker?.build_contexts?.base, "../../../base");
+
+  const absolute = BenchmarkManifestSchema.safeParse(
+    makeManifest({ docker: { build_contexts: { base: "/opt/base" } } }),
+  );
+  assert.equal(absolute.success, false);
+});
+
 test("manifest rejects traversal in every benchmark-relative path", () => {
   const cases: Array<{ label: string; manifest: Record<string, unknown>; path: string }> = [
     { label: "prompt", manifest: makeManifest({ prompt: "../outside.md" }), path: "prompt" },
