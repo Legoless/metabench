@@ -185,6 +185,8 @@ test("benchmark viewer serves PDFs as preview assets instead of embedding them",
     assert.match(viewer.html, /\.fpdf\{position:relative;flex:1/);
     assert.match(viewer.html, /\.fimage\[hidden\],\.fpdf\[hidden\],\.fnote\[hidden\]\{display:none !important\}/);
     assert.doesNotMatch(viewer.html, /\.fpdf\{height:70vh/);
+    assert.match(viewer.html, /scrollbar-width:thin/);
+    assert.match(viewer.html, /scrollbar-color:rgba\(183,187,192,\.45\) transparent/);
     assert.match(viewer.html, /language\(file\.path\)==='pdf'/);
     assert.doesNotMatch(viewer.html, /%PDF-1\.1/);
 
