@@ -174,6 +174,7 @@ test("fleet copies the repo and env, runs the shard, fetches results, and destro
       transport,
       sleep: async () => {},
       pollMs: 0,
+      preserveOnStop: () => true,
     });
     assert.deepEqual(fleet.outcomes.map((outcome) => outcome.ok), [true, true]);
     assert.ok(events.includes("destroy"));
@@ -313,6 +314,50 @@ test("abort deletes machines that were already created", async () => {
   );
   assert.equal(destroyed, true);
 });
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  test(`${signal} after worker launch ${signal === "SIGTERM" ? "preserves" : "destroys"} the remote fleet`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "metabench-fleet-signal-"));
+    let stopped = false;
+    let destroyed = false;
+    let fetched = false;
+    try {
+      await assert.rejects(runFleet({
+        runId: "mbsignal",
+        provider: {
+          name: "digitalocean",
+          async open() {},
+          async create() { return { id: "1", name: "one", host: "203.0.113.10", user: "root", identityFile: "/key" }; },
+          async destroyRun() { destroyed = true; },
+          async list() { return []; },
+        },
+        shards: [shard("examples/sha256-node", ["codex"], "standard")],
+        repeats: 1, repoDir: root, resultsDir: root, sshCidr: "203.0.113.5/32", sizeOf: () => "s-2vcpu-4gb",
+        shouldStop: () => stopped,
+        preserveOnStop: () => signal === "SIGTERM",
+        transport: {
+          async exec(_machine, command) {
+            if (command.startsWith("systemd-run")) {
+              // The unit was accepted remotely, then the coordinator's SSH client was killed.
+              stopped = true;
+              return fail("local SSH client terminated");
+            }
+            return ok();
+          },
+          async syncRepo() {}, async putFile() {},
+          async fetchDir() { fetched = true; },
+        },
+        sleep: async () => {},
+      }), CloudRunAborted);
+      assert.equal(destroyed, signal === "SIGINT");
+      assert.equal(fetched, false, "Signal handling must not start another SSH transfer after local clients were stopped");
+      const journal = JSON.parse(await readFile(join(root, "fleet.json"), "utf8")) as { machines: { id: string }[] };
+      assert.deepEqual(journal.machines.map((machine) => machine.id), ["1"], "Detached workers retain their recovery journal");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("worker command records the exit code and honors benchDir and setupCmd", () => {
   const command = remoteWorkerCommand({

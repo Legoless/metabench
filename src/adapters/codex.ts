@@ -1,5 +1,6 @@
 import { createWriteStream } from "node:fs";
-import { access, appendFile, cp, mkdir, readFile, stat } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, appendFile, cp, lstat, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
 import {
@@ -39,12 +40,14 @@ import {
   cloneCredentialHome,
   credentialFilePath,
   createHarnessHomeSeed,
+  type HarnessHomeLease,
   type HarnessHomeSeed,
 } from "./harness-home.js";
 import { registerSensitiveConfigValues } from "./secrets.js";
 import { runSetupCommand, stageLocalMarketplaces } from "./setup-command.js";
 import { requireEffort } from "./effort.js";
 import { HARNESS_EFFORT_LEVELS, type HarnessExecutionSettings } from "../results/schema.js";
+import { expandHome } from "../util/metabench-paths.js";
 
 // Where the host-built CODEX_HOME (incl. seeded auth.json) is mounted in the
 // agent container, and where the codex last-message lands (under the copied
@@ -106,6 +109,8 @@ export class CodexAdapter implements HarnessAdapter {
   private version: string | undefined;
   private codexHome: string | undefined;
   private homeSeed: HarnessHomeSeed | undefined;
+  private persistentAuth: PersistentCodexAuth | undefined;
+  private authPersistenceError: Error | undefined;
   // True when isolated CODEX_HOME has auth.json (ChatGPT plan / file-backed login).
   // When true, OPENAI_API_KEY / CODEX_ACCESS_TOKEN are not forwarded so the CLI
   // cannot prefer API billing over the plan credentials in auth.json.
@@ -169,6 +174,7 @@ export class CodexAdapter implements HarnessAdapter {
   }
 
   private ensureSetup(containerize: boolean): Promise<void> {
+    if (this.authPersistenceError) return Promise.reject(this.authPersistenceError);
     if (this.setupPromise && this.setupContainerized !== containerize) {
       return Promise.reject(new Error("[codex] setup execution mode changed after initialization"));
     }
@@ -199,14 +205,26 @@ export class CodexAdapter implements HarnessAdapter {
     // available — otherwise a shell-exported OPENAI_API_KEY would silently
     // override plan credentials via `codex login`.
     const operatorDir = process.env.METABENCH_CODEX_HOME;
+    if (process.env.METABENCH_CODEX_PERSIST_AUTH === "1") {
+      if (!operatorDir?.trim()) {
+        throw new Error("[codex] METABENCH_CODEX_PERSIST_AUTH=1 requires an explicit METABENCH_CODEX_HOME");
+      }
+      this.persistentAuth = await validatePersistentCodexAuthHome(resolve(expandHome(operatorDir)));
+    }
     const seed = await createHarnessHomeSeed("codex", {
       ...(operatorDir ? { sourceHome: operatorDir } : {}),
       copyAuth: true,
     });
     const codexHome = seed.path;
     try {
+      if (this.persistentAuth) {
+        const seeded = await readPrivateChatGPTAuth(credentialFilePath("codex", codexHome));
+        if (createHash("sha256").update(seeded.content).digest("hex") !== this.persistentAuth.authFingerprint) {
+          throw new Error("[codex] persistent ChatGPT session changed while seeding the run");
+        }
+      }
       const hasHomeAuth = await fileExists(join(codexHome, "auth.json"));
-      const login = hasHomeAuth ? null : codexLoginPlan(process.env);
+      const login = hasHomeAuth || this.persistentAuth ? null : codexLoginPlan(process.env);
       this.usingFileAuth = hasHomeAuth;
       if (hasHomeAuth) {
         process.stderr.write("[codex] setup: auth.json from file-backed login\n");
@@ -250,6 +268,24 @@ export class CodexAdapter implements HarnessAdapter {
       await seed.cleanup();
       throw error;
     }
+  }
+
+  private async cleanupPersistentRunHome(runHome: HarnessHomeLease): Promise<void> {
+    const errors: unknown[] = [];
+    try {
+      await persistCodexAuth(runHome.path, this.persistentAuth!, this.codexHome!);
+    } catch (cause) {
+      this.authPersistenceError = new Error("[codex] persistent ChatGPT auth writeback failed; stop the serial runner", { cause });
+      process.stderr.write(`${this.authPersistenceError.message}\n`);
+      errors.push(this.authPersistenceError);
+    }
+    try {
+      await runHome.cleanup();
+    } catch (error) {
+      errors.push(error);
+    }
+    if (errors.length === 1) throw errors[0];
+    if (errors.length > 1) throw new AggregateError(errors, "Codex auth persistence and credential cleanup failed");
   }
 
   private async installExtensions(spec: CodexExtensionSpec, containerize: boolean): Promise<void> {
@@ -435,7 +471,7 @@ export class CodexAdapter implements HarnessAdapter {
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
-      ...(runHome ? { cleanup: runHome.cleanup } : {}),
+      ...(runHome ? { cleanup: this.persistentAuth ? () => this.cleanupPersistentRunHome(runHome) : runHome.cleanup } : {}),
     });
 
     handle.stdin.write(prompt);
@@ -531,7 +567,11 @@ export class CodexAdapter implements HarnessAdapter {
       if (isCodexMetadataFallback(text)) warnModelUnrecognized();
     });
 
-    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
+    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs).catch(async (error) => {
+      if (lineBuffer.trim()) handleLine(lineBuffer);
+      await new Promise<void>((res) => transcript.end(res));
+      throw error;
+    });
     const exitCode = launchExit.code;
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
@@ -609,9 +649,82 @@ export class CodexAdapter implements HarnessAdapter {
     this.homeSeed = undefined;
     this.codexHome = undefined;
     this.usingFileAuth = false;
+    this.persistentAuth = undefined;
+    this.authPersistenceError = undefined;
     this.setupPromise = undefined;
     this.setupContainerized = undefined;
   }
+}
+
+interface PersistentCodexAuth {
+  home: string;
+  authFingerprint: string;
+  accountId?: string;
+}
+
+async function readPrivateChatGPTAuth(path: string): Promise<{ content: string; accountId?: string }> {
+  const info = await lstat(path);
+  if (!info.isFile() || info.isSymbolicLink() || (info.mode & 0o777) !== 0o600
+    || (typeof process.getuid === "function" && info.uid !== process.getuid())) {
+    throw new Error("[codex] persistent auth.json must be an owned regular file with mode 0600");
+  }
+  const content = await readFile(path, "utf8");
+  let auth: unknown;
+  try {
+    auth = JSON.parse(content);
+  } catch {
+    throw new Error("[codex] persistent auth.json must contain valid JSON");
+  }
+  if (!isRecord(auth) || auth.auth_mode !== "chatgpt" || auth.OPENAI_API_KEY != null
+    || !isRecord(auth.tokens) || typeof auth.tokens.access_token !== "string" || !auth.tokens.access_token.trim()
+    || typeof auth.tokens.refresh_token !== "string" || !auth.tokens.refresh_token.trim()) {
+    throw new Error("[codex] auth persistence requires file-backed ChatGPT access and refresh tokens; API auth is not allowed");
+  }
+  const accountId = typeof auth.tokens.account_id === "string" && auth.tokens.account_id ? auth.tokens.account_id : undefined;
+  return { content, ...(accountId ? { accountId } : {}) };
+}
+
+async function validatePersistentCodexAuthHome(home: string): Promise<PersistentCodexAuth> {
+  const info = await lstat(home);
+  if (!info.isDirectory() || info.isSymbolicLink() || (info.mode & 0o777) !== 0o700
+    || (typeof process.getuid === "function" && info.uid !== process.getuid())) {
+    throw new Error("[codex] persistent METABENCH_CODEX_HOME must be an owned directory with mode 0700");
+  }
+  const auth = await readPrivateChatGPTAuth(credentialFilePath("codex", home));
+  return { home, authFingerprint: createHash("sha256").update(auth.content).digest("hex"), ...(auth.accountId ? { accountId: auth.accountId } : {}) };
+}
+
+async function writeAuthAtomically(home: string, content: string): Promise<void> {
+  const temporary = join(home, `.auth.json.metabench-${randomUUID()}`);
+  try {
+    const file = await open(temporary, "wx", 0o600);
+    try {
+      await file.writeFile(content, "utf8");
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await rename(temporary, credentialFilePath("codex", home));
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+async function persistCodexAuth(runHome: string, destination: PersistentCodexAuth, seedHome: string): Promise<void> {
+  // Recheck the destination before replacing anything. A serial runner owns one
+  // explicit session; another account or an API login must never overwrite it.
+  const current = await validatePersistentCodexAuthHome(destination.home);
+  const refreshed = await readPrivateChatGPTAuth(credentialFilePath("codex", runHome));
+  if (current.authFingerprint !== destination.authFingerprint) {
+    throw new Error("[codex] persistent ChatGPT session changed outside this serial runner");
+  }
+  if (current.accountId !== destination.accountId || refreshed.accountId !== destination.accountId) {
+    throw new Error("[codex] persistent ChatGPT account changed during the run");
+  }
+  await writeAuthAtomically(destination.home, refreshed.content);
+  // Subsequent repeats clone this seed; settings and CLI history stay isolated.
+  await writeAuthAtomically(seedHome, refreshed.content);
+  destination.authFingerprint = createHash("sha256").update(refreshed.content).digest("hex");
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

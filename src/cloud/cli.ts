@@ -191,15 +191,17 @@ async function runCloud(opts: {
     const sshCidr = await resolveSshCidr(process.env);
     const resultsDir = resolve(opts.resultsDir ?? join(process.cwd(), "results", "cloud", runId));
     const knownHosts = await mkdtemp(join(tmpdir(), "metabench-cloud-hosts-"));
-    let stop = false;
+    let stopSignal: NodeJS.Signals | undefined;
     const onSignal = (signal: NodeJS.Signals): void => {
-      if (stop) {
+      if (stopSignal) {
         killDetachedChildrenSync();
         process.exit(signal === "SIGINT" ? 130 : 143);
       }
-      stop = true;
+      stopSignal = signal;
       killDetachedChildrenSync();
-      deps.log(`${signal} — deleting ${providerName} machines for ${runId}`, "warning");
+      deps.log(signal === "SIGTERM"
+        ? `${signal} — leaving ${providerName} machines for ${runId} running; reattach with metabench cloud fetch ${runId}`
+        : `${signal} — deleting ${providerName} machines for ${runId}`, "warning");
     };
     process.on("SIGINT", onSignal);
     process.on("SIGTERM", onSignal);
@@ -222,15 +224,18 @@ async function runCloud(opts: {
         judge,
         knownHostsFile: join(knownHosts, "known_hosts"),
         log: (message) => deps.log(message),
-        shouldStop: () => stop,
+        shouldStop: () => stopSignal !== undefined,
+        preserveOnStop: () => stopSignal === "SIGTERM",
       });
-      emitResult(deps, { runId, resultsDir, outcomes: fleet.outcomes, reportDir: fleet.reportDir, aborted: stop });
-      if (stop) process.exitCode = 130;
+      emitResult(deps, { runId, resultsDir, outcomes: fleet.outcomes, reportDir: fleet.reportDir, aborted: stopSignal !== undefined });
+      if (stopSignal) process.exitCode = stopSignal === "SIGTERM" ? 143 : 130;
       else if (fleet.outcomes.some((outcome) => !outcome.ok)) process.exitCode = 1;
     } catch (err) {
-      if (err instanceof CloudRunAborted || stop) {
-        deps.fail(`cloud run ${runId} aborted`, "cloud run");
-        process.exitCode = 130;
+      if (err instanceof CloudRunAborted || stopSignal) {
+        deps.fail(stopSignal === "SIGTERM"
+          ? `cloud run ${runId} detached; machines left running; reattach with metabench cloud fetch ${runId}`
+          : `cloud run ${runId} aborted`, "cloud run");
+        process.exitCode = stopSignal === "SIGTERM" ? 143 : 130;
         return;
       }
       throw err;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -376,3 +376,71 @@ test("cloud list one run emits JSON for populated and empty fleets", async () =>
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  test(`cloud run ${signal} ${signal === "SIGTERM" ? "detaches without provider deletion" : "cancels and deletes provider resources"}`, { timeout: 25_000 }, async () => {
+    const root = await mkdtemp(join(tmpdir(), "metabench-cloud-signal-"));
+    const bin = join(root, "bin");
+    const callsFile = join(root, "calls.jsonl");
+    const stateFile = join(root, "firewall-name");
+    const key = join(root, "identity");
+    const envFile = join(root, "worker.env");
+    let child: ReturnType<typeof spawn> | undefined;
+    try {
+      await mkdir(bin);
+      await writeFile(key, "fixture", { mode: 0o600 });
+      await writeFile(envFile, 'METABENCH_CODEX_CONFIG=\'{"model_reasoning_effort":"ultra"}\'\n');
+      const commandFixture = `#!/usr/bin/env node
+const { appendFileSync, readFileSync, writeFileSync } = require("node:fs");
+const { basename } = require("node:path");
+const command = basename(process.argv[1]), args = process.argv.slice(2);
+appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify({ command, args }) + "\\n");
+if (command === "doctl") {
+  if (args.includes("projects") && args.includes("list")) console.log(JSON.stringify([{ id: "p1", name: "metabench" }]));
+  else if (args.includes("firewall") && args.includes("create")) writeFileSync(${JSON.stringify(stateFile)}, args[args.indexOf("--name") + 1]);
+  else if (args.includes("firewall") && args.includes("list")) console.log(JSON.stringify([{ id: "fw1", name: readFileSync(${JSON.stringify(stateFile)}, "utf8") }]));
+  else if (args.includes("droplet") && args.includes("create")) console.log(JSON.stringify([{ id: 1, name: args[args.indexOf("create") + 1], networks: { v4: [{ ip_address: "203.0.113.20", type: "public" }] } }]));
+} else if (command === "ssh" && args.at(-1).startsWith("systemctl")) {
+  console.log("LoadState=loaded\\nActiveState=active\\nResult=\\nExecMainStatus=\\n");
+}
+`;
+      for (const command of ["doctl", "ssh", "rsync", "scp"]) {
+        await writeFile(join(bin, command), commandFixture);
+        await chmod(join(bin, command), 0o755);
+      }
+      const env: NodeJS.ProcessEnv = { ...process.env };
+      for (const name of Object.keys(env)) if (name.startsWith("METABENCH_") || name.startsWith("DIGITALOCEAN_")) delete env[name];
+      Object.assign(env, {
+        METABENCH_HOME: root, DIGITALOCEAN_CONTEXT: "signal-test", METABENCH_CLOUD_SSH_KEY: "fixture",
+        METABENCH_SSH_IDENTITY: key, METABENCH_CLOUD_PROJECT: "metabench", METABENCH_CLOUD_SSH_CIDR: "203.0.113.5/32",
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+      });
+      child = spawn(process.execPath, [cliPath, "cloud", "run", "--harness", "codex", "--benchmark", "examples/sha256-node",
+        "--env-file", envFile, "--results-dir", join(root, "results"), "--repo", repoRoot], { cwd: repoRoot, env });
+      let stderr = "";
+      let signalled = false;
+      child.stderr!.on("data", (data: Buffer) => {
+        stderr += data.toString();
+        if (!signalled && stderr.includes("examples/sha256-node started")) {
+          signalled = true;
+          child!.kill(signal);
+        }
+      });
+      const exit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolveExit, reject) => {
+        child!.once("error", reject);
+        child!.once("close", (code, exitSignal) => resolveExit({ code, signal: exitSignal }));
+      });
+      assert.equal(signalled, true, stderr);
+      assert.deepEqual(exit, { code: signal === "SIGTERM" ? 143 : 130, signal: null }, stderr);
+      const calls = (await readFile(callsFile, "utf8")).trim().split("\n").map((line) => JSON.parse(line)) as { command: string; args: string[] }[];
+      assert.ok(calls.some((call) => call.command === "ssh" && call.args.at(-1)?.startsWith("systemd-run")), "Signal occurs after remote unit launch");
+      assert.equal(calls.some((call) => call.command === "doctl" && call.args.includes("delete")), signal === "SIGINT");
+      if (signal === "SIGTERM") assert.match(stderr, /machines left running; reattach with metabench cloud fetch/);
+      const journal = JSON.parse(await readFile(join(root, "results", "fleet.json"), "utf8")) as { machines: unknown[] };
+      assert.equal(journal.machines.length, 1);
+    } finally {
+      if (child && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}

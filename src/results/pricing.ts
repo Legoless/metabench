@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-10-07";
+export const BUILTIN_AS_OF = "2026-10-08";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -46,13 +46,24 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-opus-4-5", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-1", price: { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.5 } },
   { match: "claude-opus-4", price: { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.5 } },
+  // Verified 2026-10-08: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
+  // Sonnet 5.5 cache reads differ from Sonnet 5; keep the specific rule first.
+  { match: "claude-sonnet-5-5", price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 } },
   { match: "claude-sonnet-5", price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 } },
   { match: "claude-sonnet-4", price: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 } },
+  // Verified 2026-10-08: https://platform.claude.com/docs/en/models/haiku-5-5/overview
+  // Base rates apply through 100K prompt tokens; totals cannot infer per-request
+  // 5x long-context premiums or the optional 1h cache-write rate.
+  { match: "claude-haiku-5-5", price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 } },
   { match: "claude-haiku-4-5", price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
   // --- OpenAI (input / cached input / output) ---
   // Sol Standard short-context rates verified 2026-10-03:
   // https://developers.openai.com/api/docs/pricing (totals cannot infer long-context/Fast rates).
   { match: "gpt-6.1-sol", price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+  // Luna Standard base rates verified 2026-10-08:
+  // https://developers.openai.com/api/docs/models/gpt-6-luna
+  // Totals cannot infer >272K per-request premiums, Fast, Flex or Batch rates.
+  { match: "gpt-6-luna", price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 } },
   // Astra must precede any future gpt-6 prefix.
   { match: "gpt-6-astra", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
   { match: "gpt-5.6-sol", price: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 } },

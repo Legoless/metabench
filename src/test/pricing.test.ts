@@ -12,6 +12,8 @@ import {
   priceFor,
 } from "../results/pricing.js";
 import { loadPricingTable } from "../results/pricing-file.js";
+import { computedRepeatCost, summarize } from "../results/aggregate.js";
+import type { RunResult } from "../results/schema.js";
 
 test("normalizeModelId strips a provider prefix to the model segment", () => {
   assert.equal(normalizeModelId("openai/gpt-5.4"), "gpt-5.4");
@@ -74,6 +76,50 @@ test("Sol 6.1 aliases and snapshots use Standard input, output, and cache rates"
     assert.equal(computedCostFor(model, usage, BUILTIN_PRICES), 0.575);
   }
   assert.equal(computedCostFor("gpt-6.2-sol", usage, BUILTIN_PRICES), undefined);
+});
+
+test("Haiku 5.5, Sonnet 5.5 and Luna aliases use their exact Standard base rates", () => {
+  const cases = [
+    ["claude-haiku-5-5", "anthropic", { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }],
+    ["claude-sonnet-5-5", "anthropic", { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }],
+    ["gpt-6-luna", "openai", { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }],
+  ] as const;
+  for (const [model, provider, price] of cases) {
+    for (const id of [model, `${provider}/${model}`, `openrouter/${provider}/${model.toUpperCase()}-20261007`]) {
+      assert.deepEqual(priceFor(id, BUILTIN_PRICES), price, id);
+    }
+  }
+  assert.equal(priceFor("claude-sonnet-5", BUILTIN_PRICES)?.cacheRead, 0.2);
+  assert.equal(priceFor("claude-sonnet-5-20261001", BUILTIN_PRICES)?.cacheRead, 0.2);
+  assert.equal(priceFor("claude-haiku-4-5", BUILTIN_PRICES)?.input, 1);
+  assert.equal(priceFor("claude-haiku-5-6", BUILTIN_PRICES), undefined);
+  assert.equal(priceFor("gpt-6.2-luna", BUILTIN_PRICES), undefined);
+});
+
+test("judged results and model breakdowns compute the same new-model reference costs", () => {
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const [model, expected] of [["claude-haiku-5-5", 0.03125], ["claude-sonnet-5-5", 0.575], ["gpt-6-luna", 0.03125]] as const) {
+    const run: RunResult = {
+      schema: "metabench/result/v1", run_id: "pricing-test", repeat_index: 0,
+      timestamp: "2026-10-08T00:00:00.000Z", metabench: { version: "0.1.0" },
+      host: { os: "linux", arch: "x64", cpu: "test", cores: 4 },
+      benchmark: { suite: "examples", task: "pricing", instruction: "default", manifest_sha: "manifest", content_sha: "content" },
+      harness: { name: "test", version: "1.0", model }, execution: { isolated: true },
+      run_cost: { ...usage, wall_clock_seconds: 60, adapter_reported_wall_clock_seconds: 60, cost_usd: 0, cost_usd_available: false, exit_reason: "success" },
+      agent_claim: { contract_present: true, contract_valid: true, success: true, errors: [], outputs: [], files_unverified: [] },
+      correctness: { completion: 0.75, score: 75, missing_required_files: [] }, artifacts: { judge: "judge.json" },
+    };
+    const attributed: RunResult = { ...run, run_cost: { ...run.run_cost, models: [{ model, ...usage }] } };
+    assert.equal(computedRepeatCost(run, BUILTIN_PRICES), expected);
+    assert.equal(computedRepeatCost(attributed, BUILTIN_PRICES), expected);
+    for (const measured of [run, attributed]) {
+      const summary = summarize([measured], BUILTIN_PRICES);
+      assert.equal(summary.run_cost.computed_cost_usd.mean, expected);
+      assert.equal(summary.run_cost.computed_cost_usd.n, 1);
+      assert.equal(summary.correctness.completion.mean, 0.75);
+      assert.equal(summary.correctness.score?.mean, 75);
+    }
+  }
 });
 
 test("computeCost charges input/output/cache at their rates", () => {

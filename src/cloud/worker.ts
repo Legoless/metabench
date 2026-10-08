@@ -160,7 +160,7 @@ export function createSshTransport(knownHostsFile: string, run: CommandRunner = 
         ["-a", ...excludes, "-e", rsyncRsh(machine, knownHostsFile), `${localDir}/`, `${target(machine)}:${remoteDir}/`],
         // Bench repos can carry hundreds of MB (libraries, instruction PDFs) and
         // parallel fleets share the operator's uplink.
-        { timeoutMs: 20 * 60_000 },
+        { timeoutMs: 60 * 60_000 },
       );
       await assertCommand(result, `rsync ${localDir}`);
     },

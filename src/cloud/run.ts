@@ -78,6 +78,8 @@ export interface RunFleetOptions {
   sleep?: (ms: number) => Promise<void>;
   log?: (message: string) => void;
   shouldStop?: () => boolean;
+  // A coordinator shutdown detaches from workers; explicit cancellation still destroys them.
+  preserveOnStop?: () => boolean;
   now?: () => Date;
 }
 
@@ -182,7 +184,7 @@ export async function runFleet(opts: RunFleetOptions): Promise<RunFleetResult> {
           ...(status.ok ? {} : { error: status.detail }),
         } satisfies ShardOutcome;
       } catch (err) {
-        if (!(err instanceof CloudRunAborted)) {
+        if (!(err instanceof CloudRunAborted) && !shouldStop()) {
           await fetchShard(transport, machine, shard, opts.resultsDir).catch(() => {});
         }
         return {
@@ -201,7 +203,7 @@ export async function runFleet(opts: RunFleetOptions): Promise<RunFleetResult> {
   } catch (err) {
     failure = err;
   } finally {
-    if (opened) {
+    if (opened && !(shouldStop() && opts.preserveOnStop?.())) {
       try {
         await opts.provider.destroyRun(opts.runId);
       } catch (err) {
@@ -245,6 +247,7 @@ async function prepareMachine(
   if (opts.envFile) {
     await transport.putFile(machine, opts.envFile, `${REMOTE_APP}/.env`);
   }
+  if (opts.shouldStop?.()) throw new CloudRunAborted();
   const started = await transport.exec(machine, remoteWorkerCommand({
     benchmark: shard.benchmark,
     harnesses: shard.harnesses,
@@ -292,6 +295,7 @@ async function waitForUnit(
     // probeUnit consults the exit-code marker, so a unit that failed early and
     // was unloaded by --collect still resolves to done instead of pending.
     const status = await probeUnit(transport, machine);
+    if (shouldStop()) throw new CloudRunAborted();
     last = status.detail;
     if (status.state === "done") return { ok: status.ok, detail: status.detail };
     await sleep(pollMs);

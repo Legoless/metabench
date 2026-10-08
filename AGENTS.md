@@ -314,9 +314,10 @@ toolchain only. `.env` is copied over SSH, mode 0600, after a firewall allows
 TCP 22 from the operator's public IPv4 `/32`. A missing public IP fails before
 any machine is created. `cloud destroy <run-id>` deletes that run's droplets,
 firewall, and tag. Results are written under `results/cloud/<run-id>/` and
-merged with the normal report writer. The first SIGINT/SIGTERM stops the fleet
-and deletes the machines; a second signal exits immediately, and `cloud destroy`
-is the backstop.
+merged with the normal report writer. SIGINT cancels the fleet and deletes its
+machines; SIGTERM detaches and preserves them for `cloud fetch` recovery.
+A second signal exits immediately, and `cloud destroy` is the explicit cleanup
+backstop. Normal completion still removes the fleet's resources.
 
 `--judge cloud` (the default) grades on the VM. `--judge local` starts that VM
 with `metabench run --skip-judge` and grades the fetched repeats in Docker on
@@ -566,6 +567,15 @@ explicit `METABENCH_CLAUDE_CONFIG_DIR`. Codex keyring-only logins still cannot b
 copied; use an environment token, or an explicit `METABENCH_*_HOME` containing
 file-backed auth. Kimi Code uses only the explicit
 `KIMI_MODEL_*` API channel for automation.
+
+For an explicitly authorized serialized Codex quota runner,
+`METABENCH_CODEX_PERSIST_AUTH=1` saves refreshed ChatGPT `auth.json` back to the
+explicit `METABENCH_CODEX_HOME` source and adapter seed before removing the
+isolated run home. The owned source directory must be 0700 and its regular,
+nonsymlink auth file 0600. API auth and account/session changes are rejected;
+writeback failure stops subsequent repeats. Only auth is persisted, never
+settings or history. Do not share a refresh-token session across concurrent
+workers, and do not fall back to paid API authentication on quota exhaustion.
 
 ## Constraints
 
