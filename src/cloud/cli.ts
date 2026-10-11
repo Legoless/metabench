@@ -12,6 +12,7 @@ import {
   allowSshCidr,
   assertIdentityFile,
   createDigitalOceanProvider,
+  createSshCidrRefresher,
   listMetabenchDroplets,
   loadDigitalOceanProfile,
   requireDigitalOceanAccount,
@@ -82,6 +83,7 @@ export function registerCloudCommands(program: Command, deps: CloudCliDeps): voi
     .option("--destroy", "Delete the run's VMs, firewall, and tag once nothing is running")
     .option("--judge <where>", "Grade fetched repeats locally after fetch (local)", "cloud")
     .option("--allow-my-ip", "Append this machine's current public IPv4 to the run's SSH firewall")
+    .option("--no-allow-my-ip", "Do not update the SSH firewall automatically when fetching", true)
     .action(async (runId: string, opts) => {
       await fetchCloud(runId, opts, deps);
     });
@@ -222,6 +224,14 @@ async function runCloud(opts: {
         sizeOf: (shard) => account.sizes[shard.class],
         ...(opts.model ? { model: opts.model } : {}),
         judge,
+        transport: createSshTransport(join(knownHosts, "known_hosts"), undefined, {
+          recoverConnection: createSshCidrRefresher({
+            initialCidr: sshCidr,
+            resolveCidr: () => resolveSshCidr(process.env),
+            allowCidr: (cidr) => allowSshCidr(account, runId, cidr),
+            log: (cidr) => deps.log(`allowed ssh from ${cidr} for ${runId}`, "info"),
+          }),
+        }),
         knownHostsFile: join(knownHosts, "known_hosts"),
         log: (message) => deps.log(message),
         shouldStop: () => stopSignal !== undefined,
@@ -379,16 +389,24 @@ async function fetchCloud(runId: string, opts: {
   try {
     const account = requireDigitalOceanAccount(await loadDigitalOceanProfile());
     await assertIdentityFile(account.identityFile);
-    if (opts.allowMyIp) {
-      const cidr = await resolveSshCidr(process.env);
-      await allowSshCidr(account, runId, cidr);
-      deps.log(`allowed ssh from ${cidr} for ${runId}`, "info");
-    }
+    const provider = createDigitalOceanProvider(account);
+    const machines = await provider.list(runId);
+    const refreshAccess = opts.allowMyIp !== false && machines.length > 0
+      ? createSshCidrRefresher({
+        resolveCidr: () => resolveSshCidr(process.env),
+        allowCidr: (cidr) => allowSshCidr(account, runId, cidr),
+        log: (cidr) => deps.log(`allowed ssh from ${cidr} for ${runId}`, "info"),
+      })
+      : undefined;
+    await refreshAccess?.();
     const resultsDir = resolve(opts.resultsDir ?? join(process.cwd(), "results", "cloud", runId));
     const knownHosts = await mkdtemp(join(tmpdir(), "metabench-cloud-hosts-"));
     let stop = false;
     const onSignal = (): void => {
-      if (stop) process.exit(130);
+      if (stop) {
+        killDetachedChildrenSync();
+        process.exit(130);
+      }
       stop = true;
       deps.log("interrupt — stopping the wait; VMs are left running", "warning");
     };
@@ -397,7 +415,8 @@ async function fetchCloud(runId: string, opts: {
     try {
       const result = await reattachFleet({
         runId,
-        provider: createDigitalOceanProvider(account),
+        provider: { ...provider, list: async () => machines },
+        transport: createSshTransport(join(knownHosts, "known_hosts"), undefined, { recoverConnection: refreshAccess }),
         resultsDir,
         waitMs: waitMinutes * 60_000,
         judge,
@@ -408,7 +427,7 @@ async function fetchCloud(runId: string, opts: {
       });
       if (deps.isJson()) {
         console.log(JSON.stringify({
-          ok: result.outcomes.every((outcome) => outcome.state === "fetched" && outcome.ok !== false),
+          ok: result.outcomes.every((outcome) => outcome.state === "not_started" || (outcome.state === "fetched" && outcome.ok !== false)),
           run_id: runId,
           results: resultsDir,
           ...(result.reportDir ? { report: result.reportDir } : {}),
@@ -419,7 +438,7 @@ async function fetchCloud(runId: string, opts: {
         if (result.outcomes.length === 0) deps.log(`no machines for ${runId} on digitalocean context ${account.context}`, "info");
         for (const outcome of result.outcomes) {
           const label = outcome.state === "fetched" ? (outcome.ok === false ? "fetched (unit failed)" : "fetched") : outcome.state;
-          const tone = outcome.state === "fetched" ? (outcome.ok === false ? "error" : "success") : outcome.state === "running" ? "warning" : "error";
+          const tone = outcome.state === "fetched" ? (outcome.ok === false ? "error" : "success") : outcome.state === "running" || outcome.state === "not_started" ? "warning" : "error";
           deps.log(`${outcome.benchmark} ${label}: ${outcome.detail}`, tone);
         }
         if (result.outcomes.some((outcome) => outcome.state === "running")) {

@@ -23,14 +23,14 @@ test("source sync allows one hour while excluding credentials and requested snap
   assert.deepEqual(excludes, [".git", "node_modules", "/dist", "/docs/dist", "/results", "/benchmarks/personal", "/.env*", "/data", "/.next", "/plans"]);
 });
 
-test("result fetch retains its separate ten-minute timeout", async () => {
+test("result fetch allows one hour for large compressed transcripts", async () => {
   let timeoutMs: number | undefined;
   const transport = createSshTransport("/fixture/known_hosts", async (_command, _args, opts) => {
     timeoutMs = opts?.timeoutMs;
     return success;
   });
   await transport.fetchDir(machine, "/var/metabench/results", "/local/results");
-  assert.equal(timeoutMs, 600_000);
+  assert.equal(timeoutMs, 3_600_000);
 });
 
 test("source sync rejects rsync failures and timeouts instead of accepting partial sources", async () => {

@@ -317,7 +317,12 @@ firewall, and tag. Results are written under `results/cloud/<run-id>/` and
 merged with the normal report writer. SIGINT cancels the fleet and deletes its
 machines; SIGTERM detaches and preserves them for `cloud fetch` recovery.
 A second signal exits immediately, and `cloud destroy` is the explicit cleanup
-backstop. Normal completion still removes the fleet's resources.
+backstop. Normal completion removes the fleet's resources only once every
+possibly started worker has finished and its results were fetched. Failed
+collection or an uncertain worker status preserves the run for recovery;
+explicit SIGINT cancellation still removes it. Launch attempts are journaled
+before the remote start command, so a lost SSH acknowledgment cannot cause a
+running measurement to be deleted.
 
 `--judge cloud` (the default) grades on the VM. `--judge local` starts that VM
 with `metabench run --skip-judge` and grades the fetched repeats in Docker on
@@ -349,8 +354,12 @@ it discovers the run's machines by tag (fleet.json only supplies display
 names), polls still-running units with `--wait <minutes>`, rsyncs finished
 shards (idempotent — re-fetching is safe), grades locally with `--judge
 local`, and with `--destroy` deletes the run's resources once nothing is
-running. `--allow-my-ip` appends this machine's current public IPv4 to the
-run's SSH firewall when reattaching from a new address. The worker writes its
+running. Fetch automatically authorizes this machine's current public IPv4 /32
+in the run's SSH firewall, retaining existing rules and avoiding duplicates;
+`--no-allow-my-ip` opts out. Live SSH connection failures also refresh that
+address before retrying. Result downloads are compressed and preserve partial
+files across bounded retries. A failed download is recorded as an unknown
+shard and prevents destruction. The worker writes its
 exit code to `/var/metabench/results/.exit-code` because `systemd-run
 --collect` unloads finished units, making them indistinguishable from
 never-started ones; fetch uses the marker as the completion signal.

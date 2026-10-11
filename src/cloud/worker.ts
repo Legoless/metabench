@@ -123,6 +123,10 @@ export function sshBaseArgs(machine: CloudMachine, knownHostsFile: string): stri
     "ConnectTimeout=20",
     "-o",
     "BatchMode=yes",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=3",
   ];
 }
 
@@ -148,30 +152,71 @@ async function assertCommand(result: ExecResult, what: string): Promise<void> {
   );
 }
 
-export function createSshTransport(knownHostsFile: string, run: CommandRunner = exec): FleetTransport {
+export interface SshTransportOptions {
+  // Returns true only when the operator's current /32 was newly authorized.
+  recoverConnection?: () => Promise<boolean>;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+function connectionFailure(result: ExecResult, command?: string): boolean {
+  if (result.exitCode === 0 && !result.timedOut) return false;
+  if (command === "ssh" && result.exitCode !== 255) return false;
+  const detail = result.stderr;
+  if (/permission denied|host key verification failed|remote host identification has changed|no matching host key|bad permissions|unprotected private key/i.test(detail)) return false;
+  return /(?:ssh:|scp:|kex_exchange_identification:|client_loop:|rsync:).*?(?:connection timed out|connection reset|connection closed|broken pipe|no route to host|network is unreachable|connection refused)/i.test(detail);
+}
+
+function transientTransferFailure(result: ExecResult): boolean {
+  if (/permission denied|host key verification failed|remote host identification has changed|no matching host key|bad permissions|unprotected private key|command not found|protocol version mismatch|unknown option|syntax or usage error/i.test(result.stderr)) return false;
+  return result.timedOut || connectionFailure(result) || [10, 12, 30, 35].includes(result.exitCode ?? -1);
+}
+
+export function createSshTransport(
+  knownHostsFile: string,
+  run: CommandRunner = exec,
+  options: SshTransportOptions = {},
+): FleetTransport {
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)));
+  const runConnected = async (command: string, args: string[], opts: ExecOptions): Promise<ExecResult> => {
+    let result = await run(command, args, opts);
+    if (connectionFailure(result, command)) {
+      const recovered = await options.recoverConnection?.();
+      // A lost session can mean a remote command already took effect. Only a
+      // failed TCP connect proves that replaying an arbitrary SSH command is safe.
+      const safeToReplay = command !== "ssh" || /^ssh: connect to host [^\n]+(?:Connection timed out|Connection refused|No route to host|Network is unreachable)/im.test(result.stderr);
+      if (recovered && safeToReplay) result = await run(command, args, opts);
+    }
+    return result;
+  };
+  const transfer = async (args: string[], what: string): Promise<void> => {
+    let result: ExecResult;
+    for (let attempt = 0; ; attempt += 1) {
+      result = await runConnected("rsync", args, { timeoutMs: 60 * 60_000 });
+      if (!transientTransferFailure(result) || (result.exitCode === 0 && !result.timedOut) || attempt === 2) break;
+      await sleep(1_000 * (attempt + 1));
+    }
+    await assertCommand(result, what);
+  };
+  const transferArgs = ["-az", "--partial", "--partial-dir=.metabench-rsync-partial", "--timeout=120"];
   return {
     async exec(machine, command, timeoutMs) {
-      return run("ssh", [...sshBaseArgs(machine, knownHostsFile), target(machine), command], { timeoutMs });
+      return runConnected("ssh", [...sshBaseArgs(machine, knownHostsFile), target(machine), command], { timeoutMs });
     },
     async syncRepo(machine, localDir, remoteDir, extraExcludes = []) {
       const excludes = [...RSYNC_EXCLUDES, ...extraExcludes].flatMap((pattern) => ["--exclude", pattern]);
-      const result = await run(
-        "rsync",
-        ["-a", ...excludes, "-e", rsyncRsh(machine, knownHostsFile), `${localDir}/`, `${target(machine)}:${remoteDir}/`],
-        // Bench repos can carry hundreds of MB (libraries, instruction PDFs) and
-        // parallel fleets share the operator's uplink.
-        { timeoutMs: 60 * 60_000 },
+      await transfer(
+        [...transferArgs, ...excludes, "-e", rsyncRsh(machine, knownHostsFile), `${localDir}/`, `${target(machine)}:${remoteDir}/`],
+        `rsync ${localDir}`,
       );
-      await assertCommand(result, `rsync ${localDir}`);
     },
     async putFile(machine, localFile, remoteFile) {
-      const copied = await run(
+      const copied = await runConnected(
         "scp",
         [...sshBaseArgs(machine, knownHostsFile), localFile, `${target(machine)}:${remoteFile}`],
         { timeoutMs: 60_000 },
       );
       await assertCommand(copied, `scp ${localFile}`);
-      const mode = await run(
+      const mode = await runConnected(
         "ssh",
         [...sshBaseArgs(machine, knownHostsFile), target(machine), `chmod 600 ${shellQuote(remoteFile)}`],
         { timeoutMs: 30_000 },
@@ -179,12 +224,10 @@ export function createSshTransport(knownHostsFile: string, run: CommandRunner = 
       await assertCommand(mode, `chmod ${remoteFile}`);
     },
     async fetchDir(machine, remoteDir, localDir) {
-      const result = await run(
-        "rsync",
-        ["-a", "-e", rsyncRsh(machine, knownHostsFile), `${target(machine)}:${remoteDir}/`, `${localDir}/`],
-        { timeoutMs: 10 * 60_000 },
+      await transfer(
+        [...transferArgs, "-e", rsyncRsh(machine, knownHostsFile), `${target(machine)}:${remoteDir}/`, `${localDir}/`],
+        `rsync ${remoteDir}`,
       );
-      await assertCommand(result, `rsync ${remoteDir}`);
     },
   };
 }

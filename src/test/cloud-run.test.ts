@@ -617,7 +617,10 @@ test("reattach refuses to destroy running, unknown, pending, or unfetched shards
         pollMs: 0,
       });
       if (scenario.fetchFails) {
-        await assert.rejects(run, /rsync failed/, scenario.name);
+        const result = await run;
+        assert.equal(result.outcomes[0]?.state, "unknown", scenario.name);
+        assert.match(result.outcomes[0]?.detail ?? "", /rsync failed/, scenario.name);
+        assert.equal(result.destroyed, false, scenario.name);
         assert.equal(fetches, 1, scenario.name);
       } else {
         const result = await run;

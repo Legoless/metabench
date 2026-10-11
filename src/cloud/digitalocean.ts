@@ -8,6 +8,7 @@ import { exec, type ExecOptions, type ExecResult } from "../util/exec.js";
 import { expandHome, metabenchHomes } from "../util/metabench-paths.js";
 import { workerCloudInit } from "./worker.js";
 import type { CloudProvider } from "./provider.js";
+import { parseSshCidr } from "./plan.js";
 
 const DigitalOceanProfileSchema = z.object({
   name: z.literal("digitalocean"),
@@ -281,6 +282,8 @@ export async function allowSshCidr(
   sshCidr: string,
   run: CommandRunner = exec,
 ): Promise<void> {
+  const cidr = parseSshCidr(sshCidr);
+  if (!cidr) throw new Error("SSH access requires a public IPv4 address with /32");
   const listed = await doctl(
     profile,
     ["compute", "firewall", "list", "--output", "json"],
@@ -290,17 +293,57 @@ export async function allowSshCidr(
   );
   const firewall = parseNamedIds(listed.stdout).find((item) => item.name === firewallName(runId));
   if (!firewall) throw new Error(`No firewall named ${firewallName(runId)} for ${runId}`);
+  const row = parseJsonArray(listed.stdout).find((item) => String(item.id ?? item.ID) === firewall.id);
+  const rules = Array.isArray(row?.inbound_rules) ? row.inbound_rules : [];
+  const alreadyAllowed = rules.some((rule: unknown) => {
+    if (!rule || typeof rule !== "object") return false;
+    const inbound = rule as { protocol?: unknown; ports?: unknown; sources?: { addresses?: unknown } };
+    return inbound.protocol === "tcp" && inbound.ports === "22" &&
+      Array.isArray(inbound.sources?.addresses) && inbound.sources.addresses.includes(cidr);
+  });
+  if (alreadyAllowed) return;
   await doctl(
     profile,
     [
       "compute", "firewall", "add-rules", firewall.id,
-      "--inbound-rules", `protocol:tcp,ports:22,address:${sshCidr}`,
+      "--inbound-rules", `protocol:tcp,ports:22,address:${cidr}`,
       "--output", "json",
     ],
     run,
     60_000,
     "firewall add-rules",
   );
+}
+
+// Concurrent failed probes share one refresh. Unchanged addresses never write
+// firewall rules, and failed IP discovery is throttled too.
+export function createSshCidrRefresher(input: {
+  resolveCidr: () => Promise<string>;
+  allowCidr: (cidr: string) => Promise<void>;
+  initialCidr?: string;
+  now?: () => number;
+  intervalMs?: number;
+  log?: (cidr: string) => void;
+}): () => Promise<boolean> {
+  let current = input.initialCidr;
+  let pending: Promise<boolean> | undefined;
+  let lastAttempt = Number.NEGATIVE_INFINITY;
+  const now = input.now ?? Date.now;
+  return () => {
+    if (pending) return pending;
+    if (now() - lastAttempt < (input.intervalMs ?? 30_000)) return Promise.resolve(false);
+    lastAttempt = now();
+    pending = (async () => {
+      const cidr = parseSshCidr(await input.resolveCidr());
+      if (!cidr) throw new Error("SSH access requires a public IPv4 address with /32");
+      if (cidr === current) return false;
+      await input.allowCidr(cidr);
+      current = cidr;
+      input.log?.(cidr);
+      return true;
+    })().finally(() => { pending = undefined; });
+    return pending;
+  };
 }
 
 async function waitForIpv4(profile: DigitalOceanAccount, run: CommandRunner, id: string): Promise<string> {
