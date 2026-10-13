@@ -61,7 +61,7 @@ Record known Ultracode state as an explicit boolean, retaining unknown as absent
 Never include raw arguments, configuration values or credentials in settings.
 
 `cost_usd_available: false` means the dollar figure is unknown, not zero —
-codex never reports USD, a custom harness may omit `cost_usd` (optional in its
+codex and musecode never report USD, a custom harness may omit `cost_usd` (optional in its
 usage payload), and a harness whose stream ends before its terminal cost event
 does not record a genuine zero. `usage_complete: false` separately means token
 capture is missing or partial: raw counters remain diagnostic, while token,
@@ -529,6 +529,28 @@ policy.
   `https://api.moonshot.cn/v1` through the OpenAI-compatible provider. The
   internal usage journal supplies tokens; absent machine-readable pricing is
   reported as unavailable, not zero.
+- `musecode` installs Meta's native Muse Code CLI (`muse`; a pinned Linux binary
+  from Meta's release manifest, sha256-verified, not npm), creates isolated
+  `XDG_CONFIG_HOME`/`XDG_DATA_HOME` homes, prefers a file-backed Muse
+  `auth.json` (`METABENCH_MUSECODE_HOME` or `~/.config/muse`) and only falls back
+  to `META_API_KEY` when none is present, then runs headless
+  `muse exec --json --yolo --session-id <uuid> --model … -- <prompt>`. `--yolo`
+  disables approvals and Muse's own bubblewrap sandbox; the container is the
+  sandbox. The built-in profile selects `muse-wonder-1.0` at high reasoning
+  effort (`--effort`; the Meta provider rejects `none`) with
+  `--contributor-mode off` to retain the requested checkpoint. The `--json` stream has
+  no usage, so tokens are summed from `model_completed` records in the run's
+  session logs, including available subagent and reminder-agent logs. The pinned
+  CLI omits some skill-reminder logs: captured counts are retained, but those
+  runs are marked `usage_complete: false` and excluded from comparable token
+  and cost statistics. Muse's `input_tokens` include cached tokens, so
+  `tokens_in` subtracts cache reads. Muse records no USD; with complete capture,
+  reports price tokens from Meta's published rates, and the
+  subscription-only `muse-wonder-full-1.0` is priced at Muse Wonder's API rates as an
+  API-equivalent estimate. That model needs the
+  subscription-bound key a Linux `muse login` stores in `auth.json` (via
+  `METABENCH_MUSECODE_HOME` or as `META_API_KEY`); a macOS login's `auth.json` is a
+  Keychain stub without a credential and is ignored.
 - `opencode` builds isolated config/data homes, using provider env first and
   otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
   The built-in profile routes through OpenRouter (`OPENROUTER_API_KEY`) and pins
@@ -566,15 +588,17 @@ Each real harness runs in the composed agent image — the benchmark's agent-sta
 image with the harness CLI layered on, built once per benchmark in `describe()`
 and captured for provenance. Trusted `echo` is not containerized and runs no CLI.
 
-Built-in auth for `codex` and `grok` prefers the standard credential file
-(ChatGPT plan / SuperGrok login) over exported environment or caller-CWD `.env`
-API keys; other harnesses still prefer explicit env, then the credential file.
+Built-in auth for `codex`, `grok`, and `musecode` prefers the standard credential
+file (ChatGPT plan / SuperGrok / Muse Code login) over exported environment or
+caller-CWD `.env` API keys; other harnesses still prefer explicit env, then the
+credential file. When a `musecode` file login is used, `META_API_KEY` is neither
+forwarded nor inherited from the host shell.
 Only the auth artifact is copied into the isolated home; host settings, plugins,
 history, and other config are never copied. On macOS a Claude Keychain-only login
 is read into the isolated home; if that fails, use an environment token or an
-explicit `METABENCH_CLAUDE_CONFIG_DIR`. Codex keyring-only logins still cannot be
-copied; use an environment token, or an explicit `METABENCH_*_HOME` containing
-file-backed auth. Kimi Code uses only the explicit
+explicit `METABENCH_CLAUDE_CONFIG_DIR`. Codex keyring-only logins and macOS Muse
+Code Keychain logins still cannot be copied; use an environment token, or an
+explicit `METABENCH_*_HOME` containing file-backed auth. Kimi Code uses only the explicit
 `KIMI_MODEL_*` API channel for automation.
 
 For an explicitly authorized serialized Codex quota runner,

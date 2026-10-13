@@ -5,8 +5,8 @@ description: >
   (harness.json with type "custom" + a Dockerfile) that ships its own image and
   invocation command, so an arbitrary agent CLI (Kilo Code, Cline, an internal
   wrapper, your own runner) can be benchmarked like the built-ins. Use when the
-  agent is NOT claude-code / codex / grok / kimicode / opencode. For configuring a variant of one of
-  those five (model, plugins, MCP, skills, auth), use create-harness-config
+  agent is NOT claude-code / codex / grok / kimicode / musecode / opencode. For configuring a variant of one of
+  those six (model, plugins, MCP, skills, auth), use create-harness-config
   instead. Source of truth: UserHarnessManifest in
   https://github.com/Legoless/metabench/blob/main/src/adapters/user-harness.ts,
   plus harness-images.ts and custom.ts in
@@ -16,8 +16,8 @@ description: >
 
 # Create a custom Metabench harness
 
-A **custom harness** runs a completely different agent CLI than the five built-in
-types (`claude-code`, `codex`, `grok`, `kimicode`, `opencode`). It is a **hand-authored bundle**: a
+A **custom harness** runs a completely different agent CLI than the six built-in
+types (`claude-code`, `codex`, `grok`, `kimicode`, `musecode`, `opencode`). It is a **hand-authored bundle**: a
 directory `<name>/` holding a `harness.json` (`type: "custom"`) plus a
 `Dockerfile`. Metabench builds the composed agent image **FROM the benchmark image**
 using your Dockerfile, runs your `command` against the task, and grades the result
@@ -45,7 +45,7 @@ mkdir -p .metabench/harnesses/my-harness
 ```
 
 The `<name>` must match `harness.json`'s `name` and cannot collide with a reserved
-name (`echo`, `claude-code`, `codex`, `grok`, `kimicode`, `opencode`, or another
+name (`echo`, `claude-code`, `codex`, `grok`, `kimicode`, `musecode`, `opencode`, or another
 bundled harness such as `claude-code-omc`, `cursor`, or `deepseek`).
 
 ## 2. Write `harness.json`

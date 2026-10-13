@@ -97,6 +97,8 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     hosts.push(...DEFAULT_ALLOW_HOSTS_BY_HARNESS.grok);
   } else if (family === "kimicode") {
     hosts.push(kimiModelHost(env, profile) ?? "api.moonshot.ai");
+  } else if (family === "musecode") {
+    hosts.push(...DEFAULT_ALLOW_HOSTS_BY_HARNESS.musecode);
   } else if (family === "opencode") {
     let detectedProvider = false;
     for (const [key, host] of Object.entries(OPENCODE_PROVIDER_HOST)) {
@@ -116,13 +118,14 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
 function harnessFamily(
   harness: string,
   profile?: LoadedUserHarness,
-): "claude-code" | "codex" | "grok" | "kimicode" | "opencode" | undefined {
+): "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode" | undefined {
   // custom is handled by the caller (its own allowHosts); it has no CLI family.
   if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
   if (harness.startsWith("grok")) return "grok";
   if (harness.startsWith("kimicode")) return "kimicode";
+  if (harness.startsWith("musecode")) return "musecode";
   if (harness.startsWith("opencode")) return "opencode";
   return undefined;
 }

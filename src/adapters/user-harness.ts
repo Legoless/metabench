@@ -9,7 +9,7 @@ import { credentialBearingUrlValues } from "./secrets.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 import { HarnessExecutionSettingsSchema, type HarnessEffort } from "../results/schema.js";
 
-export type UserHarnessType = "claude-code" | "codex" | "grok" | "kimicode" | "opencode" | "custom";
+export type UserHarnessType = "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode" | "custom";
 
 export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
   "claude-code": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
@@ -18,6 +18,8 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
   // Kimi profiles use the explicit KIMI_MODEL_* API channel. The model host is
   // derived from its provider/base URL instead of granting subscription hosts.
   kimicode: [],
+  // Meta model API plus the Muse Code OAuth host for subscription logins.
+  musecode: ["api.meta.ai", "auth.meta.com"],
   opencode: [
     "api.openai.com",
     "api.anthropic.com",
@@ -40,6 +42,7 @@ const RESERVED_HARNESS_NAMES = new Set([
   "codex",
   "grok",
   "kimicode",
+  "musecode",
   "opencode",
 ]);
 
@@ -281,7 +284,7 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
     );
   }
   if (type === "kimicode") validateKimicodeCreateOptions(opts);
-  if (type === "grok") validateGrokCreateOptions(opts);
+  if (type === "grok" || type === "musecode") validateCliOnlyCreateOptions(type, opts);
   if (type === "codex" && opts.config) stringifyConfigValues(opts.config);
   const profileDir = userHarnessProfileDir(opts.name, env);
   const manifestPath = join(profileDir, "harness.json");
@@ -402,7 +405,7 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   }
   if (parsed.type === "custom") validateCustomManifest(parsed, path);
   if (parsed.type === "kimicode") validateKimicodeManifest(parsed, path);
-  if (parsed.type === "grok") validateGrokManifest(parsed, path);
+  if (parsed.type === "grok" || parsed.type === "musecode") validateCliOnlyManifest(parsed.type, parsed, path);
   return parsed as unknown as UserHarnessManifest;
 }
 
@@ -471,7 +474,8 @@ function validateKimicodeCreateOptions(opts: CreateUserHarnessOptions): void {
   }
 }
 
-const GROK_UNSUPPORTED_FIELDS = [
+// Native-binary CLIs (grok, musecode) take only model, auth, egress, version and args.
+const CLI_ONLY_UNSUPPORTED_FIELDS = [
   "command",
   "dockerfile",
   "envFile",
@@ -485,16 +489,20 @@ const GROK_UNSUPPORTED_FIELDS = [
   "agent",
 ] as const;
 
-function validateGrokManifest(manifest: Record<string, unknown>, path: string): void {
-  const unsupported = GROK_UNSUPPORTED_FIELDS.filter((field) => manifest[field] !== undefined);
+function validateCliOnlyManifest(
+  type: "grok" | "musecode",
+  manifest: Record<string, unknown>,
+  path: string,
+): void {
+  const unsupported = CLI_ONLY_UNSUPPORTED_FIELDS.filter((field) => manifest[field] !== undefined);
   if (unsupported.length > 0) {
     throw new Error(
-      `[metabench] grok harness manifest ${path} does not support: ${unsupported.join(", ")}`,
+      `[metabench] ${type} harness manifest ${path} does not support: ${unsupported.join(", ")}`,
     );
   }
 }
 
-function validateGrokCreateOptions(opts: CreateUserHarnessOptions): void {
+function validateCliOnlyCreateOptions(type: "grok" | "musecode", opts: CreateUserHarnessOptions): void {
   const unsupported = [
     ...(opts.skills?.length ? ["--skill"] : []),
     ...(opts.plugins?.length ? ["--plugin"] : []),
@@ -504,7 +512,7 @@ function validateGrokCreateOptions(opts: CreateUserHarnessOptions): void {
   ];
   if (unsupported.length > 0) {
     throw new Error(
-      `[metabench] grok harness profiles do not support ${unsupported.join(", ")}; ` +
+      `[metabench] ${type} harness profiles do not support ${unsupported.join(", ")}; ` +
         "use model, authEnv, allowHosts, version, and extraArgs only",
     );
   }
@@ -554,6 +562,7 @@ export function isHarnessType(v: unknown): v is UserHarnessType {
     v === "codex" ||
     v === "grok" ||
     v === "kimicode" ||
+    v === "musecode" ||
     v === "opencode" ||
     v === "custom"
   );

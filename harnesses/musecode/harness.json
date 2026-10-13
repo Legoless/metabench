@@ -1,0 +1,16 @@
+{
+  "name": "musecode",
+  "type": "musecode",
+  "model": "muse-wonder-1.0",
+  "allowHosts": [
+    "api.meta.ai",
+    "auth.meta.com"
+  ],
+  "version": "1.4.6-R6000.1",
+  "extraArgs": [
+    "--effort",
+    "high",
+    "--contributor-mode",
+    "off"
+  ]
+}

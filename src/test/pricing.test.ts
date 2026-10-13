@@ -122,6 +122,42 @@ test("judged results and model breakdowns compute the same new-model reference c
   }
 });
 
+test("Meta Muse models are priced; subscription-only Wonder Full at Wonder's API rates", () => {
+  for (const id of ["muse-wonder-1.0", "meta/muse-wonder-1.0", "muse-wonder-full-1.0", "meta/muse-wonder-full-1.0"]) {
+    assert.deepEqual(priceFor(id, BUILTIN_PRICES), { input: 4, output: 20, cacheRead: 0.2 }, id);
+  }
+  for (const id of ["muse-spark-1.3", "muse-spark-1.2", "muse-spark-1.1"]) {
+    assert.deepEqual(priceFor(id, BUILTIN_PRICES), { input: 1.25, output: 4.25, cacheRead: 0.15 }, id);
+  }
+  // The contributor tiers share a prefix with their base model and must not fall through to it.
+  for (const id of ["muse-spark-1.3-contributor", "muse-spark-1.2-contributor"]) {
+    assert.deepEqual(priceFor(id, BUILTIN_PRICES), { input: 0.1, output: 0.2, cacheRead: 0.002 }, id);
+  }
+  // Main session of a captured Muse Code run: 21,032 uncached in, 19,968 cached, 540 out.
+  const usage = { tokens_in: 21_032, tokens_out: 540, cache_read_tokens: 19_968, cache_creation_tokens: 0 };
+  assert.ok(Math.abs(computedCostFor("muse-wonder-1.0", usage, BUILTIN_PRICES)! - 0.0989216) < 1e-12);
+
+  // muse-wonder-full-1.0 (Muse Code Power/Maximum plans only) is an API-equivalent estimate.
+  assert.ok(Math.abs(computedCostFor("muse-wonder-full-1.0", usage, BUILTIN_PRICES)! - 0.0989216) < 1e-12);
+  const run: RunResult = {
+    schema: "metabench/result/v1", run_id: "muse-full", repeat_index: 0,
+    timestamp: "2026-10-12T00:00:00.000Z", metabench: { version: "0.1.0" },
+    host: { os: "linux", arch: "arm64", cpu: "test", cores: 4 },
+    benchmark: { suite: "examples", task: "pricing", instruction: "default", manifest_sha: "manifest", content_sha: "content" },
+    harness: { name: "musecode", version: "1.4.6-R6000.1", model: "muse-wonder-full-1.0" }, execution: { isolated: true },
+    run_cost: {
+      ...usage, wall_clock_seconds: 60, adapter_reported_wall_clock_seconds: 60, cost_usd: 0, cost_usd_available: false,
+      exit_reason: "success", models: [{ model: "muse-wonder-full-1.0", ...usage }],
+    },
+    agent_claim: { contract_present: true, contract_valid: true, success: true, errors: [], outputs: [], files_unverified: [] },
+    correctness: { completion: 1, missing_required_files: [] }, artifacts: { judge: "judge.json" },
+  };
+  assert.ok(Math.abs(computedRepeatCost(run, BUILTIN_PRICES)! - 0.0989216) < 1e-12);
+  const summary = summarize([run], BUILTIN_PRICES);
+  assert.equal(summary.run_cost.computed_cost_usd.n, 1, "subscription run priced at the API-equivalent rate");
+  assert.equal(summary.run_cost.cost_usd.n, 0);
+});
+
 test("computeCost charges input/output/cache at their rates", () => {
   const price = { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 };
   // 1M input + 1M output = $5 + $25.
@@ -204,7 +240,7 @@ test("claude-opus-5 has its own price rule and does not collide with the 4.x fam
   assert.equal(priceFor("claude-opus-4", BUILTIN_PRICES)?.input, 15);
   // Every shipped built-in profile's model must be priceable, or its cost
   // column silently empties out.
-  for (const model of ["claude-fable-5-1", "claude-opus-5", "grok-4.6", "gpt-6-astra", "kimi-k3"]) {
+  for (const model of ["claude-fable-5-1", "claude-opus-5", "grok-4.6", "gpt-6-astra", "kimi-k3", "muse-wonder-1.0"]) {
     assert.ok(priceFor(model, BUILTIN_PRICES), `${model} is unpriced`);
   }
 });

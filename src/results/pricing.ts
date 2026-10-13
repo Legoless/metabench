@@ -25,11 +25,11 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-10-08";
+export const BUILTIN_AS_OF = "2026-10-12";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
-// (September 2026).
+// (September 2026), dev.meta.ai/docs/pricing-rate-limits (October 2026).
 export const BUILTIN_PRICES: PriceRule[] = [
   // --- Anthropic (base input / output; cache 5m-write / read) ---
   // Fable/Mythos 5.1 must precede the 5 prefix: ids start with "claude-fable-5".
@@ -84,6 +84,19 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "grok-4.20", price: { input: 1.25, output: 2.5, cacheRead: 0.2 } },
   { match: "grok-code-fast", price: { input: 0.2, output: 1.5, cacheRead: 0.05 } },
   { match: "grok-build", price: { input: 0.2, output: 1.5, cacheRead: 0.05 } },
+  // --- Meta Muse (input / cached input / output) verified 2026-10-12 ---
+  // https://dev.meta.ai/docs/pricing-rate-limits (no cache-write price, no
+  // long-context premium). Contributor tiers must precede their base prefix.
+  // muse-wonder-full-1.0 is Muse Code subscription-only with no published
+  // per-token price; it is priced at Muse Wonder's API rates as an API-equivalent
+  // estimate, the way subscription Codex runs are priced at their API rates.
+  { match: "muse-wonder-full-1.0", price: { input: 4, output: 20, cacheRead: 0.2 } },
+  { match: "muse-wonder-1.0", price: { input: 4, output: 20, cacheRead: 0.2 } },
+  { match: "muse-spark-1.3-contributor", price: { input: 0.1, output: 0.2, cacheRead: 0.002 } },
+  { match: "muse-spark-1.2-contributor", price: { input: 0.1, output: 0.2, cacheRead: 0.002 } },
+  { match: "muse-spark-1.3", price: { input: 1.25, output: 4.25, cacheRead: 0.15 } },
+  { match: "muse-spark-1.2", price: { input: 1.25, output: 4.25, cacheRead: 0.15 } },
+  { match: "muse-spark-1.1", price: { input: 1.25, output: 4.25, cacheRead: 0.15 } },
   // --- Kimi (cache-miss input / cache-hit input / output) ---
   { match: "kimi-k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   { match: "k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },

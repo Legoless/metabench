@@ -105,7 +105,7 @@ try {
   const harnesses = JSON.parse(run(cli, ["--json", "harness", "list"], installDir, isolatedEnv));
   assert.deepEqual(
     harnesses.map((entry) => entry.name).sort(),
-    ["claude-code", "claude-code-omc", "codex", "cursor", "deepseek", "grok", "kimicode", "opencode"],
+    ["claude-code", "claude-code-omc", "codex", "cursor", "deepseek", "grok", "kimicode", "musecode", "opencode"],
     "installed CLI must list exactly the bundled harnesses",
   );
   assert.ok(harnesses.every((entry) => entry.type === "Built-in"));

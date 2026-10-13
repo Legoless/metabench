@@ -280,6 +280,11 @@ test("collectAuthEnv forwards only present auth keys per harness", () => {
     collectAuthEnv("grok", { XAI_API_KEY: "xai-secret", GROK_CODE_XAI_API_KEY: "legacy" }),
     { XAI_API_KEY: "xai-secret", GROK_CODE_XAI_API_KEY: "legacy" },
   );
+  assert.deepEqual(
+    collectAuthEnv("musecode", { META_API_KEY: "meta-secret-value", XAI_API_KEY: "x" }),
+    { META_API_KEY: "meta-secret-value" },
+  );
+  assert.deepEqual(collectSecretValues("musecode", { META_API_KEY: "meta-secret-value" }), ["meta-secret-value"]);
 });
 
 test("collectSecretValues excludes non-secret transport settings and includes declared references", () => {
@@ -445,6 +450,7 @@ test("harnessImageKey maps variants and rejects unknown harnesses", () => {
   assert.equal(harnessImageKey("codex"), "codex");
   assert.equal(harnessImageKey("kimicode"), "kimicode");
   assert.equal(harnessImageKey("grok"), "grok");
+  assert.equal(harnessImageKey("musecode"), "musecode");
   assert.equal(harnessImageKey("opencode"), "opencode");
   assert.throws(() => harnessImageKey("echo"), /no harness image/);
 });
@@ -540,7 +546,7 @@ test("waitForLaunchExit stops the deadline before slow cleanup finishes", async 
 // orchestrator records as infra_error and aggregate.ts drops from every stat —
 // so the same event vanished for some harnesses and was graded for others.
 test("no adapter throws on an agent timeout; every one records agent_error", () => {
-  const adapters = ["claude-code", "codex", "grok", "kimicode", "opencode", "custom"];
+  const adapters = ["claude-code", "codex", "grok", "kimicode", "musecode", "opencode", "custom"];
   for (const name of adapters) {
     const source = readFileSync(join(process.cwd(), "src", "adapters", `${name}.ts`), "utf8");
     assert.doesNotMatch(

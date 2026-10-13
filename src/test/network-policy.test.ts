@@ -113,6 +113,12 @@ test("defaultAllowFor gets Grok model/auth hosts", () => {
   assert.ok(hosts.includes("auth.x.ai"));
 });
 
+test("defaultAllowFor gets Muse Code model/auth hosts", () => {
+  assert.deepEqual(defaultAllowFor("musecode", {}), ["api.meta.ai", "auth.meta.com"]);
+  // A profile-less variant falls back to the musecode family defaults.
+  assert.deepEqual(defaultAllowFor("musecode-unprofiled", {}), ["api.meta.ai", "auth.meta.com"]);
+});
+
 test("defaultAllowFor gets only the Kimi env-model API host", () => {
   assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.cn"]);
   assert.deepEqual(

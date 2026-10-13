@@ -29,7 +29,7 @@ export interface HarnessExample {
 }
 
 // The npm package whose CLI each harness type layers into the agent image.
-// Grok installs a native binary from x.ai/cli (not npm); see agentDockerfile.
+// Grok and Muse Code install native binaries (not npm); see agentDockerfile.
 const NPM_PKG: Record<string, string> = {
   codex: "@openai/codex",
   "claude-code": "@anthropic-ai/claude-code",
@@ -89,6 +89,18 @@ function agentDockerfile(key: string): string {
       "ARG CLI_VERSION",
       "RUN curl -fsSL -o /usr/local/bin/grok \"https://x.ai/cli/grok-${CLI_VERSION}-linux-$(uname -m | sed 's/x86_64/x86_64/;s/aarch64/aarch64/')\" \\",
       "  && chmod +x /usr/local/bin/grok",
+    ].join("\n");
+  }
+  if (key === "musecode") {
+    return [
+      "ARG CLI_VERSION",
+      "RUN plat=$(uname -m | sed 's/x86_64/x86/;s/arm64/aarch64/')_linux \\",
+      "  && base=\"https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${CLI_VERSION}\" \\",
+      "  && artifact=$(curl -fsSL \"$base&file=manifest.json\" \\",
+      "    | node -e 'let s=\"\";process.stdin.on(\"data\",(d)=>s+=d).on(\"end\",()=>{const a=JSON.parse(s).artifacts[process.argv[1]];console.log(a.url+\" \"+a.checksum)})' \"$plat\") \\",
+      "  && curl -fsSL -o /usr/local/bin/muse \"${artifact% *}\" \\",
+      "  && echo \"${artifact##* }  /usr/local/bin/muse\" | sha256sum -c - \\",
+      "  && chmod +x /usr/local/bin/muse",
     ].join("\n");
   }
   const pkg = NPM_PKG[key] ?? key;
@@ -243,6 +255,36 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["CLI type", "Kimi Code CLI"],
     ],
     source: "harnesses/kimicode · src/adapters/registry.ts · src/adapters/kimicode.ts",
+  },
+  {
+    key: "musecode",
+    name: "musecode",
+    desc:
+      "Default Meta Muse Code harness with Muse Wonder at high effort.",
+    tags: [
+      { label: "muse-code", kind: "lang" },
+      { label: "MUSE WONDER 1.0 - HIGH" },
+      { label: `v${bundleCliVersion("musecode") ?? "1.4.6-R6000.1"}` },
+    ],
+    slug: "built-in harness / musecode",
+    title: "Muse Code harness",
+    chips: [["lang", "muse-code"], ["", "muse-wonder-1.0"], ["", "high effort"], ["", "XDG homes"]],
+    summary:
+      "Use this built-in harness for Meta's Muse Code CLI. Metabench downloads the pinned native Linux binary from Meta's release manifest into the composed agent image and verifies its sha256, creates isolated XDG config and data homes, prefers a file-backed Muse auth.json and only falls back to META_API_KEY when none is present, and runs muse exec headless with JSON output and --yolo, which turns off approvals and Muse's own sandbox inside the container. The built-in profile pins muse-wonder-1.0 at high reasoning effort with --contributor-mode off to retain the requested checkpoint. The JSON stream carries no usage, so token counts come from available session logs of the main agent, its subagents, and Muse's reminder agents. The pinned CLI can omit skill-reminder logs: captured counts are retained, but those runs have usage_complete: false and are excluded from comparable token and cost statistics. Muse reports no USD, so with complete capture, comparable cost comes from Meta's published per-token rates. The subscription-only muse-wonder-full-1.0 needs the subscription-bound key a Linux muse login stores in ~/.config/muse/auth.json, supplied through METABENCH_MUSECODE_HOME or as META_API_KEY (a macOS login keeps its secret in the Keychain, so its auth.json is ignored), and its cost is an API-equivalent estimate at Muse Wonder's API rates.",
+    commands:
+      "metabench run --harness musecode --benchmark examples/sha256-node\n\n# Muse Wonder Full: subscription-bound key (METABENCH_MUSECODE_HOME or META_API_KEY)\nmetabench run --harness musecode --benchmark examples/sha256-node --model muse-wonder-full-1.0",
+    bundleRoot: "harnesses/musecode",
+    files: bundleWithDockerfile("musecode"),
+    facts: [
+      ["model", "muse-wonder-1.0"],
+      ["effort", "high"],
+      ["cli version", bundleCliVersion("musecode") ?? "1.4.6-R6000.1"],
+      ["authentication", "~/.config/muse/auth.json or METABENCH_MUSECODE_HOME, else META_API_KEY"],
+      ["raw USD cost", "unavailable (CLI does not report it)"],
+      ["allowed hosts", "api.meta.ai, auth.meta.com"],
+      ["CLI type", "Muse Code CLI (native binary)"],
+    ],
+    source: "harnesses/musecode · src/adapters/registry.ts · src/adapters/musecode.ts",
   },
   {
     key: "claude-code",

@@ -303,6 +303,7 @@ const AUTH_ENV_KEYS: Record<string, readonly string[]> = {
     "KIMI_MODEL_TOP_P",
     "KIMI_MODEL_THINKING_KEEP",
   ],
+  musecode: ["META_API_KEY"],
   opencode: [...OPENCODE_PROVIDER_ENV, "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL"],
 };
 
@@ -311,6 +312,7 @@ const AUTH_SECRET_ENV_KEYS: Record<string, readonly string[]> = {
   codex: ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"],
   grok: ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"],
   kimicode: ["KIMI_MODEL_API_KEY"],
+  musecode: ["META_API_KEY"],
   opencode: OPENCODE_PROVIDER_ENV,
 };
 

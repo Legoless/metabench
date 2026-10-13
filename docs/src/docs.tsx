@@ -450,7 +450,7 @@ metabench harness list`}</CodeBlock>
           <h3>1. Check the prerequisites</h3>
           <p>
             Docker must be running. Metabench checks shell exports, then the current directory's <code>.env</code>,
-            then each CLI's standard file-backed login; Codex and Grok check their file-backed login first. Codex uses
+            then each CLI's standard file-backed login; Codex, Grok, and Muse Code check their file-backed login first. Codex uses
             {" "}<code>~/.codex/auth.json</code> and otherwise falls back to <code>OPENAI_API_KEY</code> or{" "}
             <code>CODEX_ACCESS_TOKEN</code>; Claude Code accepts <code>ANTHROPIC_API_KEY</code> or{" "}
             <code>CLAUDE_CODE_OAUTH_TOKEN</code>. Do not commit <code>.env</code>.
@@ -666,8 +666,8 @@ rm -rf "$tmp"`}</CodeBlock>
             <article>
               <h4>Built-in CLI profile</h4>
               <p>
-                Choose <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, or{" "}
-                <code>opencode</code>{" "}
+                Choose <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>,{" "}
+                <code>musecode</code>, or <code>opencode</code>{" "}
                 when you only need a stable name for settings that CLI supports. Kimi Code profiles accept a model,
                 API base URL, provider type, version, allowlisted hosts, auth environment names, and extra arguments;
                 extension and config fields are rejected. Use <code>metabench harness create</code>.
@@ -686,9 +686,9 @@ rm -rf "$tmp"`}</CodeBlock>
           <p>
             Export credentials or put them in the current directory's <code>.env</code>; exported values win. Set
             <code>METABENCH_ENV_FILE</code> to load another file. For CLIs with portable file auth, Metabench copies only
-            the standard credential file into a disposable per-repeat home when explicit auth is absent. Codex and Grok
-            reverse this: they prefer <code>~/.codex/auth.json</code> or <code>~/.grok/auth.json</code> and use the
-            key only when that file is missing. Kimi Code, Cursor, and the shipped DeepSeek bundle are env-only. Do not commit credential files.
+            the standard credential file into a disposable per-repeat home when explicit auth is absent. Codex, Grok,
+            and Muse Code reverse this: they prefer <code>~/.codex/auth.json</code>, <code>~/.grok/auth.json</code>, or{" "}
+            <code>~/.config/muse/auth.json</code> and use the key only when that file is missing. Kimi Code, Cursor, and the shipped DeepSeek bundle are env-only. Do not commit credential files.
           </p>
           <CodeBlock>{`# .env — keep this out of version control
 # Codex: used only without ~/.codex/auth.json; choose one
@@ -697,6 +697,9 @@ OPENAI_API_KEY=...
 
 # Grok: used only without ~/.grok/auth.json
 # XAI_API_KEY=...
+
+# Muse Code: used only without ~/.config/muse/auth.json
+# META_API_KEY=...
 
 # Cursor: a Cursor dashboard API key
 # CURSOR_API_KEY=...
@@ -1074,7 +1077,7 @@ function CommandsPage() {
               children: <>Create a harness profile. Custom harnesses are hand-authored bundles, not scaffolded here.</>,
               rows: [
                 { field: "<name>", need: "required", defaultValue: "none", children: <>Harness profile name.</> },
-                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, or <code>opencode</code>.</> },
+                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>musecode</code>, or <code>opencode</code>.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Default model for the profile.</> },
                 { field: "--skill <path>", need: "optional", defaultValue: "—", children: <>Add a <code>SKILL.md</code> directory to the profile. Repeatable.</> },
                 { field: "--plugin <selector>", need: "optional", defaultValue: "—", children: <>Add a plugin selector/module to the profile. Repeatable.</> },
@@ -1280,7 +1283,7 @@ function ReferencePage() {
               field: "type",
               need: "required",
               defaultValue: "none",
-              children: <><code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>opencode</code>, or <code>custom</code>.</>,
+              children: <><code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>musecode</code>, <code>opencode</code>, or <code>custom</code>.</>,
             },
             {
               field: "model",
@@ -1429,6 +1432,22 @@ function ReferencePage() {
             </p>
           </div>
           <div>
+            <b><code>musecode</code></b>
+            <p>
+              A stored profile for Meta&apos;s native Muse Code CLI (<code>muse exec --json --yolo</code>). It defaults
+              to <code>muse-wonder-1.0</code> at high reasoning effort with <code>--contributor-mode off</code> to
+              retain the requested checkpoint, installs the pinned binary after checking its
+              sha256 against Meta&apos;s release manifest, creates isolated XDG config and data homes, copies only a
+              file-backed Muse <code>auth.json</code> when present and otherwise uses <code>META_API_KEY</code>. The
+              JSON stream has no usage, so tokens come from the session logs of the agent, its subagents, and
+              reminder agents when their logs exist. The pinned CLI can omit skill-reminder logs; Metabench
+              retains the captured counts, marks those runs <code>usage_complete: false</code>, and excludes
+              their token and cost values from comparable statistics. Muse reports no USD; with complete
+              capture, reports compute cost from published token rates. The subscription-only <code>muse-wonder-full-1.0</code> has no
+              per-token price, so it is priced at Muse Wonder&apos;s API rates as an API-equivalent estimate.
+            </p>
+          </div>
+          <div>
             <b><code>claude-code</code></b>
             <p>
               A stored profile for <code>claude -p</code>. It defaults to <code>claude-fable-5-1</code> at max effort,
@@ -1491,8 +1510,9 @@ metabench run --harness opencode --benchmark examples/sha256-node \\
         <p>
           Built-in precedence is exported variables, then unset values from <code>.env</code> in the invocation
           directory (or <code>METABENCH_ENV_FILE</code>), then the CLI's standard credential file where supported.
-          Codex and Grok are the exception: they prefer the standard credential file (<code>~/.codex/auth.json</code>,
-          {" "}<code>~/.grok/auth.json</code>) and fall back to API-key variables only when it is missing. For
+          Codex, Grok, and Muse Code are the exception: they prefer the standard credential file
+          (<code>~/.codex/auth.json</code>, <code>~/.grok/auth.json</code>, <code>~/.config/muse/auth.json</code>) and
+          fall back to API-key variables only when it is missing. For
           each repeat, Metabench copies only the required artifact into a disposable Room A home with mode 0600. Kimi
           Code instead requires its explicit env-only API channel. Keep credential files out of version control.
         </p>
@@ -1545,6 +1565,20 @@ metabench run --harness opencode --benchmark examples/sha256-node \\
             </p>
           </div>
           <div>
+            <b>Muse Code</b>
+            <p>
+              Copies <code>{"${XDG_CONFIG_HOME:-~/.config}/muse/auth.json"}</code> or an authenticated{" "}
+              <code>METABENCH_MUSECODE_HOME</code> (a Muse config directory containing <code>auth.json</code>) when
+              present; <code>META_API_KEY</code> is then neither forwarded nor inherited from the host shell. Otherwise
+              set <code>META_API_KEY</code> to a Model API key from dev.meta.ai. The subscription-only{" "}
+              <code>muse-wonder-full-1.0</code> needs the subscription-bound key a Linux <code>muse login</code> stores
+              in <code>~/.config/muse/auth.json</code>: supply that directory through{" "}
+              <code>METABENCH_MUSECODE_HOME</code> or its <code>providers.meta.api_key</code> as{" "}
+              <code>META_API_KEY</code>. A macOS login keeps the secret in the Keychain, so its <code>auth.json</code>{" "}
+              is ignored.
+            </p>
+          </div>
+          <div>
             <b>Claude Code variants</b>
             <p>
               Set <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, or
@@ -1576,6 +1610,7 @@ metabench run --harness opencode --benchmark examples/sha256-node \\
 OPENAI_API_KEY=...
 ANTHROPIC_API_KEY=...
 XAI_API_KEY=...
+META_API_KEY=...
 CURSOR_API_KEY=...
 KIMI_MODEL_API_KEY=...
 # KIMI_MODEL_BASE_URL=https://your-endpoint.example/v1
@@ -1586,9 +1621,10 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           cleanup removes it even if runtime image creation fails. Named setup and agent containers plus throwaway
           workspace images use checked removal; an unconfirmed cleanup prevents a clean harness exit. To use an
           existing home as the credential source, set{" "}
-          <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_GROK_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or{" "}
-          <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only login needs an environment token, or an explicit home
-          containing <code>auth.json</code>.
+          <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_GROK_HOME</code>, <code>METABENCH_MUSECODE_HOME</code>,{" "}
+          <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only and
+          macOS Muse Code Keychain logins need an environment token, or an explicit home containing{" "}
+          <code>auth.json</code>.
         </p>
         <p>
           These controls reduce exposure; the agent process still receives credentials. Metabench redacts exact matches

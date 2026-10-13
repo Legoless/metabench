@@ -22,7 +22,7 @@ process.env.METABENCH_ENV_FILE = join(tmpdir(), `metabench-no-dotenv-${process.p
 
 test("built-in harness profiles load from root harnesses by default", async () => {
   const names = listHarnessProfilesSync().map((p) => p.manifest.name);
-  for (const name of ["codex", "claude-code", "cursor", "deepseek", "grok", "kimicode"]) {
+  for (const name of ["codex", "claude-code", "cursor", "deepseek", "grok", "kimicode", "musecode"]) {
     assert.ok(names.includes(name), `expected built-in profile ${name}`);
   }
 
@@ -45,6 +45,15 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.equal(grok.manifest.model, "grok-4.6");
   assert.ok(defaultAllowFor("grok", {}).includes("api.x.ai"));
   assert.ok(defaultAllowFor("grok", {}).includes("auth.x.ai"));
+
+  const muse = loadHarnessProfileSync("musecode");
+  assert.ok(muse);
+  assert.equal(muse.profileDir, join(process.cwd(), "harnesses", "musecode"));
+  assert.equal(harnessImageKey("musecode"), "musecode");
+  assert.equal(muse.manifest.model, "muse-wonder-1.0");
+  assert.equal(muse.manifest.version, "1.4.6-R6000.1");
+  assert.deepEqual(defaultAllowFor("musecode", {}), ["api.meta.ai", "auth.meta.com"]);
+  assert.deepEqual(getAdapter("musecode").settings, { effort: "high" });
 
   const cursor = loadBuiltInHarnessSync("cursor");
   assert.ok(cursor);
@@ -104,12 +113,14 @@ test("stock built-in harness profiles provide defaults while env still overrides
   const priorClaudeModel = process.env.METABENCH_CLAUDE_MODEL;
   const priorKimiModel = process.env.KIMI_MODEL_NAME;
   const priorGrokModel = process.env.METABENCH_GROK_MODEL;
+  const priorMuseModel = process.env.METABENCH_MUSECODE_MODEL;
   try {
     delete process.env.METABENCH_CODEX_MODEL;
     delete process.env.METABENCH_CODEX_CONFIG;
     delete process.env.METABENCH_CLAUDE_MODEL;
     delete process.env.KIMI_MODEL_NAME;
     delete process.env.METABENCH_GROK_MODEL;
+    delete process.env.METABENCH_MUSECODE_MODEL;
 
     const codex = getAdapter("codex") as unknown as {
       opts: { model?: string; extensions?: { config?: Record<string, string> } };
@@ -124,6 +135,10 @@ test("stock built-in harness profiles provide defaults while env still overrides
     const grok = getAdapter("grok") as unknown as { opts: { model?: string; extraArgs?: string[] } };
     assert.equal(grok.opts.model, "grok-4.6");
     assert.deepEqual(grok.opts.extraArgs, ["--effort", "high"]);
+
+    const muse = getAdapter("musecode") as unknown as { opts: { model?: string; extraArgs?: string[] } };
+    assert.equal(muse.opts.model, "muse-wonder-1.0");
+    assert.deepEqual(muse.opts.extraArgs, ["--effort", "high", "--contributor-mode", "off"]);
 
     const kimi = getAdapter("kimicode") as unknown as {
       opts: { model?: string; baseUrl?: string; providerType?: string };
@@ -142,6 +157,16 @@ test("stock built-in harness profiles provide defaults while env still overrides
     assert.equal(
       (getAdapter("grok") as unknown as { opts: { model?: string } }).opts.model,
       "grok-env-model",
+    );
+
+    process.env.METABENCH_MUSECODE_MODEL = "muse-wonder-full-1.0";
+    assert.equal(
+      (getAdapter("musecode") as unknown as { opts: { model?: string } }).opts.model,
+      "muse-wonder-full-1.0",
+    );
+    assert.equal(
+      (getAdapter("musecode", { model: "muse-spark-1.3" }) as unknown as { opts: { model?: string } }).opts.model,
+      "muse-spark-1.3",
     );
 
     process.env.METABENCH_CODEX_MODEL = "codex-env-model";
@@ -177,6 +202,8 @@ test("stock built-in harness profiles provide defaults while env still overrides
     else process.env.KIMI_MODEL_NAME = priorKimiModel;
     if (priorGrokModel === undefined) delete process.env.METABENCH_GROK_MODEL;
     else process.env.METABENCH_GROK_MODEL = priorGrokModel;
+    if (priorMuseModel === undefined) delete process.env.METABENCH_MUSECODE_MODEL;
+    else process.env.METABENCH_MUSECODE_MODEL = priorMuseModel;
   }
 });
 
@@ -413,6 +440,42 @@ test("kimicode profiles reject extension fields the adapter cannot apply", async
   }
 });
 
+test("musecode profiles resolve to the Muse Code adapter and reject extension fields", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-musecode-profile-"));
+  const env = { METABENCH_HOME: root };
+  try {
+    await assert.rejects(
+      () => createUserHarnessProfile({ env, name: "muse-with-skill", type: "musecode", skills: [root] }),
+      /musecode harness profiles do not support --skill/,
+    );
+
+    const profileDir = join(root, "harnesses", "muse-full");
+    await mkdir(profileDir, { recursive: true });
+    await writeFile(
+      join(profileDir, "harness.json"),
+      JSON.stringify({ name: "muse-full", type: "musecode", model: "muse-wonder-full-1.0", extraArgs: ["--effort", "max"] }),
+      "utf8",
+    );
+    const loaded = loadUserHarnessSync("muse-full", env);
+    assert.equal(loaded?.manifest.type, "musecode");
+    assert.equal(harnessImageKey("musecode-variant"), "musecode");
+
+    const withConfig = join(root, "harnesses", "muse-with-config");
+    await mkdir(withConfig, { recursive: true });
+    await writeFile(
+      join(withConfig, "harness.json"),
+      JSON.stringify({ name: "muse-with-config", type: "musecode", config: { ignored: true } }),
+      "utf8",
+    );
+    assert.throws(
+      () => loadUserHarnessSync("muse-with-config", env),
+      /musecode harness manifest .* does not support: config/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("user harness profiles merge project-local before home", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-user-harness-merge-"));
   const project = join(root, "project");
@@ -615,6 +678,13 @@ test("CLI harness create writes a user profile", async () => {
     // A SuperGrok login routes through the CLI chat proxy, so new profiles allow it.
     assert.ok(grok?.manifest.allowHosts?.includes("cli-chat-proxy.grok.com"));
     assert.ok(defaultAllowFor("cli-grok", {}).includes("cli-chat-proxy.grok.com"));
+
+    await main(["node", "metabench", "harness", "create", "cli-muse", "--type", "musecode", "--model", "muse-wonder-full-1.0"]);
+    assert.equal(process.exitCode, undefined);
+    const muse = loadUserHarnessSync("cli-muse");
+    assert.equal(muse?.manifest.type, "musecode");
+    assert.equal(muse?.manifest.model, "muse-wonder-full-1.0");
+    assert.deepEqual(muse?.manifest.allowHosts, ["api.meta.ai", "auth.meta.com"]);
   } finally {
     console.log = priorLog;
     console.error = priorError;

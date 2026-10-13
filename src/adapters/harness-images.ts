@@ -7,7 +7,7 @@
 import { agentImageTag, buildGeneratedImage, buildImage, type DockerImageIdentity } from "../runner/docker.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
-export type HarnessImageKey = "claude-code" | "codex" | "grok" | "kimicode" | "opencode";
+export type HarnessImageKey = "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode";
 
 // Shared bootstrap for composed agent images: ensure node/npm + CA certs exist
 // (needed by many benchmark workspaces and by npm-installed CLIs). Apt-only
@@ -105,6 +105,60 @@ function grokDockerfile(): string {
   );
 }
 
+// Muse Code also ships a native static binary. Resolve the release (the
+// muse-stable channel for "latest"), read its manifest for this platform's
+// artifact and sha256, and refuse a download whose digest does not match.
+// Node (guaranteed by the runtime bootstrap) parses the JSON manifests.
+function musecodeDockerfile(): string {
+  const versionPattern = "/^[0-9]+[.][0-9]+[.][0-9]+-R[0-9]+([.][0-9]+)?$/";
+  return (
+    [
+      "# syntax=docker/dockerfile:1",
+      "ARG BASE_IMAGE=node:22-slim",
+      "FROM ${BASE_IMAGE}",
+      "ARG CLI_VERSION=latest",
+      ...agentRuntimeBootstrap(),
+      "  if ! command -v curl >/dev/null 2>&1 || ! command -v sha256sum >/dev/null 2>&1; then \\",
+      "    command -v apt-get >/dev/null 2>&1 || { \\",
+      "      echo 'metabench: composed agent image needs curl and sha256sum to install the muse CLI' >&2; \\",
+      "      exit 1; \\",
+      "    }; \\",
+      "    apt-get update; \\",
+      "    apt-get install -y --no-install-recommends curl ca-certificates coreutils; \\",
+      "    rm -rf /var/lib/apt/lists/*; \\",
+      "  fi; \\",
+      "  arch=$(uname -m); \\",
+      "  case \"$arch\" in \\",
+      "    x86_64|amd64) plat=x86_linux ;; \\",
+      "    aarch64|arm64) plat=aarch64_linux ;; \\",
+      "    *) echo \"metabench: unsupported architecture for muse CLI: $arch\" >&2; exit 1 ;; \\",
+      "  esac; \\",
+      "  version=\"$CLI_VERSION\"; \\",
+      "  if [ \"$version\" = \"latest\" ]; then \\",
+      "    version=$(curl -fsSL https://api.meta.ai/muse-code/channels/muse-stable | " +
+        "node -e 'let s=\"\";process.stdin.on(\"data\",(d)=>s+=d).on(\"end\",()=>process.stdout.write(String(JSON.parse(s).version)))'); \\",
+      "  fi; \\",
+      `  node -e 'process.exit(${versionPattern}.test(process.argv[1])?0:1)' "$version" || { \\`,
+      "    echo \"metabench: invalid muse CLI version: $version\" >&2; \\",
+      "    exit 1; \\",
+      "  }; \\",
+      "  artifact=$(curl -fsSL \"https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${version}&file=manifest.json\" | " +
+        "node -e 'let s=\"\";process.stdin.on(\"data\",(d)=>s+=d).on(\"end\",()=>{" +
+        "const m=JSON.parse(s);const a=m.artifacts&&m.artifacts[process.argv[2]];" +
+        "if(m.version!==process.argv[1]){console.error(\"metabench: muse manifest version \"+m.version+\" does not match \"+process.argv[1]);process.exit(1)}" +
+        "if(m.checksum_algorithm!==\"sha256\"||!a||!/^https:[/][/]/.test(a.url)||!/^[0-9a-f]{64}$/.test(a.checksum)){console.error(\"metabench: muse manifest has no sha256 artifact for \"+process.argv[2]);process.exit(1)}" +
+        "process.stdout.write(a.url+\" \"+a.checksum)})' \"$version\" \"$plat\"); \\",
+      "  url=${artifact% *}; \\",
+      "  sha256=${artifact##* }; \\",
+      "  curl -fsSL -o /usr/local/bin/muse.download \"$url\"; \\",
+      "  echo \"$sha256  /usr/local/bin/muse.download\" | sha256sum -c -; \\",
+      "  chmod 0755 /usr/local/bin/muse.download; \\",
+      "  mv /usr/local/bin/muse.download /usr/local/bin/muse; \\",
+      "  /usr/local/bin/muse --version",
+    ].join("\n") + "\n"
+  );
+}
+
 function requireAptCommand(dockerfileText: string, command: string, aptPackage: string): string {
   return dockerfileText + [
     `RUN if ! command -v ${command} >/dev/null 2>&1; then \\`,
@@ -119,7 +173,7 @@ function requireAptCommand(dockerfileText: string, command: string, aptPackage: 
   ].join("\n") + "\n";
 }
 
-// The install layer for each CLI (npm package, or native binary for grok).
+// The install layer for each CLI (npm package, or native binary for grok/musecode).
 export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
   "claude-code": dockerfile("@anthropic-ai/claude-code"),
   codex: dockerfile("@openai/codex"),
@@ -132,6 +186,7 @@ export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
     "rg",
     "ripgrep",
   ),
+  musecode: musecodeDockerfile(),
   opencode: dockerfile("opencode-ai"),
 };
 
@@ -141,6 +196,7 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
   codex: "METABENCH_CODEX_HARNESS_VERSION",
   grok: "METABENCH_GROK_HARNESS_VERSION",
   kimicode: "METABENCH_KIMICODE_HARNESS_VERSION",
+  musecode: "METABENCH_MUSECODE_HARNESS_VERSION",
   opencode: "METABENCH_OPENCODE_HARNESS_VERSION",
 };
 
@@ -153,6 +209,7 @@ export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
   codex: "0.160.1",
   grok: "1.0.46",
   kimicode: "2.1.1",
+  musecode: "1.4.6-R6000.1",
   opencode: "1.18.34",
 };
 
@@ -208,6 +265,7 @@ export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefin
   if (harness.startsWith("codex")) return "codex";
   if (harness.startsWith("grok")) return "grok";
   if (harness.startsWith("kimicode")) return "kimicode";
+  if (harness.startsWith("musecode")) return "musecode";
   if (harness.startsWith("opencode")) return "opencode";
   return undefined;
 }

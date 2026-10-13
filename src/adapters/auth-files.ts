@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { expandHome, userHome } from "../util/metabench-paths.js";
 import { exec } from "../util/exec.js";
 
-export type BuiltInHarnessAuth = "claude-code" | "codex" | "grok" | "opencode";
+export type BuiltInHarnessAuth = "claude-code" | "codex" | "grok" | "musecode" | "opencode";
 
 export interface AuthFileCandidate {
   source: string;
@@ -88,6 +88,15 @@ export function standardAuthFileCandidates(
     return [{
       source: join(configuredDir(env.GROK_HOME ?? env.METABENCH_GROK_HOME, join(home, ".grok"), env), "auth.json"),
       destination: "auth.json",
+    }];
+  }
+  if (harness === "musecode") {
+    // Muse Code keeps auth.json in its XDG config root. The isolated home lays
+    // that root out as config/muse so XDG_CONFIG_HOME=<home>/config finds it.
+    const configHome = configuredDir(env.XDG_CONFIG_HOME, join(home, ".config"), env);
+    return [{
+      source: join(configuredDir(env.METABENCH_MUSECODE_HOME, join(configHome, "muse"), env), "auth.json"),
+      destination: join("config", "muse", "auth.json"),
     }];
   }
   const dataHome = configuredDir(env.XDG_DATA_HOME, join(home, ".local", "share"), env);

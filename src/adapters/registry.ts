@@ -6,6 +6,7 @@ import { CustomAdapter, type CustomAdapterOptions } from "./custom.js";
 import { hasCodexWork, parseCodexConfigEnv, type CodexExtensionSpec } from "./codex-config.js";
 import { GrokAdapter, type GrokAdapterOptions } from "./grok.js";
 import { KimicodeAdapter, type KimicodeAdapterOptions } from "./kimicode.js";
+import { MusecodeAdapter, type MusecodeAdapterOptions } from "./musecode.js";
 import { OpencodeAdapter, type OpencodeAdapterOptions } from "./opencode.js";
 import { hasOpencodeWork, parseSkillsEnv as parseOcSkillsEnv, type OpencodeSpec } from "./opencode-config.js";
 import type { HarnessAdapter } from "./types.js";
@@ -48,6 +49,7 @@ const MODEL_ENV: Record<Exclude<UserHarnessType, "custom">, readonly string[]> =
   codex: ["METABENCH_CODEX_MODEL"],
   grok: ["METABENCH_GROK_MODEL"],
   kimicode: ["METABENCH_KIMICODE_MODEL", "KIMI_MODEL_NAME"],
+  musecode: ["METABENCH_MUSECODE_MODEL"],
   opencode: ["METABENCH_OPENCODE_MODEL"],
 };
 
@@ -139,6 +141,20 @@ registry.set("grok", (opts: AdapterOptions) => {
   if (profileExtraArgs.length) gOpts.extraArgs = profileExtraArgs;
   if (profile?.manifest.authEnv?.length) gOpts.authEnv = profile.manifest.authEnv;
   return new GrokAdapter(gOpts);
+});
+
+// Meta Muse Code CLI harness (native binary, via `muse exec --json`). Auth
+// prefers a file-backed Muse auth.json (subscription login) over META_API_KEY.
+registry.set("musecode", (opts: AdapterOptions) => {
+  const env = opts.env ?? process.env;
+  const profile = loadBuiltInHarnessSync("musecode");
+  const mOpts: MusecodeAdapterOptions = { env };
+  const model = opts.model ?? modelFromEnv("musecode", env) ?? profile?.manifest.model;
+  if (model) mOpts.model = model;
+  const profileExtraArgs = profile?.manifest.extraArgs ?? [];
+  if (profileExtraArgs.length) mOpts.extraArgs = profileExtraArgs;
+  if (profile?.manifest.authEnv?.length) mOpts.authEnv = profile.manifest.authEnv;
+  return new MusecodeAdapter(mOpts);
 });
 
 // sst/opencode CLI harness (CLI only, via `opencode run`). Config-file driven,
@@ -297,6 +313,13 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     if (manifest.extraArgs?.length) gOpts.extraArgs = manifest.extraArgs;
     if (manifest.authEnv?.length) gOpts.authEnv = manifest.authEnv;
     return new GrokAdapter(gOpts);
+  }
+  if (manifest.type === "musecode") {
+    const mOpts: MusecodeAdapterOptions = { name: manifest.name, env };
+    if (model) mOpts.model = model;
+    if (manifest.extraArgs?.length) mOpts.extraArgs = manifest.extraArgs;
+    if (manifest.authEnv?.length) mOpts.authEnv = manifest.authEnv;
+    return new MusecodeAdapter(mOpts);
   }
   if (manifest.type === "custom") {
     // The manifest loader guarantees a validated root command.

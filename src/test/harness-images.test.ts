@@ -39,6 +39,10 @@ for (const key of ALL_KEYS) {
       assert.match(df, /x\.ai\/cli\/grok-\$/);
       assert.match(df, /\/usr\/local\/bin\/grok/);
       assert.doesNotMatch(df, /npm i -g/);
+    } else if (key === "musecode") {
+      assert.match(df, /version="\$CLI_VERSION"/);
+      assert.match(df, /\/usr\/local\/bin\/muse/);
+      assert.doesNotMatch(df, /npm i -g/);
     } else {
       assert.ok(
         df.includes(`npm i -g ${NPM_PKG[key]}@\${CLI_VERSION}`),
@@ -74,6 +78,8 @@ test("harnessImageKeyMaybe maps harness names and variants to an image key", () 
   assert.equal(harnessImageKeyMaybe("codex"), "codex");
   assert.equal(harnessImageKeyMaybe("grok"), "grok");
   assert.equal(harnessImageKeyMaybe("kimicode"), "kimicode");
+  assert.equal(harnessImageKeyMaybe("musecode"), "musecode");
+  assert.equal(harnessImageKeyMaybe("musecode-max"), "musecode");
   assert.equal(harnessImageKeyMaybe("opencode"), "opencode");
   assert.equal(harnessImageKeyMaybe("deepseek"), undefined, "the DeepSeek bundle supplies its own Dockerfile");
   assert.equal(harnessImageKeyMaybe("echo"), undefined);
@@ -125,6 +131,40 @@ test("grok image downloads the pinned native Linux binary", () => {
   assert.match(df, /linux-aarch64/);
   assert.match(df, /storage\.googleapis\.com\/grok-build-public-artifacts/);
   assert.match(df, /\/usr\/local\/bin\/grok --version/);
+});
+
+test("musecode image installs the manifest-verified native Linux binary", () => {
+  const df = HARNESS_DOCKERFILES.musecode;
+  // "latest" resolves through the stable channel; a pin is used verbatim.
+  assert.match(df, /if \[ "\$version" = "latest" \]; then/);
+  assert.match(df, /curl -fsSL https:\/\/api\.meta\.ai\/muse-code\/channels\/muse-stable \| node -e/);
+  assert.match(df, /JSON\.parse\(s\)\.version/);
+  // Release versions look like 1.4.6-R6000.1; anything else never reaches a URL.
+  assert.ok(df.includes("/^[0-9]+[.][0-9]+[.][0-9]+-R[0-9]+([.][0-9]+)?$/"));
+  assert.ok(df.indexOf("invalid muse CLI version") < df.indexOf("lookaside.facebook.com"));
+  assert.ok(df.includes(
+    "https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=${version}&file=manifest.json",
+  ));
+  // Platform artifacts, and the manifest must describe the version requested.
+  assert.match(df, /x86_64\|amd64\) plat=x86_linux/);
+  assert.match(df, /aarch64\|arm64\) plat=aarch64_linux/);
+  assert.match(df, /m\.version!==process\.argv\[1\]/);
+  assert.match(df, /m\.checksum_algorithm!=="sha256"/);
+  // The download is installed only after its sha256 matches the manifest.
+  const verify = df.indexOf('echo "$sha256  /usr/local/bin/muse.download" | sha256sum -c -');
+  assert.ok(verify > df.indexOf('curl -fsSL -o /usr/local/bin/muse.download "$url"'));
+  assert.ok(verify < df.indexOf("chmod 0755 /usr/local/bin/muse.download"));
+  assert.ok(verify < df.indexOf("mv /usr/local/bin/muse.download /usr/local/bin/muse"));
+  assert.match(df, /\/usr\/local\/bin\/muse --version\n$/);
+});
+
+test("musecode records its release version as the CLI pin", () => {
+  assert.equal(HARNESS_CLI_VERSION.musecode, "1.4.6-R6000.1");
+  assert.equal(resolveHarnessCliVersion("musecode", {}), "1.4.6-R6000.1");
+  assert.equal(
+    resolveHarnessCliVersion("musecode", { METABENCH_MUSECODE_HARNESS_VERSION: "1.4.7-R6100" }),
+    "1.4.7-R6100",
+  );
 });
 
 test("slugifyImageComponent collapses separator runs and trims boundaries", () => {

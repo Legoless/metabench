@@ -1,8 +1,8 @@
 # Harness Docker Commands — Built-in Reference
 
 What `docker` commands Metabench actually runs for each built-in harness
-(`claude-code`, `codex`, `grok`, `kimicode`, `opencode`), from building the
-benchmark image through grading. This is a derived reference; the source of truth
+(`claude-code`, `codex`, `grok`, `kimicode`, `musecode`, `opencode`), from
+building the benchmark image through grading. This is a derived reference; the source of truth
 is the files linked at the end. Custom bundles such as `cursor` and `deepseek` use the same
 seams, but step 2 builds their own `Dockerfile` and step 5 runs their `command`.
 Trusted `echo` runs no CLI and is not containerized, so it is not covered.
@@ -39,7 +39,7 @@ CLI layer:
 
 ```
 benchmark Dockerfile ──build──▶ metabench-benchmark-<benchmark>      ← Room B grades with THIS (no CLI)
-                                        │ build: FROM it + <cli>@<locked version> (npm; grok: native binary)
+                                        │ build: FROM it + <cli>@<locked version> (npm; grok/musecode: native binary)
                                         ▼
                                  metabench-agent-<harness>-<benchmark>   ← Room A base
                                  (workspace is copied into a throwaway runtime image;
@@ -198,21 +198,22 @@ it uses the benchmark image **without** the CLI).
 ## 3. Per-harness — the only things that differ
 
 For each harness, step 2 installs a different CLI into the agent image (an npm
-package, or grok's native binary from `x.ai/cli`); steps 3 and 5 use that CLI's
-setup and run arguments with its config home.
+package, grok's native binary from `x.ai/cli`, or musecode's sha256-verified
+native binary from Meta's release manifest); steps 3 and 5 use that CLI's setup
+and run arguments with its config home.
 
-| | `claude-code` | `codex` | `grok` | `kimicode` | `opencode` |
-|---|---|---|---|---|---|
-| CLI package | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | `opencode-ai` |
-| locked version | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.18.34` |
-| in-container bin | `claude` | `codex` | `grok` | `kimi` | `opencode` |
-| subcommand | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `run` |
-| config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-opencode` |
-| config env var | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `GROK_HOME` | `KIMI_CODE_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
-| model flag | `--model <model>` | `-m <model>` | `-m <model>` | `-m __kimi_env_model__` | `-m <model>` |
-| prompt delivery | **stdin** | **stdin** | **positional argv** (after `-p`) | **positional argv** (after `-p`) | **positional argv** (after `--`) |
-| model env fallback | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_GROK_MODEL` | `METABENCH_KIMICODE_MODEL` | `METABENCH_OPENCODE_MODEL` |
-| version env override | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_GROK_HARNESS_VERSION` | `METABENCH_KIMICODE_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
+| | `claude-code` | `codex` | `grok` | `kimicode` | `musecode` | `opencode` |
+|---|---|---|---|---|---|---|
+| CLI package | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `opencode-ai` |
+| locked version | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `1.18.34` |
+| in-container bin | `claude` | `codex` | `grok` | `kimi` | `muse` | `opencode` |
+| subcommand | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `exec` | `run` |
+| config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-musecode-home` | `/harness-opencode` |
+| config env var | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `GROK_HOME` | `KIMI_CODE_HOME` | `XDG_CONFIG_HOME` + `XDG_DATA_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
+| model flag | `--model <model>` | `-m <model>` | `-m <model>` | `-m __kimi_env_model__` | `--model <model>` | `-m <model>` |
+| prompt delivery | **stdin** | **stdin** | **positional argv** (after `-p`) | **positional argv** (after `-p`) | **positional argv** (after `--`) | **positional argv** (after `--`) |
+| model env fallback | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_GROK_MODEL` | `METABENCH_KIMICODE_MODEL` | `METABENCH_MUSECODE_MODEL` | `METABENCH_OPENCODE_MODEL` |
+| version env override | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_GROK_HARNESS_VERSION` | `METABENCH_KIMICODE_HARNESS_VERSION` | `METABENCH_MUSECODE_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
 
 Except for Kimi's fixed in-memory env alias, the model flag is omitted when no
 model is resolved and the CLI falls back to its own/config default. Non-secret
@@ -358,6 +359,52 @@ allowlist is derived from the resolved API endpoint. The image guarantees Node
 counts come from Kimi Code's internal usage journal; absent machine-readable
 USD pricing is represented as unavailable rather than zero.
 
+### 4.5 `musecode`
+
+**Step 2 — compose the agent image**
+```sh
+docker build -f <tmp>/Dockerfile \
+  -t metabench-agent-musecode-mining-randomx:latest \
+  --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
+  --build-arg CLI_VERSION=1.4.6-R6000.1 <tmp>      # native binary from Meta's release manifest, sha256-verified
+```
+
+**Step 5 — Room A**
+```sh
+docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
+  --user 501:20 -e HOME=/tmp \
+  -v <disposableMusecodeHome>:/harness-musecode-home \
+  -w /workspace \
+  -e FORCE_COLOR=0 -e NO_COLOR=1 \
+  -e XDG_CONFIG_HOME=/harness-musecode-home/config \
+  -e XDG_DATA_HOME=/harness-musecode-home/data \
+  <agentRuntimeImage.ref> \
+  muse exec --json --yolo --session-id <uuid> --model <model> --effort high -- "<prompt>"
+```
+Step 2 reads the pinned release manifest from `lookaside.facebook.com`, downloads
+the `x86_linux` or `aarch64_linux` artifact, and verifies its sha256 before
+installing `/usr/local/bin/muse`. `CLI_VERSION=latest` resolves the current
+release through `https://api.meta.ai/muse-code/channels/muse-stable`. Both hosts
+are build-time only; the runtime allowlist is `api.meta.ai` (model API and model
+catalog) and `auth.meta.com` (OAuth refresh).
+
+`--yolo` is required inside the agent container: it disables Muse's approval
+prompts and its own bubblewrap sandbox and trusts `/workspace` for the run. The
+profile's `extraArgs` supply the effort (`--effort`, alias
+`--reasoning-effort`: `minimal` … `ultra`; the Meta provider rejects `none`).
+The built-in profile pins `--contributor-mode off` to retain the requested
+checkpoint.
+Auth is a file-backed Muse `auth.json` copied into the disposable config home
+(`METABENCH_MUSECODE_HOME`, else the standard `~/.config/muse`); only without one
+does the protected env file carry `META_API_KEY`. The `--json` stream has no
+token usage, so Metabench sums the `model_completed` records from the session
+logs under `$XDG_DATA_HOME/muse/sessions/`, including available subagent and
+reminder-agent logs. The pinned CLI can omit skill-reminder logs. These runs
+retain captured counts but have `usage_complete: false` and are excluded from
+comparable token and cost statistics. Muse's `input_tokens` include cached tokens, so `tokens_in`
+subtracts cache reads. The CLI records no USD, so raw cost is unavailable rather
+than zero.
+
 ---
 
 ## 5. Grading (Room B) — identical for every harness
@@ -453,6 +500,7 @@ not receive harness credentials.
 | `codex` bin/args/config/auth | `src/adapters/codex.ts`, `codex-config.ts` |
 | `grok` bin/args/auth/usage | `src/adapters/grok.ts` |
 | `kimicode` bin/args/config/auth/usage | `src/adapters/kimicode.ts` |
+| `musecode` bin/args/auth/usage | `src/adapters/musecode.ts` |
 | `opencode` bin/args/config/auth | `src/adapters/opencode.ts`, `opencode-config.ts` |
 | `custom` bundles (e.g. `cursor`, `deepseek`) | `src/adapters/custom.ts`, `harnesses/<name>/` |
 | Egress gateway (restricted network) | `src/runner/docker-network.ts` |

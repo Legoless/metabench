@@ -21,6 +21,19 @@ test("standardAuthFileCandidates honors standard home overrides", () => {
     source: "/home/tester/xdg-data/opencode/auth.json",
     destination: join("data", "opencode", "auth.json"),
   });
+  // Muse Code keeps auth.json in its XDG config root, laid out as config/muse in the isolated home.
+  assert.deepEqual(standardAuthFileCandidates("musecode", { HOME: "/home/tester" }), [{
+    source: "/home/tester/.config/muse/auth.json",
+    destination: join("config", "muse", "auth.json"),
+  }]);
+  assert.equal(
+    standardAuthFileCandidates("musecode", { ...env, XDG_CONFIG_HOME: "~/xdg-config" })[0]?.source,
+    "/home/tester/xdg-config/muse/auth.json",
+  );
+  assert.equal(
+    standardAuthFileCandidates("musecode", { ...env, METABENCH_MUSECODE_HOME: "~/muse-root" })[0]?.source,
+    "/home/tester/muse-root/auth.json",
+  );
 });
 
 test("copyStandardAuthFile copies only the credential artifact with mode 0600", async () => {
@@ -41,6 +54,11 @@ test("copyStandardAuthFile copies only the credential artifact with mode 0600", 
       harness: "opencode" as const,
       source: join(home, ".local", "share", "opencode", "auth.json"),
       destination: join("data", "opencode", "auth.json"),
+    },
+    {
+      harness: "musecode" as const,
+      source: join(home, ".config", "muse", "auth.json"),
+      destination: join("config", "muse", "auth.json"),
     },
   ];
   try {

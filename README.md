@@ -11,8 +11,9 @@ container, and records:
 ![Cost versus completion and score charts](.github/readme/cost-tradeoffs.jpg)
 
 Built-in profiles support Claude Code, Codex, Cursor, DeepSeek Harness (`dsh`),
-Grok, Kimi Code, and OpenCode (through OpenRouter). `claude-code-omc` is Claude
-Code with the oh-my-claudecode plugin. Custom harness bundles are supported too.
+Grok, Kimi Code, Muse Code, and OpenCode (through OpenRouter). `claude-code-omc`
+is Claude Code with the oh-my-claudecode plugin. Custom harness bundles are
+supported too.
 
 ## Requirements
 
@@ -20,12 +21,13 @@ Code with the oh-my-claudecode plugin. Custom harness bundles are supported too.
 - A running Docker daemon
 - Credentials for the harness you want to run
 
-Codex and Grok prefer their standard credential file (`~/.codex/auth.json`,
-`~/.grok/auth.json`) over API-key environment variables. Other harnesses check
-exported environment variables, then `.env` in the current directory, then the
-harness CLI's standard credential file. Cursor needs `CURSOR_API_KEY`.
-DeepSeek Harness and the built-in OpenCode profile use `OPENROUTER_API_KEY`. See
-[.env.example](.env.example).
+Codex, Grok, and Muse Code prefer their standard credential file
+(`~/.codex/auth.json`, `~/.grok/auth.json`, `~/.config/muse/auth.json`) over
+API-key environment variables. Other harnesses check exported environment
+variables, then `.env` in the current directory, then the harness CLI's standard
+credential file. Cursor needs `CURSOR_API_KEY`. DeepSeek Harness and the
+built-in OpenCode profile use `OPENROUTER_API_KEY`. Muse Code otherwise uses
+`META_API_KEY`. See [.env.example](.env.example).
 
 ## Install
 
@@ -81,6 +83,27 @@ The `deepseek` bundle accepts OpenRouter models through `--model`; it does not
 use `DEEPSEEK_API_KEY`. Its CLI does not report USD cost. With complete token
 capture, reports calculate comparable cost using the versioned DeepSeek
 off-peak reference prices, separately from the actual OpenRouter bill.
+
+Muse Code (`musecode`) runs Meta's native `muse` CLI with `muse-wonder-1.0` at
+high reasoning effort, with `--contributor-mode off` to retain the requested
+checkpoint. Muse Wonder Full (`muse-wonder-full-1.0`) is available
+only with a Muse Code subscription. A `muse login` on Linux stores a
+subscription-bound Model API key in `~/.config/muse/auth.json`: point
+`METABENCH_MUSECODE_HOME` at that directory, or set `META_API_KEY` to its
+`providers.meta.api_key`. A macOS login keeps its secret in the Keychain, and
+Metabench ignores that credential-less `auth.json`.
+
+```sh
+metabench run --harness musecode --benchmark examples/sha256-node \
+  --model muse-wonder-full-1.0
+```
+
+Muse Code does not report USD cost. With complete token capture, reports price
+its tokens from Meta's published per-token rates. Muse Wonder Full has no
+per-token price, so its API-equivalent estimate uses Muse Wonder's API rates.
+The pinned CLI can omit usage logs for skill-reminder agents. Metabench retains
+the captured counts, marks those runs `usage_complete: false`, and excludes
+their token and cost values from comparable summary statistics.
 
 **Real harness runs spend paid model tokens.** The built-in profiles use high
 reasoning effort (`max` for Claude Code, `ultra` for Codex), and `run --all`

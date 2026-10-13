@@ -19,7 +19,14 @@ const CREDENTIAL_PATHS: Record<BuiltInHarnessAuth, string> = {
   "claude-code": ".credentials.json",
   codex: "auth.json",
   grok: "auth.json",
+  musecode: join("config", "muse", "auth.json"),
   opencode: join("data", "opencode", "auth.json"),
+};
+
+// An operator-managed source home whose layout differs from the isolated home:
+// METABENCH_MUSECODE_HOME is a Muse config root holding auth.json directly.
+const SOURCE_CREDENTIAL_PATHS: Partial<Record<BuiltInHarnessAuth, string>> = {
+  musecode: "auth.json",
 };
 
 export function credentialFilePath(harness: BuiltInHarnessAuth, home: string): string {
@@ -62,7 +69,7 @@ async function copyCredentialFromHome(
   sourceHome: string,
   destinationHome: string,
 ): Promise<boolean> {
-  const source = credentialFilePath(harness, sourceHome);
+  const source = join(sourceHome, SOURCE_CREDENTIAL_PATHS[harness] ?? CREDENTIAL_PATHS[harness]);
   try {
     if (!(await stat(source)).isFile()) return false;
   } catch (error) {
