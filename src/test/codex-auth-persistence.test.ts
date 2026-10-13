@@ -31,13 +31,15 @@ function fakeCodexScript({ exitCode = 0, hang = false }: { exitCode?: number; ha
     'printf \'run-local-settings\\n\' > "$CODEX_HOME/config.toml"',
     'mkdir -p "$CODEX_HOME/history"',
     'printf \'run-local-history\\n\' > "$CODEX_HOME/history/run.txt"',
+    'mkdir -p "$CODEX_HOME/sessions/2026/10/13"',
+    'printf \'%s\\n\' \'{"type":"session_meta","payload":{"id":"main","source":"exec"}}\' \'{"type":"turn_context","payload":{"turn_id":"turn-main","model":"gpt-6-astra"}}\' \'{"type":"token_usage_record","payload":{"thread_id":"main","turn_id":"turn-main","response_id":"response-main","usage":{"input_tokens":10,"output_tokens":3}}}\' > "$CODEX_HOME/sessions/2026/10/13/rollout-main.jsonl"',
     'prev=""',
     'for arg in "$@"; do',
     '  if [ "$prev" = "--output-last-message" ]; then printf \'{"success":true,"outputs":["answer.txt"]}\\n\' > "$arg"; fi',
     '  prev="$arg"',
     "done",
     'printf \'{"type":"turn.completed","usage":{"input_tokens":10,"output_tokens":3}}\\n\'',
-    ...(hang ? ["exec sleep 3"] : [`exit ${exitCode}`]),
+    ...(hang ? ["exec sleep 30"] : [`exit ${exitCode}`]),
     "",
   ].join("\n");
 }
@@ -194,8 +196,14 @@ test("Codex refresh writeback runs after agent errors and timeouts", async () =>
     await fixture(async ({ home, bin, adapter, run }) => {
       await writeFile(bin, fakeCodexScript(scenario));
       await adapter.describe();
-      const result = await run("first", "hang" in scenario ? 100 : undefined);
+      // Leave enough time for the CLI to write its usage/auth checkpoint even
+      // while the full test suite is starting many subprocesses concurrently.
+      const result = await run("first", "hang" in scenario ? 5000 : undefined);
       assert.equal(result.exitReason, "agent_error");
+      assert.equal(result.tokensIn, 10, "native capture and refresh writeback both finish before cleanup");
+      assert.equal(result.tokensOut, 3);
+      assert.equal(result.usageComplete, "hang" in scenario ? false : undefined);
+      if ("hang" in scenario) assert.match(result.completionErrors?.[0] ?? "", /agent timed out after 5s/);
       assert.equal(await readFile(join(home, "auth.json"), "utf8"), json(chatGPTAuth("refreshed")));
     });
   }

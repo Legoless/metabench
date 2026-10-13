@@ -1,6 +1,6 @@
 import { createWriteStream } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { access, appendFile, cp, lstat, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { access, appendFile, cp, lstat, mkdir, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { HarnessPluginProvenance } from "../results/schema.js";
 import {
@@ -18,6 +18,7 @@ import {
   type CodexExtensionSpec,
 } from "./codex-config.js";
 import { parseCompletionFromText } from "./completion.js";
+import { readCodexNativeUsage, type CodexNativeUsage } from "./codex-usage.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { extensionContentSha256, marketplaceProvenance } from "./extension-provenance.js";
 import {
@@ -424,6 +425,9 @@ export class CodexAdapter implements HarnessAdapter {
     let reasoningTokens = 0;
     let totalInputTokens = 0;
     let turnCompletedSeen = false;
+    let mainThreadId: string | undefined;
+    let nativeUsage: CodexNativeUsage | undefined;
+    let nativeCaptureFailed = false;
     let modelId: string | undefined = model;
     let isError = false;
     let modelUnrecognized = false;
@@ -471,7 +475,21 @@ export class CodexAdapter implements HarnessAdapter {
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
-      ...(runHome ? { cleanup: this.persistentAuth ? () => this.cleanupPersistentRunHome(runHome) : runHome.cleanup } : {}),
+      ...(runHome ? { cleanup: async () => {
+        try {
+          // launchHarness completes cleanup before waitForLaunchExit resolves.
+          // Native per-response counters must survive removal of CODEX_HOME,
+          // especially when a deadline prevents the final stdout usage event.
+          nativeUsage = await readCodexNativeUsage(runHome.path, { mainThreadId, defaultModel: model });
+          await writeFile(join(input.env.logDir, "codex-usage.json"),
+            JSON.stringify(input.secrets.redactValue(nativeUsage)) + "\n", { mode: 0o600 });
+        } catch {
+          nativeCaptureFailed = true;
+        } finally {
+          if (this.persistentAuth) await this.cleanupPersistentRunHome(runHome);
+          else await runHome.cleanup();
+        }
+      } } : {}),
     });
 
     handle.stdin.write(prompt);
@@ -499,6 +517,7 @@ export class CodexAdapter implements HarnessAdapter {
         return;
       }
       if (!isRecord(event)) return;
+      if (event.type === "thread.started" && typeof event.thread_id === "string") mainThreadId = event.thread_id;
 
       // Capture the model id if codex advertises it anywhere on the stream
       // (top-level or nested under common event containers). Pinning
@@ -580,6 +599,40 @@ export class CodexAdapter implements HarnessAdapter {
     if (lineBuffer.trim()) handleLine(lineBuffer);
     await new Promise<void>((res) => transcript.end(res));
 
+    // The native main-thread counters and turn.completed are alternate views of
+    // the same requests. Prefer native responses, add genuine descendant usage,
+    // and retain a complete stdout main total if it dominates a partial native
+    // capture. Incomparable counter vectors stay native and are marked partial;
+    // mixing bucket maxima could invent a usage total from different sources.
+    let useNativeMain = !!nativeUsage?.mainResponses;
+    if (nativeUsage?.mainResponses && turnCompletedSeen) {
+      const nativeMain = nativeUsage.main;
+      const differs = nativeMain.tokensIn !== tokensIn || nativeMain.tokensOut !== tokensOut
+        || nativeMain.cacheReadTokens !== cacheReadTokens;
+      if (differs) {
+        nativeUsage.issues.push("stdout_native_usage_mismatch");
+        if (nativeMain.tokensIn <= tokensIn && nativeMain.tokensOut <= tokensOut
+          && nativeMain.cacheReadTokens <= cacheReadTokens) useNativeMain = false;
+      }
+    }
+    if (useNativeMain && nativeUsage) {
+      tokensIn = nativeUsage.main.tokensIn;
+      tokensOut = nativeUsage.main.tokensOut;
+      cacheReadTokens = nativeUsage.main.cacheReadTokens;
+      reasoningTokens = nativeUsage.main.reasoningTokens;
+    }
+    if (nativeUsage) {
+      tokensIn += nativeUsage.children.tokensIn;
+      tokensOut += nativeUsage.children.tokensOut;
+      cacheReadTokens += nativeUsage.children.cacheReadTokens;
+      reasoningTokens += nativeUsage.children.reasoningTokens;
+      totalInputTokens = tokensIn + cacheReadTokens;
+      if (nativeUsage.issues.length) {
+        stderrCaptured += `\n[codex] native usage capture is partial: ${nativeUsage.issues.join(", ")}\n`;
+      }
+    }
+    if (nativeCaptureFailed) stderrCaptured += "\n[codex] native usage capture or sidecar persistence failed\n";
+
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
     if (stderrCaptured.length > 0) {
@@ -627,7 +680,44 @@ export class CodexAdapter implements HarnessAdapter {
       rawTranscriptPath: transcriptPath,
       extra,
     };
-    if (!turnCompletedSeen || launchExit.timedOut) result.usageComplete = false;
+    if (!turnCompletedSeen || launchExit.timedOut || nativeCaptureFailed || nativeUsage?.issues.length) result.usageComplete = false;
+    if (nativeUsage?.responses.length) {
+      if (useNativeMain) result.models = nativeUsage.models.map((usage) => ({ ...usage }));
+      else {
+        const children = new Map<string, NonNullable<AdapterRunResult["models"]>[number]>();
+        for (const response of nativeUsage.responses) {
+          if (response.threadId === nativeUsage.mainThreadId || !response.modelId) continue;
+          const usage = children.get(response.modelId) ?? { modelId: response.modelId,
+            tokensIn: 0, tokensOut: 0, cacheReadTokens: 0, cacheCreationTokens: 0 };
+          usage.tokensIn += response.tokensIn;
+          usage.tokensOut += response.tokensOut;
+          usage.cacheReadTokens += response.cacheReadTokens;
+          children.set(response.modelId, usage);
+        }
+        result.models = [...children.values()];
+      }
+      if (!useNativeMain && modelId) {
+        const mainModel = result.models.find((usage) => usage.modelId === modelId);
+        const usage = { modelId, tokensIn: tokensIn - nativeUsage.children.tokensIn,
+          tokensOut: tokensOut - nativeUsage.children.tokensOut,
+          cacheReadTokens: cacheReadTokens - nativeUsage.children.cacheReadTokens, cacheCreationTokens: 0 };
+        if (mainModel) {
+          mainModel.tokensIn += usage.tokensIn;
+          mainModel.tokensOut += usage.tokensOut;
+          mainModel.cacheReadTokens += usage.cacheReadTokens;
+        } else result.models.push(usage);
+      }
+      result.models.sort((a, b) => a.modelId.localeCompare(b.modelId));
+    }
+    if (nativeUsage && !nativeCaptureFailed) {
+      // Reflect run-level completeness in the safe sidecar as well: a timeout
+      // can interrupt an in-flight response whose usage is not yet observable.
+      nativeUsage.usageComplete = nativeUsage.usageComplete && result.usageComplete !== false;
+      try {
+        await writeFile(join(input.env.logDir, "codex-usage.json"),
+          JSON.stringify(input.secrets.redactValue(nativeUsage)) + "\n", { mode: 0o600 });
+      } catch { result.usageComplete = false; }
+    }
     if (modelUnrecognized) result.extra = { ...result.extra, model_unrecognized: true };
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;
