@@ -666,8 +666,8 @@ rm -rf "$tmp"`}</CodeBlock>
             <article>
               <h4>Built-in CLI profile</h4>
               <p>
-                Choose <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>,{" "}
-                <code>musecode</code>, or <code>opencode</code>{" "}
+                Choose <code>antigravity</code>, <code>claude-code</code>, <code>codex</code>, <code>grok</code>,{" "}
+                <code>kimicode</code>, <code>musecode</code>, or <code>opencode</code>{" "}
                 when you only need a stable name for settings that CLI supports. Kimi Code profiles accept a model,
                 API base URL, provider type, version, allowlisted hosts, auth environment names, and extra arguments;
                 extension and config fields are rejected. Use <code>metabench harness create</code>.
@@ -700,6 +700,9 @@ OPENAI_API_KEY=...
 
 # Muse Code: used only without ~/.config/muse/auth.json
 # META_API_KEY=...
+
+# Antigravity: the antigravity-oauth-token JSON, else that file is copied
+# METABENCH_ANTIGRAVITY_OAUTH_TOKEN='{"token":{...}}'
 
 # Cursor: a Cursor dashboard API key
 # CURSOR_API_KEY=...
@@ -1077,7 +1080,7 @@ function CommandsPage() {
               children: <>Create a harness profile. Custom harnesses are hand-authored bundles, not scaffolded here.</>,
               rows: [
                 { field: "<name>", need: "required", defaultValue: "none", children: <>Harness profile name.</> },
-                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>musecode</code>, or <code>opencode</code>.</> },
+                { field: "--type <type>", need: "required", defaultValue: "none", children: <>Base harness type: <code>antigravity</code>, <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>musecode</code>, or <code>opencode</code>.</> },
                 { field: "--model <model>", need: "optional", defaultValue: "—", children: <>Default model for the profile.</> },
                 { field: "--skill <path>", need: "optional", defaultValue: "—", children: <>Add a <code>SKILL.md</code> directory to the profile. Repeatable.</> },
                 { field: "--plugin <selector>", need: "optional", defaultValue: "—", children: <>Add a plugin selector/module to the profile. Repeatable.</> },
@@ -1283,7 +1286,7 @@ function ReferencePage() {
               field: "type",
               need: "required",
               defaultValue: "none",
-              children: <><code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>musecode</code>, <code>opencode</code>, or <code>custom</code>.</>,
+              children: <><code>antigravity</code>, <code>claude-code</code>, <code>codex</code>, <code>grok</code>, <code>kimicode</code>, <code>musecode</code>, <code>opencode</code>, or <code>custom</code>.</>,
             },
             {
               field: "model",
@@ -1448,6 +1451,17 @@ function ReferencePage() {
             </p>
           </div>
           <div>
+            <b><code>antigravity</code></b>
+            <p>
+              A stored profile for Google&apos;s native Antigravity CLI (<code>agy -p --output-format stream-json</code>).
+              It defaults to <code>gemini-4-argon</code> at high effort (Argon accepts low, medium, and high), installs
+              the pinned binary after checking its sha512, and runs it with <code>HOME</code> set to a disposable home
+              holding only the CLI&apos;s OAuth token file. Tokens come from the stream&apos;s result usage; a run cut
+              short sums its finished steps and is marked <code>usage_complete: false</code>. agy reports no USD; with
+              complete capture, Argon is priced at Google&apos;s API rate as an API-equivalent estimate.
+            </p>
+          </div>
+          <div>
             <b><code>claude-code</code></b>
             <p>
               A stored profile for <code>claude -p</code>. It defaults to <code>claude-fable-5-1</code> at max effort,
@@ -1579,6 +1593,16 @@ metabench run --harness opencode --benchmark examples/sha256-node \\
             </p>
           </div>
           <div>
+            <b>Antigravity</b>
+            <p>
+              Uses only the CLI&apos;s OAuth token file. <code>METABENCH_ANTIGRAVITY_OAUTH_TOKEN</code> (that file&apos;s
+              JSON on one line) wins and is how cloud workers, which receive only the env file, authenticate; it is
+              never forwarded. Otherwise Metabench copies{" "}
+              <code>~/.gemini/antigravity-cli/antigravity-oauth-token</code> or the one in{" "}
+              <code>METABENCH_ANTIGRAVITY_HOME</code>. The copy stays writable because agy rewrites it on refresh.
+            </p>
+          </div>
+          <div>
             <b>Claude Code variants</b>
             <p>
               Set <code>ANTHROPIC_API_KEY</code>, <code>ANTHROPIC_AUTH_TOKEN</code>, or
@@ -1622,7 +1646,8 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           workspace images use checked removal; an unconfirmed cleanup prevents a clean harness exit. To use an
           existing home as the credential source, set{" "}
           <code>METABENCH_CODEX_HOME</code>, <code>METABENCH_GROK_HOME</code>, <code>METABENCH_MUSECODE_HOME</code>,{" "}
-          <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only and
+          <code>METABENCH_ANTIGRAVITY_HOME</code>, <code>METABENCH_CLAUDE_CONFIG_DIR</code>, or{" "}
+          <code>METABENCH_OPENCODE_HOME</code>. Codex keyring-only and
           macOS Muse Code Keychain logins need an environment token, or an explicit home containing{" "}
           <code>auth.json</code>.
         </p>

@@ -15,9 +15,9 @@ reasonable window to ship a fix before any public disclosure.
 
 Metabench is a test harness whose whole purpose is to **execute untrusted code**:
 
-- It runs **AI-agent CLIs** (Claude Code, Codex, Cursor, Grok, Kimi Code,
-  Muse Code, OpenCode, or a custom harness) that generate and execute arbitrary
-  code while solving a task.
+- It runs **AI-agent CLIs** (Antigravity, Claude Code, Codex, Cursor, Grok, Kimi
+  Code, Muse Code, OpenCode, or a custom harness) that generate and execute
+  arbitrary code while solving a task.
 - It builds and runs **benchmark code** — including third-party solutions and
   fixtures — and grades the agent's output.
 
@@ -70,7 +70,10 @@ agent process:
   credentials and the subscription-backed `api.kimi.com` endpoint. Muse Code
   copies only a file-backed `auth.json` into an isolated XDG config home; when
   one is present, `META_API_KEY` is neither forwarded nor inherited from the
-  host shell.
+  host shell. Antigravity copies only its OAuth token file (or writes
+  `METABENCH_ANTIGRAVITY_OAUTH_TOKEN` there) into a writable disposable home;
+  that variable is never forwarded, and agy's own log, which names the account,
+  stays in that home.
 - MCP configuration accepts environment-variable references rather than literal
   secret values; referenced values use the same temporary env-file path.
   Secret-looking literal Codex config overrides are rejected.

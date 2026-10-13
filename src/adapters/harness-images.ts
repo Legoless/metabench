@@ -7,7 +7,7 @@
 import { agentImageTag, buildGeneratedImage, buildImage, type DockerImageIdentity } from "../runner/docker.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
-export type HarnessImageKey = "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode";
+export type HarnessImageKey = "antigravity" | "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode";
 
 // Shared bootstrap for composed agent images: ensure node/npm + CA certs exist
 // (needed by many benchmark workspaces and by npm-installed CLIs). Apt-only
@@ -159,6 +159,85 @@ function musecodeDockerfile(): string {
   );
 }
 
+// Published Antigravity CLI (agy) Linux tarballs, keyed by version and platform.
+// The auto-updater manifest only ever names the latest release, so the bundled
+// pin carries its own URL and sha512.
+const ANTIGRAVITY_PINNED_ARTIFACTS: Record<string, Record<"linux_amd64" | "linux_arm64", { url: string; sha512: string }>> = {
+  "1.3.4": {
+    linux_amd64: {
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.3.4-5524158944247808/linux-x64/cli_linux_x64.tar.gz",
+      sha512: "dbdacfc5a1d9874fbbea3a21026d3990b4728e2e3487fd0316dc53cae9a3091023f969425828f3e2e0fadda43cea07dd978ea96f4ca7c202adf2201f419c56dd",
+    },
+    linux_arm64: {
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.3.4-5524158944247808/linux-arm/cli_linux_arm64.tar.gz",
+      sha512: "24a1d463319701f4943b2d4932cb86ca34d60d2e9fedcd9018ca31809773d719f272512068911632db175d7233088551033bcecc0a2a56b1bcfa041269687eaf",
+    },
+  },
+};
+
+// Google's Antigravity CLI ships a native binary in a tarball. A pinned version
+// uses the URL and sha512 above; any other version (or "latest") reads the
+// auto-updater manifest for this platform, which must name that version. The
+// binary is installed root-owned in a read-only dir, so it cannot self-update.
+function antigravityDockerfile(): string {
+  const versionPattern = "/^[0-9]+[.][0-9]+[.][0-9]+$/";
+  const pinned = Object.entries(ANTIGRAVITY_PINNED_ARTIFACTS).flatMap(([version, platforms]) =>
+    Object.entries(platforms).map(([plat, { url, sha512 }]) =>
+      `    ${plat}:${version}) url=${url}; sha512=${sha512} ;; \\`,
+    ),
+  );
+  return (
+    [
+      "# syntax=docker/dockerfile:1",
+      "ARG BASE_IMAGE=node:22-slim",
+      "FROM ${BASE_IMAGE}",
+      "ARG CLI_VERSION=latest",
+      ...agentRuntimeBootstrap(),
+      "  if ! command -v curl >/dev/null 2>&1 || ! command -v sha512sum >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then \\",
+      "    command -v apt-get >/dev/null 2>&1 || { \\",
+      "      echo 'metabench: composed agent image needs curl, sha512sum and tar to install the agy CLI' >&2; \\",
+      "      exit 1; \\",
+      "    }; \\",
+      "    apt-get update; \\",
+      "    apt-get install -y --no-install-recommends curl ca-certificates coreutils tar; \\",
+      "    rm -rf /var/lib/apt/lists/*; \\",
+      "  fi; \\",
+      "  arch=$(uname -m); \\",
+      "  case \"$arch\" in \\",
+      "    x86_64|amd64) plat=linux_amd64 ;; \\",
+      "    aarch64|arm64) plat=linux_arm64 ;; \\",
+      "    *) echo \"metabench: unsupported architecture for agy CLI: $arch\" >&2; exit 1 ;; \\",
+      "  esac; \\",
+      "  version=\"$CLI_VERSION\"; \\",
+      "  if [ \"$version\" != \"latest\" ]; then \\",
+      `    node -e 'process.exit(${versionPattern}.test(process.argv[1])?0:1)' "$version" || { \\`,
+      "      echo \"metabench: invalid agy CLI version: $version\" >&2; \\",
+      "      exit 1; \\",
+      "    }; \\",
+      "  fi; \\",
+      "  case \"$plat:$version\" in \\",
+      ...pinned,
+      "    *) \\",
+      "      artifact=$(curl -fsSL \"https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${plat}.json\" | " +
+        "node -e 'let s=\"\";process.stdin.on(\"data\",(d)=>s+=d).on(\"end\",()=>{" +
+        "const m=JSON.parse(s);const want=process.argv[1];" +
+        `if(!${versionPattern}.test(String(m.version))||(want!==\"latest\"&&m.version!==want)){console.error(\"metabench: agy manifest version \"+m.version+\" does not match \"+want);process.exit(1)}` +
+        "if(!/^https:[/][/]/.test(m.url)||!/^[0-9a-f]{128}$/.test(m.sha512)){console.error(\"metabench: agy manifest has no sha512 artifact\");process.exit(1)}" +
+        "process.stdout.write(m.url+\" \"+m.sha512)})' \"$version\"); \\",
+      "      url=${artifact% *}; \\",
+      "      sha512=${artifact##* } ;; \\",
+      "  esac; \\",
+      "  tmp=$(mktemp -d); \\",
+      "  curl -fsSL -o \"$tmp/agy.tar.gz\" \"$url\"; \\",
+      "  echo \"$sha512  $tmp/agy.tar.gz\" | sha512sum -c -; \\",
+      "  tar -xzf \"$tmp/agy.tar.gz\" -C \"$tmp\" antigravity; \\",
+      "  install -o root -g root -m 0755 \"$tmp/antigravity\" /usr/local/bin/agy; \\",
+      "  rm -rf \"$tmp\"; \\",
+      "  AGY_CLI_DISABLE_AUTO_UPDATE=true /usr/local/bin/agy --version",
+    ].join("\n") + "\n"
+  );
+}
+
 function requireAptCommand(dockerfileText: string, command: string, aptPackage: string): string {
   return dockerfileText + [
     `RUN if ! command -v ${command} >/dev/null 2>&1; then \\`,
@@ -173,8 +252,9 @@ function requireAptCommand(dockerfileText: string, command: string, aptPackage: 
   ].join("\n") + "\n";
 }
 
-// The install layer for each CLI (npm package, or native binary for grok/musecode).
+// The install layer for each CLI (npm package, or native binary for antigravity/grok/musecode).
 export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
+  antigravity: antigravityDockerfile(),
   "claude-code": dockerfile("@anthropic-ai/claude-code"),
   codex: dockerfile("@openai/codex"),
   grok: grokDockerfile(),
@@ -192,6 +272,7 @@ export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
 
 // Pin the CLI version (build-arg CLI_VERSION) for reproducibility.
 const VERSION_ENV: Record<HarnessImageKey, string> = {
+  antigravity: "METABENCH_ANTIGRAVITY_HARNESS_VERSION",
   "claude-code": "METABENCH_CLAUDE_HARNESS_VERSION",
   codex: "METABENCH_CODEX_HARNESS_VERSION",
   grok: "METABENCH_GROK_HARNESS_VERSION",
@@ -205,6 +286,7 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 // CLI_VERSION) AND recorded as the harness version in run provenance — so the
 // version is known without ever running a `<cli> --version` probe container.
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
+  antigravity: "1.3.4",
   "claude-code": "2.1.291",
   codex: "0.160.1",
   grok: "1.0.46",
@@ -261,6 +343,7 @@ export function harnessImageKeyMaybe(harness: string): HarnessImageKey | undefin
   // A custom harness has no embedded per-CLI Dockerfile — it ships its own — so it
   // maps to no HarnessImageKey; callers must handle custom before keying on this.
   if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
+  if (harness.startsWith("antigravity")) return "antigravity";
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
   if (harness.startsWith("grok")) return "grok";

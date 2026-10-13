@@ -9,9 +9,17 @@ import { credentialBearingUrlValues } from "./secrets.js";
 import { expandHome, metabenchHomes, uniquePaths } from "../util/metabench-paths.js";
 import { HarnessExecutionSettingsSchema, type HarnessEffort } from "../results/schema.js";
 
-export type UserHarnessType = "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode" | "custom";
+export type UserHarnessType = "antigravity" | "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode" | "custom";
 
 export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
+  // Antigravity model API, OAuth refresh, and the account/profile eligibility
+  // check. Telemetry, feature flags and the auto-updater stay blocked.
+  antigravity: [
+    "daily-cloudcode-pa.googleapis.com",
+    "oauth2.googleapis.com",
+    "www.googleapis.com",
+    "lh3.googleusercontent.com",
+  ],
   "claude-code": ["api.anthropic.com", "platform.claude.com", "claude.ai"],
   codex: ["api.openai.com", "chatgpt.com", "auth.openai.com"],
   grok: ["api.x.ai", "auth.x.ai", "cli-chat-proxy.grok.com"],
@@ -38,6 +46,7 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
 
 const RESERVED_HARNESS_NAMES = new Set([
   "echo",
+  "antigravity",
   "claude-code",
   "codex",
   "grok",
@@ -284,7 +293,7 @@ export async function createUserHarnessProfile(opts: CreateUserHarnessOptions): 
     );
   }
   if (type === "kimicode") validateKimicodeCreateOptions(opts);
-  if (type === "grok" || type === "musecode") validateCliOnlyCreateOptions(type, opts);
+  if (type === "antigravity" || type === "grok" || type === "musecode") validateCliOnlyCreateOptions(type, opts);
   if (type === "codex" && opts.config) stringifyConfigValues(opts.config);
   const profileDir = userHarnessProfileDir(opts.name, env);
   const manifestPath = join(profileDir, "harness.json");
@@ -405,7 +414,9 @@ function parseManifest(text: string, path: string): UserHarnessManifest {
   }
   if (parsed.type === "custom") validateCustomManifest(parsed, path);
   if (parsed.type === "kimicode") validateKimicodeManifest(parsed, path);
-  if (parsed.type === "grok" || parsed.type === "musecode") validateCliOnlyManifest(parsed.type, parsed, path);
+  if (parsed.type === "antigravity" || parsed.type === "grok" || parsed.type === "musecode") {
+    validateCliOnlyManifest(parsed.type, parsed, path);
+  }
   return parsed as unknown as UserHarnessManifest;
 }
 
@@ -474,7 +485,7 @@ function validateKimicodeCreateOptions(opts: CreateUserHarnessOptions): void {
   }
 }
 
-// Native-binary CLIs (grok, musecode) take only model, auth, egress, version and args.
+// Native-binary CLIs (antigravity, grok, musecode) take only model, auth, egress, version and args.
 const CLI_ONLY_UNSUPPORTED_FIELDS = [
   "command",
   "dockerfile",
@@ -490,7 +501,7 @@ const CLI_ONLY_UNSUPPORTED_FIELDS = [
 ] as const;
 
 function validateCliOnlyManifest(
-  type: "grok" | "musecode",
+  type: "antigravity" | "grok" | "musecode",
   manifest: Record<string, unknown>,
   path: string,
 ): void {
@@ -502,7 +513,7 @@ function validateCliOnlyManifest(
   }
 }
 
-function validateCliOnlyCreateOptions(type: "grok" | "musecode", opts: CreateUserHarnessOptions): void {
+function validateCliOnlyCreateOptions(type: "antigravity" | "grok" | "musecode", opts: CreateUserHarnessOptions): void {
   const unsupported = [
     ...(opts.skills?.length ? ["--skill"] : []),
     ...(opts.plugins?.length ? ["--plugin"] : []),
@@ -558,6 +569,7 @@ function isReservedHarnessName(name: string): boolean {
 
 export function isHarnessType(v: unknown): v is UserHarnessType {
   return (
+    v === "antigravity" ||
     v === "claude-code" ||
     v === "codex" ||
     v === "grok" ||

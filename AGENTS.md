@@ -61,7 +61,7 @@ Record known Ultracode state as an explicit boolean, retaining unknown as absent
 Never include raw arguments, configuration values or credentials in settings.
 
 `cost_usd_available: false` means the dollar figure is unknown, not zero —
-codex and musecode never report USD, a custom harness may omit `cost_usd` (optional in its
+codex, musecode and antigravity never report USD, a custom harness may omit `cost_usd` (optional in its
 usage payload), and a harness whose stream ends before its terminal cost event
 does not record a genuine zero. `usage_complete: false` separately means token
 capture is missing or partial: raw counters remain diagnostic, while token,
@@ -551,6 +551,26 @@ policy.
   subscription-bound key a Linux `muse login` stores in `auth.json` (via
   `METABENCH_MUSECODE_HOME` or as `META_API_KEY`); a macOS login's `auth.json` is a
   Keychain stub without a credential and is ignored.
+- `antigravity` installs Google's native Antigravity CLI (`agy`; a pinned Linux
+  tarball verified against an in-code sha512, or Google's update manifest for
+  other versions, not npm), runs it with `HOME` set to a disposable run home and
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, then runs headless
+  `agy -p <prompt> --output-format stream-json --dangerously-skip-permissions
+  --disable-slash-commands --model … --log-file <home>/agy.log`. Its only
+  credential is `.gemini/antigravity-cli/antigravity-oauth-token`, which agy
+  rewrites on refresh: `METABENCH_ANTIGRAVITY_OAUTH_TOKEN` (the file's JSON,
+  needed for cloud workers that receive only the env file) wins, else the file
+  from `METABENCH_ANTIGRAVITY_HOME` or `~/.gemini/antigravity-cli`. The variable
+  is registered for redaction and never forwarded. `agy.log` names the account,
+  so it stays in the run home. The built-in profile selects `gemini-4-argon` at
+  high effort (`--effort`; Argon accepts low, medium and high). Tokens come from
+  the stream's `result` usage (`input_tokens` excludes cache reads,
+  `output_tokens` includes thinking); a run cut short sums finished
+  `agent_response` steps and is marked `usage_complete: false`. `--print-timeout`
+  is never passed: on expiry agy reports SUCCESS with zero usage. Login, quota
+  and `AGY_ERROR` API failures are surfaced in the claim errors. agy records no
+  USD; Argon subscription runs are priced at Google's API rate as an
+  API-equivalent estimate.
 - `opencode` builds isolated config/data homes, using provider env first and
   otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
   The built-in profile routes through OpenRouter (`OPENROUTER_API_KEY`) and pins
@@ -592,7 +612,9 @@ Built-in auth for `codex`, `grok`, and `musecode` prefers the standard credentia
 file (ChatGPT plan / SuperGrok / Muse Code login) over exported environment or
 caller-CWD `.env` API keys; other harnesses still prefer explicit env, then the
 credential file. When a `musecode` file login is used, `META_API_KEY` is neither
-forwarded nor inherited from the host shell.
+forwarded nor inherited from the host shell. `antigravity` prefers
+`METABENCH_ANTIGRAVITY_OAUTH_TOKEN` over its token file, so a cloud worker can
+authenticate from the env file alone.
 Only the auth artifact is copied into the isolated home; host settings, plugins,
 history, and other config are never copied. On macOS a Claude Keychain-only login
 is read into the isolated home; if that fails, use an environment token or an

@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { AntigravityAdapter, type AntigravityAdapterOptions } from "./antigravity.js";
 import { ClaudeCodeAdapter, type ClaudeCodeAdapterOptions } from "./claude-code.js";
 import { parseSkillsEnv, type ClaudeCodePluginSpec } from "./claude-code-plugins.js";
 import { CodexAdapter, type CodexAdapterOptions } from "./codex.js";
@@ -45,6 +46,7 @@ function envJsonStringArray(name: string, env: NodeJS.ProcessEnv = process.env):
 // Per-CLI model env overrides. One precedence for built-in and profile-backed
 // harnesses alike (and for the plan): --model > env > harness.json model.
 const MODEL_ENV: Record<Exclude<UserHarnessType, "custom">, readonly string[]> = {
+  antigravity: ["METABENCH_ANTIGRAVITY_MODEL"],
   "claude-code": ["METABENCH_CLAUDE_MODEL"],
   codex: ["METABENCH_CODEX_MODEL"],
   grok: ["METABENCH_GROK_MODEL"],
@@ -155,6 +157,21 @@ registry.set("musecode", (opts: AdapterOptions) => {
   if (profileExtraArgs.length) mOpts.extraArgs = profileExtraArgs;
   if (profile?.manifest.authEnv?.length) mOpts.authEnv = profile.manifest.authEnv;
   return new MusecodeAdapter(mOpts);
+});
+
+// Google Antigravity CLI harness (native `agy` binary, via `agy -p
+// --output-format stream-json`). Auth is the CLI's OAuth token file, from
+// METABENCH_ANTIGRAVITY_OAUTH_TOKEN or the operator's agy app data dir.
+registry.set("antigravity", (opts: AdapterOptions) => {
+  const env = opts.env ?? process.env;
+  const profile = loadBuiltInHarnessSync("antigravity");
+  const aOpts: AntigravityAdapterOptions = { env };
+  const model = opts.model ?? modelFromEnv("antigravity", env) ?? profile?.manifest.model;
+  if (model) aOpts.model = model;
+  const profileExtraArgs = profile?.manifest.extraArgs ?? [];
+  if (profileExtraArgs.length) aOpts.extraArgs = profileExtraArgs;
+  if (profile?.manifest.authEnv?.length) aOpts.authEnv = profile.manifest.authEnv;
+  return new AntigravityAdapter(aOpts);
 });
 
 // sst/opencode CLI harness (CLI only, via `opencode run`). Config-file driven,
@@ -320,6 +337,13 @@ function adapterFromUserHarness(profile: LoadedUserHarness, opts: AdapterOptions
     if (manifest.extraArgs?.length) mOpts.extraArgs = manifest.extraArgs;
     if (manifest.authEnv?.length) mOpts.authEnv = manifest.authEnv;
     return new MusecodeAdapter(mOpts);
+  }
+  if (manifest.type === "antigravity") {
+    const aOpts: AntigravityAdapterOptions = { name: manifest.name, env };
+    if (model) aOpts.model = model;
+    if (manifest.extraArgs?.length) aOpts.extraArgs = manifest.extraArgs;
+    if (manifest.authEnv?.length) aOpts.authEnv = manifest.authEnv;
+    return new AntigravityAdapter(aOpts);
   }
   if (manifest.type === "custom") {
     // The manifest loader guarantees a validated root command.

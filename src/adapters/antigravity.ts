@@ -1,0 +1,524 @@
+import { createWriteStream } from "node:fs";
+import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { pipeline } from "node:stream/promises";
+import type { DockerImageIdentity } from "../runner/docker.js";
+import type { HarnessExecutionSettings } from "../results/schema.js";
+import { parseCompletionFromText } from "./completion.js";
+import { readCliOption, requireEffort } from "./effort.js";
+import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
+import { createSecretRedactingTransform } from "./secrets.js";
+import {
+  cloneCredentialHome,
+  createHarnessHomeSeed,
+  credentialFilePath,
+  type HarnessHomeSeed,
+} from "./harness-home.js";
+import {
+  collectAuthEnv,
+  collectSecretValues,
+  launchHarness,
+  toLaunchNetwork,
+  waitForLaunchExit,
+  type ConfigMount,
+} from "./launch.js";
+import type {
+  AdapterRunInput,
+  AdapterRunResult,
+  DescribeContext,
+  ExitReason,
+  HarnessAdapter,
+} from "./types.js";
+
+// Where the per-run home (agy's $HOME) is mounted inside the agent container.
+const CONTAINER_ANTIGRAVITY_HOME = "/harness-antigravity-home";
+const DEFAULT_MODEL = "gemini-4-argon";
+// `agy --effort`. agy rejects a level the model lacks (Gemini 4 Argon offers
+// low, medium and high), so the model, not the adapter, narrows this set.
+const ANTIGRAVITY_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+// The token file's JSON, for workers that receive only an env file (cloud runs).
+// It is written into the run home and never forwarded to the CLI.
+export const ANTIGRAVITY_TOKEN_ENV = "METABENCH_ANTIGRAVITY_OAUTH_TOKEN";
+// Flags the adapter sets, or that cannot work for one headless containerized
+// run. Never --print-timeout: on expiry agy exits 0 with a SUCCESS result and
+// zero usage; Metabench enforces the deadline itself.
+const ADAPTER_OWNED_FLAGS = new Set([
+  "p",
+  "print",
+  "prompt",
+  "output-format",
+  "input-format",
+  "log-file",
+  "print-timeout",
+  "sandbox",
+  "conversation",
+  "c",
+  "continue",
+  "i",
+  "prompt-interactive",
+  "model",
+]);
+// agy's own wording for a missing or revoked login. It says "timed out", which
+// consumers read as the agent time limit, so it is reported reworded.
+const AUTH_RESULT_ERROR = "authentication failed or timed out";
+// Account-level failures the CLI prints; surfaced so a quota or login failure
+// is distinguishable from a model failure.
+const ACCOUNT_FAILURES = [
+  "You have exhausted your quota on this model.",
+  "Your AI credits balance is too low to continue.",
+  "Authentication expired. Please log back in.",
+];
+
+export interface AntigravityAdapterOptions {
+  model?: string;
+  binPath?: string;
+  extraArgs?: string[];
+  env?: NodeJS.ProcessEnv;
+  // Reusable operator-managed agy app data dir holding antigravity-oauth-token.
+  homeDir?: string;
+  // Overrides the harness name in results (e.g. a configured variant).
+  name?: string;
+  // Additional environment variables forwarded without placing their values in argv.
+  authEnv?: string[];
+}
+
+// Whether a token file carries the refresh token agy needs to mint access
+// tokens headlessly; without one it waits 60s for a browser login, then fails.
+export function antigravityTokenHasRefreshToken(text: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  const token = isRecord(parsed) ? parsed.token : undefined;
+  return isRecord(token) && typeof token.refresh_token === "string" && token.refresh_token.trim().length > 0;
+}
+
+// Headless argv. The CLI log names the account, so it is written into the run
+// home (removed after the run) rather than the persisted logs.
+export function antigravityArgs(
+  prompt: string,
+  model: string,
+  logFile: string,
+  extraArgs: readonly string[] = [],
+): string[] {
+  return [
+    "-p",
+    prompt,
+    "--output-format",
+    "stream-json",
+    // Approves every tool call; the container is the sandbox.
+    "--dangerously-skip-permissions",
+    "--disable-slash-commands",
+    "--model",
+    model,
+    "--log-file",
+    logFile,
+    ...extraArgs,
+  ];
+}
+
+// agy keeps all state under $HOME/.gemini, so HOME is the per-run home.
+export function antigravityRunEnvironment(home: string): Record<string, string> {
+  return {
+    HOME: home,
+    // Only the string "true" disables the background self-updater.
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    FORCE_COLOR: "0",
+    NO_COLOR: "1",
+    CI: "1",
+  };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isUsageCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+export interface AntigravityUsage {
+  tokensIn: number;
+  tokensOut: number;
+  cacheReadTokens: number;
+}
+
+export interface AntigravityStreamSummary {
+  finalMessage?: string;
+  modelId?: string;
+  // True once the terminal result event arrived; a killed run never writes one.
+  resultSeen: boolean;
+  isError: boolean;
+  status?: string;
+  error?: string;
+  usage: AntigravityUsage;
+  // False when usage was summed from finished steps instead of the result total.
+  usageComplete: boolean;
+}
+
+// input_tokens excludes cache reads (reported separately) and output_tokens
+// already includes thinking_tokens.
+function readUsage(value: unknown): AntigravityUsage | undefined {
+  if (!isRecord(value) || !isUsageCount(value.input_tokens) || !isUsageCount(value.output_tokens)) return undefined;
+  if (value.cache_read_tokens !== undefined && !isUsageCount(value.cache_read_tokens)) return undefined;
+  return {
+    tokensIn: value.input_tokens,
+    tokensOut: value.output_tokens,
+    cacheReadTokens: value.cache_read_tokens ?? 0,
+  };
+}
+
+// The stream-json stdout: one {"event":"<type>","<type>":{...}} object per line.
+// result.usage is the run total; each DONE agent_response step carries one
+// model call's usage, which stands in when a cut-short run wrote no result.
+export function parseAntigravityStream(text: string): AntigravityStreamSummary {
+  let modelId: string | undefined;
+  let result: Record<string, unknown> | undefined;
+  const stepUsage = new Map<number | string, AntigravityUsage>();
+  const responseText = new Map<number | string, string>();
+  let lastResponseStep: number | string | undefined;
+  let unindexedSteps = 0;
+
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let record: unknown;
+    try {
+      record = JSON.parse(line);
+    } catch {
+      // A truncated last line (killed run) must not drop the records before it.
+      continue;
+    }
+    if (!isRecord(record) || typeof record.event !== "string") continue;
+    const payload = record[record.event];
+    if (!isRecord(payload)) continue;
+    if (record.event === "init") {
+      if (typeof payload.model === "string" && payload.model.length > 0) modelId = payload.model;
+    } else if (record.event === "step_update" && payload.step_type === "agent_response") {
+      // A step is re-sent as it progresses; usage is deduplicated by step index.
+      const step = typeof payload.step_index === "number" ? payload.step_index : undefined;
+      if (typeof payload.text_delta === "string") {
+        const key = step ?? "unindexed";
+        responseText.set(key, (responseText.get(key) ?? "") + payload.text_delta);
+        lastResponseStep = key;
+      }
+      const usage = payload.state === "DONE" ? readUsage(payload.usage) : undefined;
+      if (usage) stepUsage.set(step ?? `unindexed-${unindexedSteps++}`, usage);
+    } else if (record.event === "result") {
+      result = payload;
+    }
+  }
+
+  const resultUsage = readUsage(result?.usage);
+  const usage = resultUsage ?? { tokensIn: 0, tokensOut: 0, cacheReadTokens: 0 };
+  if (!resultUsage) {
+    for (const step of stepUsage.values()) {
+      usage.tokensIn += step.tokensIn;
+      usage.tokensOut += step.tokensOut;
+      usage.cacheReadTokens += step.cacheReadTokens;
+    }
+  }
+  const status = typeof result?.status === "string" ? result.status : undefined;
+  const error = typeof result?.error === "string" && result.error.length > 0 ? result.error : undefined;
+  const response = typeof result?.response === "string" && result.response.length > 0 ? result.response : undefined;
+  const finalMessage = response ?? (lastResponseStep !== undefined ? responseText.get(lastResponseStep) : undefined);
+  return {
+    ...(finalMessage ? { finalMessage } : {}),
+    ...(modelId ? { modelId } : {}),
+    resultSeen: result !== undefined,
+    isError: result !== undefined && status !== "SUCCESS",
+    ...(status ? { status } : {}),
+    ...(error ? { error } : {}),
+    usage,
+    usageComplete: resultUsage !== undefined,
+  };
+}
+
+// Claim errors for a run that did not end cleanly: login, quota and API
+// failures from stderr, then the result status or exit code.
+export function antigravityRunErrors(
+  stderr: string,
+  stream: AntigravityStreamSummary,
+  exitCode: number | null,
+): string[] {
+  const errors = new Set<string>();
+  const resultError = stream.error ?? "";
+  if (stderr.includes("Authentication required") || resultError.includes(AUTH_RESULT_ERROR)) {
+    errors.add("[antigravity] authentication failed: agy has no usable OAuth login and requested an interactive one");
+  }
+  for (const message of ACCOUNT_FAILURES) {
+    if (stderr.includes(message) || resultError.includes(message)) errors.add(`[antigravity] ${message}`);
+  }
+  for (const line of stderr.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    // Model or agent API failure (exit 3): status, codes, retryability, error id.
+    if (trimmed.startsWith("AGY_ERROR:")) errors.add(`[antigravity] ${trimmed}`);
+    // Only reachable with --print-timeout, which the adapter never passes.
+    if (trimmed.startsWith("[agy] print timeout")) errors.add(`[antigravity] ${trimmed}`);
+  }
+  if (stream.isError) {
+    if (!resultError.includes(AUTH_RESULT_ERROR)) {
+      errors.add(`[antigravity] agy run ${stream.status ?? "ended without a status"}${resultError ? `: ${resultError}` : ""}`);
+    }
+  } else if (exitCode !== null && exitCode !== 0) {
+    errors.add(`[antigravity] agy exited with code ${exitCode}`);
+  }
+  return [...errors];
+}
+
+export class AntigravityAdapter implements HarnessAdapter {
+  readonly name: string;
+  private version: string | undefined;
+  private homeSeed: HarnessHomeSeed | undefined;
+  private setupPromise: Promise<void> | undefined;
+  private setupContainerized: boolean | undefined;
+  private harnessImage: DockerImageIdentity | undefined;
+
+  constructor(private readonly opts: AntigravityAdapterOptions = {}) {
+    this.name = opts.name ?? "antigravity";
+    const owned = opts.extraArgs
+      ?.map((arg) => /^--?([^=]+)/.exec(arg)?.[1])
+      .find((flag) => flag !== undefined && ADAPTER_OWNED_FLAGS.has(flag));
+    if (owned) {
+      throw new Error(
+        `[${this.name}] extraArgs must not set ${owned.length > 1 ? "--" : "-"}${owned}; ` +
+          "the adapter owns the headless prompt, output, model, log and session flags",
+      );
+    }
+    void this.settings;
+  }
+
+  get settings(): HarnessExecutionSettings {
+    const effort = readCliOption(this.opts.extraArgs, "--effort", this.name);
+    return { effort: requireEffort(effort, ANTIGRAVITY_EFFORT_LEVELS, this.name) };
+  }
+
+  private sourceEnv(): NodeJS.ProcessEnv {
+    return this.opts.env ?? process.env;
+  }
+
+  private bin(): string {
+    return this.opts.binPath ?? this.sourceEnv().METABENCH_ANTIGRAVITY_BIN ?? "agy";
+  }
+
+  private configuredModel(): string {
+    return this.opts.model ?? this.sourceEnv().METABENCH_ANTIGRAVITY_MODEL ?? DEFAULT_MODEL;
+  }
+
+  async describe(ctx?: DescribeContext): Promise<{ version: string }> {
+    void this.settings;
+    const containerize = !!ctx?.network && (ctx.network.mode !== "open" || !!ctx.network.sandbox);
+    if (containerize && !this.harnessImage) {
+      if (!ctx?.agentImage) {
+        throw new Error(
+          "[antigravity] containerized run requires the benchmark agent-stage image " +
+            "(DescribeContext.agentImage) to compose the agent image",
+        );
+      }
+      this.harnessImage = await ensureComposedAgentImage(
+        this.name,
+        ctx.agentImage,
+        this.sourceEnv(),
+        ctx.benchmarkSlug ?? "",
+      );
+    }
+    this.version ??= resolveHarnessCliVersion(this.name, this.sourceEnv());
+    await this.ensureSetup(containerize);
+    return { version: this.version };
+  }
+
+  private ensureSetup(containerize: boolean): Promise<void> {
+    if (this.setupPromise && this.setupContainerized !== containerize) {
+      return Promise.reject(new Error("[antigravity] setup execution mode changed after initialization"));
+    }
+    this.setupContainerized = containerize;
+    this.setupPromise ??= this.prepareHome(containerize);
+    return this.setupPromise;
+  }
+
+  private async prepareHome(containerize: boolean): Promise<void> {
+    const env = this.sourceEnv();
+    // The env token wins: a cloud worker receives only the env file. The error
+    // never quotes the value (JSON.parse messages would).
+    const envToken = env[ANTIGRAVITY_TOKEN_ENV]?.trim();
+    if (envToken && !antigravityTokenHasRefreshToken(envToken)) {
+      throw new Error(
+        `[antigravity] ${ANTIGRAVITY_TOKEN_ENV} must hold the antigravity-oauth-token JSON ` +
+          "with a non-empty token.refresh_token",
+      );
+    }
+    const operatorDir = this.opts.homeDir ?? env.METABENCH_ANTIGRAVITY_HOME;
+    const seed = await createHarnessHomeSeed("antigravity", {
+      ...(operatorDir ? { sourceHome: operatorDir } : {}),
+      env,
+      copyAuth: !envToken,
+    });
+    try {
+      const tokenPath = credentialFilePath("antigravity", seed.path);
+      let hasFileAuth = seed.copiedAuth;
+      if (envToken) {
+        // Writable: agy rewrites the file when it refreshes the access token.
+        await mkdir(dirname(tokenPath), { recursive: true, mode: 0o700 });
+        await writeFile(tokenPath, envToken, { encoding: "utf8", mode: 0o600 });
+        process.stderr.write(`[antigravity] setup: credentials from ${ANTIGRAVITY_TOKEN_ENV}\n`);
+      } else if (hasFileAuth && !antigravityTokenHasRefreshToken(await readFile(tokenPath, "utf8"))) {
+        await rm(tokenPath, { force: true });
+        hasFileAuth = false;
+        process.stderr.write("[antigravity] setup: ignoring antigravity-oauth-token without a refresh token\n");
+      } else if (hasFileAuth) {
+        process.stderr.write("[antigravity] setup: credentials from antigravity-oauth-token\n");
+      }
+      if (containerize && !envToken && !hasFileAuth) {
+        throw new Error(
+          `[antigravity] no Antigravity CLI login found. Set ${ANTIGRAVITY_TOKEN_ENV} to the JSON of an ` +
+            "antigravity-oauth-token file, or provide that file via METABENCH_ANTIGRAVITY_HOME or " +
+            "~/.gemini/antigravity-cli (log in once with `agy`).",
+        );
+      }
+      this.homeSeed = seed;
+    } catch (error) {
+      await seed.cleanup();
+      throw error;
+    }
+  }
+
+  async run(input: AdapterRunInput): Promise<AdapterRunResult> {
+    void this.settings;
+    const containerize = !!input.network?.containerize;
+    await this.ensureSetup(containerize);
+
+    const modelId = this.configuredModel().trim();
+    const transcriptPath = join(input.env.logDir, "transcript.ndjson");
+    const stderrPath = join(input.env.logDir, "antigravity.stderr.log");
+    await mkdir(dirname(transcriptPath), { recursive: true });
+
+    // agy authenticates only from the token file in its home, so no built-in
+    // auth env is forwarded; the env token value is registered for redaction.
+    const secretEnv = collectAuthEnv(this.name, this.sourceEnv(), this.opts.authEnv);
+    input.secrets.addMany(collectSecretValues(this.name, this.sourceEnv(), this.opts.authEnv));
+    if (!this.homeSeed) throw new Error("[antigravity] setup did not prepare a home");
+    const runHome = await cloneCredentialHome(this.homeSeed.path, "antigravity", "antigravity", input.secrets);
+    const configMounts: ConfigMount[] = containerize
+      ? [{ hostDir: runHome.path, containerDir: CONTAINER_ANTIGRAVITY_HOME }]
+      : [];
+    const home = containerize ? CONTAINER_ANTIGRAVITY_HOME : runHome.path;
+    const env = antigravityRunEnvironment(home);
+    // Open launches inherit process.env; the token env never reaches the CLI.
+    if (!containerize) env[ANTIGRAVITY_TOKEN_ENV] = "";
+    const args = antigravityArgs(input.prompt, modelId, `${home}/agy.log`, this.opts.extraArgs);
+
+    const start = process.hrtime.bigint();
+    const handle = await launchHarness({
+      bin: containerize ? "agy" : this.bin(),
+      args,
+      env,
+      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
+      workspaceDir: input.workspaceDir,
+      network: toLaunchNetwork(input.network),
+      ...(this.harnessImage ? { image: this.harnessImage } : {}),
+      ...(configMounts.length ? { configMounts } : {}),
+      cleanup: runHome.cleanup,
+    });
+    handle.stdin.end();
+
+    const transcript = createWriteStream(transcriptPath, { flags: "a" });
+    let stdoutCaptured = "";
+    handle.stdout.on("data", (chunk: Buffer) => {
+      const text = chunk.toString("utf8");
+      stdoutCaptured += text;
+    });
+    // A credential may span arbitrary stdout chunks. Keep the overlap in the
+    // shared transform so live transcripts never expose a split known token.
+    let transcriptError: unknown;
+    const transcriptDone = pipeline(handle.stdout, createSecretRedactingTransform(input.secrets), transcript)
+      .catch((error: unknown) => { transcriptError = error; });
+    let stderrCaptured = "";
+    handle.stderr.on("data", (chunk: Buffer) => {
+      stderrCaptured += chunk.toString("utf8");
+    });
+
+    let launchExit;
+    try {
+      launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
+    } finally {
+      await transcriptDone;
+      // Cleanup registers credentials minted during the run. Re-scrub the
+      // completed transcript with those values, preserving any prior content.
+      await writeFile(transcriptPath, input.secrets.redact(await readFile(transcriptPath, "utf8")), "utf8");
+    }
+    if (transcriptError) throw transcriptError;
+    if (launchExit.spawnError) {
+      stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
+    }
+    const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
+
+    // Written after cleanup re-registered the refreshed token file, so a token
+    // minted during the run is redacted too.
+    if (stderrCaptured.length > 0) {
+      await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+    }
+    // A killed agy writes no SUCCESS result, so the timeout must reach the claim
+    // errors for consumers to tell a time-limit run from an infra kill.
+    const timeoutError = launchExit.timedOut
+      ? `[antigravity] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`
+      : undefined;
+    if (timeoutError) {
+      await appendFile(stderrPath, `${timeoutError}\n`, "utf8");
+    }
+
+    const stream = parseAntigravityStream(stdoutCaptured);
+    const printTimedOut = /^\[agy\] print timeout/m.test(stderrCaptured);
+    const finalMessage = stream.finalMessage;
+    const completionParse = finalMessage
+      ? parseCompletionFromText(finalMessage)
+      : { errors: ["agent produced no final message"] };
+    completionParse.errors.unshift(...antigravityRunErrors(stderrCaptured, stream, launchExit.code));
+    if (timeoutError) completionParse.errors.unshift(timeoutError);
+
+    const exitReason: ExitReason = (() => {
+      // Ran out of clock. Salvage the workspace as agent_error (never an infra
+      // fault) so every harness is penalised identically for a timeout.
+      if (launchExit.timedOut) return "agent_error";
+      if (stream.isError || printTimedOut) return "agent_error";
+      if (launchExit.code === null) return "crashed";
+      if (launchExit.code !== 0) return "agent_error";
+      return "success";
+    })();
+
+    const result: AdapterRunResult = {
+      exitReason,
+      tokensIn: stream.usage.tokensIn,
+      tokensOut: stream.usage.tokensOut,
+      cacheReadTokens: stream.usage.cacheReadTokens,
+      cacheCreationTokens: 0,
+      // agy records no dollar figure (subscription quota); the zero is a
+      // placeholder, and comparable cost comes from tokens x the price table.
+      costUsd: 0,
+      costUsdAvailable: false,
+      wallClockSeconds,
+      modelId: stream.modelId ?? modelId,
+      rawTranscriptPath: transcriptPath,
+    };
+    // Without a result total the run was cut short: the summed steps omit any
+    // model call still in flight, as can a deadline kill or a print timeout.
+    if (!stream.usageComplete || launchExit.timedOut || printTimedOut) result.usageComplete = false;
+    if (finalMessage) result.finalMessage = finalMessage;
+    if (completionParse.contract) result.completion = completionParse.contract;
+    if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
+    if (handle.containerImage) {
+      result.extra = {
+        harness_image_ref: handle.containerImage.ref,
+        harness_image_id: handle.containerImage.id,
+      };
+    }
+    return input.secrets.redactValue(result);
+  }
+
+  async dispose(): Promise<void> {
+    await this.homeSeed?.cleanup();
+    this.homeSeed = undefined;
+    this.setupPromise = undefined;
+    this.setupContainerized = undefined;
+  }
+}

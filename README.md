@@ -10,10 +10,10 @@ container, and records:
 
 ![Cost versus completion and score charts](.github/readme/cost-tradeoffs.jpg)
 
-Built-in profiles support Claude Code, Codex, Cursor, DeepSeek Harness (`dsh`),
-Grok, Kimi Code, Muse Code, and OpenCode (through OpenRouter). `claude-code-omc`
-is Claude Code with the oh-my-claudecode plugin. Custom harness bundles are
-supported too.
+Built-in profiles support Antigravity CLI (`agy`), Claude Code, Codex, Cursor,
+DeepSeek Harness (`dsh`), Grok, Kimi Code, Muse Code, and OpenCode (through
+OpenRouter). `claude-code-omc` is Claude Code with the oh-my-claudecode plugin.
+Custom harness bundles are supported too.
 
 ## Requirements
 
@@ -27,7 +27,9 @@ API-key environment variables. Other harnesses check exported environment
 variables, then `.env` in the current directory, then the harness CLI's standard
 credential file. Cursor needs `CURSOR_API_KEY`. DeepSeek Harness and the
 built-in OpenCode profile use `OPENROUTER_API_KEY`. Muse Code otherwise uses
-`META_API_KEY`. See [.env.example](.env.example).
+`META_API_KEY`. Antigravity uses its OAuth token file
+(`~/.gemini/antigravity-cli/antigravity-oauth-token`) or that file's JSON in
+`METABENCH_ANTIGRAVITY_OAUTH_TOKEN`. See [.env.example](.env.example).
 
 ## Install
 
@@ -104,6 +106,18 @@ per-token price, so its API-equivalent estimate uses Muse Wonder's API rates.
 The pinned CLI can omit usage logs for skill-reminder agents. Metabench retains
 the captured counts, marks those runs `usage_complete: false`, and excludes
 their token and cost values from comparable summary statistics.
+
+Antigravity (`antigravity`) runs Google's native `agy` CLI with
+`gemini-4-argon` at high effort on your Antigravity subscription. Log in once
+with `agy`; Metabench copies only the token file into a disposable home. For
+cloud workers, which receive only the env file, put the token file's JSON in
+`METABENCH_ANTIGRAVITY_OAUTH_TOKEN`. agy reports no USD cost: with complete
+token capture, reports price Argon at Google's API rate as an API-equivalent
+estimate.
+
+```sh
+metabench run --harness antigravity --benchmark examples/sha256-node
+```
 
 **Real harness runs spend paid model tokens.** The built-in profiles use high
 reasoning effort (`max` for Claude Code, `ultra` for Codex), and `run --all`

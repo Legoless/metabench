@@ -119,6 +119,22 @@ test("defaultAllowFor gets Muse Code model/auth hosts", () => {
   assert.deepEqual(defaultAllowFor("musecode-unprofiled", {}), ["api.meta.ai", "auth.meta.com"]);
 });
 
+test("defaultAllowFor gets the Antigravity model, OAuth and eligibility hosts", () => {
+  const hosts = [
+    "daily-cloudcode-pa.googleapis.com",
+    "oauth2.googleapis.com",
+    "www.googleapis.com",
+    "lh3.googleusercontent.com",
+  ];
+  assert.deepEqual(defaultAllowFor("antigravity", {}), hosts);
+  // A profile-less variant falls back to the antigravity family defaults.
+  assert.deepEqual(defaultAllowFor("antigravity-unprofiled", {}), hosts);
+  // Telemetry, feature flags and the self-updater stay blocked.
+  for (const host of ["play.googleapis.com", "antigravity-unleash.goog"]) {
+    assert.ok(!defaultAllowFor("antigravity", {}).includes(host), host);
+  }
+});
+
 test("defaultAllowFor gets only the Kimi env-model API host", () => {
   assert.deepEqual(defaultAllowFor("kimicode", {}), ["api.moonshot.cn"]);
   assert.deepEqual(

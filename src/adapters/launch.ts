@@ -276,6 +276,8 @@ export function buildDockerRunArgs(spec: LaunchSpec, name: string, secretEnvFile
 
 // Auth/provider env each harness forwards into the container. Present values only.
 const AUTH_ENV_KEYS: Record<string, readonly string[]> = {
+  // The OAuth token env value is written into the run home, never forwarded.
+  antigravity: [],
   "claude-code": [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
@@ -308,6 +310,7 @@ const AUTH_ENV_KEYS: Record<string, readonly string[]> = {
 };
 
 const AUTH_SECRET_ENV_KEYS: Record<string, readonly string[]> = {
+  antigravity: ["METABENCH_ANTIGRAVITY_OAUTH_TOKEN"],
   "claude-code": ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
   codex: ["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"],
   grok: ["XAI_API_KEY", "GROK_CODE_XAI_API_KEY"],

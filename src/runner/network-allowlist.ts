@@ -86,7 +86,9 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
     }
     return cleanHosts(hosts);
   }
-  if (family === "claude-code") {
+  if (family === "antigravity") {
+    hosts.push(...DEFAULT_ALLOW_HOSTS_BY_HARNESS.antigravity);
+  } else if (family === "claude-code") {
     hosts.push(hostOf(env.ANTHROPIC_BASE_URL) ?? "api.anthropic.com");
     if (env.CLAUDE_CODE_OAUTH_TOKEN) hosts.push("platform.claude.com", "claude.ai");
   } else if (family === "codex") {
@@ -118,9 +120,10 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
 function harnessFamily(
   harness: string,
   profile?: LoadedUserHarness,
-): "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode" | undefined {
+): "antigravity" | "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode" | undefined {
   // custom is handled by the caller (its own allowHosts); it has no CLI family.
   if (profile) return profile.manifest.type === "custom" ? undefined : profile.manifest.type;
+  if (harness.startsWith("antigravity")) return "antigravity";
   if (harness.startsWith("claude-code")) return "claude-code";
   if (harness.startsWith("codex")) return "codex";
   if (harness.startsWith("grok")) return "grok";

@@ -285,6 +285,11 @@ test("collectAuthEnv forwards only present auth keys per harness", () => {
     { META_API_KEY: "meta-secret-value" },
   );
   assert.deepEqual(collectSecretValues("musecode", { META_API_KEY: "meta-secret-value" }), ["meta-secret-value"]);
+  // The Antigravity token JSON is written into the run home, never forwarded,
+  // but its value is still redacted.
+  const agyToken = '{"token":{"access_token":"fake-access-token-value","refresh_token":"1//fake-refresh"}}';
+  assert.deepEqual(collectAuthEnv("antigravity", { METABENCH_ANTIGRAVITY_OAUTH_TOKEN: agyToken }), {});
+  assert.deepEqual(collectSecretValues("antigravity", { METABENCH_ANTIGRAVITY_OAUTH_TOKEN: agyToken }), [agyToken]);
 });
 
 test("collectSecretValues excludes non-secret transport settings and includes declared references", () => {
@@ -445,6 +450,7 @@ test("launchHarness rejects its caller with the literal finalizer failure", asyn
 });
 
 test("harnessImageKey maps variants and rejects unknown harnesses", () => {
+  assert.equal(harnessImageKey("antigravity"), "antigravity");
   assert.equal(harnessImageKey("claude-code"), "claude-code");
   assert.equal(harnessImageKey("claude-code-ruflo"), "claude-code");
   assert.equal(harnessImageKey("codex"), "codex");
@@ -546,7 +552,7 @@ test("waitForLaunchExit stops the deadline before slow cleanup finishes", async 
 // orchestrator records as infra_error and aggregate.ts drops from every stat —
 // so the same event vanished for some harnesses and was graded for others.
 test("no adapter throws on an agent timeout; every one records agent_error", () => {
-  const adapters = ["claude-code", "codex", "grok", "kimicode", "musecode", "opencode", "custom"];
+  const adapters = ["antigravity", "claude-code", "codex", "grok", "kimicode", "musecode", "opencode", "custom"];
   for (const name of adapters) {
     const source = readFileSync(join(process.cwd(), "src", "adapters", `${name}.ts`), "utf8");
     assert.doesNotMatch(

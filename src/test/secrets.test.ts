@@ -75,6 +75,34 @@ test("credential files register scalar secrets and exact file content", async ()
   }
 });
 
+test("OAuth token files keep the token_type label as metadata", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-secret-oauth-"));
+  const path = join(root, "antigravity-oauth-token");
+  // The Antigravity CLI token shape: every value under "token" is sensitive except
+  // the short "Bearer" label, which cannot be scrubbed as a raw secret.
+  const raw = JSON.stringify({
+    token: {
+      access_token: "fake-access-token-value",
+      token_type: "Bearer",
+      refresh_token: "1//fake-refresh-token-value",
+      expiry: "2026-10-13T19:39:00.123456+02:00",
+    },
+    auth_method: "consumer",
+    id_token: "fake.id-token.value",
+  });
+  try {
+    await writeFile(path, raw, "utf8");
+    const secrets = new SecretRegistry();
+    await registerCredentialFile(secrets, path);
+    assert.equal(
+      secrets.redact("Bearer fake-access-token-value 1//fake-refresh-token-value fake.id-token.value consumer"),
+      `Bearer ${REDACTED} ${REDACTED} ${REDACTED} consumer`,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("credential registration refuses symlinks instead of reading outside the owned home", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-secret-symlink-"));
   const target = join(root, "outside.json");

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { expandHome, userHome } from "../util/metabench-paths.js";
 import { exec } from "../util/exec.js";
 
-export type BuiltInHarnessAuth = "claude-code" | "codex" | "grok" | "musecode" | "opencode";
+export type BuiltInHarnessAuth = "antigravity" | "claude-code" | "codex" | "grok" | "musecode" | "opencode";
 
 export interface AuthFileCandidate {
   source: string;
@@ -97,6 +97,17 @@ export function standardAuthFileCandidates(
     return [{
       source: join(configuredDir(env.METABENCH_MUSECODE_HOME, join(configHome, "muse"), env), "auth.json"),
       destination: join("config", "muse", "auth.json"),
+    }];
+  }
+  if (harness === "antigravity") {
+    // agy reads only its OAuth token file (rewritten on refresh) from the app
+    // data dir; the isolated home is the run's $HOME.
+    return [{
+      source: join(
+        configuredDir(env.METABENCH_ANTIGRAVITY_HOME, join(home, ".gemini", "antigravity-cli"), env),
+        "antigravity-oauth-token",
+      ),
+      destination: join(".gemini", "antigravity-cli", "antigravity-oauth-token"),
     }];
   }
   const dataHome = configuredDir(env.XDG_DATA_HOME, join(home, ".local", "share"), env);

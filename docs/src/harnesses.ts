@@ -29,7 +29,7 @@ export interface HarnessExample {
 }
 
 // The npm package whose CLI each harness type layers into the agent image.
-// Grok and Muse Code install native binaries (not npm); see agentDockerfile.
+// Antigravity, Grok and Muse Code install native binaries (not npm); see agentDockerfile.
 const NPM_PKG: Record<string, string> = {
   codex: "@openai/codex",
   "claude-code": "@anthropic-ai/claude-code",
@@ -101,6 +101,20 @@ function agentDockerfile(key: string): string {
       "  && curl -fsSL -o /usr/local/bin/muse \"${artifact% *}\" \\",
       "  && echo \"${artifact##* }  /usr/local/bin/muse\" | sha256sum -c - \\",
       "  && chmod +x /usr/local/bin/muse",
+    ].join("\n");
+  }
+  if (key === "antigravity") {
+    return [
+      "ARG CLI_VERSION",
+      "# Metabench pins the 1.3.4 tarball URL and sha512 per platform; other versions",
+      "# must match Google's update manifest, which is what this sketch reads.",
+      "RUN plat=linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') \\",
+      "  && artifact=$(curl -fsSL \"https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${plat}.json\" \\",
+      "    | node -e 'let s=\"\";process.stdin.on(\"data\",(d)=>s+=d).on(\"end\",()=>{const m=JSON.parse(s);if(m.version!==process.argv[1])process.exit(1);console.log(m.url+\" \"+m.sha512)})' \"$CLI_VERSION\") \\",
+      "  && curl -fsSL -o /tmp/agy.tar.gz \"${artifact% *}\" \\",
+      "  && echo \"${artifact##* }  /tmp/agy.tar.gz\" | sha512sum -c - \\",
+      "  && tar -xzf /tmp/agy.tar.gz -C /tmp antigravity \\",
+      "  && install -m 0755 /tmp/antigravity /usr/local/bin/agy",
     ].join("\n");
   }
   const pkg = NPM_PKG[key] ?? key;
@@ -285,6 +299,36 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["CLI type", "Muse Code CLI (native binary)"],
     ],
     source: "harnesses/musecode · src/adapters/registry.ts · src/adapters/musecode.ts",
+  },
+  {
+    key: "antigravity",
+    name: "antigravity",
+    desc:
+      "Default Google Antigravity CLI harness with Gemini 4 Argon at high effort.",
+    tags: [
+      { label: "antigravity", kind: "lang" },
+      { label: "GEMINI 4 ARGON - HIGH" },
+      { label: `v${bundleCliVersion("antigravity") ?? "1.3.4"}` },
+    ],
+    slug: "built-in harness / antigravity",
+    title: "Antigravity harness",
+    chips: [["lang", "antigravity"], ["", "gemini-4-argon"], ["", "high effort"], ["", "OAuth token file"]],
+    summary:
+      "Use this built-in harness for Google's Antigravity CLI (agy). Metabench installs the pinned native Linux binary into the composed agent image after checking its sha512, sets HOME to a disposable home holding only the CLI's OAuth token file, and runs agy -p headless with stream-json output and --dangerously-skip-permissions inside the container. The built-in profile pins gemini-4-argon at high effort (Argon accepts low, medium and high). The token comes from METABENCH_ANTIGRAVITY_OAUTH_TOKEN (the file's JSON, which is how cloud workers that receive only the env file authenticate) or from ~/.gemini/antigravity-cli/antigravity-oauth-token, and is never forwarded as env. Token counts come from the stream's result usage; a run cut short sums its finished steps and has usage_complete: false. agy reports no USD, so with complete capture, comparable cost is an API-equivalent estimate at Google's Gemini 4 Argon API rate.",
+    commands:
+      "metabench run --harness antigravity --benchmark examples/sha256-node\n\n# Cloud workers receive only the env file: put the token file's JSON there\n# METABENCH_ANTIGRAVITY_OAUTH_TOKEN='{\"token\":{...}}'",
+    bundleRoot: "harnesses/antigravity",
+    files: bundleWithDockerfile("antigravity"),
+    facts: [
+      ["model", "gemini-4-argon"],
+      ["effort", "high"],
+      ["cli version", bundleCliVersion("antigravity") ?? "1.3.4"],
+      ["authentication", "METABENCH_ANTIGRAVITY_OAUTH_TOKEN, else ~/.gemini/antigravity-cli/antigravity-oauth-token or METABENCH_ANTIGRAVITY_HOME"],
+      ["raw USD cost", "unavailable (CLI does not report it)"],
+      ["allowed hosts", "daily-cloudcode-pa.googleapis.com, oauth2.googleapis.com, www.googleapis.com, lh3.googleusercontent.com"],
+      ["CLI type", "Antigravity CLI (native binary)"],
+    ],
+    source: "harnesses/antigravity · src/adapters/registry.ts · src/adapters/antigravity.ts",
   },
   {
     key: "claude-code",

@@ -34,6 +34,15 @@ test("standardAuthFileCandidates honors standard home overrides", () => {
     standardAuthFileCandidates("musecode", { ...env, METABENCH_MUSECODE_HOME: "~/muse-root" })[0]?.source,
     "/home/tester/muse-root/auth.json",
   );
+  // agy reads only its OAuth token file from the app data dir, laid out under the isolated $HOME.
+  assert.deepEqual(standardAuthFileCandidates("antigravity", { HOME: "/home/tester" }), [{
+    source: "/home/tester/.gemini/antigravity-cli/antigravity-oauth-token",
+    destination: join(".gemini", "antigravity-cli", "antigravity-oauth-token"),
+  }]);
+  assert.equal(
+    standardAuthFileCandidates("antigravity", { ...env, METABENCH_ANTIGRAVITY_HOME: "~/agy-data" })[0]?.source,
+    "/home/tester/agy-data/antigravity-oauth-token",
+  );
 });
 
 test("copyStandardAuthFile copies only the credential artifact with mode 0600", async () => {
@@ -59,6 +68,11 @@ test("copyStandardAuthFile copies only the credential artifact with mode 0600", 
       harness: "musecode" as const,
       source: join(home, ".config", "muse", "auth.json"),
       destination: join("config", "muse", "auth.json"),
+    },
+    {
+      harness: "antigravity" as const,
+      source: join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token"),
+      destination: join(".gemini", "antigravity-cli", "antigravity-oauth-token"),
     },
   ];
   try {

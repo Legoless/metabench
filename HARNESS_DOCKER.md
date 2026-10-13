@@ -1,8 +1,8 @@
 # Harness Docker Commands — Built-in Reference
 
 What `docker` commands Metabench actually runs for each built-in harness
-(`claude-code`, `codex`, `grok`, `kimicode`, `musecode`, `opencode`), from
-building the benchmark image through grading. This is a derived reference; the source of truth
+(`antigravity`, `claude-code`, `codex`, `grok`, `kimicode`, `musecode`,
+`opencode`), from building the benchmark image through grading. This is a derived reference; the source of truth
 is the files linked at the end. Custom bundles such as `cursor` and `deepseek` use the same
 seams, but step 2 builds their own `Dockerfile` and step 5 runs their `command`.
 Trusted `echo` runs no CLI and is not containerized, so it is not covered.
@@ -39,7 +39,7 @@ CLI layer:
 
 ```
 benchmark Dockerfile ──build──▶ metabench-benchmark-<benchmark>      ← Room B grades with THIS (no CLI)
-                                        │ build: FROM it + <cli>@<locked version> (npm; grok/musecode: native binary)
+                                        │ build: FROM it + <cli>@<locked version> (npm; antigravity/grok/musecode: native binary)
                                         ▼
                                  metabench-agent-<harness>-<benchmark>   ← Room A base
                                  (workspace is copied into a throwaway runtime image;
@@ -198,22 +198,23 @@ it uses the benchmark image **without** the CLI).
 ## 3. Per-harness — the only things that differ
 
 For each harness, step 2 installs a different CLI into the agent image (an npm
-package, grok's native binary from `x.ai/cli`, or musecode's sha256-verified
-native binary from Meta's release manifest); steps 3 and 5 use that CLI's setup
-and run arguments with its config home.
+package, grok's native binary from `x.ai/cli`, musecode's sha256-verified
+native binary from Meta's release manifest, or antigravity's sha512-verified
+native binary from Google); steps 3 and 5 use that CLI's setup and run arguments
+with its config home.
 
-| | `claude-code` | `codex` | `grok` | `kimicode` | `musecode` | `opencode` |
-|---|---|---|---|---|---|---|
-| CLI package | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `opencode-ai` |
-| locked version | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `1.18.34` |
-| in-container bin | `claude` | `codex` | `grok` | `kimi` | `muse` | `opencode` |
-| subcommand | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `exec` | `run` |
-| config mount (container path) | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-musecode-home` | `/harness-opencode` |
-| config env var | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `GROK_HOME` | `KIMI_CODE_HOME` | `XDG_CONFIG_HOME` + `XDG_DATA_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
-| model flag | `--model <model>` | `-m <model>` | `-m <model>` | `-m __kimi_env_model__` | `--model <model>` | `-m <model>` |
-| prompt delivery | **stdin** | **stdin** | **positional argv** (after `-p`) | **positional argv** (after `-p`) | **positional argv** (after `--`) | **positional argv** (after `--`) |
-| model env fallback | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_GROK_MODEL` | `METABENCH_KIMICODE_MODEL` | `METABENCH_MUSECODE_MODEL` | `METABENCH_OPENCODE_MODEL` |
-| version env override | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_GROK_HARNESS_VERSION` | `METABENCH_KIMICODE_HARNESS_VERSION` | `METABENCH_MUSECODE_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
+| | `antigravity` | `claude-code` | `codex` | `grok` | `kimicode` | `musecode` | `opencode` |
+|---|---|---|---|---|---|---|---|
+| CLI package | native binary (Google tarball) | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `opencode-ai` |
+| locked version | `1.3.4` | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `1.18.34` |
+| in-container bin | `agy` | `claude` | `codex` | `grok` | `kimi` | `muse` | `opencode` |
+| subcommand | `-p` (prompt) | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `exec` | `run` |
+| config mount (container path) | `/harness-antigravity-home` | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-musecode-home` | `/harness-opencode` |
+| config env var | `HOME` | `CLAUDE_CONFIG_DIR` | `CODEX_HOME` | `GROK_HOME` | `KIMI_CODE_HOME` | `XDG_CONFIG_HOME` + `XDG_DATA_HOME` | `OPENCODE_CONFIG` + `XDG_CONFIG_HOME` + `XDG_DATA_HOME` |
+| model flag | `--model <model>` | `--model <model>` | `-m <model>` | `-m <model>` | `-m __kimi_env_model__` | `--model <model>` | `-m <model>` |
+| prompt delivery | **argv** (value of `-p`) | **stdin** | **stdin** | **positional argv** (after `-p`) | **positional argv** (after `-p`) | **positional argv** (after `--`) | **positional argv** (after `--`) |
+| model env fallback | `METABENCH_ANTIGRAVITY_MODEL` | `METABENCH_CLAUDE_MODEL` | `METABENCH_CODEX_MODEL` | `METABENCH_GROK_MODEL` | `METABENCH_KIMICODE_MODEL` | `METABENCH_MUSECODE_MODEL` | `METABENCH_OPENCODE_MODEL` |
+| version env override | `METABENCH_ANTIGRAVITY_HARNESS_VERSION` | `METABENCH_CLAUDE_HARNESS_VERSION` | `METABENCH_CODEX_HARNESS_VERSION` | `METABENCH_GROK_HARNESS_VERSION` | `METABENCH_KIMICODE_HARNESS_VERSION` | `METABENCH_MUSECODE_HARNESS_VERSION` | `METABENCH_OPENCODE_HARNESS_VERSION` |
 
 Except for Kimi's fixed in-memory env alias, the model flag is omitted when no
 model is resolved and the CLI falls back to its own/config default. Non-secret
@@ -405,6 +406,55 @@ comparable token and cost statistics. Muse's `input_tokens` include cached token
 subtracts cache reads. The CLI records no USD, so raw cost is unavailable rather
 than zero.
 
+### 4.6 `antigravity`
+
+**Step 2 — compose the agent image**
+```sh
+docker build -f <tmp>/Dockerfile \
+  -t metabench-agent-antigravity-mining-randomx:latest \
+  --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
+  --build-arg CLI_VERSION=1.3.4 <tmp>      # native tarball from Google, sha512-verified
+```
+
+**Step 5 — Room A**
+```sh
+docker run -i --name metabench-harness-<rand> \
+  --user 501:20 -e HOME=/tmp \
+  -v <disposableAntigravityHome>:/harness-antigravity-home \
+  -w /workspace \
+  -e HOME=/harness-antigravity-home -e AGY_CLI_DISABLE_AUTO_UPDATE=true \
+  -e FORCE_COLOR=0 -e NO_COLOR=1 -e CI=1 \
+  <agentRuntimeImage.ref> \
+  agy -p "<prompt>" --output-format stream-json --dangerously-skip-permissions \
+    --disable-slash-commands --model <model> \
+    --log-file /harness-antigravity-home/agy.log --effort high
+```
+Step 2 downloads the `linux_amd64` or `linux_arm64` tarball from
+`storage.googleapis.com`, checks it against the sha512 pinned in
+`harness-images.ts`, and installs its single `antigravity` member as a
+root-owned `/usr/local/bin/agy`. Runtime sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`
+to disable CLI updates. Other versions (and `CLI_VERSION=latest`) read Google's update manifest
+(`antigravity-cli-auto-updater-…run.app/manifests/linux_<arch>.json`), which
+must name the requested version. Both hosts are build-time only; the runtime
+allowlist is `daily-cloudcode-pa.googleapis.com` (model API),
+`oauth2.googleapis.com` (token refresh), `www.googleapis.com` and
+`lh3.googleusercontent.com` (account eligibility check). Telemetry, feature
+flags and the updater stay blocked and show up as `proxy_denied` warnings.
+
+The later `HOME` wins, so agy keeps all state in the disposable home. Its only
+credential is `.gemini/antigravity-cli/antigravity-oauth-token`, which agy
+rewrites on refresh: Metabench writes `METABENCH_ANTIGRAVITY_OAUTH_TOKEN` there
+when set, else copies the file from `METABENCH_ANTIGRAVITY_HOME` or
+`~/.gemini/antigravity-cli`. No auth env is forwarded. `agy.log` names the
+account, so it stays in the home, which is removed after the run. The profile's
+`extraArgs` supply the effort (`--effort`; Argon accepts `low`, `medium` and
+`high`). `--print-timeout` is never passed, because on expiry agy exits 0 with a
+SUCCESS result and zero usage. Tokens come from the stream's `result` usage;
+`input_tokens` excludes cache reads and `output_tokens` includes thinking. A
+run cut short sums its finished `agent_response` steps and is marked
+`usage_complete: false`. The CLI records no USD, so raw cost is unavailable
+rather than zero.
+
 ---
 
 ## 5. Grading (Room B) — identical for every harness
@@ -501,6 +551,7 @@ not receive harness credentials.
 | `grok` bin/args/auth/usage | `src/adapters/grok.ts` |
 | `kimicode` bin/args/config/auth/usage | `src/adapters/kimicode.ts` |
 | `musecode` bin/args/auth/usage | `src/adapters/musecode.ts` |
+| `antigravity` bin/args/auth/usage | `src/adapters/antigravity.ts` |
 | `opencode` bin/args/config/auth | `src/adapters/opencode.ts`, `opencode-config.ts` |
 | `custom` bundles (e.g. `cursor`, `deepseek`) | `src/adapters/custom.ts`, `harnesses/<name>/` |
 | Egress gateway (restricted network) | `src/runner/docker-network.ts` |

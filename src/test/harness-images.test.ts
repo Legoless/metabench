@@ -43,6 +43,10 @@ for (const key of ALL_KEYS) {
       assert.match(df, /version="\$CLI_VERSION"/);
       assert.match(df, /\/usr\/local\/bin\/muse/);
       assert.doesNotMatch(df, /npm i -g/);
+    } else if (key === "antigravity") {
+      assert.match(df, /version="\$CLI_VERSION"/);
+      assert.match(df, /\/usr\/local\/bin\/agy/);
+      assert.doesNotMatch(df, /npm i -g/);
     } else {
       assert.ok(
         df.includes(`npm i -g ${NPM_PKG[key]}@\${CLI_VERSION}`),
@@ -73,6 +77,8 @@ for (const key of ALL_KEYS) {
 }
 
 test("harnessImageKeyMaybe maps harness names and variants to an image key", () => {
+  assert.equal(harnessImageKeyMaybe("antigravity"), "antigravity");
+  assert.equal(harnessImageKeyMaybe("antigravity-low"), "antigravity");
   assert.equal(harnessImageKeyMaybe("claude-code"), "claude-code");
   assert.equal(harnessImageKeyMaybe("claude-code-ruflo"), "claude-code");
   assert.equal(harnessImageKeyMaybe("codex"), "codex");
@@ -164,6 +170,47 @@ test("musecode records its release version as the CLI pin", () => {
   assert.equal(
     resolveHarnessCliVersion("musecode", { METABENCH_MUSECODE_HARNESS_VERSION: "1.4.7-R6100" }),
     "1.4.7-R6100",
+  );
+});
+
+test("antigravity image installs the sha512-verified native Linux binary", () => {
+  const df = HARNESS_DOCKERFILES.antigravity;
+  assert.match(df, /x86_64\|amd64\) plat=linux_amd64/);
+  assert.match(df, /aarch64\|arm64\) plat=linux_arm64/);
+  // The bundled pin carries its own artifact URL and sha512 per platform.
+  assert.ok(df.includes(
+    "linux_amd64:1.3.4) url=https://storage.googleapis.com/antigravity-public/antigravity-cli/" +
+      "1.3.4-5524158944247808/linux-x64/cli_linux_x64.tar.gz; sha512=dbdacfc5a1d9874fbbea3a21026d3990" +
+      "b4728e2e3487fd0316dc53cae9a3091023f969425828f3e2e0fadda43cea07dd978ea96f4ca7c202adf2201f419c56dd ;;",
+  ));
+  assert.ok(df.includes(
+    "linux_arm64:1.3.4) url=https://storage.googleapis.com/antigravity-public/antigravity-cli/" +
+      "1.3.4-5524158944247808/linux-arm/cli_linux_arm64.tar.gz; sha512=24a1d463319701f4943b2d4932cb86ca" +
+      "34d60d2e9fedcd9018ca31809773d719f272512068911632db175d7233088551033bcecc0a2a56b1bcfa041269687eaf ;;",
+  ));
+  // Any other version is validated before it reaches a URL, then read from the
+  // auto-updater manifest, which must name that version ("latest" takes any).
+  assert.ok(df.includes("/^[0-9]+[.][0-9]+[.][0-9]+$/"));
+  const manifest = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${plat}.json";
+  assert.ok(df.includes(manifest));
+  assert.ok(df.indexOf("invalid agy CLI version") < df.indexOf(manifest));
+  assert.match(df, /want!=="latest"&&m\.version!==want/);
+  assert.match(df, /\[0-9a-f\]\{128\}/);
+  // The tarball is installed only after its sha512 matches, root-owned outside
+  // any user-writable dir so agy cannot self-update.
+  const verify = df.indexOf('echo "$sha512  $tmp/agy.tar.gz" | sha512sum -c -');
+  assert.ok(verify > df.indexOf('curl -fsSL -o "$tmp/agy.tar.gz" "$url"'));
+  assert.ok(verify < df.indexOf('tar -xzf "$tmp/agy.tar.gz" -C "$tmp" antigravity'));
+  assert.ok(verify < df.indexOf('install -o root -g root -m 0755 "$tmp/antigravity" /usr/local/bin/agy'));
+  assert.match(df, /AGY_CLI_DISABLE_AUTO_UPDATE=true \/usr\/local\/bin\/agy --version\n$/);
+});
+
+test("antigravity records its release version as the CLI pin", () => {
+  assert.equal(HARNESS_CLI_VERSION.antigravity, "1.3.4");
+  assert.equal(resolveHarnessCliVersion("antigravity", {}), "1.3.4");
+  assert.equal(
+    resolveHarnessCliVersion("antigravity", { METABENCH_ANTIGRAVITY_HARNESS_VERSION: "1.3.5" }),
+    "1.3.5",
   );
 });
 

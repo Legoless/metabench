@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-10-12";
+export const BUILTIN_AS_OF = "2026-10-13";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -106,6 +106,11 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // DeepSeek peak hours or OpenRouter's varying upstream-provider charges.
   { match: "deepseek-v4.1-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
   // --- Google Gemini (input / output) ---
+  // gemini-4-argon verified 2026-10-13 at https://ai.google.dev/gemini-api/docs/pricing:
+  // Google's introductory rate runs through 2026-11-30, then becomes $4 / $20 /
+  // $0.20 cached from 2026-12-01. Antigravity CLI runs use subscription quota and
+  // are priced at the API rate as an API-equivalent estimate, like muse-wonder-full-1.0.
+  { match: "gemini-4-argon", price: { input: 2, output: 10, cacheRead: 0.1 } },
   { match: "gemini-3.1-pro", price: { input: 2, output: 12 } },
   { match: "gemini-3-pro", price: { input: 2, output: 12 } },
   { match: "gemini-3.1-flash-lite", price: { input: 0.25, output: 1.5 } },

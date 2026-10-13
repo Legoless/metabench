@@ -19,7 +19,7 @@ export const MIN_RAW_SECRET_BYTES = 12;
 
 const SENSITIVE_NAME = /(?:api.?key|private.?key|token|secret|password|authorization|credential|(?:^|[_-])key)(?:s|[_-]?value)?$/i;
 const SENSITIVE_URL_PARAMETER = /^(?:auth|authentication|sig|signature)$/i;
-const NON_SECRET_METADATA_NAME = /^(?:type|mode|kind|source|provider|scope|account(?:_id)?|client_id|id|expires?(?:_at|_in)?|last_refresh)$/i;
+const NON_SECRET_METADATA_NAME = /^(?:type|token_type|mode|kind|source|provider|scope|account(?:_id)?|client_id|id|expires?(?:_at|_in)?|last_refresh)$/i;
 const TRIVIALLY_COMMON_SECRET =
   /^(?:true|false|null|undefined|none|yes|no|on|off|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)$/i;
 export function isSensitiveName(name: string): boolean {

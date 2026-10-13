@@ -5,7 +5,7 @@ description: >
   identity: model, plugins, MCP servers, skills, config, and auth. Use when adding a
   named variant (like claude-code-omc or a codex reasoning-effort preset), loading
   skills/plugins into claude-code / codex / opencode, configuring kimicode, grok,
-  or musecode, selecting a model, or wiring auth. For an arbitrary non-built-in CLI use
+  musecode, or antigravity, selecting a model, or wiring auth. For an arbitrary non-built-in CLI use
   create-custom-harness instead. Source of truth: `metabench harness create`, the
   harness.json manifest
   (https://github.com/Legoless/metabench/blob/main/src/adapters/user-harness.ts),
@@ -21,8 +21,8 @@ the agent's **identity** — model, plugins, MCP servers, skills, auth — built
 credential file, but never host settings, plugins, history, or other config.
 Provenance lands in `result.harness.plugins`.
 
-This skill covers **variants of the six built-in CLIs** (`claude-code`, `codex`,
-`grok`, `kimicode`, `musecode`, `opencode`). For a brand-new CLI that isn't one of those
+This skill covers **variants of the seven built-in CLIs** (`antigravity`, `claude-code`,
+`codex`, `grok`, `kimicode`, `musecode`, `opencode`). For a brand-new CLI that isn't one of those
 (Cursor, Kilo Code, Cline, an internal wrapper), you author a **custom** harness
 bundle instead — see the `create-custom-harness` skill (`metabench harness install-skill`).
 
@@ -41,6 +41,7 @@ NOT harness config. This skill covers only the harness's own setup. See the
 | `grok` | `GrokAdapter` | model/version/allowHosts/authEnv/extraArgs | `${GROK_HOME:-~/.grok}/auth.json`, then `XAI_API_KEY` |
 | `kimicode` | `KimicodeAdapter` | model/baseUrl/providerType/version/allowHosts/authEnv/extraArgs | `KIMI_MODEL_*` env/caller `.env` only |
 | `musecode` | `MusecodeAdapter` | model/version/allowHosts/authEnv/extraArgs | `${XDG_CONFIG_HOME:-~/.config}/muse/auth.json` (or `METABENCH_MUSECODE_HOME`), then `META_API_KEY` |
+| `antigravity` | `AntigravityAdapter` | model/version/allowHosts/authEnv/extraArgs | `METABENCH_ANTIGRAVITY_OAUTH_TOKEN` (the token file's JSON), then `${METABENCH_ANTIGRAVITY_HOME:-~/.gemini/antigravity-cli}/antigravity-oauth-token` |
 | `opencode` | `OpencodeAdapter` | root harness settings | provider env/caller `.env`, then `${XDG_DATA_HOME:-~/.local/share}/opencode/auth.json` |
 | `echo` | `EchoAdapter` | — (trusted, test-only via `METABENCH_TEST_ECHO_ADAPTER=1`; copies the reference) | none |
 
@@ -73,9 +74,11 @@ only extensions you trust.
   env-only provider settings.
 - **musecode:** `METABENCH_MUSECODE_MODEL`, `METABENCH_MUSECODE_HOME`
   (file-backed auth preferred), `META_API_KEY` (fallback only).
+- **antigravity:** `METABENCH_ANTIGRAVITY_MODEL`, `METABENCH_ANTIGRAVITY_OAUTH_TOKEN`
+  (wins; the way to authenticate cloud workers), `METABENCH_ANTIGRAVITY_HOME`.
 - **opencode:** `METABENCH_OPENCODE_CONFIG` (inline JSON or a path to an `opencode.json`),
   `METABENCH_OPENCODE_SKILLS`, `METABENCH_OPENCODE_PLUGINS`, `METABENCH_OPENCODE_AGENT`.
-- **Model:** `METABENCH_{CLAUDE,CODEX,GROK,KIMICODE,MUSECODE,OPENCODE}_MODEL`. Setup-timeout
+- **Model:** `METABENCH_{ANTIGRAVITY,CLAUDE,CODEX,GROK,KIMICODE,MUSECODE,OPENCODE}_MODEL`. Setup-timeout
   overrides remain CLI-specific.
 
 These tweak the built-in harness in place without creating a new named row. Put them in
@@ -92,8 +95,8 @@ discovered automatically from any of (first match wins):
 - the bundled `harnesses/<name>/` shipped with Metabench (e.g. `codex`, `claude-code-omc`).
 
 The `<name>` must match `harness.json`'s `name` and not collide with a reserved name
-(`echo`, `claude-code`, `codex`, `grok`, `kimicode`, `musecode`, `opencode`, or another
-bundled harness such as `claude-code-omc` or `cursor`); reserved names load only from the
+(`echo`, `antigravity`, `claude-code`, `codex`, `grok`, `kimicode`, `musecode`, `opencode`, or
+another bundled harness such as `claude-code-omc` or `cursor`); reserved names load only from the
 bundled dir. It shows up as its own harness in `metabench harness list` and in
 reports — **no `npm run build`, no code.**
 
@@ -145,7 +148,10 @@ The root fields are translated according to `type`:
 - Grok and Muse Code profiles use `model`, `version`, `allowHosts`, `authEnv`, and
   `extraArgs` only (`skills`/`plugins`/`config`/etc. are rejected). Muse Code's
   effort is an `extraArgs` flag (`--effort minimal|low|medium|high|xhigh|max|ultra`;
-  the Meta provider rejects `none`).
+  the Meta provider rejects `none`). Antigravity profiles take the same fields;
+  effort is `--effort low|medium|high|xhigh|max` (Gemini 4 Argon accepts low,
+  medium and high), and the adapter rejects its own flags (`-p`, `--model`,
+  `--output-format`, `--log-file`, `--print-timeout`, `--sandbox`, session resume).
 - Kimi Code profiles use `model`, `baseUrl`, `providerType`, `version`,
   `allowHosts`, `authEnv`, and `extraArgs`; caller `KIMI_MODEL_BASE_URL` and
   `KIMI_MODEL_PROVIDER_TYPE` values override the profile endpoint defaults.
@@ -156,13 +162,13 @@ The root fields are translated according to `type`:
   For stdio MCP servers, `env` maps each MCP variable name to a host
   environment-variable name; never put a literal secret in `harness.json`.
 - `config`: Codex TOML overrides or an opencode `opencode.json` object.
-- `agent`: opencode only. `extraArgs`: all six.
+- `agent`: opencode only. `extraArgs`: all seven.
 - Manifest-level: `model`, `version` (baked as build-arg `CLI_VERSION` + recorded provenance), and `allowHosts` (model/auth egress for `network: model-apis`).
 - Prefer **pinning** plugin/CLI versions (the manifest `version`, and a `#tag` on
   marketplace URLs) for reproducibility.
 
-> Legacy note: the built-in adapters (`claude-code`, `codex`, `grok`, `kimicode`,
-> `musecode`, `opencode`) are still registered in code via `registry.set(...)` in
+> Legacy note: the built-in adapters (`antigravity`, `claude-code`, `codex`, `grok`,
+> `kimicode`, `musecode`, `opencode`) are still registered in code via `registry.set(...)` in
 > [`src/adapters/registry.ts`](https://github.com/Legoless/metabench/blob/main/src/adapters/registry.ts),
 > and `getAdapter` checks that code registry before falling
 > back to bundles. You generally do **not** add new variants there anymore — author a
@@ -171,7 +177,7 @@ The root fields are translated according to `type`:
 ## Model selection (optional — select or use the default)
 
 `model = --model (CLI) ?? METABENCH_<TYPE>_MODEL ?? harness.json "model"`, where `<TYPE>`
-is the profile's base CLI (`CLAUDE`, `CODEX`, `GROK`, `KIMICODE`, `MUSECODE`, `OPENCODE`), so the env
+is the profile's base CLI (`ANTIGRAVITY`, `CLAUDE`, `CODEX`, `GROK`, `KIMICODE`, `MUSECODE`, `OPENCODE`), so the env
 var applies to named variants such as `claude-code-omc` too. claude-code
 and opencode report their model in the stream (recorded either way); **codex emits no
 model in its `exec` stream**, so a codex run records the model only when you select one —
@@ -181,21 +187,23 @@ default just works. For Kimi Code, the selected profile or run model becomes
 `KIMI_MODEL_NAME`; USD cost remains unavailable unless the endpoint exposes a
 machine-readable total. Muse Code never reports USD; reports price its tokens from
 Meta's published rates; the subscription-only `muse-wonder-full-1.0` uses Muse
-Wonder's API rates as an API-equivalent estimate.
+Wonder's API rates as an API-equivalent estimate. Antigravity reports no USD either;
+`gemini-4-argon` is priced at Google's API rate as an API-equivalent estimate.
 
 ## Container image (only when a benchmark uses `network`/`sandbox`, or any real run)
 
 Real harnesses run the CLI layered onto the benchmark's agent-stage image. Pin it for
 reproducibility: the manifest `version` (build-arg `CLI_VERSION`) or
-`METABENCH_{CLAUDE,CODEX,GROK,KIMICODE,MUSECODE,OPENCODE}_HARNESS_VERSION`. Grok installs a
+`METABENCH_{ANTIGRAVITY,CLAUDE,CODEX,GROK,KIMICODE,MUSECODE,OPENCODE}_HARNESS_VERSION`. Grok installs a
 native binary from `x.ai/cli` (not npm); Muse Code installs a native binary from
-Meta's release manifest and verifies its sha256.
+Meta's release manifest and verifies its sha256; Antigravity installs Google's
+native `agy` tarball and verifies its sha512.
 
 ## Steps
 
 1. Decide **env** (tweak the bare harness) vs **bundle** (a distinct, reusable, reportable
    variant). Most named variants want a bundle.
-2. Pick the base `--type` (claude-code / codex / grok / kimicode / musecode / opencode) and fill the root settings needed.
+2. Pick the base `--type` (antigravity / claude-code / codex / grok / kimicode / musecode / opencode) and fill the root settings needed.
 3. Scaffold with `metabench harness create` or hand-author `harness.json` (under
    `.metabench/harnesses/<name>/` for a personal one, or, in a metabench clone,
    `harnesses/<name>/` to ship it as a bundled harness).
@@ -203,6 +211,7 @@ Meta's release manifest and verifies its sha256.
    in the shell/caller `.env` (env tokens are fallback only). Other CLIs still prefer
    explicit environment values, then their standard credential file. Kimi requires
    `KIMI_MODEL_API_KEY` and rejects the subscription-backed `api.kimi.com` endpoint.
+   Antigravity reads `METABENCH_ANTIGRAVITY_OAUTH_TOKEN` first, then its token file.
 5. **Verify:**
    ```
    metabench harness list                         # your variant appears with its model
@@ -225,5 +234,5 @@ Meta's release manifest and verifies its sha256.
   a Linux `muse login` stores in `auth.json`: supply that file via
   `METABENCH_MUSECODE_HOME` or its `providers.meta.api_key` as `META_API_KEY` (a macOS
   login keeps the secret in the Keychain, so its `auth.json` is ignored).
-- `metabench harness create` scaffolds only the six built-in CLI types; a fully custom
+- `metabench harness create` scaffolds only the seven built-in CLI types; a fully custom
   CLI is a hand-authored `type: "custom"` bundle (create-custom-harness skill).

@@ -158,6 +158,15 @@ test("Meta Muse models are priced; subscription-only Wonder Full at Wonder's API
   assert.equal(summary.run_cost.cost_usd.n, 0);
 });
 
+test("Gemini 4 Argon is priced at Google's introductory API rate for every effort id", () => {
+  for (const id of ["gemini-4-argon", "google/gemini-4-argon", "gemini-4-argon-low", "gemini-4-argon-high"]) {
+    assert.deepEqual(priceFor(id, BUILTIN_PRICES), { input: 2, output: 10, cacheRead: 0.1 }, id);
+  }
+  // A captured agy result total: 14,438 uncached in, 9,720 cached, 540 out (thinking included).
+  const usage = { tokens_in: 14_438, tokens_out: 540, cache_read_tokens: 9_720, cache_creation_tokens: 0 };
+  assert.ok(Math.abs(computedCostFor("gemini-4-argon", usage, BUILTIN_PRICES)! - 0.035248) < 1e-12);
+});
+
 test("computeCost charges input/output/cache at their rates", () => {
   const price = { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 };
   // 1M input + 1M output = $5 + $25.
@@ -240,7 +249,9 @@ test("claude-opus-5 has its own price rule and does not collide with the 4.x fam
   assert.equal(priceFor("claude-opus-4", BUILTIN_PRICES)?.input, 15);
   // Every shipped built-in profile's model must be priceable, or its cost
   // column silently empties out.
-  for (const model of ["claude-fable-5-1", "claude-opus-5", "grok-4.6", "gpt-6-astra", "kimi-k3", "muse-wonder-1.0"]) {
+  for (const model of [
+    "claude-fable-5-1", "claude-opus-5", "grok-4.6", "gpt-6-astra", "kimi-k3", "muse-wonder-1.0", "gemini-4-argon",
+  ]) {
     assert.ok(priceFor(model, BUILTIN_PRICES), `${model} is unpriced`);
   }
 });

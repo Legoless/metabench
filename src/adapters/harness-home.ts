@@ -16,6 +16,7 @@ export interface HarnessHomeSeed extends HarnessHomeLease {
 }
 
 const CREDENTIAL_PATHS: Record<BuiltInHarnessAuth, string> = {
+  antigravity: join(".gemini", "antigravity-cli", "antigravity-oauth-token"),
   "claude-code": ".credentials.json",
   codex: "auth.json",
   grok: "auth.json",
@@ -24,8 +25,10 @@ const CREDENTIAL_PATHS: Record<BuiltInHarnessAuth, string> = {
 };
 
 // An operator-managed source home whose layout differs from the isolated home:
-// METABENCH_MUSECODE_HOME is a Muse config root holding auth.json directly.
+// METABENCH_MUSECODE_HOME is a Muse config root holding auth.json directly, and
+// METABENCH_ANTIGRAVITY_HOME is the agy app data dir holding its token file.
 const SOURCE_CREDENTIAL_PATHS: Partial<Record<BuiltInHarnessAuth, string>> = {
+  antigravity: "antigravity-oauth-token",
   musecode: "auth.json",
 };
 
