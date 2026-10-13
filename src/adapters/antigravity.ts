@@ -1,13 +1,13 @@
 import { createWriteStream } from "node:fs";
-import { appendFile, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { appendFile, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { DockerImageIdentity } from "../runner/docker.js";
 import type { HarnessExecutionSettings } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
 import { readCliOption, requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
-import { createSecretRedactingTransform } from "./secrets.js";
+import { createSecretRedactingTransform, registerCredentialText, type SecretRegistry } from "./secrets.js";
 import {
   cloneCredentialHome,
   createHarnessHomeSeed,
@@ -68,6 +68,9 @@ const ACCOUNT_FAILURES = [
   "Your AI credits balance is too low to continue.",
   "Authentication expired. Please log back in.",
 ];
+// agy rewrites its token file on each access-token refresh (about hourly), so
+// polling this often sees every version while it is on disk.
+const TOKEN_POLL_MS = 10_000;
 
 export interface AntigravityAdapterOptions {
   model?: string;
@@ -80,6 +83,8 @@ export interface AntigravityAdapterOptions {
   name?: string;
   // Additional environment variables forwarded without placing their values in argv.
   authEnv?: string[];
+  // How often the run's token file is re-registered while agy runs; injected by tests.
+  tokenPollMs?: number;
 }
 
 // Whether a token file carries the refresh token agy needs to mint access
@@ -137,6 +142,33 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isUsageCount(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && value >= 0;
+}
+
+// The run home registers only the token file it was seeded with and the one
+// left at cleanup. Re-reading the file while agy runs also registers every
+// version in between, so a token the agent printed from an overwritten version
+// is redacted from the transcript, the stderr log and the workspace.
+function trackTokenVersions(path: string, secrets: SecretRegistry, intervalMs: number): () => Promise<void> {
+  let seen: string | undefined;
+  let polling = Promise.resolve();
+  const poll = async (): Promise<void> => {
+    try {
+      if (!(await lstat(path)).isFile()) return;
+      const raw = await readFile(path, "utf8");
+      // A file read mid-rewrite is not whole JSON yet; the next poll reads it whole.
+      if (raw === seen || !antigravityTokenHasRefreshToken(raw)) return;
+      registerCredentialText(secrets, raw, basename(path));
+      seen = raw;
+    } catch {
+      // Cleanup inspects the final file again and fails the run if it cannot.
+    }
+  };
+  const timer = setInterval(() => { polling = polling.then(poll); }, intervalMs);
+  timer.unref();
+  return async () => {
+    clearInterval(timer);
+    await polling;
+  };
 }
 
 export interface AntigravityUsage {
@@ -438,13 +470,20 @@ export class AntigravityAdapter implements HarnessAdapter {
       stderrCaptured += chunk.toString("utf8");
     });
 
+    const stopTokenTracking = trackTokenVersions(
+      credentialFilePath("antigravity", runHome.path),
+      input.secrets,
+      this.opts.tokenPollMs ?? TOKEN_POLL_MS,
+    );
     let launchExit;
     try {
       launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
     } finally {
+      await stopTokenTracking();
       await transcriptDone;
-      // Cleanup registers credentials minted during the run. Re-scrub the
-      // completed transcript with those values, preserving any prior content.
+      // The polled token versions and the final file, which cleanup registers,
+      // are known by now. Re-scrub the completed transcript with those values,
+      // preserving any prior content.
       await writeFile(transcriptPath, input.secrets.redact(await readFile(transcriptPath, "utf8")), "utf8");
     }
     if (transcriptError) throw transcriptError;
@@ -453,8 +492,8 @@ export class AntigravityAdapter implements HarnessAdapter {
     }
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
-    // Written after cleanup re-registered the refreshed token file, so a token
-    // minted during the run is redacted too.
+    // Written after every token version was registered, so a token minted
+    // during the run is redacted too.
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }

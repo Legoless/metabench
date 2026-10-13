@@ -259,18 +259,24 @@ export async function registerCredentialFile(secrets: SecretRegistry, path: stri
     if (code === "ENOENT" || code === "ENOTDIR") return;
     throw error;
   }
+  registerCredentialText(secrets, raw, basename(path));
+}
+
+// Registers one version of a credential file's contents, such as a version read
+// while the CLI that rewrites the file is still running.
+export function registerCredentialText(secrets: SecretRegistry, raw: string, fileName: string): void {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
     // A non-JSON auth artifact is itself the credential.
-    secrets.add(raw, `credential file ${basename(path)}`);
-    secrets.add(raw.trimEnd(), `credential file ${basename(path)}`);
+    secrets.add(raw, `credential file ${fileName}`);
+    secrets.add(raw.trimEnd(), `credential file ${fileName}`);
     return;
   }
   for (const exact of [raw, raw.trimEnd()]) {
     if (!exact) continue;
-    if (isSafeRawSecret(exact)) secrets.add(exact, `credential file ${basename(path)}`);
+    if (isSafeRawSecret(exact)) secrets.add(exact, `credential file ${fileName}`);
     else secrets.addStructured(exact);
   }
   registerCredentialStrings(

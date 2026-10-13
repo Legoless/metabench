@@ -110,8 +110,14 @@ const AUTH_STDERR = [
 const ACCESS_TOKEN = "fake-agy-access-token-value";
 const REFRESH_TOKEN = "1//fake-agy-refresh-token-value";
 const REFRESHED_ACCESS_TOKEN = "fake-agy-refreshed-access-token";
+// Two successive refreshes during one run: the first version is overwritten
+// before the run ends, so only a mid-run inspection can learn it.
+const ROTATED_ACCESS_TOKEN_1 = "fake-agy-rotated-access-token-1";
+const ROTATED_ID_TOKEN_1 = "fake.agy-rotated-id-token.one";
+const ROTATED_ACCESS_TOKEN_2 = "fake-agy-rotated-access-token-2";
+const ROTATED_ID_TOKEN_2 = "fake.agy-rotated-id-token.two";
 
-function tokenJson(refreshToken = REFRESH_TOKEN, accessToken = ACCESS_TOKEN): string {
+function tokenJson(refreshToken = REFRESH_TOKEN, accessToken = ACCESS_TOKEN, idToken = "fake.agy-id-token.value"): string {
   return JSON.stringify({
     token: {
       access_token: accessToken,
@@ -120,7 +126,7 @@ function tokenJson(refreshToken = REFRESH_TOKEN, accessToken = ACCESS_TOKEN): st
       expiry: "2026-10-13T19:39:00.123456+02:00",
     },
     auth_method: "consumer",
-    id_token: "fake.agy-id-token.value",
+    id_token: idToken,
   });
 }
 
@@ -280,6 +286,10 @@ async function writeFakeAgy(root: string): Promise<string> {
   )));
   await writeFile(join(fixtures, "auth-stderr.txt"), `${AUTH_STDERR}\n`, "utf8");
   await writeFile(join(fixtures, "refreshed-token.json"), tokenJson(REFRESH_TOKEN, REFRESHED_ACCESS_TOKEN), "utf8");
+  await writeFile(join(fixtures, "rotated-token-1.json"),
+    tokenJson(REFRESH_TOKEN, ROTATED_ACCESS_TOKEN_1, ROTATED_ID_TOKEN_1), "utf8");
+  await writeFile(join(fixtures, "rotated-token-2.json"),
+    tokenJson(REFRESH_TOKEN, ROTATED_ACCESS_TOKEN_2, ROTATED_ID_TOKEN_2), "utf8");
   const splitLine = line("step_update", { step_type: "agent_response", step_index: 1, state: "ACTIVE",
     text_delta: `split boundary ${"x".repeat(600)}${ACCESS_TOKEN} after-split-credential ${"x".repeat(600)}` });
   const splitAt = splitLine.indexOf(ACCESS_TOKEN) + 12;
@@ -311,6 +321,16 @@ async function writeFakeAgy(root: string): Promise<string> {
     '    while [ ! -f "$PWD/continue-token" ]; do sleep 0.01; done',
     `    printf '%s\\n' '${splitLine.slice(splitAt)}'`,
     '    while [ ! -f "$PWD/finish-token" ]; do sleep 0.01; done',
+    '    cat "$fixtures/stdout-success.jsonl" ;;',
+    "  rotate)",
+    // Two refreshes in one run; the agent prints the intermediate version,
+    // which the second refresh then overwrites.
+    "    cp \"$fixtures/rotated-token-1.json\" \"$token\"",
+    `    printf '%s\\n' '${line("step_update", { step_type: "agent_response", step_index: 4, state: "ACTIVE",
+      text_delta: `rotated ${ROTATED_ACCESS_TOKEN_1} ${ROTATED_ID_TOKEN_1}` })}'`,
+    "    cat \"$token\" >&2",
+    '    while [ ! -f "$PWD/continue-rotate" ]; do sleep 0.01; done',
+    "    cp \"$fixtures/rotated-token-2.json\" \"$token\"",
     '    cat "$fixtures/stdout-success.jsonl" ;;',
     "  killed) cat \"$fixtures/stdout-partial.jsonl\"; exit 143 ;;",
     "  hang) cat \"$fixtures/stdout-partial.jsonl\"; exec sleep 30 ;;",
@@ -498,6 +518,46 @@ test("AntigravityAdapter redacts tokens across stdout writes before the CLI exit
   } finally {
     await writeFile(join(workspace, "continue-token"), "ready");
     await writeFile(join(workspace, "finish-token"), "ready");
+    await running?.catch(() => {});
+    await adapter.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("AntigravityAdapter redacts token versions agy overwrites before the run ends", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-antigravity-rotate-"));
+  const workspace = join(root, "workspace");
+  const logs = join(root, "logs");
+  await mkdir(workspace);
+  const adapter = new AntigravityAdapter({ binPath: await writeFakeAgy(root), extraArgs: ["--effort", "high"],
+    env: { METABENCH_ANTIGRAVITY_OAUTH_TOKEN: tokenJson() }, tokenPollMs: 20 });
+  const input = adapterRunInput(workspace, logs);
+  let running: Promise<Awaited<ReturnType<AntigravityAdapter["run"]>>> | undefined;
+  try {
+    await writeFile(join(workspace, "mode"), "rotate", "utf8");
+    await adapter.describe();
+    running = adapter.run({ ...input, env: { ...input.env, agentTimeoutMs: 30_000 } });
+    // Let the mid-run inspection see the intermediate version before agy replaces it.
+    const deadline = Date.now() + 10_000;
+    while (!input.secrets.values.includes(ROTATED_ACCESS_TOKEN_1) && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    await writeFile(join(workspace, "continue-rotate"), "ready");
+    const result = await running;
+    assert.equal(result.exitReason, "success");
+
+    const transcript = await readFile(join(logs, "transcript.ndjson"), "utf8");
+    const stderr = await readFile(join(logs, "antigravity.stderr.log"), "utf8");
+    for (const secret of [ROTATED_ACCESS_TOKEN_1, ROTATED_ID_TOKEN_1, ROTATED_ACCESS_TOKEN_2, ROTATED_ID_TOKEN_2]) {
+      // The orchestrator scrubs the workspace with this registry after the run.
+      assert.ok(input.secrets.values.includes(secret), `${secret} is registered`);
+      assert.ok(!transcript.includes(secret), `transcript leaks ${secret}`);
+      assert.ok(!stderr.includes(secret), `stderr leaks ${secret}`);
+    }
+    assert.ok(transcript.includes(`rotated ${REDACTED} ${REDACTED}`));
+    assert.ok(!stderr.includes(REFRESH_TOKEN));
+  } finally {
+    await writeFile(join(workspace, "continue-rotate"), "ready");
     await running?.catch(() => {});
     await adapter.dispose();
     await rm(root, { recursive: true, force: true });
