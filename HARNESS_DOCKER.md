@@ -345,6 +345,11 @@ docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
   <agentRuntimeImage.ref> \
   kimi -m __kimi_env_model__ -p "<prompt>" --output-format stream-json
 ```
+If that process exits on `provider.api_error: 524 status code`, Metabench keeps
+the same home and workspace and runs
+`kimi --continue -m __kimi_env_model__ -p "<resume>" --output-format stream-json`
+after a 15s/30s/60s backoff until the call succeeds or the agent deadline
+passes. Quota and other provider errors are not resumed.
 Metabench generates a minimal maximum-thinking config and supplies the chosen
 model through Kimi's explicit `KIMI_MODEL_*` in-memory alias. `kimi-k3` defaults
 to its 1,000,000-token context, overridable with

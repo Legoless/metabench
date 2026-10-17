@@ -34,6 +34,35 @@ const K3_MAX_CONTEXT_SIZE = "1000000";
 
 // https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/env-vars
 const KIMI_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+// Kimi Code 2.1.1 retries 500/502/503/504/529 and then exits. HTTP 524 is
+// classified as a non-retryable provider.api_error, which is what ended the
+// long max-effort runs. Resume only that status; a credit or auth failure
+// still stops the run.
+const KIMI_GATEWAY_TIMEOUT = "provider.api_error: 524 status code";
+const KIMI_GATEWAY_BACKOFF_MS = [15_000, 30_000, 60_000] as const;
+
+export const KIMI_GATEWAY_RESUME_PROMPT =
+  "The previous model request failed with HTTP 524, a gateway timeout, before a response arrived. Continue the same task from this session and the current workspace. Do not restart from scratch.";
+
+function kimiGatewayTimeout(text: string): boolean {
+  return text.includes(KIMI_GATEWAY_TIMEOUT);
+}
+
+function kimiGatewayBackoffMs(resumeIndex: number, env: NodeJS.ProcessEnv): number {
+  const override = env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS;
+  if (override !== undefined && override.trim() !== "") {
+    const parsed = Number(override);
+    if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+  }
+  return KIMI_GATEWAY_BACKOFF_MS[Math.min(Math.max(resumeIndex, 0), KIMI_GATEWAY_BACKOFF_MS.length - 1)] ?? 60_000;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
 
 function envModelConfig(effort: string): string {
   return `
@@ -296,14 +325,6 @@ export class KimicodeAdapter implements HarnessAdapter {
     const configuredModel = this.configuredModel();
     const launchModel = ENV_MODEL_ALIAS;
     const modelId = configuredModel.trim();
-    const args = [
-      ...(this.opts.extraArgs ?? []),
-      // Keep the fixed env-model alias after profile extras so a duplicate
-      // model option cannot route a benchmark back to a managed subscription.
-      "-m", launchModel,
-      "-p", input.prompt,
-      "--output-format", "stream-json",
-    ];
     const transcriptPath = join(input.env.logDir, "transcript.ndjson");
     const stderrPath = join(input.env.logDir, "kimicode.stderr.log");
     await mkdir(dirname(transcriptPath), { recursive: true });
@@ -355,52 +376,106 @@ export class KimicodeAdapter implements HarnessAdapter {
     }
 
     const start = process.hrtime.bigint();
-    const handle = await launchHarness({
-      bin: containerize ? "kimi" : this.bin(),
-      args,
-      env,
-      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
-      workspaceDir: input.workspaceDir,
-      network: toLaunchNetwork(input.network),
-      ...(this.harnessImage ? { image: this.harnessImage } : {}),
-      ...(configMounts.length ? { configMounts } : {}),
-      ...(runHome
-        ? {
-            cleanup: async () => {
-              try {
-                usage = await readKimiUsage(runHome.path, modelId);
-              } finally {
-                await runHome.cleanup();
-              }
-            },
-          }
-        : {}),
-    });
-    handle.stdin.end();
-
+    const budgetMs = input.env.agentTimeoutMs;
+    const deadline = budgetMs !== undefined && budgetMs > 0 ? Date.now() + budgetMs : undefined;
     let stdoutCaptured = "";
-    handle.stdout.on("data", (chunk: Buffer) => {
-      stdoutCaptured += chunk.toString("utf8");
-    });
     let stderrCaptured = "";
-    handle.stderr.on("data", (chunk: Buffer) => {
-      stderrCaptured += chunk.toString("utf8");
-    });
+    let timedOut = false;
+    let exitCode: number | null = null;
+    let containerImage = this.harnessImage;
+    let resume = false;
+    let resumes = 0;
+    let homeReleased = false;
+    const releaseHome = async (): Promise<void> => {
+      if (!runHome || homeReleased) return;
+      homeReleased = true;
+      try {
+        usage = await readKimiUsage(runHome.path, modelId);
+      } finally {
+        await runHome.cleanup();
+      }
+    };
 
-    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
-    if (launchExit.spawnError) {
-      stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
+    try {
+      for (;;) {
+        const beforeLaunch = deadline === undefined ? undefined : deadline - Date.now();
+        if (beforeLaunch !== undefined && beforeLaunch <= 0) {
+          timedOut = true;
+          break;
+        }
+        const handle = await launchHarness({
+          bin: containerize ? "kimi" : this.bin(),
+          args: [
+            ...(this.opts.extraArgs ?? []),
+            // Keep the fixed env-model alias after profile extras so a duplicate
+            // model option cannot route a benchmark back to a managed subscription.
+            ...(resume ? ["--continue"] : []),
+            "-m", launchModel,
+            "-p", resume ? KIMI_GATEWAY_RESUME_PROMPT : input.prompt,
+            "--output-format", "stream-json",
+          ],
+          env,
+          ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
+          workspaceDir: input.workspaceDir,
+          network: toLaunchNetwork(input.network),
+          ...(this.harnessImage ? { image: this.harnessImage } : {}),
+          ...(configMounts.length ? { configMounts } : {}),
+        });
+        handle.stdin.end();
+        if (handle.containerImage) containerImage = handle.containerImage;
+
+        let attemptStdout = "";
+        let attemptStderr = "";
+        handle.stdout.on("data", (chunk: Buffer) => {
+          attemptStdout += chunk.toString("utf8");
+        });
+        handle.stderr.on("data", (chunk: Buffer) => {
+          attemptStderr += chunk.toString("utf8");
+        });
+
+        const remainingMs = deadline === undefined ? undefined : Math.max(1, deadline - Date.now());
+        const launchExit = await waitForLaunchExit(handle, remainingMs);
+        stdoutCaptured += attemptStdout;
+        stderrCaptured += attemptStderr;
+        if (launchExit.spawnError) {
+          stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
+        }
+        exitCode = launchExit.code;
+        if (launchExit.timedOut || launchExit.spawnError || launchExit.code === null || launchExit.code === 0) {
+          timedOut = launchExit.timedOut === true;
+          break;
+        }
+        if (!kimiGatewayTimeout(attemptStderr) && !kimiGatewayTimeout(attemptStdout)) break;
+
+        const delayMs = kimiGatewayBackoffMs(resumes, this.sourceEnv());
+        const pausedMs = deadline === undefined ? delayMs : Math.min(delayMs, Math.max(0, deadline - Date.now()));
+        if (deadline !== undefined && pausedMs <= 0) {
+          timedOut = true;
+          break;
+        }
+        resumes += 1;
+        stderrCaptured += `[kimicode] HTTP 524 from the provider; resuming the same session in ${Math.round(pausedMs / 1000)}s (resume ${resumes})\n`;
+        await sleepMs(pausedMs);
+        if (deadline !== undefined && Date.now() >= deadline) {
+          timedOut = true;
+          break;
+        }
+        resume = true;
+      }
+    } finally {
+      await releaseHome();
     }
+
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
     await writeFile(transcriptPath, input.secrets.redact(stdoutCaptured), "utf8");
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     }
-    if (launchExit.timedOut) {
+    if (timedOut) {
       await appendFile(
         stderrPath,
-        `[kimicode] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s\n`,
+        `[kimicode] agent timed out after ${Math.round((budgetMs ?? 0) / 1000)}s\n`,
         "utf8",
       );
     }
@@ -411,11 +486,11 @@ export class KimicodeAdapter implements HarnessAdapter {
       : { errors: ["agent produced no final message"] };
     // A timeout is the agent running out of clock, not an infra fault: grade the
     // salvaged workspace so every harness is penalised identically.
-    const exitReason: ExitReason = launchExit.timedOut
+    const exitReason: ExitReason = timedOut
       ? "agent_error"
-      : launchExit.code === null
+      : exitCode === null
         ? "crashed"
-        : launchExit.code === 0
+        : exitCode === 0
           ? "success"
           : "agent_error";
 
@@ -436,10 +511,10 @@ export class KimicodeAdapter implements HarnessAdapter {
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
-    if (handle.containerImage) {
+    if (containerImage) {
       result.extra = {
-        harness_image_ref: handle.containerImage.ref,
-        harness_image_id: handle.containerImage.id,
+        harness_image_ref: containerImage.ref,
+        harness_image_id: containerImage.id,
       };
     }
     return input.secrets.redactValue(result);

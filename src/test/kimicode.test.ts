@@ -6,6 +6,7 @@ import { join } from "node:path";
 import {
   aggregateKimiUsage,
   extractKimiFinalMessage,
+  KIMI_GATEWAY_RESUME_PROMPT,
   KimicodeAdapter,
   parseKimiJsonLines,
 } from "../adapters/kimicode.js";
@@ -301,6 +302,142 @@ test("KimicodeAdapter refuses subscription-backed automation", async () => {
   }
 });
 
+
+test("KimicodeAdapter resumes the same session after an HTTP 524 and stops on quota errors", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-kimicode-524-"));
+  const priorKey = process.env.KIMI_MODEL_API_KEY;
+  const priorBackoff = process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS;
+  process.env.KIMI_MODEL_API_KEY = "fake-kimi-api-key";
+  process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS = "0";
+  const gateway = join(root, "gateway-kimi");
+  const quota = join(root, "quota-kimi");
+  await writeFile(
+    gateway,
+    [
+      "#!/bin/sh",
+      "n=0",
+      "if [ -f \"$PWD/attempts\" ]; then n=$(cat \"$PWD/attempts\"); fi",
+      "n=$((n + 1))",
+      "printf '%s\\n' \"$n\" > \"$PWD/attempts\"",
+      "printf '%s\\n' \"$@\" > \"$PWD/argv-$n.txt\"",
+      "printf '%s\\n' \"$KIMI_CODE_HOME\" >> \"$PWD/homes.txt\"",
+      "if [ \"$n\" -eq 1 ]; then",
+      "  printf '%s\\n' session > \"$KIMI_CODE_HOME/session-marker\"",
+      "  printf '%s\\n' 'error: failed to run prompt: provider.api_error: 524 status code (no body)' >&2",
+      "  exit 1",
+      "fi",
+      "if [ ! -f \"$KIMI_CODE_HOME/session-marker\" ]; then",
+      "  printf '%s\\n' 'session home was replaced' >&2",
+      "  exit 3",
+      "fi",
+      "mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
+      "printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"__kimi_env_model__\",\"usage\":{\"inputOther\":3,\"output\":1,\"inputCacheRead\":2,\"inputCacheCreation\":0}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
+      "printf '%s\\n' '{\"role\":\"assistant\",\"content\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"model.ldr\\\"]}\"}'",
+      "exit 0",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await writeFile(
+    quota,
+    [
+      "#!/bin/sh",
+      "n=0",
+      "if [ -f \"$PWD/attempts\" ]; then n=$(cat \"$PWD/attempts\"); fi",
+      "n=$((n + 1))",
+      "printf '%s\\n' \"$n\" > \"$PWD/attempts\"",
+      "printf '%s\\n' 'error: failed to run prompt: provider.rate_limit: 429 Your credit balance is running low' >&2",
+      "exit 1",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(gateway, 0o755);
+  await chmod(quota, 0o755);
+
+  const gatewayWorkspace = join(root, "gateway-workspace");
+  const quotaWorkspace = join(root, "quota-workspace");
+  await mkdir(gatewayWorkspace);
+  await mkdir(quotaWorkspace);
+  const gatewayAdapter = new KimicodeAdapter({
+    binPath: gateway,
+    model: "kimi-k3",
+    baseUrl: "https://models.example.test/v1",
+    providerType: "openai",
+    extraArgs: ["--verbose"],
+  });
+  const quotaAdapter = new KimicodeAdapter({
+    binPath: quota,
+    model: "kimi-k3",
+    baseUrl: "https://models.example.test/v1",
+    providerType: "openai",
+  });
+  try {
+    await gatewayAdapter.describe();
+    const resumed = await gatewayAdapter.run({
+      prompt: "solve it",
+      workspaceDir: gatewayWorkspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "gateway", logDir: join(root, "gateway-logs") },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(await readFile(join(gatewayWorkspace, "attempts"), "utf8"), "2\n");
+    assert.deepEqual((await readFile(join(gatewayWorkspace, "argv-1.txt"), "utf8")).trim().split("\n"), [
+      "--verbose",
+      "-m",
+      "__kimi_env_model__",
+      "-p",
+      "solve it",
+      "--output-format",
+      "stream-json",
+    ]);
+    assert.deepEqual((await readFile(join(gatewayWorkspace, "argv-2.txt"), "utf8")).trim().split("\n"), [
+      "--verbose",
+      "--continue",
+      "-m",
+      "__kimi_env_model__",
+      "-p",
+      KIMI_GATEWAY_RESUME_PROMPT,
+      "--output-format",
+      "stream-json",
+    ]);
+    const homes = (await readFile(join(gatewayWorkspace, "homes.txt"), "utf8")).trim().split("\n");
+    assert.equal(homes.length, 2);
+    assert.equal(homes[0], homes[1]);
+    assert.equal(resumed.exitReason, "success");
+    assert.deepEqual(resumed.completion, { success: true, outputs: ["model.ldr"] });
+    assert.equal(resumed.tokensIn, 3);
+    assert.match(
+      await readFile(join(root, "gateway-logs", "kimicode.stderr.log"), "utf8"),
+      /HTTP 524 from the provider; resuming the same session/,
+    );
+
+    await quotaAdapter.describe();
+    const stopped = await quotaAdapter.run({
+      prompt: "solve it",
+      workspaceDir: quotaWorkspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "quota", logDir: join(root, "quota-logs") },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(await readFile(join(quotaWorkspace, "attempts"), "utf8"), "1\n");
+    assert.equal(stopped.exitReason, "agent_error");
+    assert.doesNotMatch(
+      await readFile(join(root, "quota-logs", "kimicode.stderr.log"), "utf8"),
+      /resuming the same session/,
+    );
+  } finally {
+    await gatewayAdapter.dispose();
+    await quotaAdapter.dispose();
+    if (priorKey === undefined) delete process.env.KIMI_MODEL_API_KEY;
+    else process.env.KIMI_MODEL_API_KEY = priorKey;
+    if (priorBackoff === undefined) delete process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS;
+    else process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS = priorBackoff;
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("KimicodeAdapter records explicit max thinking or a validated environment override", async () => {
   assert.deepEqual(new KimicodeAdapter({ env: {} }).settings, { effort: "max" });

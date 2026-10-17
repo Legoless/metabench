@@ -523,7 +523,10 @@ policy.
   `KIMI_MODEL_*` API model through Kimi's in-memory env alias at maximum
   thinking. Subscription/OAuth credentials and `api.kimi.com` are rejected
   because Kimi subscriptions prohibit non-interactive batch use; configure an
-  automation-permitted API or local deployment instead. Its runtime allowlist is
+  automation-permitted API or local deployment instead. An HTTP 524
+  (`provider.api_error`) resumes the same session with `--continue` after a
+  backoff until the call succeeds or the agent deadline is reached. Quota and
+  other provider errors still stop the run. Its runtime allowlist is
   derived from the harness profile's `baseUrl`/`providerType`, with caller
   `KIMI_MODEL_*` values taking precedence. The built-in profile selects K3 at
   `https://api.moonshot.cn/v1` through the OpenAI-compatible provider. The
