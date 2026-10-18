@@ -1481,7 +1481,7 @@ function ReferencePage() {
             <p>
               A stored profile for <code>opencode run --format json</code>. It defaults to{" "}
               <code>openrouter/moonshotai/kimi-k3</code> through OpenRouter, and its <code>allowHosts</code> admit only
-              OpenRouter, <code>models.dev</code>, and the npm registry. It creates isolated config and data directories,
+              OpenRouter, <code>models.opencode.ai</code>, <code>models.dev</code>, and the npm registry. It creates isolated config and data directories,
               copies standard stored auth when provider env is absent, and applies the supplied{" "}
               <code>opencode.json</code>, skills, plugins, and agent. Select{" "}
               <code>openrouter/deepseek/deepseek-v4.1-flash</code> with <code>--model</code> for the shipped

@@ -33,6 +33,7 @@ export const DEFAULT_ALLOW_HOSTS_BY_HARNESS: Record<Exclude<UserHarnessType, "cu
     "api.anthropic.com",
     "openrouter.ai",
     "generativelanguage.googleapis.com",
+    "models.opencode.ai",
     "models.dev",
     "api.groq.com",
     "api.x.ai",

@@ -34,7 +34,7 @@ const NPM_PKG: Record<string, string> = {
   codex: "@openai/codex",
   "claude-code": "@anthropic-ai/claude-code",
   kimicode: "@moonshot-ai/kimi-code",
-  opencode: "opencode-ai",
+  opencode: "@opencode/cli",
 };
 
 // Read a string field (dotted path, e.g. "version") straight out of the rendered
@@ -406,7 +406,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     title: "opencode harness",
     chips: [["lang", "opencode"], ["", "openrouter/moonshotai/kimi-k3"], ["", "OPENROUTER_API_KEY"], ["", "XDG homes"]],
     summary:
-      "Use this built-in harness when you want the baseline opencode CLI behavior. The shipped profile pins openrouter/moonshotai/kimi-k3 through OpenRouter (OPENROUTER_API_KEY). It also configures openrouter/deepseek/deepseek-v4.1-flash at max reasoning effort; select it with --model to benchmark DeepSeek Flash V4.1 through OpenCode. The egress allowlist admits only OpenRouter, models.dev, and the npm registry — to use another provider under the default model-apis network, create a profile whose allowHosts include that provider. --model (provider/model form) or METABENCH_OPENCODE_MODEL overrides the model. Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
+      "Use this built-in harness when you want the baseline opencode CLI behavior. Headless runs use opencode run --standalone --auto; the working directory is already the workspace, so the removed v2 --dir flag is not passed. The shipped profile pins openrouter/moonshotai/kimi-k3 through OpenRouter (OPENROUTER_API_KEY). It also configures openrouter/deepseek/deepseek-v4.1-flash at max reasoning effort; select it with --model to benchmark DeepSeek Flash V4.1 through OpenCode. The egress allowlist admits only OpenRouter, the OpenCode 2 catalog at models.opencode.ai, models.dev, and the npm registry — to use another provider under the default model-apis network, create a profile whose allowHosts include that provider. --model (provider/model form) or METABENCH_OPENCODE_MODEL overrides the model. Metabench creates isolated XDG config/data homes, preferring explicit provider environment keys and otherwise copying only the standard opencode auth.json, and does not add bundled skills or plugins.",
     commands:
       "metabench run --harness opencode --benchmark examples/sha256-node --model openrouter/moonshotai/kimi-k3\n\n# DeepSeek Flash V4.1 at max reasoning effort\nmetabench run --harness opencode --benchmark examples/sha256-node --model openrouter/deepseek/deepseek-v4.1-flash",
     bundleRoot: "harnesses/opencode",
@@ -416,7 +416,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
       ["DeepSeek model", "openrouter/deepseek/deepseek-v4.1-flash (max effort)"],
       ["cli version", bundleCliVersion("opencode") ?? "locked"],
       ["authentication", "OPENROUTER_API_KEY, else opencode auth.json"],
-      ["allowed hosts", "openrouter.ai, models.dev, registry.npmjs.org"],
+      ["allowed hosts", "openrouter.ai, models.opencode.ai, models.dev, registry.npmjs.org"],
       ["CLI type", "opencode CLI"],
     ],
     source: "harnesses/opencode · src/adapters/registry.ts · src/adapters/opencode.ts",

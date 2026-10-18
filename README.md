@@ -81,6 +81,11 @@ metabench run --harness opencode --benchmark examples/sha256-node \
   --model openrouter/deepseek/deepseek-v4.1-flash
 ```
 
+The official DeepSeek API id through OpenCode is `deepseek/deepseek-flash`
+(DeepSeek V4.1 Flash). The built-in OpenCode profile still routes the OpenRouter
+id above. A profile that lists `api.deepseek.com` and sets `DEEPSEEK_API_KEY`
+uses the official API.
+
 The `deepseek` bundle accepts OpenRouter models through `--model`; it does not
 use `DEEPSEEK_API_KEY`. Its CLI does not report USD cost. With complete token
 capture, reports calculate comparable cost using the versioned DeepSeek

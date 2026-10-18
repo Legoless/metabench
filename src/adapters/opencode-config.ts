@@ -3,7 +3,9 @@
 // the centerpiece is an arbitrary opencode.json written to OPENCODE_CONFIG —
 // "test any configuration". Skills (SKILL.md) and the event/usage parsing live
 // here too, kept pure so they are unit-tested without spawning `opencode`.
-// Verified against opencode 1.17.7.
+// Verified against opencode 1.17.7. OpenCode 2.0.32 still emits
+// step_finish.part.tokens and part.cost, and omits modelID, so flat totals
+// stay the comparable-cost source.
 import { planSkillInstalls, parseSkillsEnv, type ClaudeCodeSkill } from "./claude-code-plugins.js";
 import {
   HARNESS_EXTENSION_PROVENANCE_SCHEMA,

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -459,6 +459,77 @@ async function runFakeOpencode(
     await rm(root, { recursive: true, force: true });
   }
 }
+
+test("OpencodeAdapter launches v2 headless without --dir", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-opencode-argv-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const bin = join(root, "fake-opencode");
+  const argsFile = join(root, "args");
+  const priorKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "fake-openai-api-key";
+  await mkdir(workspace);
+  await mkdir(logDir);
+  const step = {
+    type: "step_finish",
+    part: {
+      modelID: "openai/gpt-5.5",
+      tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+      cost: 0.01,
+    },
+  };
+  await writeFile(
+    bin,
+    [
+      "#!/bin/sh",
+      `printf '%s\\n' "$@" > ${JSON.stringify(argsFile)}`,
+      `printf '%s' "$NO_PROXY" > ${JSON.stringify(join(root, "no-proxy"))}`,
+      "printf '%s\\n' '{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+      `printf '%s\\n' '${JSON.stringify(step)}'`,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(bin, 0o755);
+  const adapter = new OpencodeAdapter({
+    binPath: bin,
+    model: "openai/gpt-5.5",
+    spec: {
+      config: {
+        provider: {
+          openai: { models: { "gpt-5.5": { options: { reasoningEffort: "high" } } } },
+        },
+      },
+    },
+  });
+  try {
+    await adapter.describe();
+    await adapter.run({
+      prompt: "solve the task",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test", logDir },
+      secrets: new SecretRegistry(),
+    });
+    const args = (await readFile(argsFile, "utf8")).trim().split("\n");
+    assert.deepEqual(args.slice(0, 5), ["run", "--standalone", "--auto", "--format", "json"]);
+    assert.equal(args[5], "-m");
+    assert.equal(args[6], "openai/gpt-5.5");
+    assert.equal(args.includes("--dir"), false);
+    assert.equal(args.at(-2), "--");
+    assert.equal(args.at(-1), "solve the task");
+    assert.equal(
+      await readFile(join(root, "no-proxy"), "utf8"),
+      "localhost,127.0.0.1,::1,0.0.0.0",
+    );
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("OpencodeAdapter reports usage + cost when a step_finish event arrives", async () => {
   const result = await runFakeOpencode();

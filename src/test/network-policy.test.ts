@@ -172,11 +172,12 @@ test("defaultAllowFor honors a custom ANTHROPIC_BASE_URL for claude", () => {
 test("defaultAllowFor maps opencode provider keys to their hosts + catalog", () => {
   const hosts = defaultAllowFor("opencode", { OPENROUTER_API_KEY: "x" });
   assert.ok(hosts.includes("openrouter.ai"));
+  assert.ok(hosts.includes("models.opencode.ai"));
   assert.ok(hosts.includes("models.dev"));
 });
 
 test("defaultAllowFor uses the built-in opencode profile's declared egress hosts", () => {
-  const expected = ["openrouter.ai", "models.dev", "registry.npmjs.org"];
+  const expected = ["openrouter.ai", "models.opencode.ai", "models.dev", "registry.npmjs.org"];
   assert.deepEqual(defaultAllowFor("opencode", {}), expected);
   // Declared profile allowHosts win over provider env-key detection.
   assert.deepEqual(defaultAllowFor("opencode", { OPENAI_API_KEY: "x" }), expected);

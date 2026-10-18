@@ -266,14 +266,18 @@ export class OpencodeAdapter implements HarnessAdapter {
     const launchBin = containerize ? "opencode" : this.bin();
     const model = this.opts.model ?? (this.opts.env ?? process.env).METABENCH_OPENCODE_MODEL;
     const agent = this.opts.spec?.agent;
-    const dirArg = containerize ? "/workspace" : input.workspaceDir;
     const prompt = input.prompt;
+    // OpenCode 2 headless: --standalone avoids the desktop service and --auto
+    // approves permissions that the profile does not deny. The process cwd is
+    // already the workspace (host workspaceDir, container -w /workspace); v2
+    // dropped --dir.
     const args = [
       "run",
+      "--standalone",
+      "--auto",
       "--format", "json",
       ...(model ? ["-m", model] : []),
       ...(agent ? ["--agent", agent] : []),
-      "--dir", dirArg,
       ...(this.opts.extraArgs ?? []),
       // `--` so a prompt beginning with `-` is treated as the positional message.
       "--", prompt,
@@ -289,7 +293,19 @@ export class OpencodeAdapter implements HarnessAdapter {
     // with the spec's config/skills/plugins — never the host ~/.config/opencode. In
     // containerize mode the home is mounted into the container and the XDG/config
     // env points at the mounted path; provider auth is forwarded via the launcher's docker env-file.
-    const env: Record<string, string> = { FORCE_COLOR: "0", NO_COLOR: "1", OPENCODE_CONFIG_CONTENT: "" };
+    // OpenCode's CLI calls its private server on a loopback port (official docs:
+    // NO_PROXY=localhost,127.0.0.1). The egress proxy denies every port other
+    // than 80/443, and an empty NO_PROXY sends that call through the proxy,
+    // which answers 403 before any model request. The agent network is
+    // internal, so skipping the proxy for loopback does not open egress.
+    const loopbackNoProxy = "localhost,127.0.0.1,::1,0.0.0.0";
+    const env: Record<string, string> = {
+      FORCE_COLOR: "0",
+      NO_COLOR: "1",
+      OPENCODE_CONFIG_CONTENT: "",
+      NO_PROXY: loopbackNoProxy,
+      no_proxy: loopbackNoProxy,
+    };
     const configMounts: ConfigMount[] = [];
     const secretEnv = collectAuthEnv(this.name, process.env, this.opts.authEnv);
     input.secrets.addMany(collectSecretValues(this.name, process.env, this.opts.authEnv));

@@ -267,7 +267,7 @@ export const HARNESS_DOCKERFILES: Record<HarnessImageKey, string> = {
     "ripgrep",
   ),
   musecode: musecodeDockerfile(),
-  opencode: dockerfile("opencode-ai"),
+  opencode: dockerfile("@opencode/cli"),
 };
 
 // Pin the CLI version (build-arg CLI_VERSION) for reproducibility.
@@ -292,7 +292,7 @@ export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
   grok: "1.0.46",
   kimicode: "2.1.1",
   musecode: "1.4.6-R6000.1",
-  opencode: "1.18.34",
+  opencode: "2.0.32",
 };
 
 // The CLI version the composed image is built with and recorded for provenance,

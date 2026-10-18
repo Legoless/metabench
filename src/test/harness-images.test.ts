@@ -22,7 +22,7 @@ const NPM_PKG: Partial<Record<HarnessImageKey, string>> = {
   "claude-code": "@anthropic-ai/claude-code",
   codex: "@openai/codex",
   kimicode: "@moonshot-ai/kimi-code",
-  opencode: "opencode-ai",
+  opencode: "@opencode/cli",
 };
 
 const ALL_KEYS = Object.keys(HARNESS_CLI_VERSION) as HarnessImageKey[];

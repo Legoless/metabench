@@ -574,8 +574,15 @@ policy.
   and `AGY_ERROR` API failures are surfaced in the claim errors. agy records no
   USD; Argon subscription runs are priced at Google's API rate as an
   API-equivalent estimate.
-- `opencode` builds isolated config/data homes, using provider env first and
-  otherwise copying the standard XDG `opencode/auth.json`, then runs `opencode run`.
+- `opencode` installs `@opencode/cli` 2.0.32, builds isolated config/data homes,
+  using provider env first and otherwise copying the standard XDG
+  `opencode/auth.json`, then runs `opencode run --standalone --auto`. The working
+  directory is already the workspace, so v2's removed `--dir` flag is not passed.
+  The CLI calls its private loopback server, so the container sets
+  `NO_PROXY=localhost,127.0.0.1,::1,0.0.0.0`. The agent network stays internal,
+  and every other host still goes through the egress proxy. OpenCode 2 fetches
+  its model catalog from `models.opencode.ai` at startup, and that host is on
+  the built-in allowlist.
   The built-in profile routes through OpenRouter (`OPENROUTER_API_KEY`) and pins
   `openrouter/moonshotai/kimi-k3`. Selecting
   `--model openrouter/deepseek/deepseek-v4.1-flash` uses the shipped DeepSeek

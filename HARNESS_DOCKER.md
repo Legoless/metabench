@@ -205,8 +205,8 @@ with its config home.
 
 | | `antigravity` | `claude-code` | `codex` | `grok` | `kimicode` | `musecode` | `opencode` |
 |---|---|---|---|---|---|---|---|
-| CLI package | native binary (Google tarball) | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `opencode-ai` |
-| locked version | `1.3.4` | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `1.18.34` |
+| CLI package | native binary (Google tarball) | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `@opencode/cli` |
+| locked version | `1.3.4` | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `2.0.32` |
 | in-container bin | `agy` | `claude` | `codex` | `grok` | `kimi` | `muse` | `opencode` |
 | subcommand | `-p` (prompt) | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `exec` | `run` |
 | config mount (container path) | `/harness-antigravity-home` | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-musecode-home` | `/harness-opencode` |
@@ -304,7 +304,7 @@ Refs: `codex.ts`, `codex-config.ts`.
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-opencode-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=1.18.34 <tmp>             # Dockerfile: npm i -g opencode-ai@1.18.34
+  --build-arg CLI_VERSION=2.0.32 <tmp>              # Dockerfile: npm i -g @opencode/cli@2.0.32
 ```
 
 **Step 5 — Room A**
@@ -314,11 +314,13 @@ docker run -i --name metabench-harness-<rand> --env-file <tmp 0600 env> \
   -v <disposableOpencodeHome>:/harness-opencode \    # config/, data/, opencode.json
   -w /workspace \
   -e FORCE_COLOR=0 -e NO_COLOR=1 \
+  -e NO_PROXY=localhost,127.0.0.1,::1,0.0.0.0 \
+  -e no_proxy=localhost,127.0.0.1,::1,0.0.0.0 \
   -e OPENCODE_CONFIG=/harness-opencode/opencode.json \
   -e XDG_CONFIG_HOME=/harness-opencode/config \
   -e XDG_DATA_HOME=/harness-opencode/data \
   <agentRuntimeImage.ref> \
-  opencode run --format json -m <model> [--agent <agent>] --dir /workspace -- "<prompt>"
+  opencode run --standalone --auto --format json -m <model> [--agent <agent>] -- "<prompt>"
 # NOTE: opencode takes the prompt as a POSITIONAL arg after `--`, unlike claude/codex
 ```
 Forwarded provider keys = `OPENCODE_PROVIDER_ENV` (OpenAI, Anthropic, OpenRouter,

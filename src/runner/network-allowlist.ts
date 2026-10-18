@@ -110,7 +110,9 @@ export function defaultAllowFor(harness: string, env: NodeJS.ProcessEnv): string
       }
     }
     if (!detectedProvider) hosts.push(...DEFAULT_ALLOW_HOSTS_BY_HARNESS.opencode);
-    hosts.push("models.dev");
+    // OpenCode 2 fetches https://models.opencode.ai/api.json at startup.
+    // models.dev remains for the older catalog.
+    hosts.push("models.opencode.ai", "models.dev");
     const base = hostOf(env.OPENAI_BASE_URL) ?? hostOf(env.ANTHROPIC_BASE_URL);
     if (base) hosts.push(base);
   }

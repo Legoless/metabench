@@ -100,11 +100,13 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // --- Kimi (cache-miss input / cache-hit input / output) ---
   { match: "kimi-k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   { match: "k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
-  // --- DeepSeek (reference off-peak rates verified 2026-10-07) ---
+  // --- DeepSeek (reference off-peak rates verified 2026-10-17) ---
   // https://api-docs.deepseek.com/quick_start/pricing
-  // Comparable cost uses one rate across harnesses; it does not reconstruct
-  // DeepSeek peak hours or OpenRouter's varying upstream-provider charges.
+  // The official API id deepseek-flash is DeepSeek-V4.1-Flash. Comparable cost
+  // uses the off-peak rate across harnesses; peak is double and is not
+  // reconstructed, nor are OpenRouter's varying upstream-provider charges.
   { match: "deepseek-v4.1-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
+  { match: "deepseek-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
   // --- Google Gemini (input / output) ---
   // gemini-4-argon verified 2026-10-13 at https://ai.google.dev/gemini-api/docs/pricing:
   // Google's introductory rate runs through 2026-11-30, then becomes $4 / $20 /
