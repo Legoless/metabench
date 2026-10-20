@@ -160,7 +160,6 @@ metabench cloud run --dry-run --benchmark examples/sha256-node --harness codex
 metabench cloud run --benchmark examples/sha256-node --harness codex
 metabench cloud run --all --judge local
 metabench grade results
-metabench cloud destroy mb...
 ```
 
 `--dry-run` prints the plan and does not create machines. `--judge cloud` (the
@@ -168,6 +167,38 @@ default) grades on the Droplet. `--judge local` saves the harness output and
 grades it in Docker on this machine; `metabench grade` finishes that later.
 `resources.class: "heavy"` selects the larger size. A benchmark without
 `resources` uses the standard size.
+
+Results are fetched into `results/cloud/<run-id>/`. To inspect or recover a
+run after the coordinator exits, use the run ID printed by `cloud run`:
+
+```sh
+metabench cloud list
+metabench cloud list mb...
+metabench cloud fetch mb... --wait 30 --judge local --destroy
+metabench cloud destroy mb...
+```
+
+`cloud list` groups machines by run; supplying a run ID also probes each
+worker's state. `cloud fetch` safely re-fetches finished results, with `--wait`
+polling running workers for up to that many minutes (default 0). Use
+`--judge local` to grade deferred outputs in local Docker. `--destroy` removes
+the run's resources once every started worker is finished and fetched.
+Fetch allows this machine's current public IPv4 `/32` in the run's SSH firewall
+by default; `--no-allow-my-ip` disables that update.
+
+During `cloud run`, SIGINT cancels the fleet and deletes its resources;
+SIGTERM detaches and leaves workers running for recovery. Normal cleanup waits
+until all started workers are finished and fetched. A failed download or an
+uncertain worker state preserves the fleet for `cloud fetch`; `cloud destroy`
+explicitly deletes any remaining machines, firewall, and tag.
+
+Use `cloud run --bench-repo <path>` to sync a separate benchmark checkout and
+run from it, discovering its `benchmarks/` and `.metabench/harnesses/`.
+The env file is still selected via `--env-file`, `METABENCH_ENV_FILE`, or `.env`
+in the caller's current directory, in that order. With `--bench-repo`,
+`--bench-setup <cmd>` runs a shell command on each VM before the benchmark run
+(for example, building a base image), and repeatable `--bench-exclude <pattern>`
+adds root-anchored rsync exclusions for that checkout.
 
 ## Compare results
 

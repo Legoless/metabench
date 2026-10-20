@@ -967,11 +967,19 @@ function CommandsPage() {
           <code>METABENCH_SSH_IDENTITY</code> override the files. <code>--dry-run</code> does not need them and does
           not call <code>doctl</code>.
         </p>
+        <p>
+          Machines are removed once every possibly started worker has finished and its results have been fetched.
+          Failed collection or an uncertain worker status preserves the fleet for recovery with <code>cloud fetch</code>.
+          During <code>cloud run</code>, <code>SIGINT</code> cancels the run and deletes the fleet;{" "}
+          <code>SIGTERM</code> detaches and leaves workers running. Workers also continue if the coordinator exits
+          unexpectedly. Use <code>cloud list</code> to find the run and <code>cloud fetch</code> to recover it,
+          or <code>cloud destroy</code> to remove its remaining resources.
+        </p>
         <CommandCards
           cards={[
             {
               usage: "metabench cloud run --benchmark examples/sha256-node --harness codex",
-              children: <>Fan a matrix across one VM per benchmark, then delete the machines.</>,
+              children: <>Fan a matrix across one VM per benchmark, fetch the results, then remove the machines once collection is complete.</>,
               rows: [
                 { field: "--provider <name>", need: "optional", defaultValue: "digitalocean", children: <>Cloud provider. DigitalOcean is the built-in provider.</> },
                 { field: "--harness <name>", need: "optional", defaultValue: "every harness with --all", children: <>Harness adapter name. Repeatable.</> },
@@ -982,7 +990,32 @@ function CommandsPage() {
                 { field: "--judge <cloud|local>", need: "optional", defaultValue: "cloud", children: <><code>cloud</code> grades on the VM. <code>local</code> runs <code>--skip-judge</code> there and grades the fetched repeats in Docker on this machine. Machine size stays on <code>resources.class</code>.</> },
                 { field: "--dry-run", need: "optional", defaultValue: "off", children: <>Print the machine plan and exit without calling <code>doctl</code>.</> },
                 { field: "--results-dir <path>", need: "optional", defaultValue: "results/cloud/<run-id>", children: <>Local directory for fetched shard results and <code>fleet.json</code>.</> },
-                { field: "--env-file <path>", need: "optional", defaultValue: "./.env", children: <>Env file copied to each VM over SSH, mode 0600, after the firewall allows this machine.</> },
+                { field: "--env-file <path>", need: "optional", defaultValue: "METABENCH_ENV_FILE or ./.env", children: <>Env file copied to each VM over SSH, mode 0600, after the firewall allows this machine. Relative paths use the caller's current directory; <code>--repo</code> and <code>--bench-repo</code> do not change local env file selection.</> },
+                { field: "--repo <path>", need: "optional", defaultValue: "current directory", children: <>Metabench checkout to copy onto each VM.</> },
+                { field: "--bench-repo <path>", need: "optional", defaultValue: "—", children: <>Second checkout synced to <code>/var/metabench/bench</code>. The run starts there and discovers its <code>benchmarks/</code> and <code>.metabench/harnesses/</code>; the Metabench checkout supplies the toolchain.</> },
+                { field: "--bench-setup <cmd>", need: "optional", defaultValue: "—", children: <>Shell command run on each VM after building Metabench and before the benchmark run, for example to build a base image. Requires <code>--bench-repo</code>.</> },
+                { field: "--bench-exclude <pattern>", need: "optional", defaultValue: "—", children: <>Extra root-anchored rsync exclude for the benchmark checkout. Repeatable.</> },
+              ],
+            },
+            {
+              usage: "metabench cloud list [run-id]",
+              children: <>List Metabench machines grouped by run. Supply a run id to also probe each machine's worker state over SSH.</>,
+              rows: [
+                { field: "[run-id]", need: "optional", defaultValue: "all runs", children: <>Run id printed by <code>cloud run</code>, shaped <code>mb…</code>.</> },
+                { field: "--provider <name>", need: "optional", defaultValue: "digitalocean", children: <>Cloud provider.</> },
+              ],
+            },
+            {
+              usage: "metabench cloud fetch <run-id> --wait 30 --destroy",
+              children: <>Reattach to a run and download finished shards. Fetching again is safe. By default, fetch adds this machine's current public IPv4 /32 to the run's SSH firewall, retaining existing rules; connection failures also refresh access before retrying.</>,
+              rows: [
+                { field: "<run-id>", need: "required", defaultValue: "—", children: <>Run id printed by <code>cloud run</code> or shown by <code>cloud list</code>.</> },
+                { field: "--provider <name>", need: "optional", defaultValue: "digitalocean", children: <>Cloud provider.</> },
+                { field: "--results-dir <path>", need: "optional", defaultValue: "results/cloud/<run-id>", children: <>Local directory for fetched shard results. Use the original results directory to retain benchmark display names from <code>fleet.json</code>.</> },
+                { field: "--wait <minutes>", need: "optional", defaultValue: "0", children: <>Poll still-running workers for up to this many minutes before fetching, from 0 to 720. With 0, fetch only workers that have already finished.</> },
+                { field: "--judge <cloud|local>", need: "optional", defaultValue: "cloud", children: <><code>cloud</code> fetches results without local grading. <code>local</code> grades fetched pending repeats in Docker on this machine.</> },
+                { field: "--destroy", need: "optional", defaultValue: "off", children: <>Delete the run's machines, firewall, and tag once every possibly started worker has finished and its results have been fetched. Running or unknown workers and failed downloads preserve the fleet.</> },
+                { field: "--allow-my-ip / --no-allow-my-ip", need: "optional", defaultValue: "allow", children: <>Automatically update SSH access for this machine's public IPv4. Use <code>--no-allow-my-ip</code> to leave the firewall unchanged.</> },
               ],
             },
             {
@@ -990,6 +1023,7 @@ function CommandsPage() {
               children: <>Delete any Droplets, firewall, and run tag still left for a cloud run.</>,
               rows: [
                 { field: "<run-id>", need: "required", defaultValue: "—", children: <>Run id printed by <code>cloud run</code>, shaped <code>mb…</code>.</> },
+                { field: "--provider <name>", need: "optional", defaultValue: "digitalocean", children: <>Cloud provider.</> },
               ],
             },
           ]}
@@ -1691,7 +1725,7 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
         <h2>run.json</h2>
         <p>
           Metabench finalizes one <code>run.json</code> from every harness adapter before grading.
-          Built-in adapters derive metrics from their CLI stream. A custom harness writes the same
+          Built-in adapters derive metrics from CLI streams or native usage logs. A custom harness writes the same
           canonical metrics to <code>$METABENCH_RUN</code>; Metabench adds timing, status, identity,
           and provenance around them. The agent can write that path too, so the wrapper must delete it after the CLI
           exits and before writing its own payload (as <code>harnesses/cursor/run.py</code> does).
