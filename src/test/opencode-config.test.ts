@@ -114,11 +114,14 @@ test("auth: detected from provider env keys OR a config-defined provider", () =>
   assert.equal(hasOpencodeAuth({}, { config: loadBuiltInHarnessSync("opencode")?.manifest.config }), false);
 });
 
-test("parseOpencodeEvents: tolerates a JSON array doc, JSONL, and garbage", () => {
+test("parseOpencodeEvents: tolerates a JSON array doc, JSONL, and garbage, and strips bulky tool_use state", () => {
   const arr = parseOpencodeEvents('[{"type":"text","text":"hi"},{"type":"step_finish","cost":0.01}]');
   assert.equal(arr.length, 2);
-  const jsonl = parseOpencodeEvents('{"type":"text","text":"a"}\n\n{"type":"step_finish","cost":0.02}\n');
-  assert.equal(jsonl.length, 2);
+  const jsonl = parseOpencodeEvents(
+    '{"type":"tool_use","part":{"id":"p1","tool":"read","state":{"status":"completed","metadata":{"preview":"data:image/png;base64,AAAA"}}}}\n\n{"type":"text","text":"a"}\n{"type":"step_finish","cost":0.02}\n',
+  );
+  assert.equal(jsonl.length, 3);
+  assert.deepEqual(jsonl[0], { type: "tool_use", part: { id: "p1", tool: "read" } });
   assert.deepEqual(parseOpencodeEvents("not json at all"), []);
   assert.deepEqual(parseOpencodeEvents(""), []);
 });

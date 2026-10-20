@@ -1,5 +1,8 @@
+import { createWriteStream } from "node:fs";
 import { appendFile, cp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { pipeline } from "node:stream/promises";
+import { StringDecoder } from "node:string_decoder";
 import type { HarnessExecutionSettings, HarnessPluginProvenance } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
 import {
@@ -12,6 +15,7 @@ import {
   opencodeSetupPlan,
   opencodeSettings,
   OPENCODE_PROVIDER_ENV,
+  parseOpencodeEventLine,
   parseOpencodeEvents,
   planOpencodePlugins,
   planSkillInstalls,
@@ -41,7 +45,11 @@ import {
   createHarnessHomeSeed,
   type HarnessHomeSeed,
 } from "./harness-home.js";
-import { registerSensitiveConfigValues, SecretRegistry } from "./secrets.js";
+import {
+  createSecretRedactingTransform,
+  registerSensitiveConfigValues,
+  SecretRegistry,
+} from "./secrets.js";
 import { runSetupCommand } from "./setup-command.js";
 
 // Where the host-built opencode home (config/, data/, opencode.json) is mounted
@@ -339,16 +347,79 @@ export class OpencodeAdapter implements HarnessAdapter {
     });
     handle.stdin.end();
 
-    let stdoutCaptured = "";
+    // opencode --format json emits newline-delimited JSON events (including
+    // multi-megabyte tool_use lines when reading images) or a JSON array.
+    // Stream redacted stdout directly to transcript.json and parse JSONL lines
+    // incrementally so the full raw transcript is never held in memory at once.
+    const transcript = createWriteStream(transcriptPath, { flags: "w" });
+    let transcriptError: unknown;
+    const transcriptDone = pipeline(
+      handle.stdout,
+      createSecretRedactingTransform(input.secrets),
+      transcript,
+    ).catch((error: unknown) => {
+      transcriptError = error;
+    });
+
+    const stdoutDecoder = new StringDecoder("utf8");
+    const events: Record<string, unknown>[] = [];
+    let lineBuffer = "";
+    let arrayMode: boolean | undefined;
+    let arrayBuffer = "";
+    const ingestStdout = (text: string): void => {
+      if (!text) return;
+      if (arrayMode === undefined) {
+        const trimmed = (lineBuffer + text).trimStart();
+        if (!trimmed) {
+          lineBuffer += text;
+          return;
+        }
+        arrayMode = trimmed[0] === "[";
+        if (arrayMode) {
+          arrayBuffer = lineBuffer + text;
+          lineBuffer = "";
+          return;
+        }
+      }
+      if (arrayMode) {
+        arrayBuffer += text;
+        return;
+      }
+      lineBuffer += text;
+      let nl = lineBuffer.indexOf("\n");
+      while (nl >= 0) {
+        const line = lineBuffer.slice(0, nl);
+        lineBuffer = lineBuffer.slice(nl + 1);
+        const parsed = parseOpencodeEventLine(line);
+        if (parsed) events.push(parsed);
+        nl = lineBuffer.indexOf("\n");
+      }
+    };
     handle.stdout.on("data", (chunk: Buffer) => {
-      stdoutCaptured += chunk.toString("utf8");
+      ingestStdout(stdoutDecoder.write(chunk));
     });
     let stderrCaptured = "";
     handle.stderr.on("data", (chunk: Buffer) => {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
+    let launchExit;
+    try {
+      launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
+    } finally {
+      await transcriptDone;
+    }
+    if (transcriptError) throw transcriptError;
+    ingestStdout(stdoutDecoder.end());
+    if (arrayMode) {
+      events.push(...parseOpencodeEvents(arrayBuffer));
+      arrayBuffer = "";
+    } else if (lineBuffer.trim()) {
+      const parsed = parseOpencodeEventLine(lineBuffer);
+      if (parsed) events.push(parsed);
+      lineBuffer = "";
+    }
+
     const exitCode = launchExit.code;
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
@@ -356,9 +427,6 @@ export class OpencodeAdapter implements HarnessAdapter {
 
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
 
-    // opencode --format json may emit a final JSON array or JSONL; write it raw
-    // for debugging, then parse with the pure helpers (array-or-JSONL tolerant).
-    await writeFile(transcriptPath, input.secrets.redact(stdoutCaptured), "utf8");
     if (stderrCaptured.length > 0) await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
     if (launchExit.timedOut) {
       await appendFile(
@@ -368,7 +436,6 @@ export class OpencodeAdapter implements HarnessAdapter {
       );
     }
 
-    const events = parseOpencodeEvents(stdoutCaptured);
     const usage = accumulateOpencodeUsage(events);
     const finalMessageText = extractOpencodeText(events) || undefined;
     const isError = hasOpencodeError(events);

@@ -168,6 +168,28 @@ export function hasOpencodeAuth(
 
 // ---- event parsing (opencode run --format json) ----
 
+// Strip bulky tool_use state (e.g. multi-megabyte base64 image attachments in
+// part.state.metadata) that usage, text, model, and error extractors never read.
+export function compactOpencodeEvent(e: Record<string, unknown>): Record<string, unknown> {
+  if (isRecord(e.part) && "state" in e.part) {
+    const { state: _state, ...partRest } = e.part;
+    return { ...e, part: partRest };
+  }
+  return e;
+}
+
+export function parseOpencodeEventLine(line: string): Record<string, unknown> | undefined {
+  const t = line.trim();
+  if (!t) return undefined;
+  try {
+    const e = JSON.parse(t);
+    if (isRecord(e)) return compactOpencodeEvent(e);
+  } catch {
+    /* skip non-JSON line */
+  }
+  return undefined;
+}
+
 // Robustly parse opencode's `--format json` output, which may be a single JSON
 // array document or newline-delimited JSON events.
 export function parseOpencodeEvents(stdout: string): Record<string, unknown>[] {
@@ -177,21 +199,22 @@ export function parseOpencodeEvents(stdout: string): Record<string, unknown>[] {
   if (text[0] === "[") {
     try {
       const arr = JSON.parse(text);
-      if (Array.isArray(arr)) for (const e of arr) if (isRecord(e)) out.push(e);
+      if (Array.isArray(arr)) {
+        for (const e of arr) if (isRecord(e)) out.push(compactOpencodeEvent(e));
+      }
       return out;
     } catch {
       /* fall through to line-by-line */
     }
   }
-  for (const line of text.split("\n")) {
-    const t = line.trim();
-    if (!t) continue;
-    try {
-      const e = JSON.parse(t);
-      if (isRecord(e)) out.push(e);
-    } catch {
-      /* skip non-JSON line */
-    }
+  let start = 0;
+  while (start < text.length) {
+    const nl = text.indexOf("\n", start);
+    const line = nl < 0 ? text.slice(start) : text.slice(start, nl);
+    const parsed = parseOpencodeEventLine(line);
+    if (parsed) out.push(parsed);
+    if (nl < 0) break;
+    start = nl + 1;
   }
   return out;
 }

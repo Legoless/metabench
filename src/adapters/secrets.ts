@@ -146,26 +146,32 @@ export class SecretRegistry {
 
   redactBuffer(input: Buffer): Buffer {
     if (input.length === 0 || this.rawOrdered.length === 0) return input;
-    const secrets = this.rawOrdered.map((value) => Buffer.from(value));
+    const secrets = this.rawOrdered.map((value) => Buffer.from(value)).filter((secret) => secret.length > 0);
+    if (secrets.length === 0) return input;
+    const nextPos = secrets.map((secret) => input.indexOf(secret, 0));
+    if (nextPos.every((pos) => pos === -1)) return input;
     const replacement = Buffer.from(REDACTED);
     const chunks: Buffer[] = [];
-    let changed = false;
     let plainStart = 0;
-    for (let i = 0; i < input.length;) {
-      const match = secrets.find(
-        (secret) => secret.length > 0 && i + secret.length <= input.length && input.subarray(i, i + secret.length).equals(secret),
-      );
-      if (!match) {
-        i += 1;
-        continue;
+    while (plainStart < input.length) {
+      let bestIndex = -1;
+      let bestLength = 0;
+      for (let k = 0; k < secrets.length; k += 1) {
+        let pos = nextPos[k]!;
+        if (pos !== -1 && pos < plainStart) {
+          pos = input.indexOf(secrets[k]!, plainStart);
+          nextPos[k] = pos;
+        }
+        if (pos !== -1 && (bestIndex === -1 || pos < bestIndex)) {
+          bestIndex = pos;
+          bestLength = secrets[k]!.length;
+        }
       }
-      if (i > plainStart) chunks.push(input.subarray(plainStart, i));
+      if (bestIndex === -1) break;
+      if (bestIndex > plainStart) chunks.push(input.subarray(plainStart, bestIndex));
       chunks.push(replacement);
-      i += match.length;
-      plainStart = i;
-      changed = true;
+      plainStart = bestIndex + bestLength;
     }
-    if (!changed) return input;
     if (plainStart < input.length) chunks.push(input.subarray(plainStart));
     return Buffer.concat(chunks);
   }
@@ -175,20 +181,49 @@ function orderSecrets(values: Set<string>): string[] {
   return [...values].sort((a, b) => b.length - a.length || a.localeCompare(b));
 }
 
-function redactWith(text: string, secrets: readonly string[]): string {
-  if (!text || secrets.length === 0) return text;
-  let output = "";
-  for (let i = 0; i < text.length;) {
-    const secret = secrets.find((value) => text.startsWith(value, i));
-    if (secret) {
-      output += REDACTED;
-      i += secret.length;
-    } else {
-      output += text[i];
-      i += 1;
-    }
+function redactSpan(
+  text: string,
+  secrets: readonly string[],
+  limit: number,
+): { output: string; consumed: number } {
+  if (!text || limit <= 0) return { output: "", consumed: 0 };
+  if (secrets.length === 0) {
+    return { output: limit === text.length ? text : text.slice(0, limit), consumed: limit };
   }
-  return output;
+  const nextPos = secrets.map((secret) => (secret.length > 0 ? text.indexOf(secret, 0) : -1));
+  if (!nextPos.some((pos) => pos !== -1 && pos < limit)) {
+    return { output: limit === text.length ? text : text.slice(0, limit), consumed: limit };
+  }
+  const parts: string[] = [];
+  let plainStart = 0;
+  while (plainStart < limit) {
+    let bestIndex = -1;
+    let bestLength = 0;
+    for (let k = 0; k < secrets.length; k += 1) {
+      let pos = nextPos[k]!;
+      if (pos !== -1 && pos < plainStart) {
+        pos = text.indexOf(secrets[k]!, plainStart);
+        nextPos[k] = pos;
+      }
+      if (pos !== -1 && pos < limit && (bestIndex === -1 || pos < bestIndex)) {
+        bestIndex = pos;
+        bestLength = secrets[k]!.length;
+      }
+    }
+    if (bestIndex === -1) {
+      parts.push(text.slice(plainStart, limit));
+      plainStart = limit;
+      break;
+    }
+    if (bestIndex > plainStart) parts.push(text.slice(plainStart, bestIndex));
+    parts.push(REDACTED);
+    plainStart = bestIndex + bestLength;
+  }
+  return { output: parts.join(""), consumed: plainStart };
+}
+
+function redactWith(text: string, secrets: readonly string[]): string {
+  return redactSpan(text, secrets, text.length).output;
 }
 
 class SecretRedactingTransform extends Transform {
@@ -219,20 +254,9 @@ class SecretRedactingTransform extends Transform {
       return;
     }
     const limit = final ? this.pending.length : Math.max(0, this.pending.length - maxLength + 1);
-    let output = "";
-    let index = 0;
-    while (index < limit) {
-      const secret = this.secrets.matchAt(this.pending, index);
-      if (secret) {
-        output += REDACTED;
-        index += secret.length;
-      } else {
-        output += this.pending[index];
-        index += 1;
-      }
-    }
+    const { output, consumed } = redactSpan(this.pending, this.secrets.values, limit);
     if (output) this.push(output);
-    this.pending = this.pending.slice(index);
+    if (consumed > 0) this.pending = this.pending.slice(consumed);
   }
 }
 

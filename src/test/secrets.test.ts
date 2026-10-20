@@ -312,3 +312,21 @@ test("redaction replaces a file it cannot write through", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("large transcript redaction avoids per-character ConsString heap blowup", async () => {
+  const secret = "sk-or-v1-secret-token-value-123456";
+  const secrets = new SecretRegistry([secret]);
+  const block = "x".repeat(16 * 1024 * 1024);
+  const payload = `${block}${secret}${block}`;
+  const beforeHeap = process.memoryUsage().heapUsed;
+  const redacted = secrets.redact(payload);
+  const deltaMb = (process.memoryUsage().heapUsed - beforeHeap) / (1024 * 1024);
+  assert.equal(redacted.includes(secret), false);
+  assert.equal(redacted.length, block.length * 2 + REDACTED.length);
+  // Character-by-character concatenation on 32 MiB allocated >1 GiB of ConsString nodes.
+  assert.ok(deltaMb < 200, `expected <200 MiB heap growth, got ${deltaMb.toFixed(1)} MiB`);
+
+  // No-match fast path returns the input reference directly.
+  assert.equal(secrets.redact(block), block);
+});
+
