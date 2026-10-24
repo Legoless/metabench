@@ -253,7 +253,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     title: "Kimi Code harness",
     chips: [["lang", "kimi-code"], ["", "kimi-k3"], ["", "max effort"], ["", "KIMI_MODEL_*"]],
     summary:
-      "Use this built-in harness for Kimi K3 through the pinned Kimi Code CLI v2.1.1 and an automation-permitted API or local deployment. Metabench creates an isolated KIMI_CODE_HOME, uses Kimi's explicit KIMI_MODEL_* channel at max effort with K3's 1M-token context, installs ripgrep, derives the network allowlist from the configured endpoint, and computes comparable cost from Kimi's published K3 API rates. An HTTP 524 resumes the same session until it succeeds or the agent deadline passes. Subscription OAuth is rejected because Kimi subscriptions prohibit non-interactive batch use.",
+      "Use this built-in harness for Kimi K3 through the pinned Kimi Code CLI v2.1.1 and an automation-permitted API or local deployment. Metabench creates an isolated KIMI_CODE_HOME, uses Kimi's explicit KIMI_MODEL_* channel at max effort with K3's 1M-token context, installs ripgrep, derives the network allowlist from the configured endpoint, and computes comparable cost from Kimi's published K3 API rates. An HTTP 520 or 524 resumes the same session until it succeeds or the agent deadline passes. Subscription OAuth is rejected because Kimi subscriptions prohibit non-interactive batch use.",
     commands: "metabench run --harness kimicode --benchmark examples/sha256-node",
     bundleRoot: "harnesses/kimicode",
     files: bundleWithDockerfile("kimicode"),

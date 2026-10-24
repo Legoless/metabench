@@ -34,18 +34,18 @@ const K3_MAX_CONTEXT_SIZE = "1000000";
 
 // https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/env-vars
 const KIMI_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
-// Kimi Code 2.1.1 retries 500/502/503/504/529 and then exits. HTTP 524 is
-// classified as a non-retryable provider.api_error, which is what ended the
-// long max-effort runs. Resume only that status; a credit or auth failure
+// Kimi Code retries 500/502/503/504/529 and then exits. HTTP 520 and 524 can
+// instead escape as non-retryable provider.api_error failures and end long
+// max-effort runs. Resume only those gateway statuses; a credit or auth failure
 // still stops the run.
-const KIMI_GATEWAY_TIMEOUT = "provider.api_error: 524 status code";
+const KIMI_GATEWAY_ERROR = /provider\.api_error: (520|524) status code/;
 const KIMI_GATEWAY_BACKOFF_MS = [15_000, 30_000, 60_000] as const;
 
 export const KIMI_GATEWAY_RESUME_PROMPT =
-  "The previous model request failed with HTTP 524, a gateway timeout, before a response arrived. Continue the same task from this session and the current workspace. Do not restart from scratch.";
+  "The previous model request failed with a transient provider gateway error before a response arrived. Continue the same task from this session and the current workspace. Do not restart from scratch.";
 
-function kimiGatewayTimeout(text: string): boolean {
-  return text.includes(KIMI_GATEWAY_TIMEOUT);
+function kimiGatewayStatus(text: string): "520" | "524" | undefined {
+  return KIMI_GATEWAY_ERROR.exec(text)?.[1] as "520" | "524" | undefined;
 }
 
 function kimiGatewayBackoffMs(resumeIndex: number, env: NodeJS.ProcessEnv): number {
@@ -445,7 +445,8 @@ export class KimicodeAdapter implements HarnessAdapter {
           timedOut = launchExit.timedOut === true;
           break;
         }
-        if (!kimiGatewayTimeout(attemptStderr) && !kimiGatewayTimeout(attemptStdout)) break;
+        const gatewayStatus = kimiGatewayStatus(attemptStderr) ?? kimiGatewayStatus(attemptStdout);
+        if (!gatewayStatus) break;
 
         const delayMs = kimiGatewayBackoffMs(resumes, this.sourceEnv());
         const pausedMs = deadline === undefined ? delayMs : Math.min(delayMs, Math.max(0, deadline - Date.now()));
@@ -454,7 +455,7 @@ export class KimicodeAdapter implements HarnessAdapter {
           break;
         }
         resumes += 1;
-        stderrCaptured += `[kimicode] HTTP 524 from the provider; resuming the same session in ${Math.round(pausedMs / 1000)}s (resume ${resumes})\n`;
+        stderrCaptured += `[kimicode] HTTP ${gatewayStatus} from the provider; resuming the same session in ${Math.round(pausedMs / 1000)}s (resume ${resumes})\n`;
         await sleepMs(pausedMs);
         if (deadline !== undefined && Date.now() >= deadline) {
           timedOut = true;

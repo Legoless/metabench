@@ -98,6 +98,12 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "muse-spark-1.2", price: { input: 1.25, output: 4.25, cacheRead: 0.15 } },
   { match: "muse-spark-1.1", price: { input: 1.25, output: 4.25, cacheRead: 0.15 } },
   // --- Kimi (cache-miss input / cache-hit input / output) ---
+  // K3.1 Pro rates verified 2026-10-23: https://platform.kimi.ai/docs/pricing/chat
+  // Cache writes use the default 5m TTL; keep Highspeed before the Pro prefix.
+  { match: "kimi-k3.1-pro-highspeed", price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 } },
+  { match: "k3.1-pro-highspeed", price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 } },
+  { match: "kimi-k3.1-pro", price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 } },
+  { match: "k3.1-pro", price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 } },
   { match: "kimi-k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   { match: "k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   // --- DeepSeek (reference off-peak rates verified 2026-10-17) ---

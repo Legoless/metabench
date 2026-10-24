@@ -439,6 +439,109 @@ test("KimicodeAdapter resumes the same session after an HTTP 524 and stops on qu
   }
 });
 
+test("KimicodeAdapter resumes HTTP 520 using only the remaining agent deadline", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-kimicode-520-"));
+  const priorKey = process.env.KIMI_MODEL_API_KEY;
+  const priorBackoff = process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS;
+  process.env.KIMI_MODEL_API_KEY = "fake-kimi-api-key";
+  process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS = "1";
+  const gateway = join(root, "gateway-kimi");
+  await writeFile(
+    gateway,
+    [
+      "#!/bin/sh",
+      "n=0",
+      "if [ -f \"$PWD/attempts\" ]; then n=$(cat \"$PWD/attempts\"); fi",
+      "n=$((n + 1))",
+      "printf '%s\\n' \"$n\" > \"$PWD/attempts\"",
+      "printf '%s\\n' \"$@\" > \"$PWD/argv-$n.txt\"",
+      "printf '%s\\n' \"$KIMI_CODE_HOME\" >> \"$PWD/homes.txt\"",
+      "if [ \"$n\" -eq 1 ]; then",
+      "  printf '%s\\n' session > \"$KIMI_CODE_HOME/session-marker\"",
+      "  if [ -f \"$PWD/slow\" ]; then sleep 1.2; fi",
+      "  printf '%s\\n' 'error: failed to run prompt: provider.api_error: 520 status code (no body)' >&2",
+      "  exit 1",
+      "fi",
+      "if [ ! -f \"$KIMI_CODE_HOME/session-marker\" ]; then",
+      "  printf '%s\\n' 'session home was replaced' >&2",
+      "  exit 3",
+      "fi",
+      "if [ -f \"$PWD/slow\" ]; then sleep 1.2; fi",
+      "mkdir -p \"$KIMI_CODE_HOME/sessions/test\"",
+      "printf '%s\\n' '{\"type\":\"usage.record\",\"usageScope\":\"turn\",\"model\":\"__kimi_env_model__\",\"usage\":{\"inputOther\":3,\"output\":1,\"inputCacheRead\":2,\"inputCacheCreation\":0}}' > \"$KIMI_CODE_HOME/sessions/test/wire.jsonl\"",
+      "printf '%s\\n' '{\"role\":\"assistant\",\"content\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"model.ldr\\\"]}\"}'",
+      "exit 0",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(gateway, 0o755);
+  await mkdir(join(root, "recovery-workspace"));
+  await mkdir(join(root, "deadline-workspace"));
+  await writeFile(join(root, "deadline-workspace", "slow"), "", "utf8");
+  const adapter = new KimicodeAdapter({
+    binPath: gateway,
+    model: "kimi-k3",
+    baseUrl: "https://models.example.test/v1",
+    providerType: "openai",
+  });
+  const run = (label: "recovery" | "deadline", agentTimeoutMs: number) => adapter.run({
+    prompt: "solve it",
+    workspaceDir: join(root, `${label}-workspace`),
+    manifest: {} as never,
+    instruction: {} as never,
+    env: { runId: label, logDir: join(root, `${label}-logs`), agentTimeoutMs },
+    secrets: new SecretRegistry(),
+  });
+  try {
+    await adapter.describe();
+    const recovered = await run("recovery", 5_000);
+    assert.equal(
+      recovered.exitReason,
+      "success",
+      await readFile(join(root, "recovery-logs", "kimicode.stderr.log"), "utf8"),
+    );
+    assert.deepEqual(recovered.completion, { success: true, outputs: ["model.ldr"] });
+    assert.equal(await readFile(join(root, "recovery-workspace", "attempts"), "utf8"), "2\n");
+    assert.deepEqual((await readFile(join(root, "recovery-workspace", "argv-2.txt"), "utf8")).trim().split("\n"), [
+      "--continue",
+      "-m",
+      "__kimi_env_model__",
+      "-p",
+      KIMI_GATEWAY_RESUME_PROMPT,
+      "--output-format",
+      "stream-json",
+    ]);
+    assert.match(
+      await readFile(join(root, "recovery-logs", "kimicode.stderr.log"), "utf8"),
+      /HTTP 520 from the provider; resuming the same session/,
+    );
+
+    const stopped = await run("deadline", 2_000);
+    assert.equal(stopped.exitReason, "agent_error");
+    assert.equal(await readFile(join(root, "deadline-workspace", "attempts"), "utf8"), "2\n");
+    assert.match(
+      (await readFile(join(root, "deadline-workspace", "argv-2.txt"), "utf8")),
+      /^--continue$/m,
+    );
+    const stoppedLog = await readFile(join(root, "deadline-logs", "kimicode.stderr.log"), "utf8");
+    assert.match(stoppedLog, /HTTP 520 from the provider; resuming the same session/);
+    assert.match(stoppedLog, /agent timed out after 2s/);
+    for (const label of ["recovery", "deadline"]) {
+      const homes = (await readFile(join(root, `${label}-workspace`, "homes.txt"), "utf8")).trim().split("\n");
+      assert.equal(homes.length, 2);
+      assert.equal(homes[0], homes[1]);
+    }
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.KIMI_MODEL_API_KEY;
+    else process.env.KIMI_MODEL_API_KEY = priorKey;
+    if (priorBackoff === undefined) delete process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS;
+    else process.env.METABENCH_KIMICODE_GATEWAY_BACKOFF_MS = priorBackoff;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("KimicodeAdapter records explicit max thinking or a validated environment override", async () => {
   assert.deepEqual(new KimicodeAdapter({ env: {} }).settings, { effort: "max" });
   for (const effort of ["low", "medium", "high", "xhigh", "max"]) {

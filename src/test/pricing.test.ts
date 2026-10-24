@@ -78,6 +78,25 @@ test("Sol 6.1 aliases and snapshots use Standard input, output, and cache rates"
   assert.equal(computedCostFor("gpt-6.2-sol", usage, BUILTIN_PRICES), undefined);
 });
 
+test("Kimi K3.1 Pro and Highspeed aliases use their own rates without changing K3", () => {
+  const cases = [
+    ["kimi-k3.1-pro", "k3.1-pro", { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 }, 0.6],
+    ["kimi-k3.1-pro-highspeed", "k3.1-pro-highspeed", { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 }, 1.1],
+    ["kimi-k3", "k3", { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 }, 0.9],
+  ] as const;
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const [model, bare, price, expected] of cases) {
+    for (const alias of [model, bare, `moonshotai/${model}`, `kimi-code/${bare}`, `openrouter/moonshotai/${model.toUpperCase()}-20261023`]) {
+      assert.deepEqual(priceFor(alias, BUILTIN_PRICES), price, alias);
+      assert.equal(computedCostFor(alias, usage, BUILTIN_PRICES), expected, alias);
+    }
+  }
+  for (const model of ["kimi-k3.2-pro", "kimi-code/k3.2-pro"]) {
+    assert.notDeepEqual(priceFor(model, BUILTIN_PRICES), cases[0][2]);
+    assert.notDeepEqual(priceFor(model, BUILTIN_PRICES), cases[1][2]);
+  }
+});
+
 test("Haiku 5.5, Sonnet 5.5 and Luna aliases use their exact Standard base rates", () => {
   const cases = [
     ["claude-haiku-5-5", "anthropic", { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 }],
