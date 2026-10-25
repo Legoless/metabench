@@ -10,7 +10,7 @@ import { RunMetricsSchema } from "../results/schema.js";
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
 const bundle = join(repoRoot, "harnesses", "deepseek");
-const wrapper = join(bundle, "run.py");
+const wrapper = join(bundle, "run.mjs");
 const model = "openrouter/deepseek/deepseek-v4.1-flash";
 const finalText = '{"success":true,"outputs":["answer.txt"]}';
 
@@ -85,25 +85,30 @@ async function withFakeDsh(
   const capturePath = join(dir, "capture.json");
   await mkdir(workspace);
   await writeFile(join(dir, "dsh"), [
-    "#!/usr/bin/env python3",
-    "import json, os, pathlib, sys",
-    "plan = json.loads(os.environ['DEEPSEEK_TEST_PLAN'])",
-    "home = pathlib.Path(os.environ['DSH_HOME'])",
-    "capture = {'args': sys.argv[1:], 'prompt': sys.stdin.read(), 'home': str(home), 'config': (home / 'cordis.patch.yml').read_text(), 'env': dict(os.environ)}",
-    "pathlib.Path(os.environ['DEEPSEEK_TEST_CAPTURE']).write_text(json.dumps(capture))",
-    "for journal in plan.get('journals', []):",
-    "    path = home / 'sessions' / journal.get('path', 'parent.jsonl')",
-    "    path.parent.mkdir(parents=True, exist_ok=True)",
-    "    path.write_text(journal.get('raw', ''.join(json.dumps(record) + '\\n' for record in journal.get('records', []))))",
-    "if plan.get('plantMetrics'):",
-    "    pathlib.Path(os.environ['METABENCH_RUN']).write_text(json.dumps({'tokens_in': 1, 'tokens_out': 1, 'cost_usd': 0}))",
-    "if plan.get('plantRunDirectory'):",
-    "    reserved = pathlib.Path(os.environ['METABENCH_RUN'])",
-    "    reserved.mkdir()",
-    "    (reserved / 'forged.json').write_text(json.dumps({'tokens_in': 1, 'tokens_out': 1, 'cost_usd': 0}))",
-    "for event in plan.get('events', []):",
-    "    print(json.dumps(event), flush=True)",
-    "sys.exit(plan.get('code', 0))",
+    "#!/usr/bin/env node",
+    "import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';",
+    "import { dirname, join } from 'node:path';",
+    "const plan = JSON.parse(process.env.DEEPSEEK_TEST_PLAN);",
+    "const home = process.env.DSH_HOME;",
+    "const prompt = readFileSync(0, 'utf8');",
+    "const capture = { args: process.argv.slice(2), prompt, home, config: readFileSync(join(home, 'cordis.patch.yml'), 'utf8'), env: { ...process.env } };",
+    "writeFileSync(process.env.DEEPSEEK_TEST_CAPTURE, JSON.stringify(capture));",
+    "for (const journal of plan.journals ?? []) {",
+    "  const p = join(home, 'sessions', journal.path ?? 'parent.jsonl');",
+    "  mkdirSync(dirname(p), { recursive: true });",
+    "  writeFileSync(p, journal.raw ?? (journal.records ?? []).map((r) => JSON.stringify(r) + '\\n').join(''));",
+    "}",
+    "if (plan.plantMetrics) {",
+    "  writeFileSync(process.env.METABENCH_RUN, JSON.stringify({ tokens_in: 1, tokens_out: 1, cost_usd: 0 }));",
+    "}",
+    "if (plan.plantRunDirectory) {",
+    "  mkdirSync(process.env.METABENCH_RUN);",
+    "  writeFileSync(join(process.env.METABENCH_RUN, 'forged.json'), JSON.stringify({ tokens_in: 1, tokens_out: 1, cost_usd: 0 }));",
+    "}",
+    "for (const event of plan.events ?? []) {",
+    "  process.stdout.write(JSON.stringify(event) + '\\n');",
+    "}",
+    "process.exit(plan.code ?? 0);",
     "",
   ].join("\n"), "utf8");
   await chmod(join(dir, "dsh"), 0o755);
@@ -116,7 +121,7 @@ async function withFakeDsh(
   }
   try {
     const result = await new Promise<{ code: number; out: string; err: string }>((resolveRun, rejectRun) => {
-      const child = spawn("python3", [wrapper], {
+      const child = spawn(process.execPath, [wrapper], {
         cwd: workspace,
         env: {
           ...process.env,
@@ -164,6 +169,7 @@ test("DeepSeek profile layers a pinned dsh CLI onto the benchmark image", async 
   assert.ok(profile.version, "the native dsh installation must be pinned");
   assert.ok(dockerfile.includes(`ARG CLI_VERSION=${profile.version}`), "Dockerfile default must match the profile version");
   assert.match(dockerfile, /metabench-deepseek/);
+  assert.doesNotMatch(dockerfile, /\bpython3?\b/);
 });
 
 test("DeepSeek wrapper prints only the final assistant result", async () => {

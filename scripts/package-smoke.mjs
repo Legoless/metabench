@@ -50,7 +50,9 @@ try {
   assert.ok(paths.has("harnesses/codex/harness.json"), "tarball must contain bundled harnesses");
   assert.ok(paths.has("harnesses/deepseek/harness.json"), "tarball must contain the DeepSeek harness profile");
   assert.ok(paths.has("harnesses/deepseek/Dockerfile"), "tarball must contain the DeepSeek harness installer");
-  assert.ok(paths.has("harnesses/deepseek/run.py"), "tarball must contain the DeepSeek harness wrapper");
+  assert.ok(paths.has("harnesses/deepseek/run.mjs"), "tarball must contain the DeepSeek harness wrapper");
+  assert.ok(paths.has("harnesses/cursor/run.mjs"), "tarball must contain the Cursor harness wrapper");
+  assert.ok(![...paths].some((path) => path.startsWith("harnesses/") && path.endsWith(".py")), "tarball harnesses must not contain Python scripts");
   assert.ok(paths.has("clouds/digitalocean.json"), "tarball must contain the DigitalOcean cloud profile");
   const shippedCloud = JSON.parse(await readFile(join(root, "clouds", "digitalocean.json"), "utf8"));
   assert.equal(shippedCloud.context, undefined, "shipped cloud profile must not set a doctl context");

@@ -8,7 +8,6 @@ ARG CLI_VERSION=0.2.0-rc.2
 # Node 22.15+ supplies that API; older apt-based images are upgraded to Node 24.
 RUN set -eux; \
     need_pkgs=""; \
-    command -v python3 >/dev/null 2>&1 || need_pkgs="$need_pkgs python3"; \
     command -v bash >/dev/null 2>&1 || need_pkgs="$need_pkgs bash"; \
     command -v curl >/dev/null 2>&1 || need_pkgs="$need_pkgs curl"; \
     if [ -n "$need_pkgs" ]; then \
@@ -35,5 +34,5 @@ RUN set -eux; \
     npm install -g "@deepseek-ai/dsh@${CLI_VERSION}"; \
     dsh --version
 
-COPY run.py /usr/local/bin/metabench-deepseek
+COPY run.mjs /usr/local/bin/metabench-deepseek
 RUN chmod 0755 /usr/local/bin/metabench-deepseek

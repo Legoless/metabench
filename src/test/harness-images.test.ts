@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   composedAgentDockerfile,
   HARNESS_CLI_VERSION,
@@ -299,4 +300,22 @@ test("the bundled claude-code-omc profile requires git and plain claude-code doe
   assert.equal(plain?.manifest.marketplaces?.length ?? 0, 0);
   assert.match(composedAgentDockerfile("claude-code", omc?.manifest), /command -v git/);
   assert.doesNotMatch(composedAgentDockerfile("claude-code", plain?.manifest), /command -v git/);
+});
+
+test("bundled custom harnesses do not ship Python scripts or install Python into the agent image", async () => {
+  const harnessesRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "..", "harnesses");
+  for (const entry of await readdir(harnessesRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const bundleDir = join(harnessesRoot, entry.name);
+    const files = await readdir(bundleDir);
+    assert.equal(
+      files.some((f) => f.endsWith(".py")),
+      false,
+      `bundled harness ${entry.name} must not ship Python scripts`,
+    );
+    if (files.includes("Dockerfile")) {
+      const df = await readFile(join(bundleDir, "Dockerfile"), "utf8");
+      assert.doesNotMatch(df, /\bpython3?\b/, `bundled harness ${entry.name} Dockerfile must not install or invoke Python`);
+    }
+  }
 });

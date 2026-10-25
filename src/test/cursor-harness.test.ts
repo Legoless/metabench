@@ -8,14 +8,14 @@ import { fileURLToPath } from "node:url";
 import { customDockerfileLayersOnBaseImage } from "../adapters/harness-images.js";
 
 const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
-const wrapper = join(repoRoot, "harnesses", "cursor", "run.py");
+const wrapper = join(repoRoot, "harnesses", "cursor", "run.mjs");
 
 function runWrapper(
   binDir: string,
   env: Record<string, string>,
 ): Promise<{ code: number; out: string }> {
   return new Promise((resolveRun, rejectRun) => {
-    const child = spawn("python3", [wrapper], {
+    const child = spawn(process.execPath, [wrapper], {
       env: {
         ...process.env,
         ...env,
@@ -40,6 +40,7 @@ test("cursor profile Dockerfile layers onto the benchmark image", async () => {
   assert.equal(customDockerfileLayersOnBaseImage(dockerfile), true);
   assert.match(dockerfile, /CLI_VERSION/);
   assert.ok(profile.version && dockerfile.includes(`ARG CLI_VERSION=${profile.version}`), "Dockerfile default must match the harness.json pin");
+  assert.doesNotMatch(dockerfile, /\bpython3?\b/);
 });
 
 test("cursor wrapper prints the assistant result and records token usage", async () => {

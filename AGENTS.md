@@ -506,7 +506,7 @@ policy.
   from the stream `end` event; incomplete/partial cost is reported unavailable.
 - `cursor` is a shipped custom bundle (`harnesses/cursor`). It installs the
   pinned Cursor Agent CLI, runs it headless (`-p --force --trust`, sandbox
-  disabled) through `harnesses/cursor/run.py`, and defaults to `grok-4.7-xhigh`.
+  disabled) through `harnesses/cursor/run.mjs`, and defaults to `grok-4.7-xhigh`.
   Auth is `CURSOR_API_KEY` (a dashboard API key); a host browser login is not
   copied into the container. The wrapper prints the assistant's final text so
   the completion contract parses, and writes token usage to `$METABENCH_RUN`.

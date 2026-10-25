@@ -1728,7 +1728,7 @@ OPENROUTER_API_KEY=...`}</CodeBlock>
           Built-in adapters derive metrics from CLI streams or native usage logs. A custom harness writes the same
           canonical metrics to <code>$METABENCH_RUN</code>; Metabench adds timing, status, identity,
           and provenance around them. The agent can write that path too, so the wrapper must delete it after the CLI
-          exits and before writing its own payload (as <code>harnesses/cursor/run.py</code> does).
+          exits and before writing its own payload (as <code>harnesses/cursor/run.mjs</code> does).
         </p>
         <CodeBlock>{`{
   "tokens_in": 1300,

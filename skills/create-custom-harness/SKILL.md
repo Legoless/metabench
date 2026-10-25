@@ -108,7 +108,7 @@ FROM ${BASE_IMAGE}
 # Install your agent CLI onto the benchmark toolchain. The base is apt-based
 # (Debian/Ubuntu) or already provides what you need.
 RUN set -eux; \
-    # e.g. npm i -g my-agent-cli@1.0.0   (or pip install, curl, COPY a binary, ...)
+    # e.g. npm i -g my-agent-cli@1.0.0   (or curl, COPY a binary, ...)
     true
 ```
 
@@ -134,7 +134,7 @@ Without this, token and USD usage are unavailable and cost is wall-clock only. T
 usage, have a script in your image (run by `command`, e.g. a wrapper that invokes your
 CLI and then parses its logs) write this canonical payload to **`$METABENCH_RUN`** before
 it exits. The agent can write that path as well, so delete any existing file after the CLI
-exits and before writing your own payload (as `harnesses/cursor/run.py` does); otherwise an
+exits and before writing your own payload (as `harnesses/cursor/run.mjs` does); otherwise an
 agent can plant a fake, free usage record:
 
 ```json
