@@ -583,3 +583,30 @@ test("DeepSeek wrapper preserves dsh failure and does not treat tool output as a
     });
   }
 });
+
+test("DeepSeek wrapper stages stream.ndjson and session journals into METABENCH_SESSIONS_DIR and drops planted files", async () => {
+  const plantedParent = await mkdtemp(join(tmpdir(), "metabench-deepseek-sessions-"));
+  const sessionsOut = join(plantedParent, "sessions");
+  try {
+    await mkdir(sessionsOut, { recursive: true });
+    await writeFile(join(sessionsOut, "forged.jsonl"), "planted\n", "utf8");
+    const records = sessionRecords("root", { inputTokens: 20, outputTokens: 2 });
+    await withFakeDsh(
+      {
+        events: [{ type: "thinking", text: "analyzing" }, { type: "final", text: finalText }],
+        journals: [{ path: "sub/root.jsonl", records }],
+      },
+      async (run) => {
+        assert.equal(run.code, 0, run.err);
+        await assert.rejects(readFile(join(sessionsOut, "forged.jsonl"), "utf8"));
+        const stream = await readFile(join(sessionsOut, "stream.ndjson"), "utf8");
+        assert.match(stream, /"thinking"/);
+        const journal = await readFile(join(sessionsOut, "journals", "sub", "root.jsonl"), "utf8");
+        assert.match(journal, /"assistant\/message"/);
+      },
+      { METABENCH_SESSIONS_DIR: sessionsOut },
+    );
+  } finally {
+    await rm(plantedParent, { recursive: true, force: true });
+  }
+});

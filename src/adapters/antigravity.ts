@@ -7,7 +7,13 @@ import type { HarnessExecutionSettings } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
 import { readCliOption, requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
-import { createSecretRedactingTransform, registerCredentialText, type SecretRegistry } from "./secrets.js";
+import {
+  createSecretRedactingTransform,
+  registerCredentialText,
+  sanitizeDirectory,
+  type SecretRegistry,
+} from "./secrets.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 import {
   cloneCredentialHome,
   createHarnessHomeSeed,
@@ -440,6 +446,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     if (!containerize) env[ANTIGRAVITY_TOKEN_ENV] = "";
     const args = antigravityArgs(input.prompt, modelId, `${home}/agy.log`, this.opts.extraArgs);
 
+    let sessionsPath: string | undefined;
     const start = process.hrtime.bigint();
     const handle = await launchHarness({
       bin: containerize ? "agy" : this.bin(),
@@ -450,7 +457,22 @@ export class AntigravityAdapter implements HarnessAdapter {
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
-      cleanup: runHome.cleanup,
+      cleanup: async () => {
+        try {
+          sessionsPath = await archiveHarnessSessions({
+            sources: [{
+              srcDir: join(runHome.path, ".gemini", "antigravity-cli", "brain"),
+              boundRoot: runHome.path,
+              destSubdir: "brain",
+            }],
+            destRoot: join(input.env.logDir, "sessions"),
+            secrets: input.secrets,
+            credentialFile: credentialFilePath("antigravity", runHome.path),
+          });
+        } finally {
+          await runHome.cleanup();
+        }
+      },
     });
     handle.stdin.end();
 
@@ -485,6 +507,7 @@ export class AntigravityAdapter implements HarnessAdapter {
       // are known by now. Re-scrub the completed transcript with those values,
       // preserving any prior content.
       await writeFile(transcriptPath, input.secrets.redact(await readFile(transcriptPath, "utf8")), "utf8");
+      if (sessionsPath) await sanitizeDirectory(sessionsPath, input.secrets);
     }
     if (transcriptError) throw transcriptError;
     if (launchExit.spawnError) {
@@ -542,6 +565,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     // Without a result total the run was cut short: the summed steps omit any
     // model call still in flight, as can a deadline kill or a print timeout.
     if (!stream.usageComplete || launchExit.timedOut || printTimedOut) result.usageComplete = false;
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;

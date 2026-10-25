@@ -277,6 +277,9 @@ export interface RunResult {
   };
   artifacts: {
     transcript?: string;
+    // Redacted harness session journals, subagent transcripts, and tool-output
+    // sidecars archived from the isolated harness home before cleanup.
+    sessions?: string;
     judge: string;
     completion?: string;
     prompt_snapshot?: string;

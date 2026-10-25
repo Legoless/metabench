@@ -117,17 +117,18 @@ async function collectSummaries(root: string, out: ReportEntry[]): Promise<void>
 }
 
 // A failed repeat's preserved workspace (<repeat>/workspace), the persisted
-// declared outputs (<repeat>/output), and the copied judge workspace
-// (<repeat>/judge) are not Metabench results: a run.json planted there must
-// never be read. A repeat dir is named by its numeric index and holds run.json
-// or error.json once written; the index alone covers a hard kill that lands
-// after the workspace moved but before either file exists. output/ and judge/
-// are only created after run.json, so they need the marker file. A suite or
-// task that is merely named "workspace", "output", or "judge" is still read.
+// declared outputs (<repeat>/output), the copied judge workspace
+// (<repeat>/judge), and archived harness journals (<repeat>/sessions) are not
+// Metabench results: a run.json planted there must never be read. A repeat dir
+// is named by its numeric index and holds run.json or error.json once written;
+// the index alone covers a hard kill that lands after workspace/ or sessions/
+// exists but before either marker file is written. output/ and judge/ are only
+// created after run.json, so they need the marker file. A suite or task that is
+// merely named "workspace", "output", "judge", or "sessions" is still read.
 export function isPreservedWorkspace(dir: string, entries: readonly Dirent[], name: string): boolean {
-  if (name !== "workspace" && name !== "output" && name !== "judge") return false;
+  if (name !== "workspace" && name !== "output" && name !== "judge" && name !== "sessions") return false;
   const hasMarker = entries.some((e) => e.isFile() && (e.name === "run.json" || e.name === "error.json"));
-  return hasMarker || (name === "workspace" && /^\d+$/.test(basename(dir)));
+  return hasMarker || ((name === "workspace" || name === "sessions") && /^\d+$/.test(basename(dir)));
 }
 
 async function collectRaw(root: string, out: RunResult[]): Promise<void> {

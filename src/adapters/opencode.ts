@@ -23,6 +23,7 @@ import {
 } from "./opencode-config.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { extensionContentSha256 } from "./extension-provenance.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 import {
   collectAuthEnv,
   collectSecretValues,
@@ -334,6 +335,7 @@ export class OpencodeAdapter implements HarnessAdapter {
       env.XDG_DATA_HOME = join(runHome.path, "data");
     }
 
+    let sessionsPath: string | undefined;
     const handle = await launchHarness({
       bin: launchBin,
       args,
@@ -343,7 +345,26 @@ export class OpencodeAdapter implements HarnessAdapter {
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
-      ...(runHome ? { cleanup: runHome.cleanup } : {}),
+      ...(runHome
+        ? {
+            cleanup: async () => {
+              try {
+                sessionsPath = await archiveHarnessSessions({
+                  sources: [{
+                    srcDir: join(runHome.path, "data", "opencode", "storage"),
+                    boundRoot: runHome.path,
+                    destSubdir: "storage",
+                  }],
+                  destRoot: join(input.env.logDir, "sessions"),
+                  secrets: input.secrets,
+                  credentialFile: credentialFilePath("opencode", runHome.path),
+                });
+              } finally {
+                await runHome.cleanup();
+              }
+            },
+          }
+        : {}),
     });
     handle.stdin.end();
 
@@ -475,6 +496,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     // counters, but completeness and raw-dollar availability are independent.
     if (!usage.costUsdAvailable || exitReason !== "success") result.costUsdAvailable = false;
     if (!usage.usageComplete || exitReason !== "success") result.usageComplete = false;
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (usage.models.length > 0) {
       result.models = usage.models.map((m) => ({
         modelId: m.modelId,

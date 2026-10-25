@@ -663,6 +663,9 @@ async function runOnce(opts: RunOnceOptions): Promise<RunResult | undefined> {
         ...(adapterResult.rawTranscriptPath
           ? safeArtifactPath(repeatDir, adapterResult.rawTranscriptPath, "transcript")
           : {}),
+        ...(adapterResult.sessionsPath
+          ? safeArtifactPath(repeatDir, adapterResult.sessionsPath, "sessions")
+          : {}),
         ...(adapterResult.completion ? { completion: "completion.json" } : {}),
         prompt_snapshot: "prompt-snapshot.json",
       },

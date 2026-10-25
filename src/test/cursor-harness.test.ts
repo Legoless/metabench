@@ -127,3 +127,29 @@ test("cursor wrapper fails fast when CURSOR_API_KEY is missing", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("cursor wrapper stages response.json into METABENCH_SESSIONS_DIR and drops planted files", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "metabench-cursor-sess-"));
+  const runJson = join(dir, "run.json");
+  const sessionsDir = join(dir, "sessions");
+  await writeFile(
+    join(dir, "cursor-agent"),
+    "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"type\":\"result\",\"result\":\"done\",\"session_id\":\"s1\"}'\n",
+    "utf8",
+  );
+  await chmod(join(dir, "cursor-agent"), 0o755);
+  await writeFile(sessionsDir, "planted-file\n", "utf8");
+  try {
+    const result = await runWrapper(dir, {
+      CURSOR_API_KEY: "key_abcdefghijklmnop",
+      METABENCH_RUN: runJson,
+      METABENCH_SESSIONS_DIR: sessionsDir,
+    });
+    assert.equal(result.code, 0);
+    assert.equal(result.out, "done\n");
+    const response = JSON.parse(await readFile(join(sessionsDir, "response.json"), "utf8")) as { session_id?: string };
+    assert.equal(response.session_id, "s1");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

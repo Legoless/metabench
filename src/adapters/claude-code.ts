@@ -15,6 +15,7 @@ import { parseCompletionFromText } from "./completion.js";
 import { readCliOption, requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
 import { extensionContentSha256, marketplaceProvenance } from "./extension-provenance.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 import {
   collectAuthEnv,
   collectSecretValues,
@@ -441,6 +442,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     let resultEventSeen = false;
     let resultUsageSeen = false;
     let resultCostSeen = false;
+    let sessionsPath: string | undefined;
 
     // Point claude at the isolated config dir holding the installed plugins
     // (user-scope installs load automatically); absent for bare unaugmented runs.
@@ -477,7 +479,26 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
-      ...(runHome ? { cleanup: runHome.cleanup } : {}),
+      ...(runHome
+        ? {
+            cleanup: async () => {
+              try {
+                sessionsPath = await archiveHarnessSessions({
+                  sources: [{
+                    srcDir: join(runHome.path, "projects"),
+                    boundRoot: runHome.path,
+                    destSubdir: "projects",
+                  }],
+                  destRoot: join(input.env.logDir, "sessions"),
+                  secrets: input.secrets,
+                  credentialFile: credentialFilePath("claude-code", runHome.path),
+                });
+              } finally {
+                await runHome.cleanup();
+              }
+            },
+          }
+        : {}),
     });
 
     handle.stdin.write(prompt);
@@ -632,6 +653,7 @@ export class ClaudeCodeAdapter implements HarnessAdapter {
     // unknown, not a free run (mirrors grok's usage_is_incomplete handling).
     if (!resultCostSeen) result.costUsdAvailable = false;
     if (!resultEventSeen || !resultUsageSeen) result.usageComplete = false;
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (resultModelUsage && resultModelUsage.length > 0) result.models = resultModelUsage;
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;

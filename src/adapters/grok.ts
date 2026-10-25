@@ -9,8 +9,10 @@ import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-im
 import {
   cloneCredentialHome,
   createHarnessHomeSeed,
+  credentialFilePath,
   type HarnessHomeSeed,
 } from "./harness-home.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 import {
   collectAuthEnv,
   collectSecretValues,
@@ -398,6 +400,7 @@ export class GrokAdapter implements HarnessAdapter {
       env.GROK_HOME = runHome.path;
     }
 
+    let sessionsPath: string | undefined;
     const start = process.hrtime.bigint();
     const handle = await launchHarness({
       bin: containerize ? "grok" : this.bin(),
@@ -408,7 +411,25 @@ export class GrokAdapter implements HarnessAdapter {
       network: toLaunchNetwork(input.network),
       ...(this.harnessImage ? { image: this.harnessImage } : {}),
       ...(configMounts.length ? { configMounts } : {}),
-      ...(runHome ? { cleanup: runHome.cleanup } : {}),
+      ...(runHome
+        ? {
+            cleanup: async () => {
+              try {
+                sessionsPath = await archiveHarnessSessions({
+                  sources: [{
+                    srcDir: join(runHome.path, "sessions"),
+                    boundRoot: runHome.path,
+                  }],
+                  destRoot: join(input.env.logDir, "sessions"),
+                  secrets: input.secrets,
+                  credentialFile: credentialFilePath("grok", runHome.path),
+                });
+              } finally {
+                await runHome.cleanup();
+              }
+            },
+          }
+        : {}),
     });
     handle.stdin.end();
 
@@ -474,6 +495,7 @@ export class GrokAdapter implements HarnessAdapter {
       rawTranscriptPath: transcriptPath,
     };
     if (!usage.usageComplete) result.usageComplete = false;
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (usage.models.length > 0) result.models = usage.models;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;

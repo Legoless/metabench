@@ -105,6 +105,9 @@ export interface AdapterRunResult {
   models?: AdapterModelUsage[];
   modelId?: string;
   rawTranscriptPath?: string;
+  // Directory under logDir containing redacted harness session journals,
+  // subagent transcripts, and tool-output sidecars archived before home cleanup.
+  sessionsPath?: string;
   completion?: CompletionContract;
   completionErrors?: string[];
   finalMessage?: string;

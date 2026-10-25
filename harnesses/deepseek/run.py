@@ -25,6 +25,7 @@ TOKEN_KEYS = ("tokens_in", "tokens_out", "cache_read_tokens", "cache_creation_to
 
 def main() -> int:
     remove_run_file()
+    clear_sessions_dir()
     prompt = sys.stdin.read()
     if not prompt.strip():
         print("metabench-deepseek: empty prompt", file=sys.stderr)
@@ -59,12 +60,14 @@ def main() -> int:
             )
         except OSError as error:
             remove_run_file()
+            clear_sessions_dir()
             write_usage(empty_usage(False))
             print(f"metabench-deepseek: could not launch dsh: {error}", file=sys.stderr)
             return 1
         if proc.stderr:
             sys.stderr.write(proc.stderr)
         remove_run_file()
+        clear_sessions_dir()
         events, stream_valid = parse_events(proc.stdout)
         final = next((event for event in reversed(events)
                       if event.get("type") == "final" and isinstance(event.get("text"), str)
@@ -83,6 +86,7 @@ def main() -> int:
         if proc.returncode != 0 or not stream_valid or final is None:
             usage["usage_complete"] = False
         write_usage(usage)
+        write_sessions(proc.stdout, sessions)
         return proc.returncode if proc.returncode != 0 else (0 if final is not None else 1)
 
 
@@ -328,6 +332,44 @@ def write_usage(body: dict) -> None:
     if path:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         Path(path).write_text(json.dumps(body), encoding="utf-8")
+
+
+def clear_sessions_dir() -> None:
+    path = os.environ.get("METABENCH_SESSIONS_DIR", "").strip()
+    if path:
+        try:
+            candidate = Path(path)
+            if candidate.is_dir() and not candidate.is_symlink():
+                shutil.rmtree(path)
+            else:
+                os.remove(path)
+        except FileNotFoundError:
+            pass
+
+
+def write_sessions(stdout: str, sessions: Path) -> None:
+    raw_dest = os.environ.get("METABENCH_SESSIONS_DIR", "").strip()
+    if not raw_dest:
+        return
+    dest = Path(raw_dest)
+    try:
+        if stdout:
+            dest.mkdir(parents=True, exist_ok=True)
+            (dest / "stream.ndjson").write_text(stdout, encoding="utf-8")
+        if sessions.is_dir() and not sessions.is_symlink():
+            for root, dirs, files in os.walk(sessions, followlinks=False):
+                root_path = Path(root)
+                dirs[:] = [d for d in sorted(dirs) if not (root_path / d).is_symlink()]
+                rel_dir = root_path.relative_to(sessions)
+                for name in sorted(files):
+                    src_file = root_path / name
+                    if src_file.is_symlink() or not src_file.is_file():
+                        continue
+                    target_file = dest / "journals" / rel_dir / name
+                    target_file.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src_file, target_file, follow_symlinks=False)
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":

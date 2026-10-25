@@ -47,8 +47,13 @@ Before grading, every declared `output.files` entry that exists is copied to
 `<repeat>/output/` (`artifacts.outputs: "output"`), so outputs survive success,
 `agent_error`, and later infra errors. The judge container's `/workspace` is
 copied to `<repeat>/judge/` (`artifacts.judge_workspace`) before that container
-is removed, including files the judge builds. Like a preserved `<repeat>/workspace`,
-`output/` and `judge/` are redacted and never read by report collection.
+is removed, including files the judge builds. Adapters also archive redacted
+internal session journals, subagent transcripts, and tool-output sidecars from
+their isolated run homes into `<repeat>/sessions/` (`artifacts.sessions:
+"sessions"`) before home cleanup, excluding credentials, account logs (such as
+`agy.log`), and SQLite databases. Like a preserved `<repeat>/workspace`,
+`output/`, `judge/`, and `sessions/` are redacted and never read by report
+collection.
 
 Every new execution must resolve a valid `harness.settings.effort` before image
 composition or model activity. Native adapters use the setting actually passed
@@ -603,7 +608,11 @@ policy.
   Omit `cost_usd` when the CLI has no machine-readable dollar figure: the run
   then records the dollar cost as unavailable, not zero. Metabench validates
   that payload with `RunMetricsSchema` and removes the reserved file before
-  diffing or grading. Without one, cost is wall-clock only. Custom harnesses are
+  diffing or grading. Metabench also exports `$METABENCH_SESSIONS_DIR`
+  (`.metabench/sessions` under the workspace) so a custom wrapper (such as
+  `deepseek` or `cursor`) can stage raw session journals for redacted archiving
+  into `<repeat>/sessions/` before that directory is removed. Without a usage
+  file, cost is wall-clock only. Custom harnesses are
   hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
   `Dockerfile`), not scaffolded by `harness create`. A custom manifest can name an
   `envFile`; its values plus declared `authEnv` overrides are forwarded through a

@@ -20,6 +20,7 @@ import {
 import { parseCompletionFromText } from "./completion.js";
 import { readCodexNativeUsage, type CodexNativeUsage } from "./codex-usage.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 import { extensionContentSha256, marketplaceProvenance } from "./extension-provenance.js";
 import {
   collectAuthEnv,
@@ -428,6 +429,7 @@ export class CodexAdapter implements HarnessAdapter {
     let mainThreadId: string | undefined;
     let nativeUsage: CodexNativeUsage | undefined;
     let nativeCaptureFailed = false;
+    let sessionsPath: string | undefined;
     let modelId: string | undefined = model;
     let isError = false;
     let modelUnrecognized = false;
@@ -477,14 +479,25 @@ export class CodexAdapter implements HarnessAdapter {
       ...(configMounts.length ? { configMounts } : {}),
       ...(runHome ? { cleanup: async () => {
         try {
-          // launchHarness completes cleanup before waitForLaunchExit resolves.
-          // Native per-response counters must survive removal of CODEX_HOME,
-          // especially when a deadline prevents the final stdout usage event.
-          nativeUsage = await readCodexNativeUsage(runHome.path, { mainThreadId, defaultModel: model });
-          await writeFile(join(input.env.logDir, "codex-usage.json"),
-            JSON.stringify(input.secrets.redactValue(nativeUsage)) + "\n", { mode: 0o600 });
-        } catch {
-          nativeCaptureFailed = true;
+          try {
+            // launchHarness completes cleanup before waitForLaunchExit resolves.
+            // Native per-response counters must survive removal of CODEX_HOME,
+            // especially when a deadline prevents the final stdout usage event.
+            nativeUsage = await readCodexNativeUsage(runHome.path, { mainThreadId, defaultModel: model });
+            await writeFile(join(input.env.logDir, "codex-usage.json"),
+              JSON.stringify(input.secrets.redactValue(nativeUsage)) + "\n", { mode: 0o600 });
+          } catch {
+            nativeCaptureFailed = true;
+          }
+          sessionsPath = await archiveHarnessSessions({
+            sources: [{
+              srcDir: join(runHome.path, "sessions"),
+              boundRoot: runHome.path,
+            }],
+            destRoot: join(input.env.logDir, "sessions"),
+            secrets: input.secrets,
+            credentialFile: credentialFilePath("codex", runHome.path),
+          });
         } finally {
           if (this.persistentAuth) await this.cleanupPersistentRunHome(runHome);
           else await runHome.cleanup();
@@ -719,6 +732,7 @@ export class CodexAdapter implements HarnessAdapter {
       } catch { result.usageComplete = false; }
     }
     if (modelUnrecognized) result.extra = { ...result.extra, model_unrecognized: true };
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (modelId) result.modelId = modelId;
     if (finalMessageText) result.finalMessage = finalMessageText;
     if (completionParse.contract) result.completion = completionParse.contract;

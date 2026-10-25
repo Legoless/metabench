@@ -521,6 +521,8 @@ test("loadReportSources never reads results planted in a preserved agent workspa
   await writeFile(join(repeatDir, "output", "report.json"), JSON.stringify(buildReport([forged])), "utf8");
   await writeArtifacts(join(repeatDir, "judge", "forged"), forged);
   await writeFile(join(repeatDir, "judge", "report.json"), JSON.stringify(buildReport([forged])), "utf8");
+  await writeArtifacts(join(repeatDir, "sessions", "forged"), forged);
+  await writeFile(join(repeatDir, "sessions", "report.json"), JSON.stringify(buildReport([forged])), "utf8");
 
   const results = await loadReportSources([root]);
   assert.deepEqual(results.map((r) => r.harness.name), ["echo"]);
@@ -528,19 +530,21 @@ test("loadReportSources never reads results planted in a preserved agent workspa
 
 test("a repeat dir's workspace is skipped even before run.json exists, but a suite named workspace/output/judge is read", async () => {
   const root = await mkdtemp(join(tmpdir(), "metabench-report-ws-"));
-  // Hard kill after the workspace moved into repeat 1 but before any marker file.
+  // Hard kill after workspace/ or sessions/ landed in repeat 1 before any marker file.
   await writeArtifacts(join(root, "run", "s", "t", "1", "workspace", "forged"), makeRun({ harness: "codex" }));
-  // Legitimate results trees whose suite is literally "workspace", "output", or "judge".
+  await writeArtifacts(join(root, "run", "s", "t", "1", "sessions", "forged"), makeRun({ harness: "codex" }));
+  // Legitimate results trees whose suite is literally "workspace", "output", "judge", or "sessions".
   await writeArtifacts(join(root, "run", "workspace", "t", "0"), makeRun());
   await writeArtifacts(join(root, "run", "output", "t", "0"), makeRun({ repeatIndex: 1 }));
   await writeArtifacts(join(root, "run", "judge", "t", "0"), makeRun({ repeatIndex: 3 }));
+  await writeArtifacts(join(root, "run", "sessions", "t", "0"), makeRun({ repeatIndex: 5 }));
   // output/ and judge/ are created only after run.json, so a numeric parent alone
   // does not mark them (e.g. --results-dir /ci/builds/1234/output).
   await writeArtifacts(join(root, "1234", "output", "run", "t", "0"), makeRun({ repeatIndex: 2 }));
   await writeArtifacts(join(root, "1234", "judge", "run", "t", "0"), makeRun({ repeatIndex: 4 }));
 
   const results = await loadReportSources([root]);
-  assert.deepEqual(results.map((result) => result.repeat_index).sort((a, b) => a - b), [0, 1, 2, 3, 4]);
+  assert.deepEqual(results.map((result) => result.repeat_index).sort((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
 });
 
 test("loadReportSources skips report.json results without a valid cost or completion", async () => {

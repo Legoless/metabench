@@ -5,6 +5,7 @@ import type { HarnessExecutionSettings } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
 import { requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 import {
   cloneHarnessHome,
   createHarnessHomeSeed,
@@ -385,11 +386,20 @@ export class KimicodeAdapter implements HarnessAdapter {
     let containerImage = this.harnessImage;
     let resume = false;
     let resumes = 0;
+    let sessionsPath: string | undefined;
     let homeReleased = false;
     const releaseHome = async (): Promise<void> => {
       if (!runHome || homeReleased) return;
       homeReleased = true;
       try {
+        sessionsPath = await archiveHarnessSessions({
+          sources: [{
+            srcDir: join(runHome.path, "sessions"),
+            boundRoot: runHome.path,
+          }],
+          destRoot: join(input.env.logDir, "sessions"),
+          secrets: input.secrets,
+        });
         usage = await readKimiUsage(runHome.path, modelId);
       } finally {
         await runHome.cleanup();
@@ -508,6 +518,7 @@ export class KimicodeAdapter implements HarnessAdapter {
       rawTranscriptPath: transcriptPath,
     };
     if (!usage.usageComplete || exitReason !== "success") result.usageComplete = false;
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (usage.models.length > 0) result.models = usage.models;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;

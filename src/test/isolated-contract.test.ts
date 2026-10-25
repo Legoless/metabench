@@ -88,6 +88,9 @@ class LeakyAdapter implements HarnessAdapter {
     input.secrets.add(this.secret);
     const transcript = join(input.env.logDir, "leaky.log");
     await writeFile(transcript, `stdout=${this.secret}\n`, "utf8");
+    const sessionsDir = join(input.env.logDir, "sessions");
+    await mkdir(sessionsDir, { recursive: true });
+    await writeFile(join(sessionsDir, "journal.jsonl"), `session=${this.secret}\n`, "utf8");
     await writeFile(join(input.workspaceDir, "answer.txt"), `workspace=${this.secret}\n`, "utf8");
     if (this.throws) throw new Error(`adapter exploded with ${this.secret}`);
     return {
@@ -100,6 +103,7 @@ class LeakyAdapter implements HarnessAdapter {
       wallClockSeconds: 0,
       modelId: `model-${this.secret}`,
       rawTranscriptPath: transcript,
+      sessionsPath: sessionsDir,
       completion: { success: false, error: this.secret, outputs: [] },
       completionErrors: [`completion error ${this.secret}`],
       finalMessage: this.secret,
@@ -380,9 +384,15 @@ test("known credentials are absent from all persisted repeat artifacts", async (
   assert.equal(persisted.includes(secret), false);
   assert.match(persisted, /\[REDACTED\]/);
   const run = JSON.parse(await readFile(join(resultDir, "0", "run.json"), "utf8")) as {
-    artifacts: { transcript?: string };
+    artifacts: { transcript?: string; sessions?: string };
   };
   assert.equal(run.artifacts.transcript, "leaky.log", "artifact paths must not persist absolute host paths");
+  assert.equal(run.artifacts.sessions, "sessions", "session artifact paths must stay repeat-relative");
+  assert.equal(
+    await readFile(join(resultDir, "0", "sessions", "journal.jsonl"), "utf8"),
+    "session=[REDACTED]\n",
+    "persisted sessions/ copies must be redacted",
+  );
   assert.equal(
     await readFile(join(resultDir, "0", "output", "answer.txt"), "utf8"),
     "workspace=[REDACTED]\n",

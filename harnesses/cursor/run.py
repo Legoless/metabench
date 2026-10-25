@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -47,9 +49,10 @@ def main() -> int:
     )
     if proc.stderr:
         sys.stderr.write(proc.stderr)
-    # $METABENCH_RUN sits in the agent-writable workspace: drop anything the
-    # agent planted there so only usage this wrapper writes survives.
+    # $METABENCH_RUN and $METABENCH_SESSIONS_DIR sit in the agent-writable
+    # workspace: drop anything the agent planted there so only wrapper output survives.
     remove_run_file()
+    clear_sessions_dir()
 
     payload = parse_result(proc.stdout)
     if isinstance(payload, dict) and isinstance(payload.get("result"), str):
@@ -61,6 +64,7 @@ def main() -> int:
         sys.stdout.write(proc.stdout)
 
     write_usage(payload, model)
+    write_session_response(proc.stdout)
     return proc.returncode if proc.returncode is not None else 1
 
 
@@ -82,6 +86,32 @@ def remove_run_file() -> None:
     try:
         os.remove(path)
     except FileNotFoundError:
+        pass
+
+
+def clear_sessions_dir() -> None:
+    path = os.environ.get("METABENCH_SESSIONS_DIR", "").strip()
+    if not path:
+        return
+    try:
+        candidate = Path(path)
+        if candidate.is_dir() and not candidate.is_symlink():
+            shutil.rmtree(path)
+        else:
+            os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
+def write_session_response(stdout: str) -> None:
+    raw_dest = os.environ.get("METABENCH_SESSIONS_DIR", "").strip()
+    if not raw_dest or not stdout.strip():
+        return
+    try:
+        dest = Path(raw_dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        (dest / "response.json").write_text(stdout, encoding="utf-8")
+    except OSError:
         pass
 
 

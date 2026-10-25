@@ -15,6 +15,7 @@ import { HarnessExecutionSettingsSchema, RunMetricsSchema, type HarnessEffort, t
 import { requireEffort } from "./effort.js";
 import { parseDotenv } from "../util/dotenv.js";
 import { isSafeRawSecret, isSensitiveName } from "./secrets.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 
 // A token in `command` that, if present, is replaced with the full prompt (and
 // stdin is left closed) — for CLIs that take the prompt as an argument rather
@@ -25,6 +26,7 @@ export const CUSTOM_PROMPT_TOKEN = "{{PROMPT}}";
 const FINAL_MESSAGE_MAX = 8192;
 const RUN_JSON_DIR = ".metabench";
 const RUN_JSON_BASENAME = "run.json";
+const RUN_SESSIONS_BASENAME = "sessions";
 
 export interface CustomAdapterOptions {
   name: string;
@@ -146,6 +148,7 @@ export class CustomAdapter implements HarnessAdapter {
     // benchmark output files.
     const runJsonDir = join(input.workspaceDir, RUN_JSON_DIR);
     const runJsonHostPath = join(runJsonDir, RUN_JSON_BASENAME);
+    const runSessionsHostPath = join(runJsonDir, RUN_SESSIONS_BASENAME);
     await mkdir(runJsonDir, { recursive: true });
     const env: Record<string, string> = {
       FORCE_COLOR: "0",
@@ -153,6 +156,9 @@ export class CustomAdapter implements HarnessAdapter {
       METABENCH_RUN: containerize
         ? `/workspace/${RUN_JSON_DIR}/${RUN_JSON_BASENAME}`
         : runJsonHostPath,
+      METABENCH_SESSIONS_DIR: containerize
+        ? `/workspace/${RUN_JSON_DIR}/${RUN_SESSIONS_BASENAME}`
+        : runSessionsHostPath,
       // The profile model (and `metabench run --model`) so a wrapper can pass
       // it to a CLI whose argv is fixed in harness.json.
       ...(this.opts.model ? { METABENCH_HARNESS_MODEL: this.opts.model } : {}),
@@ -221,32 +227,47 @@ export class CustomAdapter implements HarnessAdapter {
       : { errors: ["agent produced no stdout"] };
     const finalMessage = completionParse.raw ?? (stdout.trim() ? stdout.trim().slice(-FINAL_MESSAGE_MAX) : undefined);
 
-    // Read the optional run.json, then remove it before the workspace diff and
-    // grading. lstat prevents following an agent-controlled
+    // Read the optional run.json and sessions/, then remove them before the
+    // workspace diff and grading. lstat prevents following an agent-controlled
     // symlink on the host. Malformed metrics do not affect correctness; cost
     // stays wall-clock only and the warning remains in the harness log.
     let usage: ReturnType<typeof RunMetricsSchema.parse> | undefined;
-    const runJsonStat = await lstat(runJsonHostPath).catch(() => undefined);
-    if (runJsonStat) {
-      try {
-        if (!runJsonStat.isFile()) throw new Error("run.json path is not a regular file");
-        let raw: unknown;
+    let sessionsPath: string | undefined;
+    const runDirStat = await lstat(runJsonDir).catch(() => undefined);
+    if (runDirStat?.isDirectory() && !runDirStat.isSymbolicLink()) {
+      const runJsonStat = await lstat(runJsonHostPath).catch(() => undefined);
+      if (runJsonStat) {
         try {
-          raw = JSON.parse(await readFile(runJsonHostPath, "utf8"));
+          if (!runJsonStat.isFile()) throw new Error("run.json path is not a regular file");
+          let raw: unknown;
+          try {
+            raw = JSON.parse(await readFile(runJsonHostPath, "utf8"));
+          } catch (e) {
+            throw new Error(`run.json is not valid JSON: ${(e as Error).message}`);
+          }
+          const parsed = RunMetricsSchema.safeParse(raw);
+          if (!parsed.success) throw new Error(`run.json violates the contract: ${parsed.error.message}`);
+          usage = parsed.data;
         } catch (e) {
-          throw new Error(`run.json is not valid JSON: ${(e as Error).message}`);
+          process.stderr.write(
+            `[${this.name}] WARNING: ${input.secrets.redact((e as Error).message)} — cost stays wall-clock only\n`,
+          );
         }
-        const parsed = RunMetricsSchema.safeParse(raw);
-        if (!parsed.success) throw new Error(`run.json violates the contract: ${parsed.error.message}`);
-        usage = parsed.data;
-      } catch (e) {
-        process.stderr.write(
-          `[${this.name}] WARNING: ${input.secrets.redact((e as Error).message)} — cost stays wall-clock only\n`,
-        );
       }
+      sessionsPath = await archiveHarnessSessions({
+        sources: [{
+          srcDir: runSessionsHostPath,
+          boundRoot: input.workspaceDir,
+        }],
+        destRoot: join(input.env.logDir, "sessions"),
+        secrets: input.secrets,
+      });
+      await rm(runJsonHostPath, { recursive: true, force: true });
+      await rm(runSessionsHostPath, { recursive: true, force: true });
+      await rmdir(runJsonDir).catch(() => {});
+    } else if (runDirStat) {
+      await rm(runJsonDir, { force: true });
     }
-    await rm(runJsonHostPath, { recursive: true, force: true });
-    await rmdir(runJsonDir).catch(() => {});
 
     const result: AdapterRunResult = {
       exitReason,
@@ -283,6 +304,7 @@ export class CustomAdapter implements HarnessAdapter {
       }));
     }
     if (this.opts.model) result.modelId = this.opts.model;
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;

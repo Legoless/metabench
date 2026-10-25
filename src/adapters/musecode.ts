@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { appendFile, lstat, mkdir, readdir, readFile, rm } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import type { DockerImageIdentity } from "../runner/docker.js";
 import type { HarnessExecutionSettings } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
 import { readCliOption, requireEffort } from "./effort.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
+import { archiveHarnessSessions } from "./session-archive.js";
 import {
   cloneCredentialHome,
   createHarnessHomeSeed,
@@ -537,6 +538,7 @@ export class MusecodeAdapter implements HarnessAdapter {
 
     let sessionUsage: MusecodeUsageSummary | undefined;
     let sessionUsageError: string | undefined;
+    let sessionsPath: string | undefined;
     const start = process.hrtime.bigint();
     const handle = await launchHarness({
       bin: containerize ? "muse" : this.bin(),
@@ -550,16 +552,32 @@ export class MusecodeAdapter implements HarnessAdapter {
       ...(runHome
         ? {
             // Launch cleanup removes the run home, so read the session logs
-            // (the only usage source) from it first.
+            // (the only usage source) and archive redacted journals first.
             cleanup: async () => {
               try {
-                sessionUsage = await readMusecodeSessionUsage(
-                  join(runHome.path, MUSECODE_XDG_DIRS.XDG_DATA_HOME),
-                  sessionId,
-                  modelId,
-                );
-              } catch (error) {
-                sessionUsageError = error instanceof Error ? error.message : String(error);
+                try {
+                  sessionUsage = await readMusecodeSessionUsage(
+                    join(runHome.path, MUSECODE_XDG_DIRS.XDG_DATA_HOME),
+                    sessionId,
+                    modelId,
+                  );
+                } catch (error) {
+                  sessionUsageError = error instanceof Error ? error.message : String(error);
+                }
+                const sessionsRoot = join(runHome.path, MUSECODE_XDG_DIRS.XDG_DATA_HOME, "muse", "sessions");
+                const sessionDirs = await findMusecodeSessionDirs(sessionsRoot, sessionId).catch(() => []);
+                if (sessionDirs.length > 0) {
+                  sessionsPath = await archiveHarnessSessions({
+                    sources: sessionDirs.map((dir) => ({
+                      srcDir: dir,
+                      boundRoot: runHome.path,
+                      destSubdir: relative(sessionsRoot, dir),
+                    })),
+                    destRoot: join(input.env.logDir, "sessions"),
+                    secrets: input.secrets,
+                    credentialFile: credentialFilePath("musecode", runHome.path),
+                  });
+                }
               } finally {
                 await runHome.cleanup();
               }
@@ -652,6 +670,7 @@ export class MusecodeAdapter implements HarnessAdapter {
     };
     // Without a terminal record the run was cut short and the logs may lag.
     if (!usage.usageComplete || !stream.terminalSeen) result.usageComplete = false;
+    if (sessionsPath) result.sessionsPath = sessionsPath;
     if (usage.models.length > 0) result.models = usage.models;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;
