@@ -78,6 +78,16 @@ test("Sol 6.1 aliases and snapshots use Standard input, output, and cache rates"
   assert.equal(computedCostFor("gpt-6.2-sol", usage, BUILTIN_PRICES), undefined);
 });
 
+test("Terra 6.1 aliases and snapshots use every published token rate", () => {
+  const price = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 };
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const model of ["gpt-6.1-terra", "openai/gpt-6.1-terra", "openrouter/OpenAI/GPT-6.1-Terra-20261027"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price, model);
+    assert.ok(Math.abs(computedCostFor(model, usage, BUILTIN_PRICES)! - 0.2875) < 1e-12, model);
+  }
+  assert.equal(computedCostFor("gpt-6.2-terra", usage, BUILTIN_PRICES), undefined);
+});
+
 test("Kimi K3.1 Pro and Highspeed aliases use their own rates without changing K3", () => {
   const cases = [
     ["kimi-k3.1-pro", "k3.1-pro", { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 }, 0.6],
