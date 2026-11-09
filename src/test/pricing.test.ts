@@ -78,6 +78,17 @@ test("Sol 6.1 aliases and snapshots use Standard input, output, and cache rates"
   assert.equal(computedCostFor("gpt-6.2-sol", usage, BUILTIN_PRICES), undefined);
 });
 
+test("Fable 5.2 aliases and snapshots use their own rates without changing Fable 5.1 or 5", () => {
+  const price = { input: 8, output: 40, cacheRead: 0.2, cacheWrite: 10 };
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const model of ["claude-fable-5-2", "anthropic/claude-fable-5-2", "openrouter/Anthropic/Claude-Fable-5-2-20261109"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price, model);
+    assert.ok(Math.abs(computedCostFor(model, usage, BUILTIN_PRICES)! - 2.2) < 1e-12, model);
+  }
+  assert.equal(priceFor("claude-fable-5-1", BUILTIN_PRICES)?.input, 10);
+  assert.equal(priceFor("claude-fable-5", BUILTIN_PRICES)?.cacheRead, 1);
+});
+
 test("Terra 6.1 aliases and snapshots use every published token rate", () => {
   const price = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 };
   const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };

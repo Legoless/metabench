@@ -25,14 +25,18 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-10-27";
+export const BUILTIN_AS_OF = "2026-11-09";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
 // (September 2026), dev.meta.ai/docs/pricing-rate-limits (October 2026).
 export const BUILTIN_PRICES: PriceRule[] = [
   // --- Anthropic (base input / output; cache 5m-write / read) ---
-  // Fable/Mythos 5.1 must precede the 5 prefix: ids start with "claude-fable-5".
+  // Fable 5.2 standard rates verified 2026-11-09:
+  // https://platform.claude.com/docs/en/models/fable-5-2/overview (cache read is 0.025x input;
+  // totals cannot infer US-only inference_geo, Fast, Batch or 1h-write rates).
+  // Fable/Mythos 5.1 and 5.2 must precede the 5 prefix: ids start with "claude-fable-5".
+  { match: "claude-fable-5-2", price: { input: 8, output: 40, cacheWrite: 10, cacheRead: 0.2 } },
   { match: "claude-fable-5-1", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 0.25 } },
   { match: "claude-mythos-5-1", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 0.25 } },
   { match: "claude-fable-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
