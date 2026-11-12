@@ -206,7 +206,7 @@ with its config home.
 | | `antigravity` | `claude-code` | `codex` | `grok` | `kimicode` | `musecode` | `opencode` |
 |---|---|---|---|---|---|---|---|
 | CLI package | native binary (Google tarball) | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `@opencode/cli` |
-| locked version | `1.3.4` | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `2.0.32` |
+| locked version | `1.5.6` | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `2.0.32` |
 | in-container bin | `agy` | `claude` | `codex` | `grok` | `kimi` | `muse` | `opencode` |
 | subcommand | `-p` (prompt) | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `exec` | `run` |
 | config mount (container path) | `/harness-antigravity-home` | `/harness-config` | `/harness-codex-home` | `/harness-grok-home` | `/harness-kimicode-home` | `/harness-musecode-home` | `/harness-opencode` |
@@ -421,7 +421,7 @@ than zero.
 docker build -f <tmp>/Dockerfile \
   -t metabench-agent-antigravity-mining-randomx:latest \
   --build-arg BASE_IMAGE=metabench-benchmark-mining-randomx:latest \
-  --build-arg CLI_VERSION=1.3.4 <tmp>      # native tarball from Google, sha512-verified
+  --build-arg CLI_VERSION=1.5.6 <tmp>      # native tarball from Google, sha512-verified
 ```
 
 **Step 5 — Room A**
@@ -450,10 +450,14 @@ allowlist is `daily-cloudcode-pa.googleapis.com` (model API),
 flags and the updater stay blocked and show up as `proxy_denied` warnings.
 
 The later `HOME` wins, so agy keeps all state in the disposable home. Its only
-credential is `.gemini/antigravity-cli/antigravity-oauth-token`, which agy
+subscription credential is `.gemini/antigravity-cli/antigravity-oauth-token`, which agy
 rewrites on refresh: Metabench writes `METABENCH_ANTIGRAVITY_OAUTH_TOKEN` there
 when set, else copies the file from `METABENCH_ANTIGRAVITY_HOME` or
-`~/.gemini/antigravity-cli`. No auth env is forwarded. `agy.log` names the
+`~/.gemini/antigravity-cli`. That token env is not forwarded. A profile that
+declares `authEnv: ["GEMINI_API_KEY"]` instead writes `settings.json` with
+`modelProvider: gemini` and forwards `GEMINI_API_KEY`. Gemini 4 Carbon is not in
+agy 1.5.6's API-key catalog, so that settings file also registers it as a
+Developer API custom model (`API_PROVIDER_GOOGLE_GEMINI`). `agy.log` names the
 account, so it stays in the home, which is removed after the run. The profile's
 `extraArgs` supply the effort (`--effort`; Argon accepts `low`, `medium` and
 `high`). `--print-timeout` is never passed, because on expiry agy exits 0 with a

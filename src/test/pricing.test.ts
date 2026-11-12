@@ -198,8 +198,11 @@ test("Meta Muse models are priced; subscription-only Wonder Full at Wonder's API
   assert.equal(summary.run_cost.cost_usd.n, 0);
 });
 
-test("Gemini 4 Argon is priced at Google's introductory API rate for every effort id", () => {
-  for (const id of ["gemini-4-argon", "google/gemini-4-argon", "gemini-4-argon-low", "gemini-4-argon-high"]) {
+test("Gemini 4 Carbon and Argon are priced at Google's introductory API rate for every effort id", () => {
+  for (const id of [
+    "gemini-4-carbon", "google/gemini-4-carbon", "gemini-4-carbon-low", "gemini-4-carbon-high",
+    "gemini-4-argon", "google/gemini-4-argon", "gemini-4-argon-low", "gemini-4-argon-high",
+  ]) {
     assert.deepEqual(priceFor(id, BUILTIN_PRICES), { input: 2, output: 10, cacheRead: 0.1 }, id);
   }
   // A captured agy result total: 14,438 uncached in, 9,720 cached, 540 out (thinking included).

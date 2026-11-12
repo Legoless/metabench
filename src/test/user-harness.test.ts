@@ -60,7 +60,7 @@ test("built-in harness profiles load from root harnesses by default", async () =
   assert.equal(agy.profileDir, join(process.cwd(), "harnesses", "antigravity"));
   assert.equal(harnessImageKey("antigravity"), "antigravity");
   assert.equal(agy.manifest.model, "gemini-4-argon");
-  assert.equal(agy.manifest.version, "1.3.4");
+  assert.equal(agy.manifest.version, "1.5.6");
   assert.deepEqual(defaultAllowFor("antigravity", {}), ["daily-cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "www.googleapis.com", "lh3.googleusercontent.com"]);
   // Constructs without any credential, as cloud preflight does.
   assert.deepEqual(getAdapter("antigravity", { env: {} }).settings, { effort: "high" });

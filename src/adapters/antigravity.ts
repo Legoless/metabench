@@ -45,6 +45,10 @@ const ANTIGRAVITY_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as c
 // The token file's JSON, for workers that receive only an env file (cloud runs).
 // It is written into the run home and never forwarded to the CLI.
 export const ANTIGRAVITY_TOKEN_ENV = "METABENCH_ANTIGRAVITY_OAUTH_TOKEN";
+// Declared on a profile's authEnv. agy uses it only when settings.json sets
+// modelProvider to gemini; the variable alone leaves the CLI on the account login.
+export const ANTIGRAVITY_API_KEY_ENV = "GEMINI_API_KEY";
+const CARBON_API_MODEL = "gemini-4-carbon";
 // Flags the adapter sets, or that cannot work for one headless containerized
 // run. Never --print-timeout: on expiry agy exits 0 with a SUCCESS result and
 // zero usage; Metabench enforces the deadline itself.
@@ -140,6 +144,36 @@ export function antigravityRunEnvironment(home: string): Record<string, string> 
     NO_COLOR: "1",
     CI: "1",
   };
+}
+
+// agy 1.5.6's Gemini API-key catalog lists Argon and Flash, not Carbon. A custom
+// model whose provider is the Gemini Developer API selects Carbon on that key.
+// The map key is the --model id. modelName is the API model id.
+export function antigravityApiKeySettings(model: string, effort: string | undefined): {
+  modelProvider: "gemini";
+  customModelsConfig?: {
+    customModels: Record<string, { apiProvider: string; modelName: string; thinkingLevel: string }>;
+  };
+} {
+  const id = model.trim();
+  const settings: {
+    modelProvider: "gemini";
+    customModelsConfig?: {
+      customModels: Record<string, { apiProvider: string; modelName: string; thinkingLevel: string }>;
+    };
+  } = { modelProvider: "gemini" };
+  if (id !== CARBON_API_MODEL && !id.startsWith(`${CARBON_API_MODEL}-`)) return settings;
+  const thinkingLevel = effort === "low" || effort === "medium" || effort === "high" ? effort : "high";
+  settings.customModelsConfig = {
+    customModels: {
+      [id]: {
+        apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
+        modelName: CARBON_API_MODEL,
+        thinkingLevel,
+      },
+    },
+  };
+  return settings;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -336,6 +370,12 @@ export class AntigravityAdapter implements HarnessAdapter {
     return this.opts.env ?? process.env;
   }
 
+  // A profile that declares GEMINI_API_KEY bills that key and does not use the
+  // subscription token, even when the token is also present in the environment.
+  private usesGeminiApiKey(): boolean {
+    return this.opts.authEnv?.includes(ANTIGRAVITY_API_KEY_ENV) ?? false;
+  }
+
   private bin(): string {
     return this.opts.binPath ?? this.sourceEnv().METABENCH_ANTIGRAVITY_BIN ?? "agy";
   }
@@ -377,22 +417,36 @@ export class AntigravityAdapter implements HarnessAdapter {
 
   private async prepareHome(containerize: boolean): Promise<void> {
     const env = this.sourceEnv();
+    const apiKeyMode = this.usesGeminiApiKey();
+    if (apiKeyMode && !env[ANTIGRAVITY_API_KEY_ENV]?.trim()) {
+      throw new Error(
+        `[antigravity] ${ANTIGRAVITY_API_KEY_ENV} is required for this profile and is empty`,
+      );
+    }
     // The env token wins: a cloud worker receives only the env file. The error
-    // never quotes the value (JSON.parse messages would).
-    const envToken = env[ANTIGRAVITY_TOKEN_ENV]?.trim();
+    // never quotes the value (JSON.parse messages would). API-key profiles
+    // ignore it so a subscription login in the same file cannot spend quota.
+    const envToken = apiKeyMode ? undefined : env[ANTIGRAVITY_TOKEN_ENV]?.trim();
     if (envToken && !antigravityTokenHasRefreshToken(envToken)) {
       throw new Error(
         `[antigravity] ${ANTIGRAVITY_TOKEN_ENV} must hold the antigravity-oauth-token JSON ` +
           "with a non-empty token.refresh_token",
       );
     }
-    const operatorDir = this.opts.homeDir ?? env.METABENCH_ANTIGRAVITY_HOME;
+    const operatorDir = apiKeyMode ? undefined : this.opts.homeDir ?? env.METABENCH_ANTIGRAVITY_HOME;
     const seed = await createHarnessHomeSeed("antigravity", {
       ...(operatorDir ? { sourceHome: operatorDir } : {}),
       env,
-      copyAuth: !envToken,
+      copyAuth: !envToken && !apiKeyMode,
     });
     try {
+      if (apiKeyMode) {
+        const settingsPath = join(seed.path, ".gemini", "antigravity-cli", "settings.json");
+        await mkdir(dirname(settingsPath), { recursive: true, mode: 0o700 });
+        const settings = antigravityApiKeySettings(this.configuredModel(), this.settings.effort);
+        await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
+        process.stderr.write("[antigravity] setup: Gemini API key\n");
+      }
       const tokenPath = credentialFilePath("antigravity", seed.path);
       let hasFileAuth = seed.copiedAuth;
       if (envToken) {
@@ -407,7 +461,7 @@ export class AntigravityAdapter implements HarnessAdapter {
       } else if (hasFileAuth) {
         process.stderr.write("[antigravity] setup: credentials from antigravity-oauth-token\n");
       }
-      if (containerize && !envToken && !hasFileAuth) {
+      if (containerize && !apiKeyMode && !envToken && !hasFileAuth) {
         throw new Error(
           `[antigravity] no Antigravity CLI login found. Set ${ANTIGRAVITY_TOKEN_ENV} to the JSON of an ` +
             "antigravity-oauth-token file, or provide that file via METABENCH_ANTIGRAVITY_HOME or " +

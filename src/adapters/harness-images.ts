@@ -163,14 +163,17 @@ function musecodeDockerfile(): string {
 // The auto-updater manifest only ever names the latest release, so the bundled
 // pin carries its own URL and sha512.
 const ANTIGRAVITY_PINNED_ARTIFACTS: Record<string, Record<"linux_amd64" | "linux_arm64", { url: string; sha512: string }>> = {
-  "1.3.4": {
+  // 1.5.5 added Gemini 4 Carbon to the subscription and ADC model lists.
+  // 1.5.6 is the current release; the updater manifest only names latest, so
+  // the pin keeps a cloud build reproducible after the next release.
+  "1.5.6": {
     linux_amd64: {
-      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.3.4-5524158944247808/linux-x64/cli_linux_x64.tar.gz",
-      sha512: "dbdacfc5a1d9874fbbea3a21026d3990b4728e2e3487fd0316dc53cae9a3091023f969425828f3e2e0fadda43cea07dd978ea96f4ca7c202adf2201f419c56dd",
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.6-6212266538958848/linux-x64/cli_linux_x64.tar.gz",
+      sha512: "0c67824908caf9cc3156699802b8097f2fd02c4608ae9293c9aa7f17e1bcd342c4b9c2e158388253a37804ef6bd9c6b1d25cfaca3c07bbb7587378fc91839bb4",
     },
     linux_arm64: {
-      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.3.4-5524158944247808/linux-arm/cli_linux_arm64.tar.gz",
-      sha512: "24a1d463319701f4943b2d4932cb86ca34d60d2e9fedcd9018ca31809773d719f272512068911632db175d7233088551033bcecc0a2a56b1bcfa041269687eaf",
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.6-6212266538958848/linux-arm/cli_linux_arm64.tar.gz",
+      sha512: "ed103a9e2f10d99eaf2988d2ace55ffffa08b6f9d3b2297459dc42617dfa2386ed984b1231efda4d93279a1deaab9a7e51b85ed06938527870aaec21bba27254",
     },
   },
 };
@@ -286,7 +289,7 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 // CLI_VERSION) AND recorded as the harness version in run provenance — so the
 // version is known without ever running a `<cli> --version` probe container.
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
-  antigravity: "1.3.4",
+  antigravity: "1.5.6",
   "claude-code": "2.1.291",
   codex: "0.160.1",
   grok: "1.0.46",

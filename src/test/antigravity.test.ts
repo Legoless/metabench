@@ -4,6 +4,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  antigravityApiKeySettings,
   antigravityArgs,
   AntigravityAdapter,
   antigravityRunEnvironment,
@@ -300,8 +301,9 @@ async function writeFakeAgy(root: string): Promise<string> {
     "token=\"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\"",
     "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
     "printf '%s\\n' \"$HOME\" \"$AGY_CLI_DISABLE_AUTO_UPDATE\" \"$FORCE_COLOR\" \"$NO_COLOR\" \"$CI\" " +
-      "\"${METABENCH_ANTIGRAVITY_OAUTH_TOKEN-<unset>}\" > \"$PWD/env.txt\"",
+      "\"${METABENCH_ANTIGRAVITY_OAUTH_TOKEN-<unset>}\" \"${GEMINI_API_KEY-<unset>}\" > \"$PWD/env.txt\"",
     "if [ -f \"$token\" ] && [ -w \"$token\" ]; then cp \"$token\" \"$PWD/token-seen.json\"; else echo no-token > \"$PWD/token-seen.json\"; fi",
+    "if [ -f \"$HOME/.gemini/antigravity-cli/settings.json\" ]; then cp \"$HOME/.gemini/antigravity-cli/settings.json\" \"$PWD/settings-seen.json\"; fi",
     "ls -A \"$HOME/.gemini/antigravity-cli\" > \"$PWD/home-files.txt\" 2>/dev/null",
     "mode=$(cat \"$PWD/mode\" 2>/dev/null || echo success)",
     "echo 'agy: using file-based token storage' >&2",
@@ -433,6 +435,69 @@ test("AntigravityAdapter stages only the operator token file and reads usage fro
     assert.deepEqual((await readdir(logs)).sort(), ["antigravity.stderr.log", "transcript.ndjson"]);
     assert.match(await readFile(join(logs, "transcript.ndjson"), "utf8"), /"event":"result"/);
     assert.match(await readFile(join(logs, "antigravity.stderr.log"), "utf8"), /file-based token storage/);
+  } finally {
+    await adapter.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("antigravityApiKeySettings registers Carbon on the Gemini Developer API", () => {
+  assert.deepEqual(antigravityApiKeySettings("gemini-4-argon", "high"), { modelProvider: "gemini" });
+  assert.deepEqual(antigravityApiKeySettings("gemini-4-carbon", "high"), {
+    modelProvider: "gemini",
+    customModelsConfig: {
+      customModels: {
+        "gemini-4-carbon": {
+          apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
+          modelName: "gemini-4-carbon",
+          thinkingLevel: "high",
+        },
+      },
+    },
+  });
+  assert.equal(
+    antigravityApiKeySettings("gemini-4-carbon-low", "low").customModelsConfig?.customModels["gemini-4-carbon-low"]?.thinkingLevel,
+    "low",
+  );
+  assert.equal(
+    antigravityApiKeySettings("gemini-4-carbon", "xhigh").customModelsConfig?.customModels["gemini-4-carbon"]?.thinkingLevel,
+    "high",
+  );
+});
+
+test("AntigravityAdapter bills GEMINI_API_KEY for Carbon and does not stage a subscription token", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-antigravity-api-key-"));
+  const workspace = join(root, "workspace");
+  await mkdir(workspace);
+  const bin = await writeFakeAgy(root);
+  const operatorDir = await writeOperatorDir(root);
+  const adapter = new AntigravityAdapter({
+    binPath: bin,
+    model: "gemini-4-carbon",
+    extraArgs: ["--effort", "high"],
+    authEnv: ["GEMINI_API_KEY"],
+    homeDir: operatorDir,
+    env: {
+      GEMINI_API_KEY: "test-gemini-api-key",
+      METABENCH_ANTIGRAVITY_OAUTH_TOKEN: tokenJson(),
+    },
+  });
+  try {
+    await adapter.describe();
+    const logs = join(root, "logs");
+    const result = await adapter.run(adapterRunInput(workspace, logs));
+    assert.equal(result.exitReason, "success");
+    assert.equal(await readFile(join(workspace, "token-seen.json"), "utf8"), "no-token\n");
+    assert.equal((await readFile(join(workspace, "home-files.txt"), "utf8")).trim(), "settings.json");
+    assert.deepEqual(JSON.parse(await readFile(join(workspace, "settings-seen.json"), "utf8")), antigravityApiKeySettings("gemini-4-carbon", "high"));
+    const envLines = (await readFile(join(workspace, "env.txt"), "utf8")).split("\n");
+    assert.equal(envLines[5], "", "the subscription token is not forwarded");
+    assert.equal(envLines[6], "test-gemini-api-key");
+    const transcript = await readFile(join(logs, "transcript.ndjson"), "utf8");
+    const stderr = await readFile(join(logs, "antigravity.stderr.log"), "utf8");
+    assert.ok(!transcript.includes("test-gemini-api-key"));
+    assert.ok(!stderr.includes("test-gemini-api-key"));
+    assert.ok(!JSON.stringify(result).includes("test-gemini-api-key"));
   } finally {
     await adapter.dispose();
     await rm(root, { recursive: true, force: true });
