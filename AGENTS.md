@@ -4,6 +4,36 @@ Benchmark framework for AI agent harnesses and models. Runs a harness against a
 coding task, captures cost (wall-clock, tokens, dollars), then validates the
 generated output as completion plus an optional deterministic score.
 
+## Constraints
+
+- Benchmarks must not import from `src/`; use the shell contract only.
+- Adapters must populate `AdapterRunResult` fully; the runner handles file diffs.
+- New benchmarks live under `benchmarks/<suite>/<task>/`.
+- A benchmark task root holds only `benchmark.json` and the files/dirs its
+  manifest references (prompt, Dockerfile, `judge/`, `workspace/`, snapshots,
+  mounts, judge.command scripts); `benchmark validate` errors on any other
+  root entry.
+- `judge/run.sh` must be executable — the judge stage runs it directly, so a
+  missing exec bit is a validation error, not a warning. `benchmark validate`
+  also existence-checks judge helper files referenced from `judge.command` and
+  `judge/run.sh`.
+- Swift solutions must be Linux-portable for container grading. Guard
+  platform-specific imports/APIs with `#if canImport(...)`.
+- The workspace ignore list is centralized in `src/runner/ignore.ts`.
+
+## Verification
+
+Before claiming completion, run the smallest relevant checks:
+
+```sh
+npm run build
+npm test
+```
+
+For docs/landing changes, also run the docs package checks/build from `docs/`.
+When showing the landing page, start or reuse the Vite dev server and leave it
+running so the user can hot refresh.
+
 ## Layout
 
 - `src/` — TypeScript source. Compiled to `dist/` via `npm run build`.
@@ -287,87 +317,10 @@ second signal forces exit).
 
 ## Cloud fleet
 
-`metabench cloud run` fans a matrix across one Linux VM per benchmark. A
-provider only creates and destroys a machine with rootful Docker and Node. That
-VM then runs the existing `metabench run`, which builds the benchmark image and
-grades it. Image tags are global on a daemon, so each machine runs one
-benchmark and walks its harnesses serially. Harness order rotates by shard
-index (shard 0 keeps the caller's order) so the fleet does not start every
-machine on the same harness.
-
-`resources.class` in the benchmark manifest is `standard` (default when
-`resources` is omitted) or `heavy`. `clouds/<provider>.json` maps the class to
-a machine size. Heavy is `coingen/cn0`, `coingen/cn1`, `mining/randomx`,
-`deepswe/anko-default-function-arguments`, `kingdomslashers/pathways`, and
-`terminal-bench/swe-bench-astropy-separability`.
-
-DigitalOcean is the first provider (`--provider digitalocean`). The shipped
-`clouds/digitalocean.json` has region, image, project, and sizes only. Account
-settings (`context`, `sshKey`, `identityFile`) come from
-`.metabench/clouds/digitalocean.json` or `~/.metabench/clouds/digitalocean.json`
-(project wins), then from `DIGITALOCEAN_CONTEXT`, `METABENCH_CLOUD_SSH_KEY`,
-and `METABENCH_SSH_IDENTITY`. `cloud run --dry-run` prints the plan without
-those fields and does not call `doctl`. A real run and `cloud destroy` fail
-before any API call when they are still unset. Every `doctl` invocation passes
-`--context` from the merged profile.
-
-Workers rsync the checkout instead of cloning it (excluding `.git`,
-`node_modules`, and the top-level `dist`, `results`, `benchmarks/personal`, and
-`.env`; path-shaped patterns are root-anchored so source directories like
-`src/results/` survive), so a private checkout needs no GitHub token on the VM. User-data installs the
-toolchain only. `.env` is copied over SSH, mode 0600, after a firewall allows
-TCP 22 from the operator's public IPv4 `/32`. A missing public IP fails before
-any machine is created. `cloud destroy <run-id>` deletes that run's droplets,
-firewall, and tag. Results are written under `results/cloud/<run-id>/` and
-merged with the normal report writer. SIGINT cancels the fleet and deletes its
-machines; SIGTERM detaches and preserves them for `cloud fetch` recovery.
-A second signal exits immediately, and `cloud destroy` is the explicit cleanup
-backstop. Normal completion removes the fleet's resources only once every
-possibly started worker has finished and its results were fetched. Failed
-collection or an uncertain worker status preserves the run for recovery;
-explicit SIGINT cancellation still removes it. Launch attempts are journaled
-before the remote start command, so a lost SSH acknowledgment cannot cause a
-running measurement to be deleted.
-
-`--judge cloud` (the default) grades on the VM. `--judge local` starts that VM
-with `metabench run --skip-judge` and grades the fetched repeats in Docker on
-this machine. `metabench grade [results-dir]` grades those saved repeats again
-when local grading did not finish. `run --skip-judge` cannot be combined with
-`--verify-judge`. Harness files are `<repeat>/output/`. The judge workspace is
-`<repeat>/judge/`, next to `judge.json`. Machine size stays on `resources.class`.
-
-`cloud run --bench-repo <path>` rsyncs a second checkout to
-`/var/metabench/bench` (skipping build output and artifact stores) and starts
-the benchmark run from there (env file still read from the app checkout via
-`METABENCH_ENV_FILE`), so discovery matches a local run in that repo: its
-`benchmarks/` plus harness profiles in its `.metabench/harnesses/`. Do not use
-`METABENCH_HOME` for this — a configured home looks for `<home>/harnesses/` and
-never reads the repo's `.metabench/`. With a bench repo, the metabench checkout's own `benchmarks/` and
-`docs/` are not synced (discovery comes from the bench repo). Extra
-root-anchored rsync excludes for the bench repo go through repeatable
-`--bench-exclude <pattern>`; never exclude a cache that pins a sha256 the
-upstream may have moved on from. `--bench-setup <cmd>` runs a shell command inside the unit
-between the toolchain build and the benchmark run — e.g. building a base image
-the task Dockerfile is `FROM`.
-
-If the coordinator dies, the fleet keeps going: the on-VM `metabench run`
-enforces the stage timeouts itself, results stay under
-`/var/metabench/results`, and machines idle until destroyed. `cloud list`
-shows every metabench machine grouped by run; `cloud list <run-id>` also
-probes each machine's unit state over SSH. `cloud fetch <run-id>` reattaches:
-it discovers the run's machines by tag (fleet.json only supplies display
-names), polls still-running units with `--wait <minutes>`, rsyncs finished
-shards (idempotent — re-fetching is safe), grades locally with `--judge
-local`, and with `--destroy` deletes the run's resources once nothing is
-running. Fetch automatically authorizes this machine's current public IPv4 /32
-in the run's SSH firewall, retaining existing rules and avoiding duplicates;
-`--no-allow-my-ip` opts out. Live SSH connection failures also refresh that
-address before retrying. Result downloads are compressed and preserve partial
-files across bounded retries. A failed download is recorded as an unknown
-shard and prevents destruction. The worker writes its
-exit code to `/var/metabench/results/.exit-code` because `systemd-run
---collect` unloads finished units, making them indistinguishable from
-never-started ones; fetch uses the marker as the completion signal.
+Read `docs/agents/cloud.md` before changing `src/cloud/` or `clouds/`, running
+any `metabench cloud` command, `metabench grade` or `run --skip-judge`, or
+setting a benchmark's `resources.class` (fleet lifecycle, signals,
+fetch/destroy recovery, local judging, heavy benchmarks).
 
 ## Isolation
 
@@ -489,139 +442,15 @@ policy.
   score. Every bundled benchmark ships one except the three Swift kernels
   (`coingen/cn0`, `coingen/cn1`, `mining/randomx`), whose judges are anchored
   by upstream-verified fixture vectors instead.
-- `claude-code` builds an isolated `CLAUDE_CONFIG_DIR`, using explicit auth env
-  first and otherwise copying only a standard file-backed Claude credential. The
-  built-in profile selects `claude-fable-5-1` at max effort.
-- `codex` builds an isolated `CODEX_HOME`, prefers standard
-  `CODEX_HOME`/`~/.codex/auth.json` (ChatGPT plan / file-backed login) and only
-  falls back to `OPENAI_API_KEY` / `CODEX_ACCESS_TOKEN` via `codex login` when no
-  file-backed login is present, then runs `codex exec`. The built-in profile
-  selects `gpt-6-astra` at ultra reasoning effort.
-- `grok` installs the native xAI Grok CLI (pinned binary from `x.ai/cli`, not
-  npm), creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
-  (subscription/OIDC login) and only falls back to `XAI_API_KEY` when no
-  file-backed login is present, then runs headless
-  `grok -p … --output-format streaming-json --always-approve`. The built-in
-  profile selects `grok-4.6` at high reasoning effort. Token and USD usage come
-  from the stream `end` event; incomplete/partial cost is reported unavailable.
-- `cursor` is a shipped custom bundle (`harnesses/cursor`). It installs the
-  pinned Cursor Agent CLI, runs it headless (`-p --force --trust`, sandbox
-  disabled) through `harnesses/cursor/run.mjs`, and defaults to `grok-4.7-xhigh`.
-  Auth is `CURSOR_API_KEY` (a dashboard API key); a host browser login is not
-  copied into the container. The wrapper prints the assistant's final text so
-  the completion contract parses, and writes token usage to `$METABENCH_RUN`.
-  Cursor reports no dollar figure, so cost stays unavailable. Override the
-  model with `--model` (forwarded as `METABENCH_HARNESS_MODEL`).
-- `deepseek` is a shipped custom bundle (`harnesses/deepseek`) for DeepSeek's
-  own `dsh` CLI (`@deepseek-ai/dsh`, pinned developer preview). It runs the
-  headless JSON profile in an isolated `DSH_HOME`, defaults to
-  `openrouter/deepseek/deepseek-v4.1-flash` at max effort, and authenticates with
-  `OPENROUTER_API_KEY`. The wrapper prints the final assistant text for the
-  completion contract and writes journal usage for parent/subagent calls and
-  retries to `$METABENCH_RUN`. The CLI does not report raw USD cost;
-  complete token capture enables comparable cost from the versioned DeepSeek
-  off-peak reference prices, separately from the actual OpenRouter bill.
-  `--model` selects another OpenRouter model while retaining max effort;
-  this bundle does not forward `DEEPSEEK_API_KEY`.
-- `kimicode` installs `@moonshot-ai/kimi-code` 2.1.1 plus `ripgrep`, requires
-  Node 22.19+, creates an isolated `KIMI_CODE_HOME`, and runs the configured
-  `KIMI_MODEL_*` API model through Kimi's in-memory env alias at maximum
-  thinking. Subscription/OAuth credentials and `api.kimi.com` are rejected
-  because Kimi subscriptions prohibit non-interactive batch use; configure an
-  automation-permitted API or local deployment instead. An HTTP 520 or 524
-  (`provider.api_error`) resumes the same session with `--continue` after a
-  backoff until the call succeeds or the agent deadline is reached. Quota and
-  other provider errors still stop the run. Its runtime allowlist is
-  derived from the harness profile's `baseUrl`/`providerType`, with caller
-  `KIMI_MODEL_*` values taking precedence. The built-in profile selects K3 at
-  `https://api.moonshot.cn/v1` through the OpenAI-compatible provider. The
-  internal usage journal supplies tokens; absent machine-readable pricing is
-  reported as unavailable, not zero.
-- `musecode` installs Meta's native Muse Code CLI (`muse`; a pinned Linux binary
-  from Meta's release manifest, sha256-verified, not npm), creates isolated
-  `XDG_CONFIG_HOME`/`XDG_DATA_HOME` homes, prefers a file-backed Muse
-  `auth.json` (`METABENCH_MUSECODE_HOME` or `~/.config/muse`) and only falls back
-  to `META_API_KEY` when none is present, then runs headless
-  `muse exec --json --yolo --session-id <uuid> --model … -- <prompt>`. `--yolo`
-  disables approvals and Muse's own bubblewrap sandbox; the container is the
-  sandbox. The built-in profile selects `muse-wonder-1.0` at high reasoning
-  effort (`--effort`; the Meta provider rejects `none`) with
-  `--contributor-mode off` to retain the requested checkpoint. The `--json` stream has
-  no usage, so tokens are summed from `model_completed` records in the run's
-  session logs, including available subagent and reminder-agent logs. The pinned
-  CLI omits some skill-reminder logs: captured counts are retained, but those
-  runs are marked `usage_complete: false` and excluded from comparable token
-  and cost statistics. Muse's `input_tokens` include cached tokens, so
-  `tokens_in` subtracts cache reads. Muse records no USD; with complete capture,
-  reports price tokens from Meta's published rates, and the
-  subscription-only `muse-wonder-full-1.0` is priced at Muse Wonder's API rates as an
-  API-equivalent estimate. That model needs the
-  subscription-bound key a Linux `muse login` stores in `auth.json` (via
-  `METABENCH_MUSECODE_HOME` or as `META_API_KEY`); a macOS login's `auth.json` is a
-  Keychain stub without a credential and is ignored.
-- `antigravity` installs Google's native Antigravity CLI (`agy`; a pinned Linux
-  tarball verified against an in-code sha512, or Google's update manifest for
-  other versions, not npm), runs it with `HOME` set to a disposable run home and
-  `AGY_CLI_DISABLE_AUTO_UPDATE=true`, then runs headless
-  `agy -p <prompt> --output-format stream-json --dangerously-skip-permissions
-  --disable-slash-commands --model … --log-file <home>/agy.log`. Its only
-  credential is `.gemini/antigravity-cli/antigravity-oauth-token`, which agy
-  rewrites on refresh: `METABENCH_ANTIGRAVITY_OAUTH_TOKEN` (the file's JSON,
-  needed for cloud workers that receive only the env file) wins, else the file
-  from `METABENCH_ANTIGRAVITY_HOME` or `~/.gemini/antigravity-cli`. The variable
-  is registered for redaction and never forwarded. `agy.log` names the account,
-  so it stays in the run home. The built-in profile selects `gemini-4-argon` at
-  high effort (`--effort`; Argon accepts low, medium and high). Tokens come from
-  the stream's `result` usage (`input_tokens` excludes cache reads,
-  `output_tokens` includes thinking); a run cut short sums finished
-  `agent_response` steps and is marked `usage_complete: false`. `--print-timeout`
-  is never passed: on expiry agy reports SUCCESS with zero usage. Login, quota
-  and `AGY_ERROR` API failures are surfaced in the claim errors. agy records no
-  USD; Argon subscription runs are priced at Google's API rate as an
-  API-equivalent estimate.
-- `opencode` installs `@opencode/cli` 2.0.32, builds isolated config/data homes,
-  using provider env first and otherwise copying the standard XDG
-  `opencode/auth.json`, then runs `opencode run --standalone --auto`. The working
-  directory is already the workspace, so v2's removed `--dir` flag is not passed.
-  The CLI calls its private loopback server, so the container sets
-  `NO_PROXY=localhost,127.0.0.1,::1,0.0.0.0`. The agent network stays internal,
-  and every other host still goes through the egress proxy. OpenCode 2 fetches
-  its model catalog from `models.opencode.ai` at startup, and that host is on
-  the built-in allowlist.
-  The built-in profile routes through OpenRouter (`OPENROUTER_API_KEY`) and pins
-  `openrouter/moonshotai/kimi-k3`. Selecting
-  `--model openrouter/deepseek/deepseek-v4.1-flash` uses the shipped DeepSeek
-  Flash V4.1 configuration at max reasoning effort through OpenCode.
-- `custom` is a self-contained harness that ships its own `Dockerfile`: Metabench
-  composes the agent image `FROM ${BASE_IMAGE}` off that Dockerfile and runs the
-  profile's root `command` (prompt piped to stdin, or substituted for a
-  `{{PROMPT}}` token). The profile model is exported as `METABENCH_HARNESS_MODEL`
-  so a wrapper can honor `--model`. The CLI must print the completion JSON to stdout. Token/USD
-  usage is not machine-readable across arbitrary CLIs, so custom harnesses have a
-  usage API instead: Metabench exports `$METABENCH_RUN` (a reserved `run.json`
-  path under the agent workspace) and a script in the harness image may write
-  canonical flat `tokens_in`, `tokens_out`, and cache-token fields, plus an
-  optional `cost_usd` and an optional `models` breakdown using the same names.
-  Set optional `usage_complete: false` when capture is partial: counters remain
-  diagnostic, token/model/derived-cost stats exclude that repeat. Raw USD
-  availability depends independently on whether `cost_usd` was reported.
-  Omit `cost_usd` when the CLI has no machine-readable dollar figure: the run
-  then records the dollar cost as unavailable, not zero. Metabench validates
-  that payload with `RunMetricsSchema` and removes the reserved file before
-  diffing or grading. Metabench also exports `$METABENCH_SESSIONS_DIR`
-  (`.metabench/sessions` under the workspace) so a custom wrapper (such as
-  `deepseek` or `cursor`) can stage raw session journals for redacted archiving
-  into `<repeat>/sessions/` before that directory is removed. Without a usage
-  file, cost is wall-clock only. Custom harnesses are
-  hand-authored bundles (a `harnesses/<name>/` dir with `harness.json` +
-  `Dockerfile`), not scaffolded by `harness create`. A custom manifest can name an
-  `envFile`; its values plus declared `authEnv` overrides are forwarded through a
-  temporary mode-0600 env file. `harness validate` checks the Dockerfile and env
-  file exist and that the Dockerfile builds `FROM ${BASE_IMAGE}`; validating a
-  custom harness by name additionally builds the composed image and runs the harness
-  once with a hello prompt (no benchmark) to confirm it launches (Docker + harness auth required),
-  while `harness validate` with no name stays a fast static sweep. Author one with
-  the bundled `create-custom-harness` skill (`metabench harness install-skill`).
+- `custom` harnesses are hand-authored bundles (a `harnesses/<name>/` dir with
+  `harness.json` + `Dockerfile`) whose Dockerfile builds `FROM ${BASE_IMAGE}`.
+  Author one with the bundled `create-custom-harness` skill
+  (`metabench harness install-skill`).
+
+Read `docs/agents/harnesses.md` before changing an adapter in `src/adapters/` or
+a profile in `harnesses/`, authoring a custom harness, or running
+`harness validate <name>` (per-CLI install, flags, auth files, usage capture,
+the custom usage-file contract and their gotchas).
 
 Each real harness runs in the composed agent image — the benchmark's agent-stage
 image with the harness CLI layered on, built once per benchmark in `describe()`
@@ -650,33 +479,3 @@ nonsymlink auth file 0600. API auth and account/session changes are rejected;
 writeback failure stops subsequent repeats. Only auth is persisted, never
 settings or history. Do not share a refresh-token session across concurrent
 workers, and do not fall back to paid API authentication on quota exhaustion.
-
-## Constraints
-
-- Benchmarks must not import from `src/`; use the shell contract only.
-- Adapters must populate `AdapterRunResult` fully; the runner handles file diffs.
-- New benchmarks live under `benchmarks/<suite>/<task>/`.
-- A benchmark task root holds only `benchmark.json` and the files/dirs its
-  manifest references (prompt, Dockerfile, `judge/`, `workspace/`, snapshots,
-  mounts, judge.command scripts); `benchmark validate` errors on any other
-  root entry.
-- `judge/run.sh` must be executable — the judge stage runs it directly, so a
-  missing exec bit is a validation error, not a warning. `benchmark validate`
-  also existence-checks judge helper files referenced from `judge.command` and
-  `judge/run.sh`.
-- Swift solutions must be Linux-portable for container grading. Guard
-  platform-specific imports/APIs with `#if canImport(...)`.
-- The workspace ignore list is centralized in `src/runner/ignore.ts`.
-
-## Verification
-
-Before claiming completion, run the smallest relevant checks:
-
-```sh
-npm run build
-npm test
-```
-
-For docs/landing changes, also run the docs package checks/build from `docs/`.
-When showing the landing page, start or reuse the Vite dev server and leave it
-running so the user can hot refresh.
