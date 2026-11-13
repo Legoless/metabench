@@ -146,9 +146,12 @@ export function antigravityRunEnvironment(home: string): Record<string, string> 
   };
 }
 
-// agy 1.5.6's Gemini API-key catalog lists Argon and Flash, not Carbon. A custom
-// model whose provider is the Gemini Developer API selects Carbon on that key.
-// The map key is the --model id. modelName is the API model id.
+// agy 1.5.6's Gemini API-key catalog lists Argon and Flash, not the other Gemini
+// 4 API models. A custom model whose provider is the Gemini Developer API
+// selects Carbon or Hydrogen on that key. The map key is the --model id.
+// modelName is the API model id.
+const API_KEY_CUSTOM_MODELS = [CARBON_API_MODEL, "gemini-4-hydrogen"];
+
 export function antigravityApiKeySettings(model: string, effort: string | undefined): {
   modelProvider: "gemini";
   customModelsConfig?: {
@@ -162,13 +165,14 @@ export function antigravityApiKeySettings(model: string, effort: string | undefi
       customModels: Record<string, { apiProvider: string; modelName: string; thinkingLevel: string }>;
     };
   } = { modelProvider: "gemini" };
-  if (id !== CARBON_API_MODEL && !id.startsWith(`${CARBON_API_MODEL}-`)) return settings;
+  const apiModel = API_KEY_CUSTOM_MODELS.find((candidate) => id === candidate || id.startsWith(`${candidate}-`));
+  if (!apiModel) return settings;
   const thinkingLevel = effort === "low" || effort === "medium" || effort === "high" ? effort : "high";
   settings.customModelsConfig = {
     customModels: {
       [id]: {
         apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
-        modelName: CARBON_API_MODEL,
+        modelName: apiModel,
         thinkingLevel,
       },
     },

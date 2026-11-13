@@ -210,6 +210,16 @@ test("Gemini 4 Carbon and Argon are priced at Google's introductory API rate for
   assert.ok(Math.abs(computedCostFor("gemini-4-argon", usage, BUILTIN_PRICES)! - 0.035248) < 1e-12);
 });
 
+test("Gemini 4 Hydrogen is priced at its Standard API rates for every effort id", () => {
+  for (const id of [
+    "gemini-4-hydrogen", "google/gemini-4-hydrogen", "gemini-4-hydrogen-low", "gemini-4-hydrogen-high",
+  ]) {
+    assert.deepEqual(priceFor(id, BUILTIN_PRICES), { input: 1.5, output: 7.5, cacheRead: 0.075 }, id);
+  }
+  const usage = { tokens_in: 1_000_000, tokens_out: 1_000_000, cache_read_tokens: 1_000_000, cache_creation_tokens: 0 };
+  assert.ok(Math.abs(computedCostFor("gemini-4-hydrogen", usage, BUILTIN_PRICES)! - 9.075) < 1e-12);
+});
+
 test("computeCost charges input/output/cache at their rates", () => {
   const price = { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 };
   // 1M input + 1M output = $5 + $25.
