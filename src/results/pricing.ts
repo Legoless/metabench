@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-11-09";
+export const BUILTIN_AS_OF = "2026-11-16";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -121,6 +121,11 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // reconstructed, nor are OpenRouter's varying upstream-provider charges.
   { match: "deepseek-v4.1-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
   { match: "deepseek-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
+  // --- Qwen (Alibaba Model Studio Singapore international rates verified 2026-11-16) ---
+  // https://www.alibabacloud.com/help/en/model-studio/model-pricing: $1.50 input /
+  // $4.50 output / $0.075 cache read / $1.875 5m cache write. Other regions list
+  // lower rates; OpenRouter forwards the Singapore price.
+  { match: "qwen4-max", price: { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 } },
   // --- Google Gemini (input / output) ---
   // gemini-4-carbon and gemini-4-argon verified 2026-11-12 at
   // https://ai.google.dev/gemini-api/docs/pricing. Introductory rates run through

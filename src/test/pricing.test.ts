@@ -244,6 +244,16 @@ test("DeepSeek V4.1 Flash uses the same reference prices through OpenRouter", ()
   assert.equal(computedCostFor("deepseek-v4.2-flash", usage, BUILTIN_PRICES), undefined);
 });
 
+test("Qwen4 Max uses Alibaba's Singapore list rates through OpenRouter", () => {
+  const price = { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 };
+  const usage = { tokens_in: 1_000_000, tokens_out: 1_000_000, cache_read_tokens: 1_000_000, cache_creation_tokens: 1_000_000 };
+  for (const model of ["qwen4-max", "qwen/qwen4-max", "openrouter/qwen/qwen4-max", "openrouter/Qwen/Qwen4-Max"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price);
+    assert.equal(computedCostFor(model, usage, BUILTIN_PRICES), 7.95);
+  }
+  assert.equal(computedCostFor("qwen4-flash", usage, BUILTIN_PRICES), undefined);
+});
+
 test("computeCost falls back cache rates to the input rate when unpriced", () => {
   const price = { input: 2, output: 8 }; // no cache rates
   assert.equal(
