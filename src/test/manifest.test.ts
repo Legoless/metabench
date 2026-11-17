@@ -500,7 +500,7 @@ test("manifest rejects timeout values above the Node timer ceiling", async () =>
     const manifestPath = await writeBenchmark(JSON.stringify(makeManifest(override)));
     await assert.rejects(
       () => loadManifest(manifestPath),
-      new RegExp(`${field}\\.timeout: Number must be less than or equal to 2147483`),
+      new RegExp(`${field}\\.timeout: .*2147483`),
     );
   }
 });

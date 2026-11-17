@@ -160,11 +160,12 @@ const DockerConfigSchema = z.object({
     .min(1)
     .refine((image) => image.startsWith("metabench-"), "docker.image must start with 'metabench-'")
     .optional(),
-  build_args: z.record(z.string()).optional(),
+  build_args: z.record(z.string(), z.string()).optional(),
   // Named BuildKit contexts (--build-context name=dir), relative to the benchmark
   // directory. A task Dockerfile can COPY --from=name without a published base image.
   build_contexts: z
     .record(
+      z.string(),
       z.string().min(1).transform((path, ctx) => {
         try {
           return normalizeBuildContextPath(path);

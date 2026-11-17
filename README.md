@@ -257,9 +257,9 @@ plus `swift`, `python3`, and `git` on your `PATH`.
 
 ## Contributing and issues
 
-Report bugs and request features in
-[GitHub issues](https://github.com/Legoless/metabench/issues). Pull requests are
-welcome; run `npm test` before opening one.
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for development
+setup, verification, and pull-request guidelines. Report bugs and request
+features in [GitHub issues](https://github.com/Legoless/metabench/issues).
 
 ## Security
 

@@ -211,7 +211,7 @@ function tailLogs(exec: ExecResult, limit = 4000): string {
 export async function parseOutput<T>(
   outPath: string,
   exec: ExecResult,
-  schema: ZodType<T, any, any>,
+  schema: ZodType<T>,
   label: string,
 ): Promise<T> {
   let raw: string;
