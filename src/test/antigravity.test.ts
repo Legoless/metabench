@@ -4,9 +4,11 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ANTIGRAVITY_RESUME_PROMPT,
   antigravityApiKeySettings,
   antigravityArgs,
   AntigravityAdapter,
+  antigravityConnectionDrain,
   antigravityRunEnvironment,
   antigravityRunErrors,
   antigravityTokenHasRefreshToken,
@@ -131,6 +133,15 @@ function tokenJson(refreshToken = REFRESH_TOKEN, accessToken = ACCESS_TOKEN, idT
   });
 }
 
+test("antigravityConnectionDrain matches a server shutdown and not a quota failure", () => {
+  assert.equal(antigravityConnectionDrain(
+    "http2: server sent GOAWAY and closed the connection; LastStreamID=153, ErrCode=NO_ERROR, debug=\"server_shutting_down\"",
+  ), true);
+  assert.equal(antigravityConnectionDrain("The stream was interrupted. Please continue the task you were working on."), true);
+  assert.equal(antigravityConnectionDrain(QUOTA_MESSAGE), false);
+  assert.equal(antigravityConnectionDrain(undefined), false);
+});
+
 test("antigravity argv runs headless stream-json with the adapter-owned flags first", () => {
   assert.deepEqual(
     antigravityArgs("-solve the task", "gemini-4-argon", "/harness-antigravity-home/agy.log", ["--effort", "high"]),
@@ -223,6 +234,7 @@ test("antigravity stream parser reads the result total, response and init model"
     resultSeen: true,
     isError: false,
     status: "SUCCESS",
+    conversationId: CONVERSATION,
     usage: RESULT_TOTALS,
     usageComplete: true,
   });
@@ -236,6 +248,7 @@ test("antigravity stream parser falls back to finished steps when no result arri
     modelId: "gemini-4-argon",
     resultSeen: false,
     isError: false,
+    conversationId: CONVERSATION,
     usage: STEP_TOTALS,
     usageComplete: false,
   });
@@ -281,6 +294,15 @@ async function writeFakeAgy(root: string): Promise<string> {
   await write("stdout-partial.jsonl", STREAM_PREFIX);
   await write("stdout-quota.jsonl", STREAM_QUOTA);
   await write("stdout-auth.jsonl", STREAM_AUTH);
+  await write("stdout-goaway.jsonl", [
+    INIT_LINE,
+    line("result", {
+      conversation_id: CONVERSATION,
+      status: "ERROR",
+      error: "agent executor error: generating and executing: http2: server sent GOAWAY and closed the connection; LastStreamID=153, ErrCode=NO_ERROR, debug=\"server_shutting_down\"",
+      usage: { input_tokens: 10, output_tokens: 4, thinking_tokens: 1, cache_read_tokens: 6, total_tokens: 14 },
+    }),
+  ]);
   await write("stdout-leak.jsonl", STREAM_SUCCESS.map((entry) => entry.replace(
     '"text_delta":"Wrote answer.txt.\\n"',
     `"text_delta":"refresh ${REFRESH_TOKEN} access ${ACCESS_TOKEN}"`,
@@ -335,6 +357,15 @@ async function writeFakeAgy(root: string): Promise<string> {
     "    cp \"$fixtures/rotated-token-2.json\" \"$token\"",
     '    cat "$fixtures/stdout-success.jsonl" ;;',
     "  killed) cat \"$fixtures/stdout-partial.jsonl\"; exit 143 ;;",
+    "  goaway)",
+    "    n=0",
+    "    if [ -f \"$PWD/goaway-count\" ]; then n=$(cat \"$PWD/goaway-count\"); fi",
+    "    n=$((n + 1))",
+    "    printf '%s\\n' \"$n\" > \"$PWD/goaway-count\"",
+    "    printf '%s\\n' \"$@\" >> \"$PWD/argv-log.txt\"",
+    "    printf '\\n' >> \"$PWD/argv-log.txt\"",
+    "    if [ \"$n\" -eq 1 ]; then cat \"$fixtures/stdout-goaway.jsonl\"; exit 1; fi",
+    "    cat \"$fixtures/stdout-success.jsonl\" ;;",
     "  hang) cat \"$fixtures/stdout-partial.jsonl\"; exec sleep 30 ;;",
     `  quota) cat "$fixtures/stdout-quota.jsonl"; echo '${AGY_ERROR_LINE}' >&2; exit 3 ;;`,
     "  auth) cat \"$fixtures/auth-stderr.txt\" >&2; cat \"$fixtures/stdout-auth.jsonl\"; exit 1 ;;",
@@ -441,7 +472,7 @@ test("AntigravityAdapter stages only the operator token file and reads usage fro
   }
 });
 
-test("antigravityApiKeySettings registers Carbon and Hydrogen on the Gemini Developer API", () => {
+test("antigravityApiKeySettings registers Carbon, Hydrogen and Neon on the Gemini Developer API", () => {
   assert.deepEqual(antigravityApiKeySettings("gemini-4-argon", "high"), { modelProvider: "gemini" });
   assert.deepEqual(antigravityApiKeySettings("gemini-4-carbon", "high"), {
     modelProvider: "gemini",
@@ -462,6 +493,18 @@ test("antigravityApiKeySettings registers Carbon and Hydrogen on the Gemini Deve
         "gemini-4-hydrogen": {
           apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
           modelName: "gemini-4-hydrogen",
+          thinkingLevel: "high",
+        },
+      },
+    },
+  });
+  assert.deepEqual(antigravityApiKeySettings("gemini-4-neon", "high"), {
+    modelProvider: "gemini",
+    customModelsConfig: {
+      customModels: {
+        "gemini-4-neon": {
+          apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
+          modelName: "gemini-4-neon",
           thinkingLevel: "high",
         },
       },
@@ -739,6 +782,22 @@ test("AntigravityAdapter maps failures, kills and the agent deadline to agent_er
       await readFile(join(root, "logs-hang", "antigravity.stderr.log"), "utf8"),
       /\[antigravity\] agent timed out after 1s/,
     );
+
+    const resumed = await runMode("goaway");
+    assert.equal(resumed.exitReason, "success");
+    assert.equal(resumed.tokensIn, RESULT_TOTALS.tokensIn + 10);
+    assert.equal(resumed.tokensOut, RESULT_TOTALS.tokensOut + 4);
+    assert.equal(resumed.cacheReadTokens, RESULT_TOTALS.cacheReadTokens + 6);
+    assert.equal(resumed.usageComplete, undefined);
+    const argvLog = await readFile(join(workspace, "argv-log.txt"), "utf8");
+    assert.equal(argvLog.split("\n\n").filter((block) => block.trim()).length, 2);
+    assert.match(argvLog, new RegExp(`--conversation\\n${CONVERSATION}`));
+    assert.match(argvLog, new RegExp(ANTIGRAVITY_RESUME_PROMPT.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.match(
+      await readFile(join(root, "logs-goaway", "antigravity.stderr.log"), "utf8"),
+      new RegExp(`resuming conversation ${CONVERSATION} \\(1/3\\)`),
+    );
+    assert.equal(resumed.completionErrors, undefined);
   } finally {
     await adapter.dispose();
     await rm(root, { recursive: true, force: true });

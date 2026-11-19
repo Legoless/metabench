@@ -180,14 +180,14 @@ test("antigravity image installs the sha512-verified native Linux binary", () =>
   assert.match(df, /aarch64\|arm64\) plat=linux_arm64/);
   // The bundled pin carries its own artifact URL and sha512 per platform.
   assert.ok(df.includes(
-    "linux_amd64:1.5.6) url=https://storage.googleapis.com/antigravity-public/antigravity-cli/" +
-      "1.5.6-6212266538958848/linux-x64/cli_linux_x64.tar.gz; sha512=0c67824908caf9cc3156699802b8097f" +
-      "2fd02c4608ae9293c9aa7f17e1bcd342c4b9c2e158388253a37804ef6bd9c6b1d25cfaca3c07bbb7587378fc91839bb4 ;;",
+    "linux_amd64:1.5.11) url=https://storage.googleapis.com/antigravity-public/antigravity-cli/" +
+      "1.5.11-6132547114106880/linux-x64/cli_linux_x64.tar.gz; sha512=dad3c015e8964fcdc1639b13b7152f4c" +
+      "b84cb1bde385707e2bcdf095d6f1831f4f6521199aec499cc052f9e99906b7fdbc52c273df064d5cb7c84b068ba3ce50 ;;",
   ));
   assert.ok(df.includes(
-    "linux_arm64:1.5.6) url=https://storage.googleapis.com/antigravity-public/antigravity-cli/" +
-      "1.5.6-6212266538958848/linux-arm/cli_linux_arm64.tar.gz; sha512=ed103a9e2f10d99eaf2988d2ace55f" +
-      "fffa08b6f9d3b2297459dc42617dfa2386ed984b1231efda4d93279a1deaab9a7e51b85ed06938527870aaec21bba27254 ;;",
+    "linux_arm64:1.5.11) url=https://storage.googleapis.com/antigravity-public/antigravity-cli/" +
+      "1.5.11-6132547114106880/linux-arm/cli_linux_arm64.tar.gz; sha512=5f703c88e01851061c87c07b1a4ca54c" +
+      "1f5a6826ffada9fb005974a099e9a552ddb1f9ba2fe1194e2829803482c86084babf8cf91530a528bc7f659613600585 ;;",
   ));
   // Any other version is validated before it reaches a URL, then read from the
   // auto-updater manifest, which must name that version ("latest" takes any).
@@ -207,8 +207,8 @@ test("antigravity image installs the sha512-verified native Linux binary", () =>
 });
 
 test("antigravity records its release version as the CLI pin", () => {
-  assert.equal(HARNESS_CLI_VERSION.antigravity, "1.5.6");
-  assert.equal(resolveHarnessCliVersion("antigravity", {}), "1.5.6");
+  assert.equal(HARNESS_CLI_VERSION.antigravity, "1.5.11");
+  assert.equal(resolveHarnessCliVersion("antigravity", {}), "1.5.11");
   assert.equal(
     resolveHarnessCliVersion("antigravity", { METABENCH_ANTIGRAVITY_HARNESS_VERSION: "1.3.5" }),
     "1.3.5",

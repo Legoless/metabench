@@ -163,17 +163,18 @@ function musecodeDockerfile(): string {
 // The auto-updater manifest only ever names the latest release, so the bundled
 // pin carries its own URL and sha512.
 const ANTIGRAVITY_PINNED_ARTIFACTS: Record<string, Record<"linux_amd64" | "linux_arm64", { url: string; sha512: string }>> = {
-  // 1.5.5 added Gemini 4 Carbon to the subscription and ADC model lists.
-  // 1.5.6 is the current release; the updater manifest only names latest, so
-  // the pin keeps a cloud build reproducible after the next release.
-  "1.5.6": {
+  // 1.5.8 added Carbon and Hydrogen to the API-key catalog. 1.5.10 waits out
+  // rate limits for up to 4 minutes and silent thinking for up to 10 minutes.
+  // 1.5.11 is the current release (2026-11-18). The updater manifest only names
+  // latest, so the pin keeps a cloud build reproducible after the next release.
+  "1.5.11": {
     linux_amd64: {
-      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.6-6212266538958848/linux-x64/cli_linux_x64.tar.gz",
-      sha512: "0c67824908caf9cc3156699802b8097f2fd02c4608ae9293c9aa7f17e1bcd342c4b9c2e158388253a37804ef6bd9c6b1d25cfaca3c07bbb7587378fc91839bb4",
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.11-6132547114106880/linux-x64/cli_linux_x64.tar.gz",
+      sha512: "dad3c015e8964fcdc1639b13b7152f4cb84cb1bde385707e2bcdf095d6f1831f4f6521199aec499cc052f9e99906b7fdbc52c273df064d5cb7c84b068ba3ce50",
     },
     linux_arm64: {
-      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.6-6212266538958848/linux-arm/cli_linux_arm64.tar.gz",
-      sha512: "ed103a9e2f10d99eaf2988d2ace55ffffa08b6f9d3b2297459dc42617dfa2386ed984b1231efda4d93279a1deaab9a7e51b85ed06938527870aaec21bba27254",
+      url: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.11-6132547114106880/linux-arm/cli_linux_arm64.tar.gz",
+      sha512: "5f703c88e01851061c87c07b1a4ca54c1f5a6826ffada9fb005974a099e9a552ddb1f9ba2fe1194e2829803482c86084babf8cf91530a528bc7f659613600585",
     },
   },
 };
@@ -289,7 +290,7 @@ const VERSION_ENV: Record<HarnessImageKey, string> = {
 // CLI_VERSION) AND recorded as the harness version in run provenance — so the
 // version is known without ever running a `<cli> --version` probe container.
 export const HARNESS_CLI_VERSION: Record<HarnessImageKey, string> = {
-  antigravity: "1.5.6",
+  antigravity: "1.5.11",
   "claude-code": "2.1.291",
   codex: "0.160.1",
   grok: "1.0.46",

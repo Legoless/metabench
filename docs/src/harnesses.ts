@@ -106,7 +106,7 @@ function agentDockerfile(key: string): string {
   if (key === "antigravity") {
     return [
       "ARG CLI_VERSION",
-      "# Metabench pins the 1.5.6 tarball URL and sha512 per platform; other versions",
+      "# Metabench pins the 1.5.11 tarball URL and sha512 per platform; other versions",
       "# must match Google's update manifest, which is what this sketch reads.",
       "RUN plat=linux_$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/') \\",
       "  && artifact=$(curl -fsSL \"https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/${plat}.json\" \\",
@@ -308,7 +308,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     tags: [
       { label: "antigravity", kind: "lang" },
       { label: "GEMINI 4 ARGON - HIGH" },
-      { label: `v${bundleCliVersion("antigravity") ?? "1.5.6"}` },
+      { label: `v${bundleCliVersion("antigravity") ?? "1.5.11"}` },
     ],
     slug: "built-in harness / antigravity",
     title: "Antigravity harness",
@@ -322,7 +322,7 @@ export const HARNESS_EXAMPLES: HarnessExample[] = [
     facts: [
       ["model", "gemini-4-argon"],
       ["effort", "high"],
-      ["cli version", bundleCliVersion("antigravity") ?? "1.5.6"],
+      ["cli version", bundleCliVersion("antigravity") ?? "1.5.11"],
       ["authentication", "METABENCH_ANTIGRAVITY_OAUTH_TOKEN, else ~/.gemini/antigravity-cli/antigravity-oauth-token or METABENCH_ANTIGRAVITY_HOME"],
       ["raw USD cost", "unavailable (CLI does not report it)"],
       ["allowed hosts", "daily-cloudcode-pa.googleapis.com, oauth2.googleapis.com, www.googleapis.com, lh3.googleusercontent.com"],

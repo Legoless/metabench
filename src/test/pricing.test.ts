@@ -75,7 +75,21 @@ test("Sol 6.1 aliases and snapshots use Standard input, output, and cache rates"
     assert.deepEqual(priceFor(model, BUILTIN_PRICES), price);
     assert.equal(computedCostFor(model, usage, BUILTIN_PRICES), 0.575);
   }
-  assert.equal(computedCostFor("gpt-6.2-sol", usage, BUILTIN_PRICES), undefined);
+  assert.equal(computedCostFor("gpt-6.3-sol", usage, BUILTIN_PRICES), undefined);
+});
+
+test("GPT 6.2 Sol and Astra aliases and snapshots use every published token rate", () => {
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  const cases = [
+    ["gpt-6.2-sol", { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, 0.575],
+    ["gpt-6.2-astra", { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 }, 2.3],
+  ] as const;
+  for (const [model, price, expected] of cases) {
+    for (const alias of [model, `openai/${model}`, `openrouter/OpenAI/${model.toUpperCase()}-20261118`]) {
+      assert.deepEqual(priceFor(alias, BUILTIN_PRICES), price, alias);
+      assert.ok(Math.abs(computedCostFor(alias, usage, BUILTIN_PRICES)! - expected) < 1e-12, alias);
+    }
+  }
 });
 
 test("Fable 5.2 aliases and snapshots use their own rates without changing Fable 5.1 or 5", () => {
@@ -208,6 +222,16 @@ test("Gemini 4 Carbon and Argon are priced at Google's introductory API rate for
   // A captured agy result total: 14,438 uncached in, 9,720 cached, 540 out (thinking included).
   const usage = { tokens_in: 14_438, tokens_out: 540, cache_read_tokens: 9_720, cache_creation_tokens: 0 };
   assert.ok(Math.abs(computedCostFor("gemini-4-argon", usage, BUILTIN_PRICES)! - 0.035248) < 1e-12);
+});
+
+test("Gemini 4 Neon is priced at its Standard API rates for every effort id", () => {
+  for (const id of [
+    "gemini-4-neon", "google/gemini-4-neon", "gemini-4-neon-low", "gemini-4-neon-high",
+  ]) {
+    assert.deepEqual(priceFor(id, BUILTIN_PRICES), { input: 3, output: 15, cacheRead: 0.15 }, id);
+  }
+  const usage = { tokens_in: 1_000_000, tokens_out: 1_000_000, cache_read_tokens: 1_000_000, cache_creation_tokens: 0 };
+  assert.ok(Math.abs(computedCostFor("gemini-4-neon", usage, BUILTIN_PRICES)! - 18.15) < 1e-12);
 });
 
 test("Gemini 4 Hydrogen is priced at its Standard API rates for every effort id", () => {

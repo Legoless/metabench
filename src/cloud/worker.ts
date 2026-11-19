@@ -163,6 +163,11 @@ function connectionFailure(result: ExecResult, command?: string): boolean {
   if (command === "ssh" && result.exitCode !== 255) return false;
   const detail = result.stderr;
   if (/permission denied|host key verification failed|remote host identification has changed|no matching host key|bad permissions|unprotected private key/i.test(detail)) return false;
+  // rsync --timeout prints this when the SSH session stalls or the firewall drops it.
+  if (/timeout, server \S+ not responding/i.test(detail)) return true;
+  // A timed-out rsync or scp sent no accepted remote command. A timed-out ssh
+  // exec stays above: the command may already be running on the worker.
+  if (result.timedOut && command !== "ssh") return true;
   return /(?:ssh:|scp:|kex_exchange_identification:|client_loop:|rsync:).*?(?:connection timed out|connection reset|connection closed|broken pipe|no route to host|network is unreachable|connection refused)/i.test(detail);
 }
 
@@ -180,7 +185,14 @@ export function createSshTransport(
   const runConnected = async (command: string, args: string[], opts: ExecOptions): Promise<ExecResult> => {
     let result = await run(command, args, opts);
     if (connectionFailure(result, command)) {
-      const recovered = await options.recoverConnection?.();
+      // IP discovery can itself time out while the route is changing. That must
+      // not replace the transfer error and abandon the retry.
+      let recovered = false;
+      try {
+        recovered = await options.recoverConnection?.() ?? false;
+      } catch {
+        recovered = false;
+      }
       // A lost session can mean a remote command already took effect. Only a
       // failed TCP connect proves that replaying an arbitrary SSH command is safe.
       const safeToReplay = command !== "ssh" || /^ssh: connect to host [^\n]+(?:Connection timed out|Connection refused|No route to host|Network is unreachable)/im.test(result.stderr);
@@ -210,11 +222,16 @@ export function createSshTransport(
       );
     },
     async putFile(machine, localFile, remoteFile) {
-      const copied = await runConnected(
-        "scp",
-        [...sshBaseArgs(machine, knownHostsFile), localFile, `${target(machine)}:${remoteFile}`],
-        { timeoutMs: 60_000 },
-      );
+      let copied: ExecResult;
+      for (let attempt = 0; ; attempt += 1) {
+        copied = await runConnected(
+          "scp",
+          [...sshBaseArgs(machine, knownHostsFile), localFile, `${target(machine)}:${remoteFile}`],
+          { timeoutMs: 60_000 },
+        );
+        if (!transientTransferFailure(copied) || (copied.exitCode === 0 && !copied.timedOut) || attempt === 2) break;
+        await sleep(1_000 * (attempt + 1));
+      }
       await assertCommand(copied, `scp ${localFile}`);
       const mode = await runConnected(
         "ssh",

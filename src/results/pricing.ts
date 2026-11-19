@@ -61,6 +61,12 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-haiku-5-5", price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 } },
   { match: "claude-haiku-4-5", price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
   // --- OpenAI (input / cached input / output) ---
+  // GPT 6.2 Standard short-context rates verified 2026-11-18:
+  // https://developers.openai.com/api/docs/models/gpt-6.2-sol
+  // https://developers.openai.com/api/docs/models/gpt-6.2-astra
+  // Totals cannot infer >272K per-request premiums, Fast/Batch/Flex rates or 12h writes.
+  { match: "gpt-6.2-sol", price: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+  { match: "gpt-6.2-astra", price: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 } },
   // Terra Standard short-context rates verified 2026-10-27:
   // https://developers.openai.com/api/docs/models/gpt-6.1-terra
   // Totals cannot infer long-context/Fast/Batch/Flex/regional premiums or 12h writes.
@@ -134,9 +140,12 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // at the API rate as an API-equivalent estimate, like muse-wonder-full-1.0.
   // gemini-4-hydrogen Standard rates verified 2026-11-12 at the same page:
   // $1.50 input / $7.50 output / $0.075 cached, implicit cache only.
+  // gemini-4-neon Standard rates verified 2026-11-18 at the same page:
+  // $3.00 input / $15.00 output / $0.15 cached, implicit cache only.
   // Gemini 4 models must precede any broader gemini-4 prefix.
   { match: "gemini-4-carbon", price: { input: 2, output: 10, cacheRead: 0.1 } },
   { match: "gemini-4-argon", price: { input: 2, output: 10, cacheRead: 0.1 } },
+  { match: "gemini-4-neon", price: { input: 3, output: 15, cacheRead: 0.15 } },
   { match: "gemini-4-hydrogen", price: { input: 1.5, output: 7.5, cacheRead: 0.075 } },
   { match: "gemini-3.1-pro", price: { input: 2, output: 12 } },
   { match: "gemini-3-pro", price: { input: 2, output: 12 } },

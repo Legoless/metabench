@@ -27,6 +27,7 @@ import {
   toLaunchNetwork,
   waitForLaunchExit,
   type ConfigMount,
+  type LaunchExit,
 } from "./launch.js";
 import type {
   AdapterRunInput,
@@ -110,6 +111,16 @@ export function antigravityTokenHasRefreshToken(text: string): boolean {
   return isRecord(token) && typeof token.refresh_token === "string" && token.refresh_token.trim().length > 0;
 }
 
+// A drained HTTP/2 connection is the server leaving, not the agent finishing.
+// Resume the same conversation a few times before accepting the cut.
+const MAX_CONNECTION_RESUMES = 3;
+export const ANTIGRAVITY_RESUME_PROMPT =
+  "The previous turn was interrupted because the model connection closed. Continue the same task from the files already in this workspace. Do not start over.";
+
+export function antigravityConnectionDrain(error: string | undefined): boolean {
+  return typeof error === "string" && /server sent GOAWAY|server_shutting_down|the stream was interrupted/i.test(error);
+}
+
 // Headless argv. The CLI log names the account, so it is written into the run
 // home (removed after the run) rather than the persisted logs.
 export function antigravityArgs(
@@ -117,6 +128,7 @@ export function antigravityArgs(
   model: string,
   logFile: string,
   extraArgs: readonly string[] = [],
+  conversationId?: string,
 ): string[] {
   return [
     "-p",
@@ -130,6 +142,7 @@ export function antigravityArgs(
     model,
     "--log-file",
     logFile,
+    ...(conversationId ? ["--conversation", conversationId] : []),
     ...extraArgs,
   ];
 }
@@ -146,11 +159,12 @@ export function antigravityRunEnvironment(home: string): Record<string, string> 
   };
 }
 
-// agy 1.5.6's Gemini API-key catalog lists Argon and Flash, not the other Gemini
-// 4 API models. A custom model whose provider is the Gemini Developer API
-// selects Carbon or Hydrogen on that key. The map key is the --model id.
+// agy 1.5.8 added Carbon and Hydrogen to the API-key catalog. Neon is still
+// registered here: the 1.5.11 changelog does not add it. A custom model whose
+// provider is the Gemini Developer API selects Carbon, Hydrogen or Neon on
+// that key. The map key is the --model id.
 // modelName is the API model id.
-const API_KEY_CUSTOM_MODELS = [CARBON_API_MODEL, "gemini-4-hydrogen"];
+const API_KEY_CUSTOM_MODELS = [CARBON_API_MODEL, "gemini-4-hydrogen", "gemini-4-neon"];
 
 export function antigravityApiKeySettings(model: string, effort: string | undefined): {
   modelProvider: "gemini";
@@ -229,6 +243,7 @@ export interface AntigravityStreamSummary {
   isError: boolean;
   status?: string;
   error?: string;
+  conversationId?: string;
   usage: AntigravityUsage;
   // False when usage was summed from finished steps instead of the result total.
   usageComplete: boolean;
@@ -251,7 +266,11 @@ function readUsage(value: unknown): AntigravityUsage | undefined {
 // model call's usage, which stands in when a cut-short run wrote no result.
 export function parseAntigravityStream(text: string): AntigravityStreamSummary {
   let modelId: string | undefined;
+  let conversationId: string | undefined;
   let result: Record<string, unknown> | undefined;
+  const rememberConversation = (value: unknown): void => {
+    if (conversationId === undefined && typeof value === "string" && value.trim() !== "") conversationId = value;
+  };
   const stepUsage = new Map<number | string, AntigravityUsage>();
   const responseText = new Map<number | string, string>();
   let lastResponseStep: number | string | undefined;
@@ -267,8 +286,10 @@ export function parseAntigravityStream(text: string): AntigravityStreamSummary {
       continue;
     }
     if (!isRecord(record) || typeof record.event !== "string") continue;
+    rememberConversation(record.conversation_id);
     const payload = record[record.event];
     if (!isRecord(payload)) continue;
+    rememberConversation(payload.conversation_id);
     if (record.event === "init") {
       if (typeof payload.model === "string" && payload.model.length > 0) modelId = payload.model;
     } else if (record.event === "step_update" && payload.step_type === "agent_response") {
@@ -306,6 +327,7 @@ export function parseAntigravityStream(text: string): AntigravityStreamSummary {
     isError: result !== undefined && status !== "SUCCESS",
     ...(status ? { status } : {}),
     ...(error ? { error } : {}),
+    ...(conversationId ? { conversationId } : {}),
     usage,
     usageComplete: resultUsage !== undefined,
   };
@@ -502,93 +524,125 @@ export class AntigravityAdapter implements HarnessAdapter {
     const env = antigravityRunEnvironment(home);
     // Open launches inherit process.env; the token env never reaches the CLI.
     if (!containerize) env[ANTIGRAVITY_TOKEN_ENV] = "";
-    const args = antigravityArgs(input.prompt, modelId, `${home}/agy.log`, this.opts.extraArgs);
-
     let sessionsPath: string | undefined;
+    let containerImage: DockerImageIdentity | undefined;
     const start = process.hrtime.bigint();
-    const handle = await launchHarness({
-      bin: containerize ? "agy" : this.bin(),
-      args,
-      env,
-      ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
-      workspaceDir: input.workspaceDir,
-      network: toLaunchNetwork(input.network),
-      ...(this.harnessImage ? { image: this.harnessImage } : {}),
-      ...(configMounts.length ? { configMounts } : {}),
-      cleanup: async () => {
-        try {
-          sessionsPath = await archiveHarnessSessions({
-            sources: [{
-              srcDir: join(runHome.path, ".gemini", "antigravity-cli", "brain"),
-              boundRoot: runHome.path,
-              destSubdir: "brain",
-            }],
-            destRoot: join(input.env.logDir, "sessions"),
-            secrets: input.secrets,
-            credentialFile: credentialFilePath("antigravity", runHome.path),
-          });
-        } finally {
-          await runHome.cleanup();
-        }
-      },
-    });
-    handle.stdin.end();
-
-    const transcript = createWriteStream(transcriptPath, { flags: "a" });
-    let stdoutCaptured = "";
-    handle.stdout.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      stdoutCaptured += text;
-    });
-    // A credential may span arbitrary stdout chunks. Keep the overlap in the
-    // shared transform so live transcripts never expose a split known token.
-    let transcriptError: unknown;
-    const transcriptDone = pipeline(handle.stdout, createSecretRedactingTransform(input.secrets), transcript)
-      .catch((error: unknown) => { transcriptError = error; });
+    const stdoutParts: string[] = [];
+    const usage = { tokensIn: 0, tokensOut: 0, cacheReadTokens: 0 };
+    let usageComplete = true;
+    let resumes = 0;
+    let conversationId: string | undefined;
+    let stream = parseAntigravityStream("");
+    let launchExit: LaunchExit = { code: null };
     let stderrCaptured = "";
-    handle.stderr.on("data", (chunk: Buffer) => {
-      stderrCaptured += chunk.toString("utf8");
-    });
+    let timedOut = false;
+    let printTimedOut = false;
 
-    const stopTokenTracking = trackTokenVersions(
-      credentialFilePath("antigravity", runHome.path),
-      input.secrets,
-      this.opts.tokenPollMs ?? TOKEN_POLL_MS,
-    );
-    let launchExit;
     try {
-      launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
-    } finally {
-      await stopTokenTracking();
-      await transcriptDone;
-      // The polled token versions and the final file, which cleanup registers,
-      // are known by now. Re-scrub the completed transcript with those values,
-      // preserving any prior content.
-      await writeFile(transcriptPath, input.secrets.redact(await readFile(transcriptPath, "utf8")), "utf8");
-      if (sessionsPath) await sanitizeDirectory(sessionsPath, input.secrets);
-    }
-    if (transcriptError) throw transcriptError;
-    if (launchExit.spawnError) {
-      stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
-    }
-    const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
+      for (;;) {
+        const elapsedMs = Number(process.hrtime.bigint() - start) / 1e6;
+        const budget = input.env.agentTimeoutMs;
+        const remaining = budget === undefined ? undefined : budget - elapsedMs;
+        if (resumes > 0 && remaining !== undefined && remaining <= 0) {
+          timedOut = true;
+          break;
+        }
+        const prompt = conversationId ? ANTIGRAVITY_RESUME_PROMPT : input.prompt;
+        const args = antigravityArgs(prompt, modelId, `${home}/agy.log`, this.opts.extraArgs, conversationId);
+        const handle = await launchHarness({
+          bin: containerize ? "agy" : this.bin(),
+          args,
+          env,
+          ...(Object.keys(secretEnv).length ? { secretEnv } : {}),
+          workspaceDir: input.workspaceDir,
+          network: toLaunchNetwork(input.network),
+          ...(this.harnessImage ? { image: this.harnessImage } : {}),
+          ...(configMounts.length ? { configMounts } : {}),
+          cleanup: async () => {
+            // Keep the run home: a connection drain resumes this conversation.
+            sessionsPath = await archiveHarnessSessions({
+              sources: [{
+                srcDir: join(runHome.path, ".gemini", "antigravity-cli", "brain"),
+                boundRoot: runHome.path,
+                destSubdir: "brain",
+              }],
+              destRoot: join(input.env.logDir, "sessions"),
+              secrets: input.secrets,
+              credentialFile: credentialFilePath("antigravity", runHome.path),
+            });
+          },
+        });
+        if (handle.containerImage) containerImage = handle.containerImage;
+        handle.stdin.end();
 
-    // Written after every token version was registered, so a token minted
-    // during the run is redacted too.
-    if (stderrCaptured.length > 0) {
-      await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+        const transcript = createWriteStream(transcriptPath, { flags: "a" });
+        let stdoutCaptured = "";
+        handle.stdout.on("data", (chunk: Buffer) => {
+          stdoutCaptured += chunk.toString("utf8");
+        });
+        // A credential may span arbitrary stdout chunks. Keep the overlap in the
+        // shared transform so live transcripts never expose a split known token.
+        let transcriptError: unknown;
+        const transcriptDone = pipeline(handle.stdout, createSecretRedactingTransform(input.secrets), transcript)
+          .catch((error: unknown) => { transcriptError = error; });
+        stderrCaptured = "";
+        handle.stderr.on("data", (chunk: Buffer) => {
+          stderrCaptured += chunk.toString("utf8");
+        });
+
+        const stopTokenTracking = trackTokenVersions(
+          credentialFilePath("antigravity", runHome.path),
+          input.secrets,
+          this.opts.tokenPollMs ?? TOKEN_POLL_MS,
+        );
+        try {
+          launchExit = await waitForLaunchExit(handle, remaining === undefined ? budget : Math.max(1, remaining));
+        } finally {
+          await stopTokenTracking();
+          await transcriptDone;
+          if (sessionsPath) await sanitizeDirectory(sessionsPath, input.secrets);
+        }
+        if (transcriptError) throw transcriptError;
+        if (launchExit.spawnError) stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
+        stdoutParts.push(stdoutCaptured);
+        if (stderrCaptured.length > 0) await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
+
+        stream = parseAntigravityStream(stdoutCaptured);
+        usage.tokensIn += stream.usage.tokensIn;
+        usage.tokensOut += stream.usage.tokensOut;
+        usage.cacheReadTokens += stream.usage.cacheReadTokens;
+        if (!stream.usageComplete) usageComplete = false;
+        if (stream.conversationId) conversationId = stream.conversationId;
+        printTimedOut = /^\[agy\] print timeout/m.test(stderrCaptured);
+        if (launchExit.timedOut) {
+          timedOut = true;
+          break;
+        }
+        if (antigravityConnectionDrain(stream.error) && conversationId && resumes < MAX_CONNECTION_RESUMES) {
+          resumes += 1;
+          await appendFile(
+            stderrPath,
+            `[antigravity] model connection closed; resuming conversation ${conversationId} (${resumes}/${MAX_CONNECTION_RESUMES})\n`,
+            "utf8",
+          );
+          continue;
+        }
+        break;
+      }
+    } finally {
+      // Re-scrub every attempt once every token version from the run is known.
+      await writeFile(transcriptPath, input.secrets.redact(stdoutParts.join("")), "utf8");
+      await runHome.cleanup();
     }
+
+    const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
     // A killed agy writes no SUCCESS result, so the timeout must reach the claim
     // errors for consumers to tell a time-limit run from an infra kill.
-    const timeoutError = launchExit.timedOut
-      ? `[antigravity] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? 0) / 1000)}s`
+    const timeoutError = timedOut
+      ? `[antigravity] agent timed out after ${Math.round((input.env.agentTimeoutMs ?? wallClockSeconds * 1000) / 1000)}s`
       : undefined;
-    if (timeoutError) {
-      await appendFile(stderrPath, `${timeoutError}\n`, "utf8");
-    }
+    if (timeoutError) await appendFile(stderrPath, `${timeoutError}\n`, "utf8");
 
-    const stream = parseAntigravityStream(stdoutCaptured);
-    const printTimedOut = /^\[agy\] print timeout/m.test(stderrCaptured);
     const finalMessage = stream.finalMessage;
     const completionParse = finalMessage
       ? parseCompletionFromText(finalMessage)
@@ -599,7 +653,7 @@ export class AntigravityAdapter implements HarnessAdapter {
     const exitReason: ExitReason = (() => {
       // Ran out of clock. Salvage the workspace as agent_error (never an infra
       // fault) so every harness is penalised identically for a timeout.
-      if (launchExit.timedOut) return "agent_error";
+      if (timedOut) return "agent_error";
       if (stream.isError || printTimedOut) return "agent_error";
       if (launchExit.code === null) return "crashed";
       if (launchExit.code !== 0) return "agent_error";
@@ -608,9 +662,9 @@ export class AntigravityAdapter implements HarnessAdapter {
 
     const result: AdapterRunResult = {
       exitReason,
-      tokensIn: stream.usage.tokensIn,
-      tokensOut: stream.usage.tokensOut,
-      cacheReadTokens: stream.usage.cacheReadTokens,
+      tokensIn: usage.tokensIn,
+      tokensOut: usage.tokensOut,
+      cacheReadTokens: usage.cacheReadTokens,
       cacheCreationTokens: 0,
       // agy records no dollar figure (subscription quota); the zero is a
       // placeholder, and comparable cost comes from tokens x the price table.
@@ -622,15 +676,15 @@ export class AntigravityAdapter implements HarnessAdapter {
     };
     // Without a result total the run was cut short: the summed steps omit any
     // model call still in flight, as can a deadline kill or a print timeout.
-    if (!stream.usageComplete || launchExit.timedOut || printTimedOut) result.usageComplete = false;
+    if (!usageComplete || timedOut || printTimedOut) result.usageComplete = false;
     if (sessionsPath) result.sessionsPath = sessionsPath;
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
-    if (handle.containerImage) {
+    if (containerImage) {
       result.extra = {
-        harness_image_ref: handle.containerImage.ref,
-        harness_image_id: handle.containerImage.id,
+        harness_image_ref: containerImage.ref,
+        harness_image_id: containerImage.id,
       };
     }
     return input.secrets.redactValue(result);

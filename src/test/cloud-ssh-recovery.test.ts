@@ -86,6 +86,51 @@ test("SSH connectivity retries after successful IP recovery without repeating re
   }
 });
 
+test("a failed IP lookup does not abandon an rsync that can be retried", async () => {
+  let calls = 0;
+  const stalled = { ...success, exitCode: 255, stderr: "Timeout, server 203.0.113.20 not responding.\n" };
+  const transport = createSshTransport("/known_hosts", async () => ++calls === 1 ? stalled : success, {
+    recoverConnection: async () => { throw new Error("The operation was aborted due to timeout"); },
+    sleep: async () => {},
+  });
+  await transport.syncRepo(machine, "/repo", "/var/metabench/bench");
+  assert.equal(calls, 2);
+});
+
+test("a timed-out env-file upload refreshes SSH access and retries", async () => {
+  const calls: string[] = [];
+  let refreshes = 0;
+  const transport = createSshTransport("/known_hosts", async (command) => {
+    calls.push(command);
+    return command === "scp" && calls.filter((item) => item === "scp").length === 1
+      ? { ...success, exitCode: null, signal: "SIGKILL", stderr: "", timedOut: true }
+      : success;
+  }, {
+    recoverConnection: async () => { refreshes += 1; return true; },
+    sleep: async () => { throw new Error("must not wait"); },
+  });
+  await transport.putFile(machine, "/secret.env", "/var/metabench/app/.env");
+  assert.deepEqual(calls, ["scp", "scp", "ssh"]);
+  assert.equal(refreshes, 1);
+});
+
+test("an rsync server timeout refreshes SSH access and retries the transfer once", async () => {
+  let calls = 0;
+  let refreshes = 0;
+  const stalled = {
+    ...success,
+    exitCode: 255,
+    stderr: "Timeout, server 203.0.113.20 not responding.\nrsync(41069): error: unexpected end of file\n",
+  };
+  const transport = createSshTransport("/known_hosts", async () => ++calls === 1 ? stalled : success, {
+    recoverConnection: async () => { refreshes += 1; return true; },
+    sleep: async () => { throw new Error("must not wait"); },
+  });
+  await transport.syncRepo(machine, "/repo", "/var/metabench/bench");
+  assert.equal(calls, 2);
+  assert.equal(refreshes, 1);
+});
+
 test("ambiguous SSH disconnects refresh access without replaying a possibly accepted worker launch", async () => {
   for (const stderr of ["client_loop: send disconnect: Connection reset", "kex_exchange_identification: Connection closed by remote host"]) {
     let calls = 0;
