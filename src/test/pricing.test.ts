@@ -278,6 +278,26 @@ test("Qwen4 Max uses Alibaba's Singapore list rates through OpenRouter", () => {
   assert.equal(computedCostFor("qwen4-flash", usage, BUILTIN_PRICES), undefined);
 });
 
+test("Qwen4 35B A3B uses Alibaba's Singapore list rates through OpenRouter", () => {
+  const price = { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0.075 };
+  const usage = { tokens_in: 1_000_000, tokens_out: 1_000_000, cache_read_tokens: 1_000_000, cache_creation_tokens: 1_000_000 };
+  for (const model of ["qwen4-35b-a3b", "qwen/qwen4-35b-a3b", "openrouter/qwen/qwen4-35b-a3b", "openrouter/Qwen/Qwen4-35B-A3B", "qwen/qwen4-35b-a3b-20261203"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price);
+    assert.ok(Math.abs(computedCostFor(model, usage, BUILTIN_PRICES)! - 0.498) < 1e-9);
+  }
+  assert.equal(computedCostFor("qwen4-35b", usage, BUILTIN_PRICES), undefined);
+});
+
+test("MiniMax M4 uses MiniMax's official API rates across direct and OpenRouter ids", () => {
+  const price = { input: 0.8, output: 3.1, cacheRead: 0.05 };
+  const usage = { tokens_in: 1_000_000, tokens_out: 1_000_000, cache_read_tokens: 1_000_000, cache_creation_tokens: 1_000_000 };
+  for (const model of ["MiniMax-M4", "minimax/MiniMax-M4", "openrouter/minimax/minimax-m4", "minimax/minimax-m4-20261203"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price);
+    assert.ok(Math.abs(computedCostFor(model, usage, BUILTIN_PRICES)! - 4.75) < 1e-9);
+  }
+  assert.equal(computedCostFor("minimax-m3", usage, BUILTIN_PRICES), undefined);
+});
+
 test("computeCost falls back cache rates to the input rate when unpriced", () => {
   const price = { input: 2, output: 8 }; // no cache rates
   assert.equal(

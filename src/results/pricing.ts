@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-11-16";
+export const BUILTIN_AS_OF = "2026-12-04";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -132,6 +132,19 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // $4.50 output / $0.075 cache read / $1.875 5m cache write. Other regions list
   // lower rates; OpenRouter forwards the Singapore price.
   { match: "qwen4-max", price: { input: 1.5, output: 4.5, cacheRead: 0.075, cacheWrite: 1.875 } },
+  // Qwen4-35B-A3B (open-weight MoE) Singapore international rates verified 2026-12-04 at
+  // https://www.alibabacloud.com/help/en/model-studio/qwen4-35b-a3b: $0.06 input /
+  // $0.36 output / $0.003 cache read / $0.075 5m cache write, one context tier and
+  // no thinking split. OpenRouter's Alibaba endpoint and Featherless's bf16 endpoint
+  // (the two harnesses pin one each) list the same price; most other OpenRouter
+  // endpoints are cheaper third-party fp8/fp4 builds.
+  { match: "qwen4-35b-a3b", price: { input: 0.06, output: 0.36, cacheRead: 0.003, cacheWrite: 0.075 } },
+  // --- MiniMax (official pay-as-you-go rates verified 2026-12-04) ---
+  // https://platform.minimax.io/docs/pricing/overview: MiniMax M4 $0.80 input /
+  // $3.10 output / $0.05 cache read, no context tiers and no separate cache-write
+  // rate (a cache miss is billed as input). OpenRouter forwards the same price.
+  // Any later minimax-m4 variant (e.g. a Flash) must precede this prefix.
+  { match: "minimax-m4", price: { input: 0.8, output: 3.1, cacheRead: 0.05 } },
   // --- Google Gemini (input / output) ---
   // gemini-4-carbon and gemini-4-argon verified 2026-11-12 at
   // https://ai.google.dev/gemini-api/docs/pricing. Introductory rates run through
