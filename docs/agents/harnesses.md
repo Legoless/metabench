@@ -103,6 +103,27 @@ Per-adapter detail moved from the Harnesses section of `AGENTS.md`, which keeps
   and every other host still goes through the egress proxy. OpenCode 2 fetches
   its model catalog from `models.opencode.ai` at startup, and that host is on
   the built-in allowlist.
+  The isolated config sets `opencode/service.json` to `{ "disabled": true }`.
+  Otherwise any `opencode` command not run with `--standalone`, including setup
+  commands, starts `opencode serve --service` on a fixed port (49374 on the
+  latest channel), and the service outlives the command.
+  From 2.4 on, background subagents run as child sessions that never reach the
+  parent's `--format json` stream. Usage is therefore summed from `session_v2`
+  in the run's `data/opencode/opencode.db` whenever that store covers the
+  stream, so subagent spend is counted.
+  OpenCode 2.4 reports a failure only at exit: it writes one `error` event and
+  exits 1, even when the session later resumed and finished. With background
+  subagents, a request that failed mid-run is reported this way after a later
+  subagent result woke the session and it carried on.
+  The run is graded `success` when all of these hold:
+  - the last turn ended with `stop` and its own text carries a valid
+    completion contract;
+  - nothing but errors, retries, a `background_wait` notice, or an unanswered
+    `step_start` follows that turn;
+  - no error was streamed before it.
+  The ignored error goes to `opencode.stderr.log`. A cancelled input request
+  ("Cancelled a request for input…") stays `agent_error`, because OpenCode then
+  stops without waiting for running subagents.
   The built-in profile routes through OpenRouter (`OPENROUTER_API_KEY`) and pins
   `openrouter/moonshotai/kimi-k3`. Selecting
   `--model openrouter/deepseek/deepseek-v4.1-flash` uses the shipped DeepSeek

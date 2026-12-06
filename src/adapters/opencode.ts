@@ -8,10 +8,14 @@ import { parseCompletionFromText } from "./completion.js";
 import {
   accumulateOpencodeUsage,
   buildOpencodeProvenance,
+  describeOpencodeError,
   detectedProviderAuth,
   extractOpencodeText,
   hasOpencodeAuth,
   hasOpencodeError,
+  mergeOpencodeSessionUsage,
+  OPENCODE_SESSION_TOTALS_SQL,
+  opencodeErrorsAfterFinalStop,
   opencodeSetupPlan,
   opencodeSettings,
   OPENCODE_PROVIDER_ENV,
@@ -19,6 +23,7 @@ import {
   parseOpencodeEvents,
   planOpencodePlugins,
   planSkillInstalls,
+  summarizeOpencodeSessions,
   type OpencodeSpec,
 } from "./opencode-config.js";
 import { ensureComposedAgentImage, resolveHarnessCliVersion } from "./harness-images.js";
@@ -74,6 +79,28 @@ const OPENCODE_SETUP_TIMEOUT_MS = (() => {
   return Number.isFinite(v) && v > 0 ? v : 300_000;
 })();
 
+
+// Read session_v2 from the run's isolated OpenCode 2.4+ store before the run
+// home is deleted. Undefined when the store is absent (OpenCode 1.x/2.0 keep
+// JSON storage) or unreadable; the streamed totals then stand alone.
+export async function readOpencodeSessionRows(dbPath: string): Promise<unknown[] | undefined> {
+  try {
+    await stat(dbPath);
+  } catch {
+    return undefined;
+  }
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dbPath);
+    try {
+      return db.prepare(OPENCODE_SESSION_TOTALS_SQL).all();
+    } finally {
+      db.close();
+    }
+  } catch {
+    return undefined;
+  }
+}
 export class OpencodeAdapter implements HarnessAdapter {
   readonly name: string;
   private version: string | undefined;
@@ -187,6 +214,14 @@ export class OpencodeAdapter implements HarnessAdapter {
       const configFile = join(home, "opencode.json");
       await mkdir(configHome, { recursive: true });
       await mkdir(dataHome, { recursive: true });
+      // OpenCode 2.4+ starts a background service (`opencode serve --service`)
+      // for any command run without --standalone, on a fixed port (49374 on the
+      // latest channel), and the service outlives the command. From an isolated
+      // home it cannot see the operator's own service and takes that port. A
+      // disabled service in the isolated config makes every command run here
+      // standalone, not only `run --standalone`.
+      await mkdir(join(configHome, "opencode"), { recursive: true });
+      await writeFile(join(configHome, "opencode", "service.json"), '{ "disabled": true }\n', "utf8");
       const config = { $schema: "https://opencode.ai/config.json", ...(spec?.config ?? {}) };
       await writeFile(configFile, JSON.stringify(config, null, 2) + "\n", "utf8");
 
@@ -336,6 +371,7 @@ export class OpencodeAdapter implements HarnessAdapter {
     }
 
     let sessionsPath: string | undefined;
+    let sessionRows: unknown[] | undefined;
     const handle = await launchHarness({
       bin: launchBin,
       args,
@@ -349,6 +385,7 @@ export class OpencodeAdapter implements HarnessAdapter {
         ? {
             cleanup: async () => {
               try {
+                sessionRows = await readOpencodeSessionRows(join(runHome.path, "data", "opencode", "opencode.db"));
                 sessionsPath = await archiveHarnessSessions({
                   sources: [{
                     srcDir: join(runHome.path, "data", "opencode", "storage"),
@@ -457,23 +494,40 @@ export class OpencodeAdapter implements HarnessAdapter {
       );
     }
 
-    const usage = accumulateOpencodeUsage(events);
+    const streamUsage = accumulateOpencodeUsage(events);
+    const { usage, stored } = mergeOpencodeSessionUsage(streamUsage, summarizeOpencodeSessions(sessionRows));
     const finalMessageText = extractOpencodeText(events) || undefined;
     const isError = hasOpencodeError(events);
+    const completionParse = finalMessageText
+      ? parseCompletionFromText(finalMessageText)
+      : { errors: ["agent produced no final message"] };
+    // OpenCode 2.4 reports an execution that failed mid-run at exit even when the
+    // session resumed and finished: when the last turn ended with `stop` and a
+    // valid completion contract, grade the run as the finished run it was.
+    const lateErrors = isError ? opencodeErrorsAfterFinalStop(events) : undefined;
+    const finishedBeforeError =
+      lateErrors !== undefined && parseCompletionFromText(lateErrors.finalTurnText).contract !== undefined;
 
     const exitReason: ExitReason = (() => {
       // Ran out of clock. Salvage the workspace as agent_error (never an infra
       // fault) so every harness is penalised identically for a timeout.
       if (launchExit.timedOut) return "agent_error";
-      if (isError) return "agent_error";
+      if (isError && !finishedBeforeError) return "agent_error";
       if (exitCode === null) return "crashed";
-      if (exitCode !== 0) return "agent_error";
+      if (exitCode !== 0 && !finishedBeforeError) return "agent_error";
       return "success";
     })();
-
-    const completionParse = finalMessageText
-      ? parseCompletionFromText(finalMessageText)
-      : { errors: ["agent produced no final message"] };
+    const ignoredErrors =
+      finishedBeforeError && exitReason === "success" ? (lateErrors?.errors ?? []).map(describeOpencodeError) : [];
+    if (ignoredErrors.length > 0) {
+      await appendFile(
+        stderrPath,
+        input.secrets.redact(
+          `[opencode] the final turn ended with stop and a valid contract; graded as finished despite ${ignoredErrors.length} error(s) OpenCode reported at exit: ${ignoredErrors.join("; ")}\n`,
+        ),
+        "utf8",
+      );
+    }
 
     let modelId = model;
     for (const e of events) {
@@ -490,7 +544,18 @@ export class OpencodeAdapter implements HarnessAdapter {
       costUsd: usage.costUsd,
       wallClockSeconds,
       rawTranscriptPath: transcriptPath,
-      extra: { reasoning_output_tokens: usage.reasoningTokens },
+      extra: {
+        reasoning_output_tokens: usage.reasoningTokens,
+        ...(stored
+          ? {
+              usage_source: "opencode-session-store",
+              opencode_sessions: stored.sessions,
+              subagent_sessions: stored.childSessions,
+              subagent_cost_usd: stored.childCostUsd,
+              stream_cost_usd: streamUsage.costUsd,
+            }
+          : {}),
+      },
     };
     // A failed/truncated run may still emit partial step usage. Preserve those
     // counters, but completeness and raw-dollar availability are independent.

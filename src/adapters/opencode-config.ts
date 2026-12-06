@@ -5,7 +5,8 @@
 // here too, kept pure so they are unit-tested without spawning `opencode`.
 // Verified against opencode 1.17.7. OpenCode 2.0.32 still emits
 // step_finish.part.tokens and part.cost, and omits modelID, so flat totals
-// stay the comparable-cost source.
+// stay the comparable-cost source. OpenCode 2.4.4 keeps that shape and adds
+// `retry` events whose `error` is a retried provider failure, not a fatal one.
 import { planSkillInstalls, parseSkillsEnv, type ClaudeCodeSkill } from "./claude-code-plugins.js";
 import {
   HARNESS_EXTENSION_PROVENANCE_SCHEMA,
@@ -372,10 +373,178 @@ export function extractOpencodeText(events: Record<string, unknown>[]): string {
   return parts.join("").trim();
 }
 
+// OpenCode 2.4 runs subagents as background child sessions: their steps never
+// reach the parent's `run --format json` stream, and neither does the title
+// call. Its SQLite store (data/opencode/opencode.db) keeps running totals per
+// session in session_v2, so a run's isolated store sums to the run's full spend
+// (verified 2.4.4: parent + one subagent summed to `opencode stats --json` plus
+// the billed title call, which stats omits; the stream carried only the
+// parent's steps).
+export const OPENCODE_SESSION_TOTALS_SQL =
+  "SELECT parent_id, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write FROM session_v2";
+
+export interface OpencodeSessionTotals {
+  sessions: number;
+  childSessions: number;
+  tokensIn: number;
+  tokensOut: number;
+  reasoningTokens: number;
+  cacheReadTokens: number;
+  cacheCreationTokens: number;
+  costUsd: number;
+  childCostUsd: number;
+}
+
+// Undefined for no rows or any malformed row, so a schema change falls back to
+// the stream instead of mixing sources.
+export function summarizeOpencodeSessions(rows: unknown): OpencodeSessionTotals | undefined {
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+  const totals: OpencodeSessionTotals = {
+    sessions: 0,
+    childSessions: 0,
+    tokensIn: 0,
+    tokensOut: 0,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheCreationTokens: 0,
+    costUsd: 0,
+    childCostUsd: 0,
+  };
+  for (const row of rows) {
+    if (!isRecord(row)) return undefined;
+    const cost = usageCount(row.cost);
+    const input = usageCount(row.tokens_input);
+    const output = usageCount(row.tokens_output);
+    const reasoning = usageCount(row.tokens_reasoning);
+    const cacheRead = usageCount(row.tokens_cache_read);
+    const cacheWrite = usageCount(row.tokens_cache_write);
+    if (
+      cost === undefined || input === undefined || output === undefined ||
+      reasoning === undefined || cacheRead === undefined || cacheWrite === undefined
+    ) return undefined;
+    if (row.parent_id !== null && row.parent_id !== undefined && typeof row.parent_id !== "string") return undefined;
+    totals.sessions += 1;
+    if (typeof row.parent_id === "string" && row.parent_id !== "") {
+      totals.childSessions += 1;
+      totals.childCostUsd += cost;
+    }
+    totals.costUsd += cost;
+    totals.tokensIn += input;
+    totals.tokensOut += output;
+    totals.reasoningTokens += reasoning;
+    totals.cacheReadTokens += cacheRead;
+    totals.cacheCreationTokens += cacheWrite;
+  }
+  return totals;
+}
+
+// The session store replaces the streamed totals only when it accounts for at
+// least as much usage and cost, so a store that lost sessions cannot hide
+// streamed steps. Per-model buckets come from streamed steps alone, so they are
+// dropped when the store adds usage the stream never saw.
+export function mergeOpencodeSessionUsage(
+  stream: OpencodeUsageTotals,
+  stored: OpencodeSessionTotals | undefined,
+): { usage: OpencodeUsageTotals; stored?: OpencodeSessionTotals } {
+  if (!stored) return { usage: stream };
+  const tokens = (u: { tokensIn: number; tokensOut: number; reasoningTokens: number; cacheReadTokens: number; cacheCreationTokens: number }) =>
+    u.tokensIn + u.tokensOut + u.reasoningTokens + u.cacheReadTokens + u.cacheCreationTokens;
+  if (tokens(stored) < tokens(stream) || stored.costUsd + 1e-12 < stream.costUsd) return { usage: stream };
+  const adds = tokens(stored) > tokens(stream) || stored.costUsd > stream.costUsd;
+  return {
+    usage: {
+      ...stream,
+      tokensIn: stored.tokensIn,
+      tokensOut: stored.tokensOut,
+      reasoningTokens: stored.reasoningTokens,
+      cacheReadTokens: stored.cacheReadTokens,
+      cacheCreationTokens: stored.cacheCreationTokens,
+      costUsd: stored.costUsd,
+      models: adds ? [] : stream.models,
+    },
+    stored,
+  };
+}
+
 // True when any event signals an error (opencode surfaces these as an `error`
 // event or an `error` field on a step/finish event).
 export function hasOpencodeError(events: Record<string, unknown>[]): boolean {
-  return events.some((e) => e.type === "error" || (e.error != null && e.error !== false));
+  // A retry event carries the provider error it is retrying; a fatal failure
+  // still ends in a `type: "error"` event.
+  return events.some(isOpencodeErrorEvent);
+}
+
+function isOpencodeErrorEvent(e: Record<string, unknown>): boolean {
+  return e.type === "error" || (e.type !== "retry" && e.error != null && e.error !== false);
+}
+
+// OpenCode 2.4 `run` reports a failure once, at exit: one `error` event, then
+// exit code 1 (verified in the 2.4.4 binary). With background subagents it
+// keeps waking the session for their results until no job is left, and then
+// reports the first of the session's executions that did not succeed, even when
+// a later execution resumed the work and ended with the final answer. Seen with
+// Qwen4 35B A3B on Alibaba, twice: a request mid-run failed (400 "Failed to
+// download multimodal content"), a subagent's result woke the session, and it
+// went on to finish normally. Returns the errors that follow the session's last
+// turn, with that turn's text, when the turn ended with `stop` and the agent did
+// no work after it: only errors, retries, a `background_wait` notice (printed
+// only when the job count changes) or a `step_start` whose request failed may
+// follow. Otherwise undefined. An error streamed before that stop
+// (older versions report errors inline) disqualifies the run, and so does a
+// cancelled input request: OpenCode then returns at the next idle without
+// waiting for background subagents, killing any that still run.
+export function opencodeErrorsAfterFinalStop(
+  events: Record<string, unknown>[],
+): { errors: Record<string, unknown>[]; finalTurnText: string } | undefined {
+  let stopAt = -1;
+  for (let i = events.length - 1; i >= 0; i--) {
+    const e = events[i];
+    if (e.type !== "step_finish") continue;
+    const src = isRecord(e.part) ? e.part : e;
+    if (src.reason === "stop") {
+      stopAt = i;
+      break;
+    }
+  }
+  if (stopAt < 0) return undefined;
+  if (events.slice(0, stopAt + 1).some(isOpencodeErrorEvent)) return undefined;
+  const stopSession = firstString(events[stopAt].sessionID);
+  const trailing = events.slice(stopAt + 1);
+  const errors = trailing.filter((e) => e.type === "error");
+  if (errors.length === 0) return undefined;
+  for (const e of trailing) {
+    if (!OPENCODE_IDLE_TAIL_EVENTS.has(String(e.type))) return undefined;
+    const session = firstString(e.sessionID);
+    if (stopSession && session && session !== stopSession) return undefined;
+  }
+  if (errors.some(isCancelledInputRequest)) return undefined;
+  let turnStart = 0;
+  for (let i = stopAt - 1; i >= 0; i--) {
+    if (events[i].type === "step_start" || events[i].type === "step_finish") {
+      turnStart = i + 1;
+      break;
+    }
+  }
+  return { errors, finalTurnText: extractOpencodeText(events.slice(turnStart, stopAt)) };
+}
+
+const OPENCODE_IDLE_TAIL_EVENTS = new Set(["error", "retry", "background_wait", "step_start"]);
+
+// OpenCode 2.4 cancels a non-question form (a permission or input request a
+// headless run cannot answer) with this message.
+function isCancelledInputRequest(e: Record<string, unknown>): boolean {
+  const err = isRecord(e.error) ? e.error : e;
+  const message = firstString(err.message, e.message) ?? "";
+  return message.startsWith("Cancelled a request for input");
+}
+
+// One line per ignored error for the stderr log: its type, status and message.
+export function describeOpencodeError(e: Record<string, unknown>): string {
+  const err = isRecord(e.error) ? e.error : e;
+  const type = firstString(err.type, err.name) ?? "error";
+  const message = firstString(err.message, e.message) ?? "";
+  const status = usageCount(err.status);
+  return [type, status === undefined ? undefined : String(status), message].filter(Boolean).join(": ");
 }
 
 export function buildOpencodeProvenance(args: {

@@ -6,17 +6,21 @@ import { join } from "node:path";
 import {
   accumulateOpencodeUsage,
   buildOpencodeProvenance,
+  describeOpencodeError,
   detectedProviderAuth,
   extractOpencodeText,
   hasOpencodeAuth,
   hasOpencodeError,
   hasOpencodeWork,
+  mergeOpencodeSessionUsage,
+  opencodeErrorsAfterFinalStop,
   opencodeSetupPlan,
   opencodeSettings,
   parseOpencodeEvents,
   planOpencodePlugins,
+  summarizeOpencodeSessions,
 } from "../adapters/opencode-config.js";
-import { OpencodeAdapter } from "../adapters/opencode.js";
+import { OpencodeAdapter, readOpencodeSessionRows } from "../adapters/opencode.js";
 import { SecretRegistry } from "../adapters/secrets.js";
 import { getAdapter, listAdapters } from "../adapters/registry.js";
 import { loadBuiltInHarnessSync } from "../adapters/user-harness.js";
@@ -306,6 +310,167 @@ test("hasOpencodeError: detects error events / error fields", () => {
   assert.equal(hasOpencodeError(parseOpencodeEvents('[{"type":"step_finish","error":"x"}]')), true);
 });
 
+test("hasOpencodeError: ignores OpenCode 2.4 retry events but not a later fatal error", () => {
+  const retry =
+    '{"type":"retry","timestamp":1796377621107,"sessionID":"ses_1","messageID":"msg_1","attempt":2,"nextRetryAt":1796377622881,' +
+    '"error":{"type":"provider.internal","message":"upstream overloaded","status":503,"retryAfterMs":1000}}';
+  const done = '{"type":"step_finish","sessionID":"ses_1","part":{"type":"step-finish","tokens":{"input":1,"output":1,"reasoning":0,"cache":{"read":0,"write":0}},"cost":0}}';
+  assert.equal(hasOpencodeError(parseOpencodeEvents(`${retry}\n${done}`)), false);
+  assert.equal(hasOpencodeError(parseOpencodeEvents(`${retry}\n{"type":"error","error":{"message":"boom"}}`)), true);
+});
+
+// Real OpenCode 2.4.4 session_v2 rows: a parent that launched one background
+// subagent. The parent's `run --format json` stream carried only its own steps.
+const OC24_PARENT = { parent_id: null, cost: 0.000745878, tokens_input: 576, tokens_output: 230, tokens_reasoning: 90, tokens_cache_read: 13981, tokens_cache_write: 7389 };
+const OC24_CHILD = { parent_id: "ses_parent", cost: 0.000550119, tokens_input: 13, tokens_output: 199, tokens_reasoning: 14, tokens_cache_read: 5853, tokens_cache_write: 6068 };
+const OC24_STREAM_STEP = {
+  type: "step_finish",
+  part: { tokens: { input: 19, output: 221, reasoning: 90, cache: { read: 13981, write: 7389 } }, cost: 0.000709218 },
+};
+
+test("summarizeOpencodeSessions sums parent and subagent sessions and rejects malformed rows", () => {
+  const totals = summarizeOpencodeSessions([OC24_PARENT, OC24_CHILD]);
+  assert.ok(totals);
+  assert.equal(totals.sessions, 2);
+  assert.equal(totals.childSessions, 1);
+  assert.equal(totals.tokensIn, 589);
+  assert.equal(totals.tokensOut, 429);
+  assert.equal(totals.reasoningTokens, 104);
+  assert.equal(totals.cacheReadTokens, 19834);
+  assert.equal(totals.cacheCreationTokens, 13457);
+  assert.ok(Math.abs(totals.costUsd - 0.001295997) < 1e-12);
+  assert.ok(Math.abs(totals.childCostUsd - 0.000550119) < 1e-12);
+  assert.equal(summarizeOpencodeSessions([]), undefined);
+  assert.equal(summarizeOpencodeSessions(undefined), undefined);
+  assert.equal(summarizeOpencodeSessions([OC24_PARENT, { ...OC24_CHILD, cost: null }]), undefined);
+  assert.equal(summarizeOpencodeSessions([OC24_PARENT, { ...OC24_CHILD, tokens_output: -1 }]), undefined);
+  assert.equal(summarizeOpencodeSessions([{ ...OC24_PARENT, parent_id: 7 }]), undefined);
+});
+
+test("mergeOpencodeSessionUsage prefers the session store only when it covers the stream", () => {
+  const stream = accumulateOpencodeUsage([OC24_STREAM_STEP]);
+  const stored = summarizeOpencodeSessions([OC24_PARENT, OC24_CHILD]);
+  const merged = mergeOpencodeSessionUsage(stream, stored);
+  assert.equal(merged.stored, stored);
+  assert.equal(merged.usage.tokensIn, 589);
+  assert.equal(merged.usage.tokensOut, 429);
+  assert.equal(merged.usage.reasoningTokens, 104);
+  assert.equal(merged.usage.cacheReadTokens, 19834);
+  assert.equal(merged.usage.cacheCreationTokens, 13457);
+  assert.ok(Math.abs(merged.usage.costUsd - 0.001295997) < 1e-12);
+  assert.equal(merged.usage.usageComplete, stream.usageComplete);
+  assert.equal(merged.usage.costUsdAvailable, stream.costUsdAvailable);
+  assert.deepEqual(mergeOpencodeSessionUsage(stream, undefined), { usage: stream });
+  // A store that lost the parent's steps never replaces what the stream saw.
+  const partial = summarizeOpencodeSessions([OC24_CHILD]);
+  assert.deepEqual(mergeOpencodeSessionUsage(stream, partial), { usage: stream });
+  // Per-model buckets only cover streamed steps, so they go when the store adds usage.
+  const withModel = accumulateOpencodeUsage([{ ...OC24_STREAM_STEP, part: { ...OC24_STREAM_STEP.part, modelID: "qwen/qwen4-35b-a3b" } }]);
+  assert.equal(withModel.models.length, 1);
+  assert.deepEqual(mergeOpencodeSessionUsage(withModel, stored).usage.models, []);
+});
+
+async function writeOpencodeStore(dbPath: string, rows: Record<string, unknown>[], table = "session_v2"): Promise<void> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(dbPath);
+  try {
+    db.exec(`CREATE TABLE ${table} (id text PRIMARY KEY, parent_id text, cost real DEFAULT 0 NOT NULL,
+      tokens_input integer DEFAULT 0 NOT NULL, tokens_output integer DEFAULT 0 NOT NULL,
+      tokens_reasoning integer DEFAULT 0 NOT NULL, tokens_cache_read integer DEFAULT 0 NOT NULL,
+      tokens_cache_write integer DEFAULT 0 NOT NULL)`);
+    const insert = db.prepare(`INSERT INTO ${table} VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
+    rows.forEach((r, i) => insert.run(`ses_${i}`, r.parent_id as string | null, r.cost as number, r.tokens_input as number,
+      r.tokens_output as number, r.tokens_reasoning as number, r.tokens_cache_read as number, r.tokens_cache_write as number));
+  } finally {
+    db.close();
+  }
+}
+
+test("readOpencodeSessionRows reads session_v2 and tolerates a missing store or table", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-opencode-store-"));
+  try {
+    assert.equal(await readOpencodeSessionRows(join(root, "absent.db")), undefined);
+    const dbPath = join(root, "opencode.db");
+    await writeOpencodeStore(dbPath, [OC24_PARENT, OC24_CHILD]);
+    const totals = summarizeOpencodeSessions(await readOpencodeSessionRows(dbPath));
+    assert.equal(totals?.sessions, 2);
+    assert.equal(totals?.childSessions, 1);
+    assert.equal(totals?.tokensOut, 429);
+    const otherPath = join(root, "other.db");
+    await writeOpencodeStore(otherPath, [OC24_PARENT], "session");
+    assert.equal(await readOpencodeSessionRows(otherPath), undefined);
+    await writeFile(join(root, "garbage.db"), "not a database", "utf8");
+    assert.equal(await readOpencodeSessionRows(join(root, "garbage.db")), undefined);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("OpencodeAdapter adds background subagent usage from the OpenCode 2.4 session store", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-opencode-subagent-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const bin = join(root, "fake-opencode");
+  const writer = join(root, "write-store.mjs");
+  const priorKey = process.env.OPENAI_API_KEY;
+  process.env.OPENAI_API_KEY = "fake-openai-api-key";
+  await mkdir(workspace);
+  await mkdir(logDir);
+  // The fake CLI writes its store under XDG_DATA_HOME, as OpenCode 2.4 does,
+  // and streams only the parent's step.
+  await writeFile(writer, [
+    'import { mkdirSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { DatabaseSync } from "node:sqlite";',
+    'const dir = join(process.env.XDG_DATA_HOME, "opencode");',
+    "mkdirSync(dir, { recursive: true });",
+    'const db = new DatabaseSync(join(dir, "opencode.db"));',
+    'db.exec("CREATE TABLE session_v2 (id text PRIMARY KEY, parent_id text, cost real, tokens_input integer, tokens_output integer, tokens_reasoning integer, tokens_cache_read integer, tokens_cache_write integer)");',
+    `db.exec("INSERT INTO session_v2 VALUES ('ses_parent', NULL, 0.000745878, 576, 230, 90, 13981, 7389), ('ses_child', 'ses_parent', 0.000550119, 13, 199, 14, 5853, 6068)");`,
+    "db.close();",
+    "",
+  ].join("\n"), "utf8");
+  await writeFile(bin, [
+    "#!/bin/sh",
+    `${JSON.stringify(process.execPath)} ${JSON.stringify(writer)} || exit 3`,
+    "printf '%s\\n' '{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+    `printf '%s\\n' '${JSON.stringify(OC24_STREAM_STEP)}'`,
+    "",
+  ].join("\n"), "utf8");
+  await chmod(bin, 0o755);
+  const adapter = new OpencodeAdapter({
+    binPath: bin,
+    model: "openai/gpt-5.5",
+    spec: { config: { provider: { openai: { models: { "gpt-5.5": { options: { reasoningEffort: "high" } } } } } } },
+  });
+  try {
+    await adapter.describe();
+    const result = await adapter.run({
+      prompt: "solve the task",
+      workspaceDir: workspace,
+      manifest: {} as never,
+      instruction: {} as never,
+      env: { runId: "test", logDir },
+      secrets: new SecretRegistry(),
+    });
+    assert.equal(result.exitReason, "success");
+    assert.equal(result.tokensIn, 589);
+    assert.equal(result.tokensOut, 429);
+    assert.equal(result.cacheReadTokens, 19834);
+    assert.equal(result.cacheCreationTokens, 13457);
+    assert.ok(Math.abs((result.costUsd ?? 0) - 0.001295997) < 1e-12);
+    assert.equal(result.extra?.reasoning_output_tokens, 104);
+    assert.equal(result.extra?.usage_source, "opencode-session-store");
+    assert.equal(result.extra?.subagent_sessions, 1);
+    assert.ok(Math.abs(Number(result.extra?.stream_cost_usd) - 0.000709218) < 1e-12);
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = priorKey;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("buildOpencodeProvenance: records config keys and a canonical digest without raw values", () => {
   const prov = buildOpencodeProvenance({
     configDir: "/tmp/oc-home",
@@ -379,6 +544,29 @@ test("registry: opencode is registered as a harness named 'opencode'", () => {
   assert.equal(getAdapter("opencode").name, "opencode");
 });
 
+// Real OpenCode 2.4.4 error (Qwen4 35B A3B through OpenRouter's Alibaba
+// endpoint, 2026-12-04): a request that failed mid-run, reported once at exit
+// after the session had resumed and finished.
+const OC24_EXIT_ERROR = {
+  type: "provider.invalid-request",
+  message: "Provider returned error",
+  status: 400,
+  response: {
+    body: JSON.stringify({
+      error: {
+        message: "Provider returned error",
+        code: 400,
+        metadata: {
+          raw: JSON.stringify({
+            error: { code: "invalid_parameter_error", message: "Failed to download multimodal content" },
+          }),
+          provider_name: "Alibaba",
+        },
+      },
+    }),
+  },
+};
+
 // Fake `opencode` CLI emitting `--format json` events. Usage/cost live on
 // step_finish; failure can happen before or after that usage arrives.
 function fakeOpencodeBinScript(
@@ -387,6 +575,8 @@ function fakeOpencodeBinScript(
     failAfterStep?: boolean;
     malformedStep?: boolean;
     missingCost?: boolean;
+    errorAfterStop?: boolean;
+    noFinalContract?: boolean;
   } = {},
 ): string {
   const step = {
@@ -400,16 +590,30 @@ function fakeOpencodeBinScript(
         cache: { read: opts.malformedStep ? -40 : 40, write: opts.malformedStep ? -5 : 5 },
       },
       ...(opts.missingCost ? {} : { cost: 0.01 }),
+      ...(opts.errorAfterStop ? { reason: "stop" } : {}),
     },
+    ...(opts.errorAfterStop ? { sessionID: "ses_parent" } : {}),
   };
   return [
     "#!/bin/sh",
-    "printf '%s\\n' '{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+    ...(opts.noFinalContract
+      ? [
+          `printf '%s\\n' '${JSON.stringify({ type: "step_start", sessionID: "ses_parent" })}'`,
+          "printf '%s\\n' '{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
+          `printf '%s\\n' '${JSON.stringify({ type: "step_finish", sessionID: "ses_parent", part: { reason: "tool-calls" } })}'`,
+        ]
+      : []),
+    ...(opts.errorAfterStop ? [`printf '%s\\n' '${JSON.stringify({ type: "step_start", sessionID: "ses_parent" })}'`] : []),
+    // A final turn without text: only an earlier turn carries the contract.
+    ...(opts.noFinalContract ? [] : ["printf '%s\\n' '{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'"]),
     ...(opts.crashStream
       ? ["exit 1"]
       : [
           `printf '%s\\n' '${JSON.stringify(step)}'`,
         ]),
+    ...(opts.errorAfterStop
+      ? [`printf '%s\\n' '${JSON.stringify({ type: "error", sessionID: "ses_parent", error: OC24_EXIT_ERROR })}'`, "exit 1"]
+      : []),
     ...(opts.failAfterStep ? ["exit 1"] : []),
     "",
   ].join("\n");
@@ -421,7 +625,10 @@ async function runFakeOpencode(
     failAfterStep?: boolean;
     malformedStep?: boolean;
     missingCost?: boolean;
+    errorAfterStop?: boolean;
+    noFinalContract?: boolean;
   } = {},
+  onLogs?: (logDir: string) => Promise<void>,
 ) {
   const root = await mkdtemp(join(tmpdir(), "metabench-opencode-usage-"));
   const workspace = join(root, "workspace");
@@ -447,7 +654,7 @@ async function runFakeOpencode(
   });
   try {
     await adapter.describe();
-    return await adapter.run({
+    const result = await adapter.run({
       prompt: "solve the task",
       workspaceDir: workspace,
       manifest: {} as never,
@@ -455,6 +662,8 @@ async function runFakeOpencode(
       env: { runId: "test", logDir },
       secrets: new SecretRegistry(),
     });
+    await onLogs?.(logDir);
+    return result;
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
@@ -487,6 +696,7 @@ test("OpencodeAdapter launches v2 headless without --dir", async () => {
       "#!/bin/sh",
       `printf '%s\\n' "$@" > ${JSON.stringify(argsFile)}`,
       `printf '%s' "$NO_PROXY" > ${JSON.stringify(join(root, "no-proxy"))}`,
+      `cat "$XDG_CONFIG_HOME/opencode/service.json" > ${JSON.stringify(join(root, "service-json"))}`,
       "printf '%s\\n' '{\"type\":\"text\",\"text\":\"{\\\"success\\\":true,\\\"outputs\\\":[\\\"answer.txt\\\"]}\"}'",
       `printf '%s\\n' '${JSON.stringify(step)}'`,
       "",
@@ -526,6 +736,9 @@ test("OpencodeAdapter launches v2 headless without --dir", async () => {
       await readFile(join(root, "no-proxy"), "utf8"),
       "localhost,127.0.0.1,::1,0.0.0.0",
     );
+    // Any OpenCode command in the isolated home runs standalone: no background
+    // service that could take the operator's service port.
+    assert.deepEqual(JSON.parse(await readFile(join(root, "service-json"), "utf8")), { disabled: true });
   } finally {
     await adapter.dispose();
     if (priorKey === undefined) delete process.env.OPENAI_API_KEY;
@@ -596,4 +809,171 @@ test("OpencodeAdapter keeps token and raw-cost completeness independent", async 
   assert.equal(malformedUsage.usageComplete, false);
   assert.equal(malformedUsage.costUsd, 0.01);
   assert.equal(malformedUsage.costUsdAvailable, undefined);
+});
+
+const OC24_STEP_USAGE = { tokens: { input: 7, output: 98, reasoning: 181, cache: { read: 554242, write: 4340 } }, cost: 0.002089086 };
+const OC24_CONTRACT = 'Completed the model.\n\n```json\n{"success": true, "outputs": ["model.ldr"]}\n```';
+const OC24_EXIT = { type: "error", sessionID: "ses_parent", error: OC24_EXIT_ERROR };
+
+// The parent stream of a finished OpenCode 2.4 run: a tool turn, then a final
+// turn whose text carries the contract and whose step ends with `stop`.
+function oc24FinishedRun(finalText: string, ...tail: Record<string, unknown>[]): Record<string, unknown>[] {
+  return [
+    { type: "step_start", sessionID: "ses_parent", part: {} },
+    { type: "tool_use", sessionID: "ses_parent", part: { tool: "shell", state: { status: "completed" } } },
+    { type: "step_finish", sessionID: "ses_parent", part: { reason: "tool-calls", ...OC24_STEP_USAGE } },
+    { type: "step_start", sessionID: "ses_parent", part: {} },
+    { type: "text", sessionID: "ses_parent", part: { text: finalText } },
+    { type: "step_finish", sessionID: "ses_parent", part: { reason: "stop", ...OC24_STEP_USAGE } },
+    ...tail,
+  ];
+}
+
+test("opencodeErrorsAfterFinalStop returns the error OpenCode reports at exit after a finished final turn", () => {
+  const found = opencodeErrorsAfterFinalStop(oc24FinishedRun(OC24_CONTRACT, OC24_EXIT));
+  assert.deepEqual(found?.errors, [OC24_EXIT]);
+  assert.equal(found?.finalTurnText, OC24_CONTRACT);
+
+  const retry = { type: "retry", sessionID: "ses_parent", attempt: 1, error: { message: "rate limited" } };
+  assert.deepEqual(opencodeErrorsAfterFinalStop(oc24FinishedRun(OC24_CONTRACT, retry, OC24_EXIT))?.errors, [OC24_EXIT]);
+
+  // A wake after the final answer whose request failed: a job-count notice and
+  // a step that never produced anything are not work.
+  const waitNotice = { type: "background_wait", sessionID: "ses_parent", jobs: [{ id: "ses_child", kind: "subagent" }] };
+  const failedStep = { type: "step_start", sessionID: "ses_parent", part: {} };
+  assert.deepEqual(
+    opencodeErrorsAfterFinalStop(oc24FinishedRun(OC24_CONTRACT, waitNotice, failedStep, OC24_EXIT))?.errors,
+    [OC24_EXIT],
+  );
+
+  // Events without a sessionID (older shapes) are not treated as another session.
+  const bare = { type: "error", error: OC24_EXIT_ERROR };
+  assert.deepEqual(opencodeErrorsAfterFinalStop(oc24FinishedRun(OC24_CONTRACT, bare))?.errors, [bare]);
+});
+
+test("opencodeErrorsAfterFinalStop rejects runs the agent had not finished", () => {
+  // Older OpenCode versions stream errors inline; 2.4 reports one at exit.
+  // No error at all.
+  assert.equal(opencodeErrorsAfterFinalStop(oc24FinishedRun(OC24_CONTRACT)), undefined);
+  // An earlier error, even when the session later finished.
+  assert.equal(opencodeErrorsAfterFinalStop([OC24_EXIT, ...oc24FinishedRun(OC24_CONTRACT)]), undefined);
+  const stepError = oc24FinishedRun(OC24_CONTRACT);
+  stepError[2] = { ...stepError[2], error: { message: "tool step failed" } };
+  assert.equal(opencodeErrorsAfterFinalStop([...stepError, OC24_EXIT]), undefined);
+  // The final stop step itself failed.
+  const stopError = oc24FinishedRun(OC24_CONTRACT);
+  stopError[5] = { ...stopError[5], error: { message: "stream cut" } };
+  assert.equal(opencodeErrorsAfterFinalStop([...stopError, OC24_EXIT]), undefined);
+  // The session went on working after the stop before the error.
+  assert.equal(
+    opencodeErrorsAfterFinalStop(
+      oc24FinishedRun(
+        OC24_CONTRACT,
+        { type: "step_start", sessionID: "ses_parent", part: {} },
+        { type: "text", sessionID: "ses_parent", part: { text: "One more fix." } },
+        OC24_EXIT,
+      ),
+    ),
+    undefined,
+  );
+  // A woken turn that did work after the stop, then failed.
+  assert.equal(
+    opencodeErrorsAfterFinalStop(
+      oc24FinishedRun(
+        OC24_CONTRACT,
+        { type: "step_start", sessionID: "ses_parent", part: {} },
+        { type: "tool_use", sessionID: "ses_parent", part: { tool: "edit", state: { status: "completed" } } },
+        OC24_EXIT,
+      ),
+    ),
+    undefined,
+  );
+  assert.equal(
+    opencodeErrorsAfterFinalStop(
+      oc24FinishedRun(
+        OC24_CONTRACT,
+        { type: "step_start", sessionID: "ses_parent", part: {} },
+        { type: "step_finish", sessionID: "ses_parent", part: { reason: "tool-calls", ...OC24_STEP_USAGE } },
+        OC24_EXIT,
+      ),
+    ),
+    undefined,
+  );
+  // An error from another session.
+  assert.equal(
+    opencodeErrorsAfterFinalStop(oc24FinishedRun(OC24_CONTRACT, { ...OC24_EXIT, sessionID: "ses_child" })),
+    undefined,
+  );
+  // No turn ever ended with stop.
+  const noStop = oc24FinishedRun(OC24_CONTRACT).slice(0, 5);
+  assert.equal(opencodeErrorsAfterFinalStop([...noStop, OC24_EXIT]), undefined);
+  // A cancelled input request: OpenCode stopped at the next idle without
+  // waiting for background subagents.
+  const cancelled = {
+    type: "error",
+    sessionID: "ses_parent",
+    error: { type: "unknown", message: "Cancelled a request for input this run cannot answer: Web Search" },
+  };
+  assert.equal(opencodeErrorsAfterFinalStop(oc24FinishedRun(OC24_CONTRACT, cancelled)), undefined);
+});
+
+test("opencodeErrorsAfterFinalStop accepts a mid-run failure the session recovered from (real 2.4.4 shape)", () => {
+  // Qwen4 35B A3B, 77239 Porsche: a request failed (its step never finished),
+  // the session waited for its background subagents, a subagent's result woke
+  // it, and it finished; OpenCode reported the failure only at exit.
+  const events = [
+    { type: "step_start", sessionID: "ses_parent", part: {} },
+    { type: "tool_use", sessionID: "ses_parent", part: { tool: "subagent", state: { status: "completed" } } },
+    { type: "step_finish", sessionID: "ses_parent", part: { reason: "tool-calls", ...OC24_STEP_USAGE } },
+    { type: "step_start", sessionID: "ses_parent", part: {} },
+    { type: "background_wait", sessionID: "ses_parent", jobs: [{ id: "ses_child", kind: "subagent", title: "Transcribe pages" }] },
+    { type: "step_start", sessionID: "ses_parent", part: {} },
+    { type: "tool_use", sessionID: "ses_parent", part: { tool: "shell", state: { status: "completed" } } },
+    { type: "step_finish", sessionID: "ses_parent", part: { reason: "tool-calls", ...OC24_STEP_USAGE } },
+    { type: "step_start", sessionID: "ses_parent", part: {} },
+    { type: "text", sessionID: "ses_parent", part: { text: OC24_CONTRACT } },
+    { type: "step_finish", sessionID: "ses_parent", part: { reason: "stop", ...OC24_STEP_USAGE } },
+    OC24_EXIT,
+  ];
+  assert.deepEqual(opencodeErrorsAfterFinalStop(events)?.errors, [OC24_EXIT]);
+});
+
+test("opencodeErrorsAfterFinalStop reads the final turn's text only", () => {
+  const events = oc24FinishedRun("All done.", OC24_EXIT);
+  events.splice(1, 0, { type: "text", sessionID: "ses_parent", part: { text: OC24_CONTRACT } });
+  assert.equal(opencodeErrorsAfterFinalStop(events)?.finalTurnText, "All done.");
+});
+
+test("describeOpencodeError names the provider error's type, status and message", () => {
+  assert.equal(describeOpencodeError(OC24_EXIT), "provider.invalid-request: 400: Provider returned error");
+  assert.equal(describeOpencodeError({ type: "error", message: "boom" }), "error: boom");
+  assert.equal(describeOpencodeError({ type: "error", error: { name: "APIError" } }), "APIError");
+});
+
+test("OpencodeAdapter grades a finished run as success despite an error OpenCode reported at exit", async () => {
+  let stderr = "";
+  const result = await runFakeOpencode({ errorAfterStop: true }, async (logDir) => {
+    stderr = await readFile(join(logDir, "opencode.stderr.log"), "utf8");
+  });
+  assert.equal(result.exitReason, "success");
+  assert.equal(result.tokensIn, 100);
+  assert.equal(result.tokensOut, 10);
+  assert.equal(result.costUsd, 0.01);
+  assert.equal(result.costUsdAvailable, undefined);
+  assert.equal(result.usageComplete, undefined);
+  assert.deepEqual(result.completion, { success: true, outputs: ["answer.txt"] });
+  assert.match(stderr, /graded as finished despite 1 error\(s\) OpenCode reported at exit: provider\.invalid-request: 400/);
+});
+
+test("OpencodeAdapter keeps agent_error when only an earlier turn has the completion contract", async () => {
+  let stderr = "";
+  const result = await runFakeOpencode({ errorAfterStop: true, noFinalContract: true }, async (logDir) => {
+    stderr = await readFile(join(logDir, "opencode.stderr.log"), "utf8").catch(() => "");
+  });
+  // The whole-run text still yields a contract; the final turn's does not.
+  assert.deepEqual(result.completion, { success: true, outputs: ["answer.txt"] });
+  assert.equal(result.exitReason, "agent_error");
+  assert.equal(result.usageComplete, false);
+  assert.equal(result.costUsdAvailable, false);
+  assert.doesNotMatch(stderr, /graded as finished/);
 });
