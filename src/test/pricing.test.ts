@@ -78,6 +78,15 @@ test("Sol 6.1 aliases and snapshots use Standard input, output, and cache rates"
   assert.equal(computedCostFor("gpt-6.3-sol", usage, BUILTIN_PRICES), undefined);
 });
 
+test("GPT 6.3 Astra aliases and snapshots use every published token rate", () => {
+  const price = { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 };
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const model of ["gpt-6.3-astra", "openai/gpt-6.3-astra", "openrouter/OpenAI/GPT-6.3-Astra-20261211"]) {
+    assert.deepEqual(priceFor(model, BUILTIN_PRICES), price, model);
+    assert.ok(Math.abs(computedCostFor(model, usage, BUILTIN_PRICES)! - 2.3) < 1e-12, model);
+  }
+});
+
 test("GPT 6.2 Sol and Astra aliases and snapshots use every published token rate", () => {
   const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
   const cases = [

@@ -37,7 +37,7 @@ export interface AgentClaim {
 export const HARNESS_EXTENSION_PROVENANCE_SCHEMA = "metabench/harness-extensions/v2" as const;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
-export const HARNESS_EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"] as const;
+export const HARNESS_EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"] as const;
 export const HarnessExecutionSettingsSchema = z.object({
   effort: z.enum([...HARNESS_EFFORT_LEVELS, "not_applicable"]),
   ultracode: z.boolean().optional(),

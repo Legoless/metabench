@@ -16,6 +16,7 @@ test("effort is explicit and validated before native or custom setup", () => {
   assert.deepEqual(requireAdapterSettings(custom), { effort: "not_applicable" });
   assert.deepEqual(requireAdapterSettings(new EchoAdapter()), { effort: "not_applicable" });
   assert.equal(new CodexAdapter({ extensions: { config: { model_reasoning_effort: "none" } } }).settings.effort, "none");
+  assert.equal(new CodexAdapter({ extensions: { config: { model_reasoning_effort: "persistent" } } }).settings.effort, "persistent");
   assert.throws(() => new CodexAdapter({ extensions: { config: { model_reasoning_effort: "not_applicable" } } }), /Missing or invalid effort setting/);
 });
 

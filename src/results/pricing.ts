@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-12-04";
+export const BUILTIN_AS_OF = "2026-12-13";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -61,6 +61,10 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-haiku-5-5", price: { input: 0.1, output: 0.5, cacheWrite: 0.125, cacheRead: 0.01 } },
   { match: "claude-haiku-4-5", price: { input: 1, output: 5, cacheWrite: 1.25, cacheRead: 0.1 } },
   // --- OpenAI (input / cached input / output) ---
+  // GPT 6.3 Astra Standard short-context rates verified 2026-12-13:
+  // https://developers.openai.com/api/docs/models/gpt-6.3-astra
+  // Totals cannot infer long-context/Fast/Batch/Flex/regional premiums or 12h writes.
+  { match: "gpt-6.3-astra", price: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10 } },
   // GPT 6.2 Standard short-context rates verified 2026-11-18:
   // https://developers.openai.com/api/docs/models/gpt-6.2-sol
   // https://developers.openai.com/api/docs/models/gpt-6.2-astra
