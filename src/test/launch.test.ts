@@ -560,12 +560,16 @@ test("no adapter throws on an agent timeout; every one records agent_error", () 
       /if \(launchExit\.timedOut\) \{\s*\n\s*throw new Error\(/,
       `${name} throws on timeout, which turns a graded repeat into an excluded infra_error`,
     );
-    // Kimicode's 524 resume loop stores launchExit.timedOut and maps that flag
-    // to agent_error after the loop. The other adapters map it inline.
+    // Kimicode's 524 resume loop and Antigravity's connection-resume loop store
+    // launchExit.timedOut and map that flag to agent_error after the loop.
+    // The other adapters map it inline.
     const mapsTimeout = name === "kimicode"
       ? /timedOut = launchExit\.timedOut === true/.test(source) &&
         /const exitReason: ExitReason = timedOut\s*\?\s*"agent_error"/.test(source)
-      : /launchExit\.timedOut\s*(\?|\)\s*return)\s*\n?\s*"?agent_error/.test(source);
+      : name === "antigravity"
+        ? /if \(launchExit\.timedOut\) \{\s*\n\s*timedOut = true/.test(source) &&
+          /if \(timedOut\) return "agent_error"/.test(source)
+        : /launchExit\.timedOut\s*(\?|\)\s*return)\s*\n?\s*"?agent_error/.test(source);
     assert.equal(mapsTimeout, true, `${name} does not map a timeout to agent_error`);
   }
 });
