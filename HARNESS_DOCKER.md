@@ -198,14 +198,15 @@ it uses the benchmark image **without** the CLI).
 ## 3. Per-harness — the only things that differ
 
 For each harness, step 2 installs a different CLI into the agent image (an npm
-package, grok's native binary from `x.ai/cli`, musecode's sha256-verified
+package, grok's native binary from `x.ai/cli` (in-repo sha256, currently a
+placeholder until the digest is filled in), musecode's sha256-verified
 native binary from Meta's release manifest, or antigravity's sha512-verified
 native binary from Google); steps 3 and 5 use that CLI's setup and run arguments
 with its config home.
 
 | | `antigravity` | `claude-code` | `codex` | `grok` | `kimicode` | `musecode` | `opencode` |
 |---|---|---|---|---|---|---|---|
-| CLI package | native binary (Google tarball) | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `@opencode/cli` |
+| CLI package | native binary (Google tarball) | `@anthropic-ai/claude-code` | `@openai/codex` | native binary (`x.ai/cli`, in-repo sha256) | `@moonshot-ai/kimi-code` | native binary (Meta release manifest) | `@opencode/cli` |
 | locked version | `1.5.11` | `2.1.291` | `0.160.1` | `1.0.46` | `2.1.1` | `1.4.6-R6000.1` | `2.0.32` |
 | in-container bin | `agy` | `claude` | `codex` | `grok` | `kimi` | `muse` | `opencode` |
 | subcommand | `-p` (prompt) | `-p` (print) | `exec` | `-p` (prompt) | `-p` (prompt) | `exec` | `run` |

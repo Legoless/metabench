@@ -195,7 +195,8 @@ Wonder's API rates as an API-equivalent estimate. Antigravity reports no USD eit
 Real harnesses run the CLI layered onto the benchmark's agent-stage image. Pin it for
 reproducibility: the manifest `version` (build-arg `CLI_VERSION`) or
 `METABENCH_{ANTIGRAVITY,CLAUDE,CODEX,GROK,KIMICODE,MUSECODE,OPENCODE}_HARNESS_VERSION`. Grok installs a
-native binary from `x.ai/cli` (not npm); Muse Code installs a native binary from
+native binary from `x.ai/cli` (not npm) and checks an in-repo sha256 before
+running it (the pin is a placeholder until that digest is filled in); Muse Code installs a native binary from
 Meta's release manifest and verifies its sha256; Antigravity installs Google's
 native `agy` tarball and verifies its sha512.
 
