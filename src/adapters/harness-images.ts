@@ -67,18 +67,19 @@ function dockerfile(pkg: string, minNode?: { major: number; minor: number }): st
   );
 }
 
-// DIGEST_PLACEHOLDER: the Grok CLI is not published on a package registry.
-// This is not a digest. The image refuses to download or run the binary until
-// each value is replaced with that artifact's 64-hex sha256.
+// Sentinel for a Grok pin whose digest has not been recorded yet. The image
+// refuses to download or run the binary while an entry still holds it.
 export const UNPINNED_SHA256_PLACEHOLDER =
   "UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST";
 
 // Pinned Grok CLI builds. The URL is derived from the version and platform.
-// sha256 is checked before chmod and before `grok --version`.
+// xAI publishes no checksums (the CLI is not on a package registry), so each
+// digest is the sha256 of the artifact itself; x.ai/cli and the GCS fallback
+// serve the same object. It is checked before install and `grok --version`.
 const GROK_PINNED_SHA256: Record<string, Record<"linux-x86_64" | "linux-aarch64", string>> = {
   "1.0.46": {
-    "linux-x86_64": UNPINNED_SHA256_PLACEHOLDER,
-    "linux-aarch64": UNPINNED_SHA256_PLACEHOLDER,
+    "linux-x86_64": "41626a53292324140b92556b9d42ff5542e3dcd04aff85eafb8689dd4adb44fc",
+    "linux-aarch64": "45b0943e736f00a249b9cf02af2be9e0749d97c09a6f55cfcf3029a1a836f23e",
   },
 };
 

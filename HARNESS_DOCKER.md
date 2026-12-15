@@ -198,8 +198,8 @@ it uses the benchmark image **without** the CLI).
 ## 3. Per-harness — the only things that differ
 
 For each harness, step 2 installs a different CLI into the agent image (an npm
-package, grok's native binary from `x.ai/cli` (in-repo sha256, currently a
-placeholder until the digest is filled in), musecode's sha256-verified
+package, grok's native binary from `x.ai/cli` (checked against an in-repo
+sha256 per version and platform), musecode's sha256-verified
 native binary from Meta's release manifest, or antigravity's sha512-verified
 native binary from Google); steps 3 and 5 use that CLI's setup and run arguments
 with its config home.

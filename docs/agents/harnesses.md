@@ -13,21 +13,19 @@ Per-adapter detail moved from the Harnesses section of `AGENTS.md`, which keeps
   file-backed login is present, then runs `codex exec`. The built-in profile
   selects `gpt-6-astra` at ultra reasoning effort.
 - `grok` installs the native xAI Grok CLI (pinned binary from `x.ai/cli`, not
-  npm). The image checks an in-repo sha256 before it installs or runs the
-  binary. The current pin is the placeholder
-  `UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST` because that digest
-  is not published on a package registry; replace it with the artifact's
-  64-hex sha256 or the build refuses the download. It creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
+  npm). The image checks an in-repo sha256 (`GROK_PINNED_SHA256` in
+  `src/adapters/harness-images.ts`) before it installs or runs the binary.
+  xAI publishes no checksums, so the digest is recorded from the artifact; a
+  version without a pin, `latest` included, is refused. It creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
   (subscription/OIDC login) and only falls back to `XAI_API_KEY` when no
   file-backed login is present, then runs headless
   `grok -p … --output-format streaming-json --always-approve`. The built-in
   profile selects `grok-4.6` at high reasoning effort. Token and USD usage come
   from the stream `end` event; incomplete/partial cost is reported unavailable.
 - `cursor` is a shipped custom bundle (`harnesses/cursor`). It installs the
-  pinned Cursor Agent CLI only after an in-repo sha256 matches. That pin is
-  still the placeholder `UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST`
-  (the tarball is not on a package registry); the image will not download or
-  run the CLI until it is replaced with the 64-hex digest. It runs headless (`-p --force --trust`, sandbox
+  pinned Cursor Agent CLI only after an in-repo sha256 matches (`cli_sha` in
+  `harnesses/cursor/Dockerfile`). Cursor publishes no checksums, so a version
+  bump needs new per-architecture digests. It runs headless (`-p --force --trust`, sandbox
   disabled) through `harnesses/cursor/run.mjs`, and defaults to `grok-4.7-xhigh`.
   Auth is `CURSOR_API_KEY` (a dashboard API key); a host browser login is not
   copied into the container. The wrapper prints the assistant's final text so

@@ -4,10 +4,11 @@ FROM ${BASE_IMAGE}
 
 # Pinned Cursor Agent package. Metabench passes CLI_VERSION from harness.json;
 # the default matches that pin when the build-arg is absent.
-# DIGEST_PLACEHOLDER: the Cursor agent CLI is not on a package registry.
-# UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST is not a digest.
-# Replace it with the tarball's 64-hex sha256. The image refuses to download
-# or run the CLI while the placeholder is still set.
+# The Cursor agent CLI is not on a package registry and Cursor publishes no
+# checksums, so cli_sha below is the sha256 of each pinned tarball. Bumping
+# CLI_VERSION needs new digests: a mismatch fails the build before tar runs.
+# UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST marks a digest not yet
+# recorded; the image refuses to download or run the CLI while it is set.
 ARG CLI_VERSION=2026.10.01-e373342
 
 RUN set -eux; \
@@ -43,8 +44,8 @@ RUN set -eux; \
     fi; \
     arch=$(uname -m); \
     case "$arch" in \
-      x86_64|amd64) plat=x64; cli_sha=UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST ;; \
-      aarch64|arm64) plat=arm64; cli_sha=UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST ;; \
+      x86_64|amd64) plat=x64; cli_sha=a79726c6e644520e993970be4c45775a6889802b67abe461a677a53219ae28e8 ;; \
+      aarch64|arm64) plat=arm64; cli_sha=785c5f6bf2a60eb1121e27ed8c14f5ee07ed1b5b6692324f2d9a997238245eb5 ;; \
       *) echo "metabench: unsupported architecture for cursor CLI: $arch" >&2; exit 1 ;; \
     esac; \
     case "$cli_sha" in \

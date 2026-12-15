@@ -156,6 +156,8 @@ test("Node bootstrap and custom harness Dockerfiles use the checksummed Node tar
     assert.ok(fileVerify > 0 && fileVerify < fileTar, `${file} checks sha256 before tar`);
   }
   const cursor = await readFile(join(repoRoot, "harnesses/cursor/Dockerfile"), "utf8");
+  assert.match(cursor, /x86_64\|amd64\) plat=x64; cli_sha=[0-9a-f]{64} ;;/);
+  assert.match(cursor, /aarch64\|arm64\) plat=arm64; cli_sha=[0-9a-f]{64} ;;/);
   const refuse = cursor.indexOf("unpinned placeholder; refusing to download or run it");
   const download = cursor.indexOf("downloads.cursor.com/lab/");
   const cliVerify = cursor.indexOf('echo "$cli_sha  $cli_tar" | sha256sum -c -');
@@ -167,8 +169,11 @@ test("grok image verifies an in-repo sha256 before installing the native binary"
   const df = HARNESS_DOCKERFILES.grok;
   assert.match(df, /linux-x86_64/);
   assert.match(df, /linux-aarch64/);
-  assert.match(df, /linux-x86_64:1\.0\.46\) sha256=UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST/);
-  assert.match(df, /linux-aarch64:1\.0\.46\) sha256=UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST/);
+  // The locked version must carry a real digest per platform; a version bump
+  // without one fails here instead of in a cloud image build.
+  const version = HARNESS_CLI_VERSION.grok.replaceAll(".", "\\.");
+  assert.match(df, new RegExp(`linux-x86_64:${version}\\) sha256=[0-9a-f]{64} ;;`));
+  assert.match(df, new RegExp(`linux-aarch64:${version}\\) sha256=[0-9a-f]{64} ;;`));
   assert.match(df, /storage\.googleapis\.com\/grok-build-public-artifacts/);
   assert.match(df, /no in-repo sha256 pin for grok CLI/);
   assert.match(df, /unpinned placeholder; refusing to download or run it/);
