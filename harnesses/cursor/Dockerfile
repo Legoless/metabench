@@ -37,7 +37,7 @@ RUN set -eux; \
         node_tar="node-v${node_ver}-linux-${node_arch}.tar.gz"; \
         curl -fsSL -o "/tmp/${node_tar}" "https://nodejs.org/dist/v${node_ver}/${node_tar}"; \
         echo "${node_sha}  /tmp/${node_tar}" | sha256sum -c -; \
-        tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1; \
+        tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1 --no-same-owner; \
         rm -f "/tmp/${node_tar}"; \
       fi; \
       rm -rf /var/lib/apt/lists/*; \
@@ -58,7 +58,7 @@ RUN set -eux; \
     curl -fsSL -o "$cli_tar" "https://downloads.cursor.com/lab/${CLI_VERSION}/linux/${plat}/agent-cli-package.tar.gz"; \
     echo "$cli_sha  $cli_tar" | sha256sum -c -; \
     mkdir -p /opt/cursor-agent; \
-    tar --strip-components=1 -xzf "$cli_tar" -C /opt/cursor-agent; \
+    tar --strip-components=1 --no-same-owner -xzf "$cli_tar" -C /opt/cursor-agent; \
     rm -f "$cli_tar"; \
     chmod -R a+rX /opt/cursor-agent; \
     ln -sf /opt/cursor-agent/cursor-agent /usr/local/bin/cursor-agent; \

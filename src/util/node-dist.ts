@@ -9,6 +9,8 @@ export const NODE_DIST_SHA256 = {
 
 // Shell commands that download the tarball, check sha256, then extract it.
 // sha256sum runs before tar, so a mismatched file is never unpacked or executed.
+// The archive is owned by uid 1001; root's tar keeps archive owners by default,
+// which would hand /usr/local/{bin,lib} to whatever user has that uid.
 export function nodeDistInstallCommandLines(): string[] {
   return [
     "arch=$(uname -m)",
@@ -21,7 +23,7 @@ export function nodeDistInstallCommandLines(): string[] {
     'node_tar="node-v${node_ver}-linux-${node_arch}.tar.gz"',
     'curl -fsSL -o "/tmp/${node_tar}" "https://nodejs.org/dist/v${node_ver}/${node_tar}"',
     'echo "${node_sha}  /tmp/${node_tar}" | sha256sum -c -',
-    'tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1',
+    'tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1 --no-same-owner',
     'rm -f "/tmp/${node_tar}"',
   ];
 }

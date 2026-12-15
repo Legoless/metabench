@@ -144,6 +144,8 @@ test("Node bootstrap and custom harness Dockerfiles use the checksummed Node tar
   const verify = df.indexOf('echo "${node_sha}  /tmp/${node_tar}" | sha256sum -c -');
   const unpack = df.indexOf('tar -xzf "/tmp/${node_tar}"');
   assert.ok(verify > 0 && verify < unpack, "Node sha256 is checked before tar");
+  // Root's tar would otherwise keep the archive's uid 1001 on /usr/local/{bin,lib}.
+  assert.match(df, /tar -xzf "\/tmp\/\$\{node_tar\}" -C \/usr\/local --strip-components=1 --no-same-owner/);
   for (const file of ["harnesses/cursor/Dockerfile", "harnesses/deepseek/Dockerfile"]) {
     const text = await readFile(join(repoRoot, file), "utf8");
     assert.match(text, new RegExp(NODE_DIST_SHA256.x64));
@@ -154,6 +156,9 @@ test("Node bootstrap and custom harness Dockerfiles use the checksummed Node tar
     const fileVerify = text.indexOf("| sha256sum -c -");
     const fileTar = text.indexOf("tar -xzf");
     assert.ok(fileVerify > 0 && fileVerify < fileTar, `${file} checks sha256 before tar`);
+    for (const line of text.split("\n").filter((l) => /\btar\b.*-xzf/.test(l))) {
+      assert.match(line, /--no-same-owner/, `${file} extracts as root without keeping archive owners: ${line.trim()}`);
+    }
   }
   const cursor = await readFile(join(repoRoot, "harnesses/cursor/Dockerfile"), "utf8");
   assert.match(cursor, /x86_64\|amd64\) plat=x64; cli_sha=[0-9a-f]{64} ;;/);

@@ -36,7 +36,7 @@ RUN set -eux; \
       node_tar="node-v${node_ver}-linux-${node_arch}.tar.gz"; \
       curl -fsSL -o "/tmp/${node_tar}" "https://nodejs.org/dist/v${node_ver}/${node_tar}"; \
       echo "${node_sha}  /tmp/${node_tar}" | sha256sum -c -; \
-      tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1; \
+      tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1 --no-same-owner; \
       rm -f "/tmp/${node_tar}"; \
       rm -rf /var/lib/apt/lists/*; \
     fi; \
