@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-12-13";
+export const BUILTIN_AS_OF = "2026-12-14";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -124,11 +124,11 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "k3.1-pro", price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 } },
   { match: "kimi-k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   { match: "k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
-  // --- DeepSeek (reference off-peak rates verified 2026-10-17) ---
+  // --- DeepSeek (reference off-peak rates re-verified 2026-12-14 for 1214) ---
   // https://api-docs.deepseek.com/quick_start/pricing
-  // The official API id deepseek-flash is DeepSeek-V4.1-Flash. Comparable cost
-  // uses the off-peak rate across harnesses; peak is double and is not
-  // reconstructed, nor are OpenRouter's varying upstream-provider charges.
+  // The official API id deepseek-flash is DeepSeek-V4.1-Flash (currently 1214).
+  // Comparable cost uses the off-peak rate across harnesses; peak is double and
+  // is not reconstructed, nor are OpenRouter's varying upstream-provider charges.
   { match: "deepseek-v4.1-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
   { match: "deepseek-flash", price: { input: 0.15, output: 0.6, cacheRead: 0.003 } },
   // --- Qwen (Alibaba Model Studio Singapore international rates verified 2026-11-16) ---
