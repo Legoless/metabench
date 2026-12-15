@@ -5,6 +5,7 @@
 // toolchain) from the judge container (the same agent-stage image, no CLI, runs
 // the grading code).
 import { agentImageTag, buildGeneratedImage, buildImage, type DockerImageIdentity } from "../runner/docker.js";
+import { nodeDistInstallDockerfileLines } from "../util/node-dist.js";
 import { loadHarnessProfileSync } from "./user-harness.js";
 
 export type HarnessImageKey = "antigravity" | "claude-code" | "codex" | "grok" | "kimicode" | "musecode" | "opencode";
@@ -36,9 +37,8 @@ function agentRuntimeBootstrap(minNode?: { major: number; minor: number }): stri
     "    apt-get update; \\",
     "    apt-get install -y --no-install-recommends ca-certificates; \\",
     "    if [ \"$need_node\" = 1 ]; then \\",
-    "      apt-get install -y --no-install-recommends curl; \\",
-    "      curl -fsSL https://deb.nodesource.com/setup_22.x | bash -; \\",
-    "      apt-get install -y --no-install-recommends nodejs; \\",
+    "      apt-get install -y --no-install-recommends curl ca-certificates coreutils; \\",
+    ...nodeDistInstallDockerfileLines("      "),
     "    fi; \\",
     "    rm -rf /var/lib/apt/lists/*; \\",
     "  fi; \\",
@@ -67,9 +67,28 @@ function dockerfile(pkg: string, minNode?: { major: number; minor: number }): st
   );
 }
 
-// Grok ships a native binary (not an npm package). Download the pinned Linux
-// artifact from x.ai/cli (GCS fallback), matching the public install script.
+// Sentinel for a Grok pin whose digest has not been recorded yet. The image
+// refuses to download or run the binary while an entry still holds it.
+export const UNPINNED_SHA256_PLACEHOLDER =
+  "UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST";
+
+// Pinned Grok CLI builds. The URL is derived from the version and platform.
+// xAI publishes no checksums (the CLI is not on a package registry), so each
+// digest is the sha256 of the artifact itself; x.ai/cli and the GCS fallback
+// serve the same object. It is checked before install and `grok --version`.
+const GROK_PINNED_SHA256: Record<string, Record<"linux-x86_64" | "linux-aarch64", string>> = {
+  "1.0.46": {
+    "linux-x86_64": "41626a53292324140b92556b9d42ff5542e3dcd04aff85eafb8689dd4adb44fc",
+    "linux-aarch64": "45b0943e736f00a249b9cf02af2be9e0749d97c09a6f55cfcf3029a1a836f23e",
+  },
+};
+
+// Grok ships a native binary (not an npm package). Only an in-repo sha256 pin
+// is installed; the digest is verified before the binary is made executable.
 function grokDockerfile(): string {
+  const pins = Object.entries(GROK_PINNED_SHA256).flatMap(([version, platforms]) =>
+    Object.entries(platforms).map(([plat, sha256]) => `    ${plat}:${version}) sha256=${sha256} ;; \\`),
+  );
   return (
     [
       "# syntax=docker/dockerfile:1",
@@ -77,13 +96,13 @@ function grokDockerfile(): string {
       "FROM ${BASE_IMAGE}",
       "ARG CLI_VERSION=latest",
       ...agentRuntimeBootstrap(),
-      "  if ! command -v curl >/dev/null 2>&1; then \\",
+      "  if ! command -v curl >/dev/null 2>&1 || ! command -v sha256sum >/dev/null 2>&1; then \\",
       "    command -v apt-get >/dev/null 2>&1 || { \\",
-      "      echo 'metabench: composed agent image needs curl to install the grok CLI' >&2; \\",
+      "      echo 'metabench: composed agent image needs curl and sha256sum to install the grok CLI' >&2; \\",
       "      exit 1; \\",
       "    }; \\",
       "    apt-get update; \\",
-      "    apt-get install -y --no-install-recommends curl ca-certificates; \\",
+      "    apt-get install -y --no-install-recommends curl ca-certificates coreutils; \\",
       "    rm -rf /var/lib/apt/lists/*; \\",
       "  fi; \\",
       "  arch=$(uname -m); \\",
@@ -93,13 +112,19 @@ function grokDockerfile(): string {
       "    *) echo \"metabench: unsupported architecture for grok CLI: $arch\" >&2; exit 1 ;; \\",
       "  esac; \\",
       "  version=\"$CLI_VERSION\"; \\",
-      "  if [ \"$version\" = \"latest\" ]; then \\",
-      "    version=$(curl -fsSL https://x.ai/cli/stable | tr -d '\\r' | head -n1 | tr -d '[:space:]'); \\",
-      "  fi; \\",
+      "  case \"$plat:$version\" in \\",
+      ...pins,
+      "    *) echo \"metabench: no in-repo sha256 pin for grok CLI $version ($plat); refusing to download\" >&2; exit 1 ;; \\",
+      "  esac; \\",
+      `  case "$sha256" in ${UNPINNED_SHA256_PLACEHOLDER}) echo "metabench: grok CLI sha256 for $version ($plat) is an unpinned placeholder; refusing to download or run it" >&2; exit 1 ;; esac; \\`,
+      "  printf '%s' \"$sha256\" | grep -Eq '^[0-9a-f]{64}$' || { echo \"metabench: grok CLI sha256 is not 64 hex\" >&2; exit 1; }; \\",
       "  url=\"https://x.ai/cli/grok-${version}-${plat}\"; \\",
       "  fallback=\"https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-${version}-${plat}\"; \\",
-      "  curl -fsSL -o /usr/local/bin/grok \"$url\" || curl -fsSL -o /usr/local/bin/grok \"$fallback\"; \\",
-      "  chmod +x /usr/local/bin/grok; \\",
+      "  tmp=$(mktemp); \\",
+      "  curl -fsSL -o \"$tmp\" \"$url\" || curl -fsSL -o \"$tmp\" \"$fallback\"; \\",
+      "  echo \"$sha256  $tmp\" | sha256sum -c -; \\",
+      "  install -o root -g root -m 0755 \"$tmp\" /usr/local/bin/grok; \\",
+      "  rm -f \"$tmp\"; \\",
       "  /usr/local/bin/grok --version",
     ].join("\n") + "\n"
   );

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { NODE_DIST_SHA256, NODE_DIST_VERSION } from "../util/node-dist.js";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,7 +69,9 @@ for (const key of ALL_KEYS) {
     assert.match(df, /ca-certificates\.crt/);
     assert.match(df, /SSL_CERT_FILE/);
     assert.match(df, /ca-bundle\.crt/);
-    assert.match(df, /deb\.nodesource\.com/);
+    assert.match(df, /node_ver=24\.24\.0/);
+    assert.match(df, /nodejs\.org\/dist\/v\$\{node_ver\}/);
+    assert.match(df, /sha256sum -c -/);
     assert.match(df, /command -v apt-get/);
     assert.ok(df.indexOf("command -v apt-get") > df.indexOf("command -v node"));
     assert.ok(df.indexOf("command -v apt-get") > df.indexOf("ca-certificates.crt"));
@@ -132,12 +135,60 @@ test("kimicode image supplies its stricter runtime prerequisites", () => {
   assert.match(df, /without broadening the runtime model-API allowlist|composed agent image needs rg/);
 });
 
-test("grok image downloads the pinned native Linux binary", () => {
+test("Node bootstrap and custom harness Dockerfiles use the checksummed Node tarball", async () => {
+  const repoRoot = resolve(fileURLToPath(new URL(".", import.meta.url)), "..", "..");
+  const df = HARNESS_DOCKERFILES["claude-code"];
+  assert.match(df, new RegExp(`node_ver=${NODE_DIST_VERSION}`));
+  assert.match(df, new RegExp(NODE_DIST_SHA256.x64));
+  assert.match(df, new RegExp(NODE_DIST_SHA256.arm64));
+  const verify = df.indexOf('echo "${node_sha}  /tmp/${node_tar}" | sha256sum -c -');
+  const unpack = df.indexOf('tar -xzf "/tmp/${node_tar}"');
+  assert.ok(verify > 0 && verify < unpack, "Node sha256 is checked before tar");
+  // Root's tar would otherwise keep the archive's uid 1001 on /usr/local/{bin,lib}.
+  assert.match(df, /tar -xzf "\/tmp\/\$\{node_tar\}" -C \/usr\/local --strip-components=1 --no-same-owner/);
+  for (const file of ["harnesses/cursor/Dockerfile", "harnesses/deepseek/Dockerfile"]) {
+    const text = await readFile(join(repoRoot, file), "utf8");
+    assert.match(text, new RegExp(NODE_DIST_SHA256.x64));
+    assert.match(text, new RegExp(NODE_DIST_SHA256.arm64));
+    assert.match(text, /node_ver=24\.24\.0/);
+    assert.match(text, /nodejs\.org\/dist\/v\$\{node_ver\}/);
+    assert.doesNotMatch(text, /nodesource/);
+    const fileVerify = text.indexOf("| sha256sum -c -");
+    const fileTar = text.indexOf("tar -xzf");
+    assert.ok(fileVerify > 0 && fileVerify < fileTar, `${file} checks sha256 before tar`);
+    for (const line of text.split("\n").filter((l) => /\btar\b.*-xzf/.test(l))) {
+      assert.match(line, /--no-same-owner/, `${file} extracts as root without keeping archive owners: ${line.trim()}`);
+    }
+  }
+  const cursor = await readFile(join(repoRoot, "harnesses/cursor/Dockerfile"), "utf8");
+  assert.match(cursor, /x86_64\|amd64\) plat=x64; cli_sha=[0-9a-f]{64} ;;/);
+  assert.match(cursor, /aarch64\|arm64\) plat=arm64; cli_sha=[0-9a-f]{64} ;;/);
+  const refuse = cursor.indexOf("unpinned placeholder; refusing to download or run it");
+  const download = cursor.indexOf("downloads.cursor.com/lab/");
+  const cliVerify = cursor.indexOf('echo "$cli_sha  $cli_tar" | sha256sum -c -');
+  const execCli = cursor.indexOf("cursor-agent --version");
+  assert.ok(refuse > 0 && refuse < download && cliVerify > download && cliVerify < execCli);
+});
+
+test("grok image verifies an in-repo sha256 before installing the native binary", () => {
   const df = HARNESS_DOCKERFILES.grok;
   assert.match(df, /linux-x86_64/);
   assert.match(df, /linux-aarch64/);
+  // The locked version must carry a real digest per platform; a version bump
+  // without one fails here instead of in a cloud image build.
+  const version = HARNESS_CLI_VERSION.grok.replaceAll(".", "\\.");
+  assert.match(df, new RegExp(`linux-x86_64:${version}\\) sha256=[0-9a-f]{64} ;;`));
+  assert.match(df, new RegExp(`linux-aarch64:${version}\\) sha256=[0-9a-f]{64} ;;`));
   assert.match(df, /storage\.googleapis\.com\/grok-build-public-artifacts/);
-  assert.match(df, /\/usr\/local\/bin\/grok --version/);
+  assert.match(df, /no in-repo sha256 pin for grok CLI/);
+  assert.match(df, /unpinned placeholder; refusing to download or run it/);
+  const refuse = df.indexOf("unpinned placeholder; refusing to download or run it");
+  const curl = df.indexOf('curl -fsSL -o "$tmp"');
+  const verify = df.indexOf('echo "$sha256  $tmp" | sha256sum -c -');
+  const install = df.indexOf("install -o root -g root -m 0755");
+  const run = df.indexOf("/usr/local/bin/grok --version");
+  assert.ok(refuse > 0 && refuse < curl, "placeholder refusal runs before download");
+  assert.ok(verify > curl && verify < install && install < run, "sha256 is checked before install and execution");
 });
 
 test("musecode image installs the manifest-verified native Linux binary", () => {

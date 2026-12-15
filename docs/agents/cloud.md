@@ -31,7 +31,9 @@ Workers rsync the checkout instead of cloning it (excluding `.git`,
 `.env`; path-shaped patterns are root-anchored so source directories like
 `src/results/` survive), so a private checkout needs no GitHub token on the VM. User-data installs the
 toolchain only. `.env` is copied over SSH, mode 0600, after a firewall allows
-TCP 22 from the operator's public IPv4 `/32`. A missing public IP fails before
+TCP 22 from the operator's public IPv4 `/32`. Follow-up: that first SSH uses
+`StrictHostKeyChecking=accept-new`, so the env file goes to the key the first
+connection stored. Pin the droplet host key out of band before the copy. A missing public IP fails before
 any machine is created. `cloud destroy <run-id>` deletes that run's droplets,
 firewall, and tag. Results are written under `results/cloud/<run-id>/` and
 merged with the normal report writer. SIGINT cancels the fleet and deletes its

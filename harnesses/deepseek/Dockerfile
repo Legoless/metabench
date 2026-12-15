@@ -24,11 +24,20 @@ RUN set -eux; \
         echo 'metabench: deepseek harness needs Node 22.15+ and npm; preinstall them in a non-apt benchmark base image' >&2; \
         exit 1; \
       }; \
-      curl -fsSL https://deb.nodesource.com/setup_24.x | bash -; \
-      apt-get install -y --no-install-recommends nodejs; \
-      ln -sf /usr/bin/node /usr/local/bin/node; \
-      ln -sf /usr/bin/npm /usr/local/bin/npm; \
-      ln -sf /usr/bin/npx /usr/local/bin/npx; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends curl ca-certificates coreutils; \
+      arch=$(uname -m); \
+      case "$arch" in \
+        x86_64|amd64) node_arch=x64; node_sha=dde10a3a9dc4b3a942ecd0aef322dd9ed3ad869eebe7988cfba8101efd6ea937 ;; \
+        aarch64|arm64) node_arch=arm64; node_sha=b6f6681e3560e4d61ffbcd6686e25640624276f4b6b28015647bbeee0fb9a5a8 ;; \
+        *) echo "metabench: unsupported architecture for Node.js: $arch" >&2; exit 1 ;; \
+      esac; \
+      node_ver=24.24.0; \
+      node_tar="node-v${node_ver}-linux-${node_arch}.tar.gz"; \
+      curl -fsSL -o "/tmp/${node_tar}" "https://nodejs.org/dist/v${node_ver}/${node_tar}"; \
+      echo "${node_sha}  /tmp/${node_tar}" | sha256sum -c -; \
+      tar -xzf "/tmp/${node_tar}" -C /usr/local --strip-components=1 --no-same-owner; \
+      rm -f "/tmp/${node_tar}"; \
       rm -rf /var/lib/apt/lists/*; \
     fi; \
     npm install -g "@deepseek-ai/dsh@${CLI_VERSION}"; \

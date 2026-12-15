@@ -75,7 +75,11 @@ test("worker bootstrap installs docker, git, and node and carries no secrets", (
   assert.match(script, /docker\.io/);
   assert.match(script, /docker-buildx/);
   assert.match(script, /\bgit\b/);
-  assert.match(script, /setup_24\.x/);
+  assert.match(script, /node_ver=24\.24\.0/);
+  assert.match(script, /nodejs\.org\/dist\/v\$\{node_ver\}/);
+  assert.match(script, /sha256sum -c -/);
+  assert.match(script, /--strip-components=1 --no-same-owner/);
+  assert.doesNotMatch(script, /nodesource/);
   assert.doesNotMatch(script, /API_KEY|BEGIN OPENSSH|identityFile/);
 });
 

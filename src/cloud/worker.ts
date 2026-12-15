@@ -1,4 +1,5 @@
 import { exec, type ExecOptions, type ExecResult } from "../util/exec.js";
+import { nodeDistInstallScript } from "../util/node-dist.js";
 import type { CloudMachine } from "./provider.js";
 
 export interface FleetTransport {
@@ -13,6 +14,7 @@ type CommandRunner = (command: string, args: string[], opts?: ExecOptions) => Pr
 // DigitalOcean stores user-data on the Droplet record. This script installs
 // the toolchain only. Credentials are copied over SSH after the firewall is up.
 export function workerCloudInit(): string {
+  const nodeInstall = nodeDistInstallScript().split("\n").map((line) => `    ${line}`).join("\n");
   return `#cloud-config
 package_update: true
 packages:
@@ -24,8 +26,8 @@ packages:
   - rsync
 runcmd:
   - systemctl enable --now docker
-  - "curl -fsSL https://deb.nodesource.com/setup_24.x | bash"
-  - apt-get install -y nodejs
+  - |
+${nodeInstall}
   - mkdir -p /var/metabench/app /var/metabench/results
   - node -v
   - docker version
@@ -116,6 +118,9 @@ export function sshBaseArgs(machine: CloudMachine, knownHostsFile: string): stri
     "-o",
     "IdentitiesOnly=yes",
     "-o",
+    // Follow-up: accept-new stores whatever key answers the first connection.
+    // The harness env file is copied on a later SSH to that key. Pin the
+    // droplet host key from a channel other than this SSH session before that copy.
     "StrictHostKeyChecking=accept-new",
     "-o",
     `UserKnownHostsFile=${knownHostsFile}`,
