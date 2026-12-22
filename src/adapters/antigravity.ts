@@ -159,12 +159,12 @@ export function antigravityRunEnvironment(home: string): Record<string, string> 
   };
 }
 
-// agy 1.5.8 added Carbon and Hydrogen to the API-key catalog. Neon is still
-// registered here: the 1.5.11 changelog does not add it. A custom model whose
-// provider is the Gemini Developer API selects Carbon, Hydrogen or Neon on
-// that key. The map key is the --model id.
-// modelName is the API model id.
-const API_KEY_CUSTOM_MODELS = [CARBON_API_MODEL, "gemini-4-hydrogen", "gemini-4-neon"];
+// agy 1.5.8 added Carbon and Hydrogen to the API-key catalog. Neon and Helium
+// are still registered here: the 1.5.11 catalog does not add them, and agy
+// 1.6.1 API-key mode still omits Helium. A custom model whose provider is the
+// Gemini Developer API selects Carbon, Hydrogen, Neon or Helium on that key.
+// The map key is the --model id. modelName is the API model id.
+const API_KEY_CUSTOM_MODELS = [CARBON_API_MODEL, "gemini-4-hydrogen", "gemini-4-neon", "gemini-4-helium", "gemini-helium"];
 
 export function antigravityApiKeySettings(model: string, effort: string | undefined): {
   modelProvider: "gemini";

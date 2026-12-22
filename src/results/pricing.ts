@@ -165,11 +165,16 @@ export const BUILTIN_PRICES: PriceRule[] = [
   // $1.50 input / $7.50 output / $0.075 cached, implicit cache only.
   // gemini-4-neon Standard rates verified 2026-11-18 at the same page:
   // $3.00 input / $15.00 output / $0.15 cached, implicit cache only.
+  // gemini-4-helium Standard rates verified 2026-12-20 at the same page:
+  // $1.50 input / $7.50 output / $0.075 cached, implicit cache only.
+  // gemini-helium remains a priced alias of gemini-4-helium.
   // Gemini 4 models must precede any broader gemini-4 prefix.
   { match: "gemini-4-carbon", price: { input: 2, output: 10, cacheRead: 0.1 } },
   { match: "gemini-4-argon", price: { input: 2, output: 10, cacheRead: 0.1 } },
   { match: "gemini-4-neon", price: { input: 3, output: 15, cacheRead: 0.15 } },
   { match: "gemini-4-hydrogen", price: { input: 1.5, output: 7.5, cacheRead: 0.075 } },
+  { match: "gemini-4-helium", price: { input: 1.5, output: 7.5, cacheRead: 0.075 } },
+  { match: "gemini-helium", price: { input: 1.5, output: 7.5, cacheRead: 0.075 } },
   { match: "gemini-3.1-pro", price: { input: 2, output: 12 } },
   { match: "gemini-3-pro", price: { input: 2, output: 12 } },
   { match: "gemini-3.1-flash-lite", price: { input: 0.25, output: 1.5 } },

@@ -472,7 +472,7 @@ test("AntigravityAdapter stages only the operator token file and reads usage fro
   }
 });
 
-test("antigravityApiKeySettings registers Carbon, Hydrogen and Neon on the Gemini Developer API", () => {
+test("antigravityApiKeySettings registers Carbon, Hydrogen, Neon and Helium on the Gemini Developer API", () => {
   assert.deepEqual(antigravityApiKeySettings("gemini-4-argon", "high"), { modelProvider: "gemini" });
   assert.deepEqual(antigravityApiKeySettings("gemini-4-carbon", "high"), {
     modelProvider: "gemini",
@@ -505,6 +505,30 @@ test("antigravityApiKeySettings registers Carbon, Hydrogen and Neon on the Gemin
         "gemini-4-neon": {
           apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
           modelName: "gemini-4-neon",
+          thinkingLevel: "high",
+        },
+      },
+    },
+  });
+  assert.deepEqual(antigravityApiKeySettings("gemini-4-helium", "high"), {
+    modelProvider: "gemini",
+    customModelsConfig: {
+      customModels: {
+        "gemini-4-helium": {
+          apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
+          modelName: "gemini-4-helium",
+          thinkingLevel: "high",
+        },
+      },
+    },
+  });
+  assert.deepEqual(antigravityApiKeySettings("gemini-helium", "high"), {
+    modelProvider: "gemini",
+    customModelsConfig: {
+      customModels: {
+        "gemini-helium": {
+          apiProvider: "API_PROVIDER_GOOGLE_GEMINI",
+          modelName: "gemini-helium",
           thinkingLevel: "high",
         },
       },
