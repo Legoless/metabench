@@ -9,6 +9,8 @@ import {
   antigravityArgs,
   AntigravityAdapter,
   antigravityConnectionDrain,
+  antigravityRecoveredFromRetry,
+  antigravityRetryPromptError,
   antigravityRunEnvironment,
   antigravityRunErrors,
   antigravityTokenHasRefreshToken,
@@ -92,6 +94,59 @@ const STREAM_SUCCESS = [
 const RESULT_TOTALS = { tokensIn: 14438, tokensOut: 540, cacheReadTokens: 9720 };
 // Only the first model call finished before the run was cut short.
 const STEP_TOTALS = { tokensIn: 11764, tokensOut: 530, cacheReadTokens: 0 };
+
+const OUTPUT_LIMIT_RETRY_MESSAGE =
+  "Your previous response was cut off because it exceeded the output token limit\n" +
+  "Please continue from where you left off, keeping your response shorter\n" +
+  "Retries remaining: 3";
+const STREAM_INTERRUPTED_RETRY_MESSAGE =
+  "The stream was interrupted. Please continue the task you were working on.";
+const STREAM_STALE_OUTPUT_LIMIT = [
+  ...STREAM_SUCCESS.slice(0, -1),
+  line("result", {
+    conversation_id: CONVERSATION,
+    status: "ERROR",
+    finished_reason: "error",
+    error: OUTPUT_LIMIT_RETRY_MESSAGE,
+    response: FINAL_RESPONSE,
+    duration_seconds: 12.89,
+    num_turns: 1,
+    usage: { input_tokens: 14438, output_tokens: 540, thinking_tokens: 456, cache_read_tokens: 9720, total_tokens: 14978 },
+  }),
+];
+const STREAM_STALE_INTERRUPTED = [
+  ...STREAM_SUCCESS.slice(0, -1),
+  line("result", {
+    conversation_id: CONVERSATION,
+    status: "ERROR",
+    finished_reason: "error",
+    error: STREAM_INTERRUPTED_RETRY_MESSAGE,
+    response: FINAL_RESPONSE,
+    duration_seconds: 12.89,
+    num_turns: 1,
+    usage: { input_tokens: 14438, output_tokens: 540, thinking_tokens: 456, cache_read_tokens: 9720, total_tokens: 14978 },
+  }),
+];
+const STREAM_OUTPUT_LIMIT_CUT_SHORT = [
+  ...STREAM_PREFIX,
+  step({
+    step_index: 3,
+    state: "DONE",
+    step_type: "agent_response",
+    duration_seconds: 2.1,
+    usage: { input_tokens: 2674, output_tokens: 10, thinking_tokens: 5, cache_read_tokens: 9720, total_tokens: 2684 },
+  }),
+  line("result", {
+    conversation_id: CONVERSATION,
+    status: "ERROR",
+    finished_reason: "error",
+    error: OUTPUT_LIMIT_RETRY_MESSAGE,
+    response: "Wrote answer.txt.\n",
+    duration_seconds: 12.89,
+    num_turns: 1,
+    usage: { input_tokens: 14438, output_tokens: 540, thinking_tokens: 456, cache_read_tokens: 9720, total_tokens: 14978 },
+  }),
+];
 
 const QUOTA_MESSAGE = "You have exhausted your quota on this model.";
 const AGY_ERROR_LINE =
@@ -294,6 +349,9 @@ async function writeFakeAgy(root: string): Promise<string> {
   await write("stdout-partial.jsonl", STREAM_PREFIX);
   await write("stdout-quota.jsonl", STREAM_QUOTA);
   await write("stdout-auth.jsonl", STREAM_AUTH);
+  await write("stdout-stale-output-limit.jsonl", STREAM_STALE_OUTPUT_LIMIT);
+  await write("stdout-stale-interrupted.jsonl", STREAM_STALE_INTERRUPTED);
+  await write("stdout-output-limit-cut-short.jsonl", STREAM_OUTPUT_LIMIT_CUT_SHORT);
   await write("stdout-goaway.jsonl", [
     INIT_LINE,
     line("result", {
@@ -369,6 +427,12 @@ async function writeFakeAgy(root: string): Promise<string> {
     "  hang) cat \"$fixtures/stdout-partial.jsonl\"; exec sleep 30 ;;",
     `  quota) cat "$fixtures/stdout-quota.jsonl"; echo '${AGY_ERROR_LINE}' >&2; exit 3 ;;`,
     "  auth) cat \"$fixtures/auth-stderr.txt\" >&2; cat \"$fixtures/stdout-auth.jsonl\"; exit 1 ;;",
+    "  stale-output-limit) cat \"$fixtures/stdout-stale-output-limit.jsonl\" ;;",
+    "  stale-interrupted)",
+    "    printf '%s\\n' \"$@\" >> \"$PWD/stale-interrupted-argv.txt\"",
+    "    printf '\\n' >> \"$PWD/stale-interrupted-argv.txt\"",
+    "    cat \"$fixtures/stdout-stale-interrupted.jsonl\"; exit 1 ;;",
+    "  output-limit-cut-short) cat \"$fixtures/stdout-output-limit-cut-short.jsonl\"; exit 1 ;;",
     "esac",
     "",
   ].join("\n"), "utf8");
@@ -822,8 +886,71 @@ test("AntigravityAdapter maps failures, kills and the agent deadline to agent_er
       new RegExp(`resuming conversation ${CONVERSATION} \\(1/3\\)`),
     );
     assert.equal(resumed.completionErrors, undefined);
+
+    // agy 1.5.x stamps earlier auto-retried output-token-limit or stream-interrupted
+    // prompts onto result.status="ERROR" even when the agent recovered and completed
+    // with a valid contract. Grade those as finished without an extra resume turn.
+    const staleOutput = await runMode("stale-output-limit");
+    assert.equal(staleOutput.exitReason, "success");
+    assert.deepEqual(staleOutput.completion, { success: true, outputs: ["answer.txt"] });
+    assert.equal(staleOutput.completionErrors, undefined);
+    assert.match(
+      await readFile(join(root, "logs-stale-output-limit", "antigravity.stderr.log"), "utf8"),
+      /graded as finished despite stale retry error/,
+    );
+
+    const staleInterrupted = await runMode("stale-interrupted");
+    assert.equal(staleInterrupted.exitReason, "success");
+    assert.deepEqual(staleInterrupted.completion, { success: true, outputs: ["answer.txt"] });
+    assert.equal(staleInterrupted.completionErrors, undefined);
+    const staleArgvLog = await readFile(join(workspace, "stale-interrupted-argv.txt"), "utf8");
+    assert.equal(staleArgvLog.split("\n\n").filter((block) => block.trim()).length, 1);
+
+    // Without a valid completion contract, an output-token-limit ERROR stays agent_error.
+    const cutShort = await runMode("output-limit-cut-short");
+    assert.equal(cutShort.exitReason, "agent_error");
+    assert.equal(cutShort.completion, undefined);
+    assert.equal(cutShort.completionErrors?.[0], `[antigravity] agy run ERROR: ${OUTPUT_LIMIT_RETRY_MESSAGE}`);
   } finally {
     await adapter.dispose();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("antigravityRecoveredFromRetry accepts only completed retry-prompt runs with no fatal errors", () => {
+  assert.equal(antigravityRetryPromptError(OUTPUT_LIMIT_RETRY_MESSAGE), true);
+  assert.equal(
+    antigravityRetryPromptError(
+      "A response attempt was discarded because its combined reasoning and output exceeded the output token limit",
+    ),
+    true,
+  );
+  assert.equal(antigravityRetryPromptError(STREAM_INTERRUPTED_RETRY_MESSAGE), true);
+  assert.equal(antigravityRetryPromptError(QUOTA_MESSAGE), false);
+  assert.equal(antigravityRetryPromptError("http2: server sent GOAWAY"), false);
+  assert.equal(antigravityRetryPromptError(undefined), false);
+
+  const recovered = parseAntigravityStream(STREAM_STALE_OUTPUT_LIMIT.join("\n"));
+  assert.equal(recovered.recoveredError, OUTPUT_LIMIT_RETRY_MESSAGE);
+  assert.equal(antigravityRecoveredFromRetry("", recovered, 0, true), true);
+  assert.equal(antigravityRecoveredFromRetry("", recovered, 1, true), true);
+  assert.equal(antigravityRecoveredFromRetry("", recovered, 0, false), false);
+  assert.equal(antigravityRecoveredFromRetry("", recovered, null, true), false);
+  assert.equal(antigravityRecoveredFromRetry(`${AGY_ERROR_LINE}\n`, recovered, 3, true), false);
+  assert.equal(antigravityRecoveredFromRetry(AUTH_STDERR, recovered, 1, true), false);
+  assert.equal(antigravityRecoveredFromRetry("[agy] print timeout after 4s\n", recovered, 0, true), false);
+
+  // If the last step before result was not a completed agent_response, do not treat as recovered.
+  const unfinishedStep = parseAntigravityStream([
+    ...STREAM_PREFIX,
+    line("result", {
+      conversation_id: CONVERSATION,
+      status: "ERROR",
+      error: OUTPUT_LIMIT_RETRY_MESSAGE,
+      response: FINAL_RESPONSE,
+      usage: { input_tokens: 10, output_tokens: 4, thinking_tokens: 1, cache_read_tokens: 6, total_tokens: 14 },
+    }),
+  ].join("\n"));
+  assert.equal(unfinishedStep.recoveredError, undefined);
+  assert.equal(antigravityRecoveredFromRetry("", unfinishedStep, 0, true), false);
 });

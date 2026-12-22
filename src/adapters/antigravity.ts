@@ -121,6 +121,19 @@ export function antigravityConnectionDrain(error: string | undefined): boolean {
   return typeof error === "string" && /server sent GOAWAY|server_shutting_down|the stream was interrupted/i.test(error);
 }
 
+// agy injects these continuation prompts into the conversation when an earlier
+// turn hits a transient stream drop or output-token cutoff, then lets the agent
+// keep going. At exit agy still stamps that historical prompt onto
+// result.status="ERROR" / result.error even when the agent recovered and
+// finished with a complete final response.
+export function antigravityRetryPromptError(error: string | undefined): boolean {
+  if (typeof error !== "string") return false;
+  return (
+    /the stream was interrupted\.\s*please continue/i.test(error) ||
+    /exceeded the output token limit/i.test(error)
+  );
+}
+
 // Headless argv. The CLI log names the account, so it is written into the run
 // home (removed after the run) rather than the persisted logs.
 export function antigravityArgs(
@@ -243,6 +256,9 @@ export interface AntigravityStreamSummary {
   isError: boolean;
   status?: string;
   error?: string;
+  // Present when result.status="ERROR" carries only a stale internal retry prompt
+  // after the final agent_response completed with a full result.response.
+  recoveredError?: string;
   conversationId?: string;
   usage: AntigravityUsage;
   // False when usage was summed from finished steps instead of the result total.
@@ -274,6 +290,7 @@ export function parseAntigravityStream(text: string): AntigravityStreamSummary {
   const stepUsage = new Map<number | string, AntigravityUsage>();
   const responseText = new Map<number | string, string>();
   let lastResponseStep: number | string | undefined;
+  let lastStepDoneAgentResponse = false;
   let unindexedSteps = 0;
 
   for (const line of text.split(/\r?\n/)) {
@@ -292,16 +309,19 @@ export function parseAntigravityStream(text: string): AntigravityStreamSummary {
     rememberConversation(payload.conversation_id);
     if (record.event === "init") {
       if (typeof payload.model === "string" && payload.model.length > 0) modelId = payload.model;
-    } else if (record.event === "step_update" && payload.step_type === "agent_response") {
-      // A step is re-sent as it progresses; usage is deduplicated by step index.
-      const step = typeof payload.step_index === "number" ? payload.step_index : undefined;
-      if (typeof payload.text_delta === "string") {
-        const key = step ?? "unindexed";
-        responseText.set(key, (responseText.get(key) ?? "") + payload.text_delta);
-        lastResponseStep = key;
+    } else if (record.event === "step_update") {
+      lastStepDoneAgentResponse = payload.step_type === "agent_response" && payload.state === "DONE";
+      if (payload.step_type === "agent_response") {
+        // A step is re-sent as it progresses; usage is deduplicated by step index.
+        const step = typeof payload.step_index === "number" ? payload.step_index : undefined;
+        if (typeof payload.text_delta === "string") {
+          const key = step ?? "unindexed";
+          responseText.set(key, (responseText.get(key) ?? "") + payload.text_delta);
+          lastResponseStep = key;
+        }
+        const usage = payload.state === "DONE" ? readUsage(payload.usage) : undefined;
+        if (usage) stepUsage.set(step ?? `unindexed-${unindexedSteps++}`, usage);
       }
-      const usage = payload.state === "DONE" ? readUsage(payload.usage) : undefined;
-      if (usage) stepUsage.set(step ?? `unindexed-${unindexedSteps++}`, usage);
     } else if (record.event === "result") {
       result = payload;
     }
@@ -320,6 +340,14 @@ export function parseAntigravityStream(text: string): AntigravityStreamSummary {
   const error = typeof result?.error === "string" && result.error.length > 0 ? result.error : undefined;
   const response = typeof result?.response === "string" && result.response.length > 0 ? result.response : undefined;
   const finalMessage = response ?? (lastResponseStep !== undefined ? responseText.get(lastResponseStep) : undefined);
+  const recoveredError =
+    result !== undefined &&
+    status !== "SUCCESS" &&
+    response !== undefined &&
+    lastStepDoneAgentResponse &&
+    antigravityRetryPromptError(error)
+      ? error
+      : undefined;
   return {
     ...(finalMessage ? { finalMessage } : {}),
     ...(modelId ? { modelId } : {}),
@@ -327,10 +355,32 @@ export function parseAntigravityStream(text: string): AntigravityStreamSummary {
     isError: result !== undefined && status !== "SUCCESS",
     ...(status ? { status } : {}),
     ...(error ? { error } : {}),
+    ...(recoveredError ? { recoveredError } : {}),
     ...(conversationId ? { conversationId } : {}),
     usage,
     usageComplete: resultUsage !== undefined,
   };
+}
+
+// True when agy's terminal result carries only a stale internal retry prompt
+// after the agent recovered, finished its final agent_response with a valid
+// completion contract, and no fatal auth/quota/API/timeout error occurred.
+export function antigravityRecoveredFromRetry(
+  stderr: string,
+  stream: AntigravityStreamSummary,
+  exitCode: number | null,
+  hasValidContract: boolean,
+): boolean {
+  if (!stream.recoveredError || !stream.usageComplete || !hasValidContract) return false;
+  if (exitCode === null) return false;
+  const resultError = stream.error ?? "";
+  if (stderr.includes("Authentication required") || resultError.includes(AUTH_RESULT_ERROR)) return false;
+  if (ACCOUNT_FAILURES.some((message) => stderr.includes(message) || resultError.includes(message))) return false;
+  for (const line of stderr.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("AGY_ERROR:") || trimmed.startsWith("[agy] print timeout")) return false;
+  }
+  return true;
 }
 
 // Claim errors for a run that did not end cleanly: login, quota and API
@@ -618,7 +668,16 @@ export class AntigravityAdapter implements HarnessAdapter {
           timedOut = true;
           break;
         }
-        if (antigravityConnectionDrain(stream.error) && conversationId && resumes < MAX_CONNECTION_RESUMES) {
+        const attemptContract = stream.finalMessage
+          ? parseCompletionFromText(stream.finalMessage).contract !== undefined
+          : false;
+        const attemptRecovered = antigravityRecoveredFromRetry(
+          stderrCaptured,
+          stream,
+          launchExit.code,
+          attemptContract,
+        );
+        if (!attemptRecovered && antigravityConnectionDrain(stream.error) && conversationId && resumes < MAX_CONNECTION_RESUMES) {
           resumes += 1;
           await appendFile(
             stderrPath,
@@ -647,16 +706,31 @@ export class AntigravityAdapter implements HarnessAdapter {
     const completionParse = finalMessage
       ? parseCompletionFromText(finalMessage)
       : { errors: ["agent produced no final message"] };
-    completionParse.errors.unshift(...antigravityRunErrors(stderrCaptured, stream, launchExit.code));
+    const recoveredRetry =
+      !timedOut &&
+      !printTimedOut &&
+      antigravityRecoveredFromRetry(stderrCaptured, stream, launchExit.code, completionParse.contract !== undefined);
+    if (recoveredRetry) {
+      await appendFile(
+        stderrPath,
+        input.secrets.redact(
+          `[antigravity] final agent_response completed with a valid contract; graded as finished despite stale retry error reported at exit: ${stream.recoveredError}\n`,
+        ),
+        "utf8",
+      );
+    } else {
+      completionParse.errors.unshift(...antigravityRunErrors(stderrCaptured, stream, launchExit.code));
+    }
     if (timeoutError) completionParse.errors.unshift(timeoutError);
 
     const exitReason: ExitReason = (() => {
       // Ran out of clock. Salvage the workspace as agent_error (never an infra
       // fault) so every harness is penalised identically for a timeout.
       if (timedOut) return "agent_error";
-      if (stream.isError || printTimedOut) return "agent_error";
+      if (printTimedOut) return "agent_error";
+      if (stream.isError && !recoveredRetry) return "agent_error";
       if (launchExit.code === null) return "crashed";
-      if (launchExit.code !== 0) return "agent_error";
+      if (launchExit.code !== 0 && !recoveredRetry) return "agent_error";
       return "success";
     })();
 
