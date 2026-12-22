@@ -112,6 +112,22 @@ test("Fable 5.2 aliases and snapshots use their own rates without changing Fable
   assert.equal(priceFor("claude-fable-5", BUILTIN_PRICES)?.cacheRead, 1);
 });
 
+test("Opus 5.6 and Sonnet 5.6 aliases and snapshots use their own rates without changing Opus 5 or Sonnet 5", () => {
+  const cases = [
+    ["claude-opus-5-6", { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 }, 1.15],
+    ["claude-sonnet-5-6", { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 }, 0.575],
+  ] as const;
+  const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
+  for (const [model, price, expected] of cases) {
+    for (const alias of [model, `anthropic/${model}`, `openrouter/Anthropic/${model.toUpperCase()}-20261221`]) {
+      assert.deepEqual(priceFor(alias, BUILTIN_PRICES), price, alias);
+      assert.ok(Math.abs(computedCostFor(alias, usage, BUILTIN_PRICES)! - expected) < 1e-12, alias);
+    }
+  }
+  assert.equal(priceFor("claude-opus-5", BUILTIN_PRICES)?.input, 5);
+  assert.equal(priceFor("claude-sonnet-5", BUILTIN_PRICES)?.cacheRead, 0.2);
+});
+
 test("Terra 6.1 aliases and snapshots use every published token rate", () => {
   const price = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 };
   const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };

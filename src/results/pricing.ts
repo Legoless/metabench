@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-12-14";
+export const BUILTIN_AS_OF = "2026-12-21";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -41,7 +41,12 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-mythos-5-1", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 0.25 } },
   { match: "claude-fable-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
   { match: "claude-mythos-5", price: { input: 10, output: 50, cacheWrite: 12.5, cacheRead: 1 } },
-  // Opus 5.5 must precede the opus-5 prefix: ids start with "claude-opus-5".
+  // Opus/Sonnet 5.6 standard rates verified 2026-12-21:
+  // https://platform.claude.com/docs/en/models/opus-5-6/overview
+  // https://platform.claude.com/docs/en/models/sonnet-5-6/overview (cache reads are 0.05x input;
+  // totals cannot infer US-only inference_geo, Fast, Batch or 1h-write rates).
+  // Opus 5.5 and 5.6 must precede the opus-5 prefix: ids start with "claude-opus-5".
+  { match: "claude-opus-5-6", price: { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 } },
   { match: "claude-opus-5-5", price: { input: 4, output: 20, cacheWrite: 5, cacheRead: 0.2 } },
   { match: "claude-opus-5", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
   { match: "claude-opus-4-8", price: { input: 5, output: 25, cacheWrite: 6.25, cacheRead: 0.5 } },
@@ -52,6 +57,7 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "claude-opus-4", price: { input: 15, output: 75, cacheWrite: 18.75, cacheRead: 1.5 } },
   // Verified 2026-10-08: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
   // Sonnet 5.5 cache reads differ from Sonnet 5; keep the specific rule first.
+  { match: "claude-sonnet-5-6", price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 } },
   { match: "claude-sonnet-5-5", price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 } },
   { match: "claude-sonnet-5", price: { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.2 } },
   { match: "claude-sonnet-4", price: { input: 3, output: 15, cacheWrite: 3.75, cacheRead: 0.3 } },
