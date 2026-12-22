@@ -29,3 +29,4 @@ report.md
 .playwright-mcp/
 .codegraph
 /.worktrees/
+/local/handoffs/
