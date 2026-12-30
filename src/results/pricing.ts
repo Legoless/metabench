@@ -25,7 +25,7 @@ export interface PriceRule {
 
 // Last table update; newer per-model verification dates are noted below.
 // UPDATE or override via METABENCH_PRICES_FILE — these WILL go stale.
-export const BUILTIN_AS_OF = "2026-12-21";
+export const BUILTIN_AS_OF = "2026-12-28";
 
 // Sources: platform.claude.com/docs/.../pricing, developers.openai.com/api/docs/pricing,
 // ai.google.dev/gemini-api/docs/pricing, www.kimi.com/blog/kimi-k3, docs.x.ai/developers/pricing
@@ -128,6 +128,9 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "k3.1-pro-highspeed", price: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 } },
   { match: "kimi-k3.1-pro", price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 } },
   { match: "k3.1-pro", price: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 } },
+  // K3.2 Flash rates verified 2026-12-28 at the same page (flat across the 1M context).
+  { match: "kimi-k3.2-flash", price: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 } },
+  { match: "k3.2-flash", price: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 } },
   { match: "kimi-k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   { match: "k3", price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 } },
   // --- DeepSeek (reference off-peak rates re-verified 2026-12-14 for 1214) ---

@@ -138,10 +138,11 @@ test("Terra 6.1 aliases and snapshots use every published token rate", () => {
   assert.equal(computedCostFor("gpt-6.2-terra", usage, BUILTIN_PRICES), undefined);
 });
 
-test("Kimi K3.1 Pro and Highspeed aliases use their own rates without changing K3", () => {
+test("Kimi K3.1 Pro, Highspeed and K3.2 Flash aliases use their own rates without changing K3", () => {
   const cases = [
     ["kimi-k3.1-pro", "k3.1-pro", { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2 }, 0.6],
     ["kimi-k3.1-pro-highspeed", "k3.1-pro-highspeed", { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 4 }, 1.1],
+    ["kimi-k3.2-flash", "k3.2-flash", { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0.3 }, 0.072],
     ["kimi-k3", "k3", { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3 }, 0.9],
   ] as const;
   const usage = { tokens_in: 100_000, tokens_out: 20_000, cache_read_tokens: 500_000, cache_creation_tokens: 50_000 };
