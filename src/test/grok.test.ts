@@ -342,10 +342,10 @@ test("GrokAdapter prefers file-backed login over XAI_API_KEY", async () => {
 
 
 test("GrokAdapter requires explicit supported effort before initialization", async () => {
-  for (const effort of ["low", "medium", "high", "xhigh"]) {
+  for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
     assert.deepEqual(new GrokAdapter({ extraArgs: [`--effort=${effort}`], env: {} }).settings, { effort });
   }
-  for (const extraArgs of [undefined, ["--effort"], ["--effort="], ["--effort", "auto"], ["--effort", "max"], ["--effort", "high", "--effort", "low"], ["--effort", "high", "--config", "private-config-token"]]) {
+  for (const extraArgs of [undefined, ["--effort"], ["--effort="], ["--effort", "auto"], ["--effort", "ultra"], ["--effort", "high", "--effort", "low"], ["--effort", "high", "--config", "private-config-token"]]) {
     assert.throws(() => new GrokAdapter({ extraArgs, env: {} }), (error: Error) => {
       assert.match(error.message, /effort/i);
       assert.doesNotMatch(error.message, /private-config-token/);

@@ -15,8 +15,10 @@ Per-adapter detail moved from the Harnesses section of `AGENTS.md`, which keeps
 - `grok` installs the native xAI Grok CLI (pinned binary from `x.ai/cli`, not
   npm). The image checks an in-repo sha256 (`GROK_PINNED_SHA256` in
   `src/adapters/harness-images.ts`) before it installs or runs the binary.
-  xAI publishes no checksums, so the digest is recorded from the artifact; a
-  version without a pin, `latest` included, is refused. It creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
+  The digest is recorded from the artifact; a version without a pin, `latest`
+  included, is refused. `1.0.46` (the default) and `2.0.31` are pinned. A 2.x
+  profile signed in through cursor.com needs `api2.cursor.sh` in `allowHosts`.
+  It creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
   (subscription/OIDC login) and only falls back to `XAI_API_KEY` when no
   file-backed login is present, then runs headless
   `grok -p … --output-format streaming-json --always-approve`. The built-in

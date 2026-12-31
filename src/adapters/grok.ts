@@ -34,7 +34,7 @@ import type {
 const CONTAINER_GROK_HOME = "/harness-grok-home";
 const DEFAULT_MODEL = "grok-4.6";
 // https://docs.x.ai/developers/model-capabilities/text/reasoning
-const GROK_EFFORT_LEVELS = ["low", "medium", "high", "xhigh"] as const;
+const GROK_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 export interface GrokAdapterOptions {
   model?: string;

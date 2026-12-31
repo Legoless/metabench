@@ -73,13 +73,18 @@ export const UNPINNED_SHA256_PLACEHOLDER =
   "UNPINNED_SHA256_PLACEHOLDER_REPLACE_WITH_64_HEX_DIGEST";
 
 // Pinned Grok CLI builds. The URL is derived from the version and platform.
-// xAI publishes no checksums (the CLI is not on a package registry), so each
-// digest is the sha256 of the artifact itself; x.ai/cli and the GCS fallback
-// serve the same object. It is checked before install and `grok --version`.
+// The CLI is not on a package registry, and 1.x has no published checksums (2.x
+// has a .sha256 file next to each build), so each digest is the sha256 of the
+// artifact itself; x.ai/cli and the GCS fallback serve the same object. It is
+// checked before install and `grok --version`.
 const GROK_PINNED_SHA256: Record<string, Record<"linux-x86_64" | "linux-aarch64", string>> = {
   "1.0.46": {
     "linux-x86_64": "41626a53292324140b92556b9d42ff5542e3dcd04aff85eafb8689dd4adb44fc",
     "linux-aarch64": "45b0943e736f00a249b9cf02af2be9e0749d97c09a6f55cfcf3029a1a836f23e",
+  },
+  "2.0.31": {
+    "linux-x86_64": "096dcc26c625c745dc045761b5ca3025c2c95b954f049af1de4b4af6ec6287fc",
+    "linux-aarch64": "a862c2ddf80a818b03730a5077725f46fbe5cc1d1869e0194ceececde086ffc1",
   },
 };
 
@@ -118,8 +123,13 @@ function grokDockerfile(): string {
       "  esac; \\",
       `  case "$sha256" in ${UNPINNED_SHA256_PLACEHOLDER}) echo "metabench: grok CLI sha256 for $version ($plat) is an unpinned placeholder; refusing to download or run it" >&2; exit 1 ;; esac; \\`,
       "  printf '%s' \"$sha256\" | grep -Eq '^[0-9a-f]{64}$' || { echo \"metabench: grok CLI sha256 is not 64 hex\" >&2; exit 1; }; \\",
-      "  url=\"https://x.ai/cli/grok-${version}-${plat}\"; \\",
-      "  fallback=\"https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-${version}-${plat}\"; \\",
+      // 2.x (the "unified" CLI) is published under another path and file name.
+      "  case \"$version\" in \\",
+      "    1.*) object=\"grok-${version}-${plat}\" ;; \\",
+      "    *) object=\"unified/agent-host-${version}-${plat}\" ;; \\",
+      "  esac; \\",
+      "  url=\"https://x.ai/cli/${object}\"; \\",
+      "  fallback=\"https://storage.googleapis.com/grok-build-public-artifacts/cli/${object}\"; \\",
       "  tmp=$(mktemp); \\",
       "  curl -fsSL -o \"$tmp\" \"$url\" || curl -fsSL -o \"$tmp\" \"$fallback\"; \\",
       "  echo \"$sha256  $tmp\" | sha256sum -c -; \\",
