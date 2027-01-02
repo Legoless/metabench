@@ -15,13 +15,20 @@ Per-adapter detail moved from the Harnesses section of `AGENTS.md`, which keeps
 - `grok` installs the native xAI Grok CLI (pinned binary from `x.ai/cli`, not
   npm). The image checks an in-repo sha256 (`GROK_PINNED_SHA256` in
   `src/adapters/harness-images.ts`) before it installs or runs the binary.
-  xAI publishes no checksums, so the digest is recorded from the artifact; a
-  version without a pin, `latest` included, is refused. It creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
+  The digest is recorded from the artifact; a version without a pin, `latest`
+  included, is refused. `1.0.46` (the default) and `2.0.31` are pinned. A 2.x
+  profile signed in through cursor.com needs `api2.cursor.sh` in `allowHosts`.
+  It creates an isolated `GROK_HOME`, prefers standard `~/.grok/auth.json`
   (subscription/OIDC login) and only falls back to `XAI_API_KEY` when no
   file-backed login is present, then runs headless
-  `grok -p … --output-format streaming-json --always-approve`. The built-in
-  profile selects `grok-4.6` at high reasoning effort. Token and USD usage come
-  from the stream `end` event; incomplete/partial cost is reported unavailable.
+  `grok -p … --output-format streaming-json --always-approve --max-turns 10000`
+  (unless `extraArgs` sets `--max-turns`, so long tasks are governed by
+  `agent.timeout` rather than the CLI's 512-turn default). The built-in
+  profile selects `grok-4.6` at high reasoning effort. Stdout is streamed
+  incrementally to `transcript.ndjson` and parsed line-by-line so large image
+  tool outputs never buffer the whole transcript in memory. Token and USD usage
+  come from the stream `end` event; incomplete/partial cost is reported
+  unavailable.
 - `cursor` is a shipped custom bundle (`harnesses/cursor`). It installs the
   pinned Cursor Agent CLI only after an in-repo sha256 matches (`cli_sha` in
   `harnesses/cursor/Dockerfile`). Cursor publishes no checksums, so a version

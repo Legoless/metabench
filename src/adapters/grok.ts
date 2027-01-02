@@ -1,6 +1,9 @@
 import { createWriteStream } from "node:fs";
 import { appendFile, mkdir, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { StringDecoder } from "node:string_decoder";
 import type { DockerImageIdentity } from "../runner/docker.js";
 import type { HarnessExecutionSettings } from "../results/schema.js";
 import { parseCompletionFromText } from "./completion.js";
@@ -13,6 +16,7 @@ import {
   type HarnessHomeSeed,
 } from "./harness-home.js";
 import { archiveHarnessSessions } from "./session-archive.js";
+import { createSecretRedactingTransform } from "./secrets.js";
 import {
   collectAuthEnv,
   collectSecretValues,
@@ -33,8 +37,16 @@ import type {
 // Where the host-built GROK_HOME is mounted inside the agent container.
 const CONTAINER_GROK_HOME = "/harness-grok-home";
 const DEFAULT_MODEL = "grok-4.6";
+// Headless Grok CLI defaults to 512 turns and stops early with max_turns_reached
+// even when agent.timeout still has budget. Both 1.0.46 and 2.0.31 require a
+// positive u32 (1..=4294967295; 0 is rejected), so pass a high safe cap unless
+// extraArgs already sets --max-turns.
+export const DEFAULT_GROK_MAX_TURNS = 10_000;
+// Cap any single buffered NDJSON line well below V8's string limit so a
+// pathologically huge single event line is skipped rather than crashing the run.
+const DEFAULT_MAX_LINE_CHARS = 32 * 1024 * 1024;
 // https://docs.x.ai/developers/model-capabilities/text/reasoning
-const GROK_EFFORT_LEVELS = ["low", "medium", "high", "xhigh"] as const;
+const GROK_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
 
 export interface GrokAdapterOptions {
   model?: string;
@@ -131,50 +143,199 @@ export interface GrokUsageSummary {
   tokensOut: number;
   cacheReadTokens: number;
   cacheCreationTokens: number;
+  reasoningTokens?: number;
   costUsd: number;
   costUsdAvailable: boolean;
   usageComplete: boolean;
   models: AdapterModelUsage[];
   finalMessage?: string;
   modelId?: string;
+  stopReason?: string;
+  numTurns?: number;
+  maxTurnsReached: boolean;
   isError: boolean;
   errorMessage?: string;
 }
 
-export function aggregateGrokStream(text: string, fallbackModel?: string): GrokUsageSummary {
-  const events = parseGrokJsonLines(text);
-  let tokensIn = 0;
-  let tokensOut = 0;
-  let cacheReadTokens = 0;
-  let cacheCreationTokens = 0;
-  let costUsd = 0;
-  let costUsdAvailable = false;
-  let usageComplete = false;
-  let models: AdapterModelUsage[] = [];
-  let isError = false;
-  let errorMessage: string | undefined;
-  let modelId = fallbackModel;
-  let finalMessage = extractGrokStreamText(events);
+// Incremental line-by-line parser for Grok headless NDJSON stdout. Retains only
+// compact summary state so multi-hundred-MB streams (e.g. base64 image tool
+// updates) never concatenate the full stdout into a single JS string.
+export class GrokStreamAggregator {
+  private readonly decoder = new StringDecoder("utf8");
+  private readonly lineParts: string[] = [];
+  private lineLength = 0;
+  private discardingOversizedLine = false;
+  private eventCount = 0;
+  private singleObjectText: string | undefined;
+  private streamedText = "";
+  private endText: string | undefined;
+  private tokensIn = 0;
+  private tokensOut = 0;
+  private cacheReadTokens = 0;
+  private cacheCreationTokens = 0;
+  private reasoningTokens: number | undefined;
+  private costUsd = 0;
+  private costUsdAvailable = false;
+  private usageComplete = false;
+  private models: AdapterModelUsage[] = [];
+  private modelId: string | undefined;
+  private stopReason: string | undefined;
+  private numTurns: number | undefined;
+  private maxTurnsReached = false;
+  private isError = false;
+  private errorMessage: string | undefined;
 
-  for (const event of events) {
+  constructor(
+    fallbackModel?: string,
+    private readonly maxLineChars = DEFAULT_MAX_LINE_CHARS,
+  ) {
+    this.modelId = fallbackModel;
+  }
+
+  push(chunk: Buffer | string): void {
+    const text = typeof chunk === "string"
+      ? this.decoder.end() + chunk
+      : this.decoder.write(chunk);
+    if (text.length > 0) this.pushText(text);
+  }
+
+  finish(): GrokUsageSummary {
+    const trailing = this.decoder.end();
+    if (trailing.length > 0) this.pushText(trailing);
+    if (!this.discardingOversizedLine && this.lineParts.length > 0) {
+      const line = this.lineParts.join("");
+      this.lineParts.length = 0;
+      this.lineLength = 0;
+      this.processLine(line);
+    } else {
+      this.lineParts.length = 0;
+      this.lineLength = 0;
+      this.discardingOversizedLine = false;
+    }
+
+    const finalMessage =
+      this.eventCount === 1 && this.singleObjectText !== undefined
+        ? this.singleObjectText
+        : (this.endText ?? this.streamedText);
+
+    return {
+      tokensIn: this.tokensIn,
+      tokensOut: this.tokensOut,
+      cacheReadTokens: this.cacheReadTokens,
+      cacheCreationTokens: this.cacheCreationTokens,
+      ...(this.reasoningTokens !== undefined ? { reasoningTokens: this.reasoningTokens } : {}),
+      costUsd: this.costUsd,
+      costUsdAvailable: this.costUsdAvailable,
+      usageComplete: this.usageComplete,
+      models: this.models,
+      ...(finalMessage ? { finalMessage } : {}),
+      ...(this.modelId ? { modelId: this.modelId } : {}),
+      ...(this.stopReason ? { stopReason: this.stopReason } : {}),
+      ...(this.numTurns !== undefined ? { numTurns: this.numTurns } : {}),
+      maxTurnsReached: this.maxTurnsReached,
+      isError: this.isError,
+      ...(this.errorMessage ? { errorMessage: this.errorMessage } : {}),
+    };
+  }
+
+  private pushText(text: string): void {
+    let start = 0;
+    let nl = text.indexOf("\n", start);
+    while (nl >= 0) {
+      if (this.discardingOversizedLine) {
+        this.discardingOversizedLine = false;
+      } else {
+        const segmentLen = nl - start;
+        if (this.lineLength + segmentLen > this.maxLineChars) {
+          this.lineParts.length = 0;
+          this.lineLength = 0;
+        } else {
+          let line: string;
+          if (this.lineParts.length === 0) {
+            line = text.slice(start, nl);
+          } else {
+            if (segmentLen > 0) this.lineParts.push(text.slice(start, nl));
+            line = this.lineParts.join("");
+            this.lineParts.length = 0;
+            this.lineLength = 0;
+          }
+          this.processLine(line);
+        }
+      }
+      start = nl + 1;
+      nl = text.indexOf("\n", start);
+    }
+    if (start < text.length && !this.discardingOversizedLine) {
+      const tail = start === 0 ? text : text.slice(start);
+      if (this.lineLength + tail.length > this.maxLineChars) {
+        this.lineParts.length = 0;
+        this.lineLength = 0;
+        this.discardingOversizedLine = true;
+      } else {
+        this.lineParts.push(tail);
+        this.lineLength += tail.length;
+      }
+    }
+  }
+
+  private processLine(line: string): void {
+    if (!line || !line.trim()) return;
+    let event: unknown;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      // Grok may mix non-JSON diagnostics into a failed stream; keep parsing.
+      return;
+    }
+    if (!isRecord(event)) return;
+    this.processEvent(event);
+  }
+
+  private processEvent(event: Record<string, unknown>): void {
+    this.eventCount += 1;
+
+    if (event.type === "text" && typeof event.data === "string") {
+      this.streamedText += event.data;
+      return;
+    }
+    if (event.type === "max_turns_reached") {
+      this.maxTurnsReached = true;
+      return;
+    }
     if (event.type === "error") {
-      isError = true;
-      if (typeof event.message === "string") errorMessage = event.message;
+      this.isError = true;
+      if (typeof event.message === "string") this.errorMessage = event.message;
     }
     // Spend fields live on `end` (streaming-json) or a terminal object without type
     // when callers use --output-format json (single object, not NDJSON).
     const isEnd = event.type === "end" || (event.type === undefined && typeof event.text === "string");
-    if (!isEnd && event.type !== "error") continue;
+    if (!isEnd && event.type !== "error") return;
 
-    if (typeof event.text === "string" && event.text.length > 0) finalMessage = event.text;
+    if (isEnd) {
+      if (this.eventCount === 1 && event.type === undefined && typeof event.text === "string") {
+        this.singleObjectText = event.text;
+      }
+      if (typeof event.stopReason === "string" && event.stopReason.length > 0) {
+        this.stopReason = event.stopReason;
+        if (event.stopReason === "max_turn_requests") this.maxTurnsReached = true;
+      }
+      const turns = usageValue(event, "num_turns", "numTurns");
+      if (turns !== undefined) this.numTurns = turns;
+      if (typeof event.error === "string" && event.error.length > 0 && !this.errorMessage) {
+        this.errorMessage = event.error;
+      }
+    }
+
+    if (typeof event.text === "string" && event.text.length > 0) this.endText = event.text;
     if (isRecord(event.usage)) {
       const u = event.usage;
       const input = usageValue(u, "input_tokens", "inputTokens");
       const output = usageValue(u, "output_tokens", "outputTokens");
       const cacheRead = usageValue(u, "cache_read_input_tokens", "cacheReadInputTokens");
       const cacheCreation = usageValue(u, "cache_creation_input_tokens", "cacheCreationInputTokens");
+      const reasoning = usageValue(u, "reasoning_tokens", "reasoningTokens");
       if (isEnd) {
-        usageComplete =
+        this.usageComplete =
           input !== undefined &&
           output !== undefined &&
           optionalUsageValuesValid(u, "cache_read_input_tokens", "cacheReadInputTokens") &&
@@ -189,52 +350,63 @@ export function aggregateGrokStream(text: string, fallbackModel?: string): GrokU
       // cached tokens: docs.x.ai/developers/advanced-api-usage/prompt-caching/
       // usage-and-pricing), but the CLI re-buckets, so — unlike codex — do NOT
       // subtract cache_read here; Metabench tokens_in is already non-cached.
-      if (input !== undefined) tokensIn = input;
-      if (output !== undefined) tokensOut = output;
-      if (cacheRead !== undefined) cacheReadTokens = cacheRead;
-      if (cacheCreation !== undefined) cacheCreationTokens = cacheCreation;
+      if (input !== undefined) this.tokensIn = input;
+      if (output !== undefined) this.tokensOut = output;
+      if (cacheRead !== undefined) this.cacheReadTokens = cacheRead;
+      if (cacheCreation !== undefined) this.cacheCreationTokens = cacheCreation;
+      if (reasoning !== undefined) this.reasoningTokens = reasoning;
     } else if (isEnd) {
-      usageComplete = false;
+      this.usageComplete = false;
     }
     const mu = parseGrokModelUsage(event.modelUsage);
     if (mu.length > 0) {
-      models = mu;
-      if (!modelId) modelId = mu[0]!.modelId;
+      this.models = mu;
+      if (!this.modelId) this.modelId = mu[0]!.modelId;
     }
     // Raw-dollar completeness is independent of token completeness: only the
     // dedicated cost flag can invalidate an otherwise finite terminal total.
     if (event.cost_is_partial === true) {
-      costUsdAvailable = false;
-      costUsd = 0;
+      this.costUsdAvailable = false;
+      this.costUsd = 0;
     } else if (
       typeof event.total_cost_usd === "number" &&
       Number.isFinite(event.total_cost_usd) &&
       event.total_cost_usd >= 0
     ) {
-      costUsd = event.total_cost_usd;
-      costUsdAvailable = true;
+      this.costUsd = event.total_cost_usd;
+      this.costUsdAvailable = true;
     }
   }
+}
 
-  // Single-object --output-format json (not NDJSON) still yields one parseable line.
-  if (events.length === 1 && events[0] && events[0].type === undefined && typeof events[0].text === "string") {
-    finalMessage = events[0].text;
+export function aggregateGrokStream(text: string, fallbackModel?: string): GrokUsageSummary {
+  const aggregator = new GrokStreamAggregator(fallbackModel);
+  aggregator.push(text);
+  return aggregator.finish();
+}
+
+function hasCliOption(args: readonly string[] | undefined, flag: string): boolean {
+  for (const arg of args ?? []) {
+    if (arg === "--") break;
+    if (arg === flag || arg.startsWith(`${flag}=`)) return true;
   }
+  return false;
+}
 
-  return {
-    tokensIn,
-    tokensOut,
-    cacheReadTokens,
-    cacheCreationTokens,
-    costUsd,
-    costUsdAvailable,
-    usageComplete,
-    models,
-    ...(finalMessage ? { finalMessage } : {}),
-    ...(modelId ? { modelId } : {}),
-    isError,
-    ...(errorMessage ? { errorMessage } : {}),
-  };
+export function buildGrokArgs(prompt: string, modelId: string, extraArgs: readonly string[] = []): string[] {
+  return [
+    "-p",
+    prompt,
+    "--output-format",
+    "streaming-json",
+    "--always-approve",
+    "--no-auto-update",
+    "--no-memory",
+    "-m",
+    modelId,
+    ...(hasCliOption(extraArgs, "--max-turns") ? [] : ["--max-turns", String(DEFAULT_GROK_MAX_TURNS)]),
+    ...extraArgs,
+  ];
 }
 
 export function grokRunEnvironment(): Record<string, string> {
@@ -357,18 +529,7 @@ export class GrokAdapter implements HarnessAdapter {
     await this.ensureSetup(containerize);
 
     const modelId = this.configuredModel().trim();
-    const args = [
-      "-p",
-      input.prompt,
-      "--output-format",
-      "streaming-json",
-      "--always-approve",
-      "--no-auto-update",
-      "--no-memory",
-      "-m",
-      modelId,
-      ...(this.opts.extraArgs ?? []),
-    ];
+    const args = buildGrokArgs(input.prompt, modelId, this.opts.extraArgs);
     const transcriptPath = join(input.env.logDir, "transcript.ndjson");
     const stderrPath = join(input.env.logDir, "grok.stderr.log");
     await mkdir(dirname(transcriptPath), { recursive: true });
@@ -433,24 +594,42 @@ export class GrokAdapter implements HarnessAdapter {
     });
     handle.stdin.end();
 
+    // Stream redacted stdout directly to transcript.ndjson while incrementally
+    // parsing NDJSON lines so multi-hundred-MB streams (e.g. image tool outputs)
+    // never buffer the full stdout in memory or hit V8's string length limit.
+    const parser = new GrokStreamAggregator(modelId);
+    const tap = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        parser.push(chunk);
+        callback(null, chunk);
+      },
+    });
     const transcript = createWriteStream(transcriptPath, { flags: "a" });
-    let stdoutCaptured = "";
-    handle.stdout.on("data", (chunk: Buffer) => {
-      const text = chunk.toString("utf8");
-      stdoutCaptured += text;
-      transcript.write(input.secrets.redact(text));
+    let transcriptError: unknown;
+    const transcriptDone = pipeline(
+      handle.stdout,
+      tap,
+      createSecretRedactingTransform(input.secrets),
+      transcript,
+    ).catch((error: unknown) => {
+      transcriptError = error;
     });
     let stderrCaptured = "";
     handle.stderr.on("data", (chunk: Buffer) => {
       stderrCaptured += chunk.toString("utf8");
     });
 
-    const launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
+    let launchExit;
+    try {
+      launchExit = await waitForLaunchExit(handle, input.env.agentTimeoutMs);
+    } finally {
+      await transcriptDone;
+    }
+    if (transcriptError) throw transcriptError;
     if (launchExit.spawnError) {
       stderrCaptured += `\nspawn error: ${launchExit.spawnError.message}\n`;
     }
     const wallClockSeconds = Number(process.hrtime.bigint() - start) / 1e9;
-    await new Promise<void>((res) => transcript.end(res));
 
     if (stderrCaptured.length > 0) {
       await appendFile(stderrPath, input.secrets.redact(stderrCaptured), "utf8");
@@ -463,11 +642,23 @@ export class GrokAdapter implements HarnessAdapter {
       );
     }
 
-    const usage = aggregateGrokStream(stdoutCaptured, modelId);
+    const usage = parser.finish();
     const finalMessage = usage.finalMessage;
+    const maxTurnsDetails = [
+      ...(usage.numTurns !== undefined ? [`${usage.numTurns} turns`] : []),
+      ...(usage.stopReason ? [`stopReason=${usage.stopReason}`] : []),
+    ];
+    const maxTurnsMessage = usage.maxTurnsReached
+      ? maxTurnsDetails.length > 0
+        ? `grok reached max turns limit (${maxTurnsDetails.join(", ")})`
+        : "grok reached max turns limit"
+      : undefined;
     const completionParse = finalMessage
       ? parseCompletionFromText(finalMessage)
-      : { errors: ["agent produced no final message"] };
+      : { errors: [maxTurnsMessage ?? "agent produced no final message"] };
+    if (finalMessage && maxTurnsMessage) {
+      completionParse.errors.unshift(maxTurnsMessage);
+    }
     if (usage.errorMessage) {
       completionParse.errors.unshift(usage.errorMessage);
     }
@@ -476,7 +667,7 @@ export class GrokAdapter implements HarnessAdapter {
       // Ran out of clock. Salvage the workspace as agent_error (never an infra
       // fault) so every harness is penalised identically for a timeout.
       if (launchExit.timedOut) return "agent_error";
-      if (usage.isError) return "agent_error";
+      if (usage.isError || usage.maxTurnsReached) return "agent_error";
       if (launchExit.code === null) return "crashed";
       if (launchExit.code !== 0) return "agent_error";
       return "success";
@@ -500,12 +691,13 @@ export class GrokAdapter implements HarnessAdapter {
     if (finalMessage) result.finalMessage = finalMessage;
     if (completionParse.contract) result.completion = completionParse.contract;
     if (completionParse.errors.length > 0) result.completionErrors = completionParse.errors;
+    const extra: Record<string, unknown> = {};
+    if (usage.reasoningTokens !== undefined) extra.reasoning_output_tokens = usage.reasoningTokens;
     if (handle.containerImage) {
-      result.extra = {
-        harness_image_ref: handle.containerImage.ref,
-        harness_image_id: handle.containerImage.id,
-      };
+      extra.harness_image_ref = handle.containerImage.ref;
+      extra.harness_image_id = handle.containerImage.id;
     }
+    if (Object.keys(extra).length > 0) result.extra = extra;
     return input.secrets.redactValue(result);
   }
 

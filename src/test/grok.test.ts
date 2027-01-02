@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   aggregateGrokStream,
+  buildGrokArgs,
+  DEFAULT_GROK_MAX_TURNS,
   extractGrokStreamText,
   GrokAdapter,
+  GrokStreamAggregator,
   grokRunEnvironment,
   hasGrokExplicitAuth,
   parseGrokJsonLines,
@@ -263,6 +266,8 @@ test("GrokAdapter falls back to XAI_API_KEY when no file-backed login exists", a
     assert.ok(argv.includes("--always-approve"));
     assert.ok(argv.includes("-m"));
     assert.ok(argv.includes("grok-4.5"));
+    assert.ok(argv.includes("--max-turns"));
+    assert.equal(argv[argv.indexOf("--max-turns") + 1], String(DEFAULT_GROK_MAX_TURNS));
     assert.ok(argv.includes("--effort"));
     assert.ok(argv.includes("high"));
 
@@ -342,10 +347,10 @@ test("GrokAdapter prefers file-backed login over XAI_API_KEY", async () => {
 
 
 test("GrokAdapter requires explicit supported effort before initialization", async () => {
-  for (const effort of ["low", "medium", "high", "xhigh"]) {
+  for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
     assert.deepEqual(new GrokAdapter({ extraArgs: [`--effort=${effort}`], env: {} }).settings, { effort });
   }
-  for (const extraArgs of [undefined, ["--effort"], ["--effort="], ["--effort", "auto"], ["--effort", "max"], ["--effort", "high", "--effort", "low"], ["--effort", "high", "--config", "private-config-token"]]) {
+  for (const extraArgs of [undefined, ["--effort"], ["--effort="], ["--effort", "auto"], ["--effort", "ultra"], ["--effort", "high", "--effort", "low"], ["--effort", "high", "--config", "private-config-token"]]) {
     assert.throws(() => new GrokAdapter({ extraArgs, env: {} }), (error: Error) => {
       assert.match(error.message, /effort/i);
       assert.doesNotMatch(error.message, /private-config-token/);
@@ -360,4 +365,306 @@ test("GrokAdapter requires explicit supported effort before initialization", asy
     assert.doesNotMatch(error.message, /private-args-token/);
     return true;
   });
+});
+
+test("buildGrokArgs injects default --max-turns unless extraArgs overrides it", () => {
+  const defaultArgs = buildGrokArgs("solve", "grok-5-beta", ["--effort", "max"]);
+  const maxTurnsIndex = defaultArgs.indexOf("--max-turns");
+  assert.ok(maxTurnsIndex >= 0);
+  assert.equal(defaultArgs[maxTurnsIndex + 1], String(DEFAULT_GROK_MAX_TURNS));
+  assert.equal(defaultArgs.filter((a) => a === "--max-turns" || a.startsWith("--max-turns=")).length, 1);
+
+  // Legacy 1.0.46 profile flags also receive the positive u32 --max-turns default.
+  const legacyArgs = buildGrokArgs("solve", "grok-4.7", ["--effort", "xhigh"]);
+  assert.equal(legacyArgs[legacyArgs.indexOf("--max-turns") + 1], String(DEFAULT_GROK_MAX_TURNS));
+  assert.ok(Number.isInteger(DEFAULT_GROK_MAX_TURNS) && DEFAULT_GROK_MAX_TURNS >= 1);
+
+  // Space-separated override must not duplicate --max-turns.
+  const spaceOverride = buildGrokArgs("solve", "grok-5-beta", ["--effort", "max", "--max-turns", "250"]);
+  assert.equal(spaceOverride.filter((a) => a === "--max-turns" || a.startsWith("--max-turns=")).length, 1);
+  assert.equal(spaceOverride[spaceOverride.indexOf("--max-turns") + 1], "250");
+
+  // Equals-form override must not duplicate --max-turns.
+  const eqOverride = buildGrokArgs("solve", "grok-5-beta", ["--effort", "max", "--max-turns=250"]);
+  assert.equal(eqOverride.filter((a) => a === "--max-turns" || a.startsWith("--max-turns=")).length, 1);
+  assert.ok(eqOverride.includes("--max-turns=250"));
+
+  // Options after `--` or with a different flag name do not suppress the default.
+  const afterDoubleDash = buildGrokArgs("solve", "grok-5-beta", ["--effort", "max", "--", "--max-turns", "5"]);
+  assert.equal(afterDoubleDash[afterDoubleDash.indexOf("--max-turns") + 1], String(DEFAULT_GROK_MAX_TURNS));
+  const differentFlag = buildGrokArgs("solve", "grok-5-beta", ["--effort", "max", "--max-turns-extra", "5"]);
+  assert.equal(differentFlag[differentFlag.indexOf("--max-turns") + 1], String(DEFAULT_GROK_MAX_TURNS));
+});
+
+test("GrokStreamAggregator parses split chunks and multi-byte UTF-8 boundaries", () => {
+  const fullStream = [
+    JSON.stringify({ type: "text", data: "héllo 🚀 " }),
+    "non-json warning line",
+    JSON.stringify({ type: "thought", data: "thinking 日本語" }),
+    JSON.stringify({ type: "text", data: "world 🌍!" }),
+    JSON.stringify({
+      type: "end",
+      stopReason: "end_turn",
+      num_turns: 4,
+      usage: {
+        input_tokens: 1200,
+        output_tokens: 345,
+        cache_read_input_tokens: 9000,
+        cache_creation_input_tokens: 0,
+        reasoning_tokens: 123,
+      },
+      modelUsage: {
+        "grok-5-beta": {
+          inputTokens: 1200,
+          outputTokens: 345,
+          cacheReadInputTokens: 9000,
+          cacheCreationInputTokens: 0,
+          modelCalls: 4,
+        },
+      },
+    }),
+  ].join("\r\n");
+
+  // Feed 3-byte slices to split multi-byte UTF-8 sequences, CRLF, and JSON tokens.
+  const buf = Buffer.from(fullStream, "utf8");
+  const aggregator = new GrokStreamAggregator("grok-5-beta");
+  for (let offset = 0; offset < buf.length; offset += 3) {
+    aggregator.push(buf.subarray(offset, offset + 3));
+  }
+  const streamed = aggregator.finish();
+  const batch = aggregateGrokStream(fullStream, "grok-5-beta");
+  assert.deepEqual(streamed, batch);
+  assert.equal(streamed.finalMessage, "héllo 🚀 world 🌍!");
+  assert.equal(streamed.tokensIn, 1200);
+  assert.equal(streamed.tokensOut, 345);
+  assert.equal(streamed.cacheReadTokens, 9000);
+  assert.equal(streamed.reasoningTokens, 123);
+  assert.equal(streamed.costUsdAvailable, false);
+  assert.equal(streamed.costUsd, 0);
+  assert.equal(streamed.usageComplete, true);
+  assert.equal(streamed.numTurns, 4);
+  assert.equal(streamed.stopReason, "end_turn");
+  assert.equal(streamed.maxTurnsReached, false);
+  assert.deepEqual(streamed.models, [
+    {
+      modelId: "grok-5-beta",
+      tokensIn: 1200,
+      tokensOut: 345,
+      cacheReadTokens: 9000,
+      cacheCreationTokens: 0,
+    },
+  ]);
+});
+
+test("GrokStreamAggregator streams >512 MiB of simulated image tool_call_update lines without buffering full stdout", () => {
+  // Exceed V8's ~512 MiB single-string limit using repeated ~1 MiB base64 image lines.
+  const imageLine = Buffer.from(
+    JSON.stringify({
+      type: "tool_call_update",
+      status: "completed",
+      content: [{ type: "content", content: { type: "image", data: "A".repeat(1024 * 1024) } }],
+    }) + "\n",
+    "utf8",
+  );
+  const aggregator = new GrokStreamAggregator("grok-5-beta");
+  const repeatCount = 540; // ~540 MiB total (> V8 max string length ~512 MiB)
+  let totalBytes = 0;
+  for (let i = 0; i < repeatCount; i += 1) {
+    // Split every huge line across two chunks to exercise incremental assembly.
+    const split = 500_000;
+    aggregator.push(imageLine.subarray(0, split));
+    aggregator.push(imageLine.subarray(split));
+    totalBytes += imageLine.length;
+  }
+  assert.ok(totalBytes > 536_870_888, "stream must exceed V8 max string length");
+  aggregator.push(
+    Buffer.from(
+      JSON.stringify({ type: "text", data: '{"success":true,"outputs":["out.txt"]}' }) + "\n" +
+      JSON.stringify({
+        type: "end",
+        stopReason: "end_turn",
+        num_turns: repeatCount,
+        usage: {
+          input_tokens: 835953,
+          output_tokens: 127368,
+          cache_read_input_tokens: 86371072,
+          cache_creation_input_tokens: 0,
+          reasoning_tokens: 33094,
+        },
+        modelUsage: {
+          "grok-5-beta": {
+            inputTokens: 835953,
+            outputTokens: 127368,
+            cacheReadInputTokens: 86371072,
+            cacheCreationInputTokens: 0,
+            modelCalls: repeatCount,
+          },
+        },
+      }) + "\n",
+      "utf8",
+    ),
+  );
+
+  const usage = aggregator.finish();
+  assert.equal(usage.finalMessage, '{"success":true,"outputs":["out.txt"]}');
+  assert.equal(usage.tokensIn, 835953);
+  assert.equal(usage.tokensOut, 127368);
+  assert.equal(usage.cacheReadTokens, 86371072);
+  assert.equal(usage.reasoningTokens, 33094);
+  assert.equal(usage.costUsdAvailable, false);
+  assert.equal(usage.usageComplete, true);
+  assert.equal(usage.numTurns, repeatCount);
+  assert.equal(usage.models.length, 1);
+  assert.equal(usage.models[0]!.modelId, "grok-5-beta");
+});
+
+test("GrokStreamAggregator safely skips extraordinarily long single lines and keeps parsing", () => {
+  const aggregator = new GrokStreamAggregator("grok-5-beta", 256);
+  aggregator.push(Buffer.from('{"type":"text","data":"before "}\n', "utf8"));
+  // Oversized line split across multiple chunks.
+  aggregator.push(Buffer.from('{"type":"tool_call_update","blob":"' + "X".repeat(200), "utf8"));
+  aggregator.push(Buffer.from("Y".repeat(200) + '"}\n', "utf8"));
+  // Oversized line within a single chunk followed immediately by a valid event.
+  aggregator.push(
+    Buffer.from(
+      '{"type":"tool_call_update","blob":"' + "Z".repeat(300) + '"}\n' +
+      '{"type":"text","data":"after"}\n' +
+      '{"type":"end","stopReason":"end_turn","usage":{"input_tokens":10,"output_tokens":5}}\n',
+      "utf8",
+    ),
+  );
+  const usage = aggregator.finish();
+  assert.equal(usage.finalMessage, "before after");
+  assert.equal(usage.tokensIn, 10);
+  assert.equal(usage.tokensOut, 5);
+  assert.equal(usage.usageComplete, true);
+});
+
+test("GrokStreamAggregator parses max_turns_reached and stopReason max_turn_requests without total_cost_usd", () => {
+  const stream = [
+    JSON.stringify({
+      type: "usage",
+      usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, reasoning_tokens: 0 },
+    }),
+    JSON.stringify({ type: "max_turns_reached" }),
+    JSON.stringify({
+      type: "end",
+      stopReason: "max_turn_requests",
+      num_turns: 512,
+      usage: {
+        input_tokens: 835953,
+        cache_read_input_tokens: 86371072,
+        cache_creation_input_tokens: 0,
+        output_tokens: 127368,
+        reasoning_tokens: 33094,
+        total_tokens: 87334393,
+      },
+      modelUsage: {
+        "grok-5-beta": {
+          inputTokens: 835953,
+          outputTokens: 127368,
+          cacheReadInputTokens: 86371072,
+          cacheCreationInputTokens: 0,
+          modelCalls: 512,
+        },
+      },
+    }),
+  ].join("\n");
+
+  const usage = aggregateGrokStream(stream, "grok-5-beta");
+  assert.equal(usage.maxTurnsReached, true);
+  assert.equal(usage.stopReason, "max_turn_requests");
+  assert.equal(usage.numTurns, 512);
+  assert.equal(usage.tokensIn, 835953);
+  assert.equal(usage.tokensOut, 127368);
+  assert.equal(usage.cacheReadTokens, 86371072);
+  assert.equal(usage.reasoningTokens, 33094);
+  assert.equal(usage.costUsd, 0);
+  assert.equal(usage.costUsdAvailable, false);
+  assert.equal(usage.usageComplete, true);
+  assert.equal(usage.finalMessage, undefined);
+  assert.deepEqual(usage.models, [
+    {
+      modelId: "grok-5-beta",
+      tokensIn: 835953,
+      tokensOut: 127368,
+      cacheReadTokens: 86371072,
+      cacheCreationTokens: 0,
+    },
+  ]);
+});
+
+test("GrokAdapter surfaces max_turns_reached cleanly, streams transcript redaction, and honors extraArgs --max-turns", async () => {
+  const root = await mkdtemp(join(tmpdir(), "metabench-grok-maxturns-"));
+  const workspace = join(root, "workspace");
+  const logDir = join(root, "logs");
+  const emptyHome = join(root, "empty-grok-home");
+  const bin = join(root, "fake-grok-maxturns");
+  const priorKey = process.env.XAI_API_KEY;
+  const secretToken = "xai-split-secret-fixture-value-12345";
+  process.env.XAI_API_KEY = secretToken;
+  await mkdir(workspace);
+  await mkdir(logDir);
+  await mkdir(emptyHome);
+
+  // Fake CLI that flushes two separate stdout writes splitting a secret across
+  // chunks, then hits max_turns_reached + end (stopReason: max_turn_requests, no total_cost_usd).
+  await writeFile(
+    bin,
+    [
+      "#!/bin/sh",
+      "printf '%s\\n' \"$@\" > \"$PWD/argv.txt\"",
+      `exec ${JSON.stringify(process.execPath)} -e '
+        process.stdout.write("{\\"type\\":\\"thought\\",\\"data\\":\\"leaked xai-split-secret-");
+        setTimeout(() => {
+          process.stdout.write("fixture-value-12345\\"}\\n");
+          process.stdout.write("{\\"type\\":\\"max_turns_reached\\"}\\n");
+          process.stdout.write("{\\"type\\":\\"end\\",\\"stopReason\\":\\"max_turn_requests\\",\\"num_turns\\":512,\\"usage\\":{\\"input_tokens\\":500,\\"output_tokens\\":80,\\"cache_read_input_tokens\\":4000,\\"cache_creation_input_tokens\\":0,\\"reasoning_tokens\\":25},\\"modelUsage\\":{\\"grok-5-beta\\":{\\"inputTokens\\":500,\\"outputTokens\\":80,\\"cacheReadInputTokens\\":4000,\\"cacheCreationInputTokens\\":0,\\"modelCalls\\":512}}}\\n");
+          process.stderr.write("Error: max turns reached\\n");
+          process.exit(1);
+        }, 25);
+      '`,
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  await chmod(bin, 0o755);
+
+  const adapter = new GrokAdapter({
+    binPath: bin,
+    model: "grok-5-beta",
+    extraArgs: ["--effort", "max", "--max-turns=512"],
+    homeDir: emptyHome,
+  });
+
+  try {
+    await adapter.describe();
+    const result = await adapter.run(adapterRunInput(workspace, logDir));
+
+    const argv = (await readFile(join(workspace, "argv.txt"), "utf8")).trim().split("\n");
+    assert.equal(argv.filter((a) => a === "--max-turns" || a.startsWith("--max-turns=")).length, 1);
+    assert.ok(argv.includes("--max-turns=512"));
+
+    assert.equal(result.exitReason, "agent_error");
+    assert.equal(result.tokensIn, 500);
+    assert.equal(result.tokensOut, 80);
+    assert.equal(result.cacheReadTokens, 4000);
+    assert.equal(result.costUsdAvailable, false);
+    assert.equal(result.usageComplete, undefined);
+    assert.equal(result.extra?.reasoning_output_tokens, 25);
+    assert.equal(result.models?.[0]?.modelId, "grok-5-beta");
+    assert.deepEqual(result.completionErrors, [
+      "grok reached max turns limit (512 turns, stopReason=max_turn_requests)",
+    ]);
+
+    const transcript = await readFile(join(logDir, "transcript.ndjson"), "utf8");
+    assert.doesNotMatch(transcript, /xai-split-secret-fixture-value-12345/);
+    assert.match(transcript, /\[REDACTED\]/);
+    assert.match(transcript, /"type":"max_turns_reached"/);
+  } finally {
+    await adapter.dispose();
+    if (priorKey === undefined) delete process.env.XAI_API_KEY;
+    else process.env.XAI_API_KEY = priorKey;
+    await rm(root, { recursive: true, force: true });
+  }
 });

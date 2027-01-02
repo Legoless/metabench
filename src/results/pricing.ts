@@ -102,6 +102,10 @@ export const BUILTIN_PRICES: PriceRule[] = [
   { match: "gpt-5-mini", price: { input: 0.25, output: 2, cacheRead: 0.025 } },
   { match: "gpt-5", price: { input: 1.25, output: 10, cacheRead: 0.125 } },
   // --- xAI Grok (short-context input / cached input / output; docs.x.ai) ---
+  // Grok 5 Beta promotional rates (list price is twice this) verified 2026-12-31:
+  // https://docs.grok.com/developers/pricing.md. Totals cannot infer the 2x
+  // per-request premium at 256K+ prompt tokens.
+  { match: "grok-5-beta", price: { input: 1, output: 3, cacheRead: 0.1 } },
   { match: "grok-4.6", price: { input: 2, output: 6, cacheRead: 0.5 } },
   { match: "grok-4.5", price: { input: 2, output: 6, cacheRead: 0.3 } },
   { match: "grok-4.3", price: { input: 1.25, output: 2.5, cacheRead: 0.2 } },

@@ -38,7 +38,7 @@ for (const key of ALL_KEYS) {
     assert.match(df, /FROM \$\{BASE_IMAGE\}/);
     // The CLI is installed as a thin overlay layer, version pinnable via build-arg.
     if (key === "grok") {
-      assert.match(df, /x\.ai\/cli\/grok-\$/);
+      assert.match(df, /x\.ai\/cli\/\$\{object\}/);
       assert.match(df, /\/usr\/local\/bin\/grok/);
       assert.doesNotMatch(df, /npm i -g/);
     } else if (key === "musecode") {
@@ -180,6 +180,11 @@ test("grok image verifies an in-repo sha256 before installing the native binary"
   assert.match(df, new RegExp(`linux-x86_64:${version}\\) sha256=[0-9a-f]{64} ;;`));
   assert.match(df, new RegExp(`linux-aarch64:${version}\\) sha256=[0-9a-f]{64} ;;`));
   assert.match(df, /storage\.googleapis\.com\/grok-build-public-artifacts/);
+  // 2.x is a separate artifact family and needs its own path and digests.
+  assert.match(df, /linux-x86_64:2\.0\.31\) sha256=[0-9a-f]{64} ;;/);
+  assert.match(df, /linux-aarch64:2\.0\.31\) sha256=[0-9a-f]{64} ;;/);
+  assert.match(df, /1\.\*\) object="grok-\$\{version\}-\$\{plat\}" ;;/);
+  assert.match(df, /\*\) object="unified\/agent-host-\$\{version\}-\$\{plat\}" ;;/);
   assert.match(df, /no in-repo sha256 pin for grok CLI/);
   assert.match(df, /unpinned placeholder; refusing to download or run it/);
   const refuse = df.indexOf("unpinned placeholder; refusing to download or run it");
